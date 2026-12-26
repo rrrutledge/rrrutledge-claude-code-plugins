@@ -45,16 +45,22 @@ That gate reads GitHub PRs, so on GitLab the session runs both reviews itself be
 
 **Russell decides when every PR merges** - by doing it himself, by saying to, or by approving a kind of PR to merge once its score passes a test (`document-authoring`'s `send-confidence.md`, **Which sends go out on their own**).
 Create the branch/commit/PR, and drive the work right up to "PR is open and green."
-Then run the `ship-plugin` skill with `--unattended` on a finished GitHub PR he hasn't ruled on; the score decides, so run it whatever the PR changes.
+Open the PR once every part of the work is done: side jobs finished, reviews run, commits squashed.
+Then, on a finished GitHub PR he hasn't ruled on, run this as a background command; the score decides, so run it whatever the PR changes:
+
+```
+python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/code_confidence.py auto-merge --pr <n>
+```
+
 When it prints `WAITS`, hand Russell the link and wait.
-Open the PR as the last step, when every part of the work is done: side jobs finished, reviews run, commits squashed.
+Otherwise it shipped the PR with the `ship-plugin` skill's script, so handle its output by that skill, from step 2 on.
 
 **Each round of review feedback is exactly one pushed commit, holding everything changed since Russell last gave feedback.**
 A round is the span between two of Russell's turns, so the `/commit/<sha>` link handed back for a round shows the whole round and nothing else.
 This holds for PR branches and plan branches alike.
 He reviews just that round's diff instead of re-reading the whole PR each time.
 So an open PR gets another pushed commit only in response to one of his turns: a message he types, an answer he picks in a question dialog, or a comment or review he leaves on the PR.
-The one other commit is the base-branch merge a `ship-plugin` run makes.
+The one other commit is the base-branch merge made while shipping the PR.
 Anything that comes up in your own turn - a slip you spot, a late fact from another session, a build you broke - stays local: the reply says what it changes, that it isn't on the PR yet, that `ship it` includes it, and that the Merge button leaves it out.
 It goes out as part of the round his next turn starts, squashed with that round's work, or re-committed with `git commit --amend --no-edit` when there is none.
 When he says ship it, re-commit a held commit that way, push it, then run the `ship-plugin` skill.
@@ -116,7 +122,7 @@ git worktree add .claude/worktrees/<name> -b <branch-name> main
 - **More work is coming** - the conversation suggests it
 
 **Merging and syncing main run through the `ship-plugin` skill, in any repo.**
-Run it when Russell says to ship or merge a PR, on a PR he merged himself, and with `--unattended` on a finished PR he hasn't ruled on (**Auto Branch/Commit/PR**, above).
+Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 
 ## GitHub
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).

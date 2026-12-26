@@ -1177,7 +1177,8 @@ def release(draft_id, releaser):
     _append_event({"event": "release", "draft_id": draft_id,
                    "ts": datetime.datetime.now().astimezone().isoformat()}, log_path(scored.get("message_type")))
     releaser.send(scored)
-    record_auto_sent(scored)
+    if not fold_drafts(load_events(EVERY_LOG))[draft_id]["outcome"]:  # a send can log its own
+        record_auto_sent(scored)
     return None
 
 

@@ -130,9 +130,9 @@ When the verdict is `stays-prompt` or `timing`, close with the `session-mgr:clos
 Open a draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`, or keep the open one `gh pr list --head <branch>` shows.
 Its body says what the rule allows or blocks, why that is safe, and an example command.
 
-Run the `ship-plugin` skill with `--unattended`, which merges the PR or says why it waits for Russell.
-When it merges, close with the `session-mgr:close` skill.
-When it prints `WAITS`, hand Russell the PR link (`/changes`), saying why it waits and what the reviews changed from the rule he picked, and wait.
+Run the `auto-merge` command from the `git-workflow` skill's **Auto Branch/Commit/PR**, and handle its output as that section says.
+Once the ship is finished, close with the `session-mgr:close` skill.
+On `WAITS`, say with the PR link (`/changes`) why it waits and what the reviews changed from the rule he picked.
 Answer his questions and push each round of changes as a new commit.
 When he says ship it, run the `ship-plugin` skill, then close with the `session-mgr:close` skill.
 When he drops the rule:

@@ -23,8 +23,8 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
 Its `model` block is the PR's score on its record, null for a PR that matches no row of
 `send_confidence_model.RECORDS`, since no fitted model covers code.
 
-A PR whose record passes merges without Russell: `ship.py --unattended` runs `send_confidence.release` with
-`PullRequest` below, which holds the PR when anything about it changed since the scored row.
+`auto-merge` ships a PR whose record passes: it runs `send_confidence.release` with `PullRequest` below, which
+holds the PR when anything about it changed since the scored row, and otherwise runs `ship.py` on it.
 
 `ship.py` records each scored PR's `outcome` event right after merging it, keyed by its `url` and
 its scored row's `draft_id`: `merged-as-is` or `changed`, or `auto-sent` for one that merged without
@@ -48,6 +48,9 @@ send-confidence's own (`send_confidence.py`).
 CLI:
     python code_confidence.py auto-score <job.json>   (launched by the review gate, not by hand)
     python code_confidence.py outcome --url <PR url>   (ship.py runs it)
+    python code_confidence.py auto-merge --pr <n>   (from a checkout of the PR's repo: runs ship.py on a PR that
+                                                     may merge without Russell, and exits with its code; on any
+                                                     other it prints `WAITS: <why>` and exits 4)
     python code_confidence.py undo --url <PR url>   (records that Russell took back or dropped a PR, and
                                                      opens the PR that reverts a merged one)
 """
@@ -60,6 +63,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
@@ -72,8 +76,10 @@ CODE = sc.CODE
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
-# The longest `ship.py` takes from a release's start to the merge.
+# How soon after a release's start a merge is taken to be that release's, when its run died before saying so.
 RELEASE_SPAN = datetime.timedelta(minutes=10)
+SCORE_TIMEOUT, CHECKS_TIMEOUT = 2 * 60, 30 * 60
+WAITS = 4
 # A commit message line carrying what Russell said, in another session, to ask for the commit.
 ASKED_RE = re.compile(r'^Russell asked: "(.*?)"[ \t\r]*$', re.M | re.S)
 
@@ -139,9 +145,9 @@ def prs_from_output(text):
 
 # --- the PR ---
 
-def _gh(args):
+def _gh(args, timeout=None):
     return subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", check=True).stdout
+                          errors="replace", check=True, timeout=timeout).stdout
 
 
 def changed_paths(url):
@@ -414,24 +420,45 @@ def record_outcome(url):
 
 # --- merging without Russell ---
 
-def scored_or_failed(url):
-    """The PR's scored row, or None while its scorer runs. Raises when the scorer failed."""
-    events = load_events()
-    found = scored_prs(events).get(url)
-    if not found and any(e.get("event") == "score-failed" and e.get("url") == url for e in events):
-        raise RuntimeError("its scorer failed")
-    return found["scored"] if found else None
+def wait_for_score(url):
+    """The PR's scored row, once its scorer is done. Raises when the scorer failed or takes too long."""
+    deadline = time.time() + SCORE_TIMEOUT
+    while True:
+        events = load_events()
+        found = scored_prs(events).get(url)
+        if found:
+            return found["scored"]
+        if any(e.get("event") == "score-failed" and e.get("url") == url for e in events):
+            raise RuntimeError("its scorer failed")
+        if time.time() >= deadline:
+            raise RuntimeError("it has no score yet")
+        time.sleep(5)
+
+
+def checks_pass(url):
+    """Whether the PR's checks pass once they finish. A PR with none passes."""
+    try:
+        _gh(["pr", "checks", url, "--watch", "--fail-fast"], timeout=CHECKS_TIMEOUT)
+    except subprocess.CalledProcessError as e:
+        return "no checks reported" in (e.stderr or "")
+    return True
 
 
 class PullRequest:
-    """A pull request's releaser (`send_confidence.release`). `merge` merges the PR; `ship.py` supplies it."""
+    """A pull request's releaser (`send_confidence.release`). `ship_exit` is the code `ship.py` exited with."""
 
-    def __init__(self, merge=None):
-        self.merge = merge
+    ship_exit = None
 
     def why_changed(self, scored):
+        # The wait for checks comes first, since Russell may speak while they run.
+        if not checks_pass(scored["url"]):
+            return "its checks did not pass, or could not be read"
         pr = json.loads(_gh(["pr", "view", scored["url"], "--json",
-                             "title,body,createdAt,author,comments,reviews"]))
+                             "state,mergeable,title,body,createdAt,author,comments,reviews"]))
+        if pr["state"] != "OPEN":
+            return f"it is already {pr['state'].lower()}"
+        if pr["mergeable"] == "CONFLICTING":
+            return "it conflicts with its base branch"
         if pr_sha(pr, _gh(["pr", "diff", scored["url"]])) != (scored.get("sha256") or ""):
             return "its title, description, or diff is not what was scored"
         opened = sc._parse_ts(pr["createdAt"])
@@ -443,13 +470,41 @@ class PullRequest:
         return "Russell has spoken since it was scored" if said or spoke_on_pr(pr) else None
 
     def send(self, scored):
-        self.merge()
+        ship = sc._client_script("ship-plugin", "ship.py")
+        if not ship:
+            raise RuntimeError("the ship-plugin plugin is not installed")
+        self.ship_exit = subprocess.run([sys.executable, ship, "--pr", scored["url"].rsplit("/", 1)[1]]).returncode
+        # It exits 0 or 3 only once the PR has merged, and 1 on an error before or after that.
+        if self.ship_exit not in (0, 3) and not self.merged(scored):
+            raise RuntimeError("ship.py stopped before the merge")
+        logged = scored_prs()[scored["url"]]["outcome"]
+        if logged and logged["disposition"] == MERGED_AS_IS:  # a merge slower than RELEASE_SPAN reads as Russell's own
+            sc.record_auto_sent(scored)
+
+    def merged(self, scored):
+        return json.loads(_gh(["pr", "view", scored["url"], "--json", "state"]))["state"] == "MERGED"
 
     def take_back(self, scored):
         url = scored["url"]
-        if json.loads(_gh(["pr", "view", url, "--json", "state"]))["state"] != "MERGED":
+        if not self.merged(scored):
             return "the PR never merged, so there is nothing to revert"
         return f"the PR that reverts it is {_gh(['pr', 'revert', url]).strip()}"
+
+
+def cmd_auto_merge(argv):
+    number, releaser = sc._flag_value(argv, "--pr"), PullRequest()
+    if not number:
+        print("auto-merge: --pr is required", file=sys.stderr)
+        return 2
+    try:
+        url = json.loads(_gh(["pr", "view", number, "--json", "url"]))["url"]
+        waits = sc.release(wait_for_score(url)["draft_id"], releaser)
+    except Exception as e:
+        waits = f"{type(e).__name__}: {e}"
+    if waits:
+        print(f"WAITS: {waits}")
+        return WAITS
+    return releaser.ship_exit
 
 
 def cmd_undo(argv):
@@ -488,6 +543,8 @@ def main():
         return cmd_auto_score(argv[1])
     if argv[:1] == ["outcome"]:
         return cmd_outcome(argv[1:])
+    if argv[:1] == ["auto-merge"]:
+        return cmd_auto_merge(argv[1:])
     if argv[:1] == ["undo"]:
         return cmd_undo(argv[1:])
     print(__doc__.split("CLI:")[1].rstrip(), file=sys.stderr)

@@ -489,18 +489,46 @@ def test_any_other_pr_has_no_score(monkeypatch, record):
     assert _score_rule(monkeypatch, paths=[f"{AREA}/x.py", "docs/x.md"])["model"] is None
 
 
-def _release(monkeypatch, diff=DIFF, **view):
-    scored = _score_rule(monkeypatch)
-    pr = {"title": "T", "body": "B", "createdAt": OPENED, "author": {"login": "russ"}, "comments": [], "reviews": [], **view}
-    monkeypatch.setattr(cc, "_gh", lambda args: diff if args[1] == "diff" else json.dumps(pr))
-    merged = []
-    return sc.release(scored["draft_id"], cc.PullRequest(lambda: merged.append(1))), merged
+def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, **view):
+    """`auto-merge` on a scored PR as GitHub shows it: (its exit code, the flags of each ship.py run)."""
+    _score_rule(monkeypatch)
+    pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "title": "T", "body": "B", "createdAt": OPENED,
+          "commits": [], "author": {"login": "russ"}, "comments": [], "reviews": [], **view}
+    shipped = []
+
+    def gh(args, **_):
+        if args[1] == "checks" and checks:
+            raise cc.subprocess.CalledProcessError(1, "gh", stderr=checks)
+        return diff if args[1] == "diff" else json.dumps(pr)
+
+    def run_ship(cmd):
+        shipped.append(cmd[2:])
+        if merges:
+            pr.update(state="MERGED", mergedAt=cc._now().isoformat())
+            cc.record_outcome(URL)  # as ship.py does right after the merge
+        return cc.subprocess.CompletedProcess(cmd, ship_exit)
+
+    monkeypatch.setattr(cc, "_gh", gh)
+    monkeypatch.setattr(cc.subprocess, "run", run_ship)
+    return cc.cmd_auto_merge(["--pr", "1"]), shipped
 
 
-def test_a_pr_nothing_has_touched_merges(monkeypatch, record, session):
+@pytest.mark.parametrize("ship_exit", [0, 1, 3])  # done; its plugin sync failed; it needs the worktree left
+@pytest.mark.parametrize("span", [cc.RELEASE_SPAN, -cc.RELEASE_SPAN])  # the second makes the merge a slow one
+def test_a_pr_nothing_has_touched_ships_the_normal_way(monkeypatch, record, session, ship_exit, span):
     session(("2026-12-01T14:30:00Z", "Sounds good."))
-    assert _release(monkeypatch) == (None, [1])
-    assert cc.record_outcome(URL)[1]["disposition"] == "auto-sent"
+    monkeypatch.setattr(cc, "RELEASE_SPAN", span)
+    assert _auto_merge(monkeypatch, ship_exit=ship_exit) == (ship_exit, [["--pr", URL.rsplit("/", 1)[1]]])
+    assert cc.scored_prs()[URL]["outcome"]["disposition"] == "auto-sent"
+    assert [e.get("disposition") for e in cc.load_events()].count("auto-sent") == 1  # the digest lists each
+
+
+def test_a_ship_that_stops_before_the_merge_is_not_tried_again(monkeypatch, capsys, record, session):
+    session()
+    assert _auto_merge(monkeypatch, ship_exit=1, merges=False)[0] == cc.WAITS
+    assert "stopped before the merge" in capsys.readouterr().out
+    assert cc.cmd_auto_merge(["--pr", "1"]) == cc.WAITS
+    assert "may have gone out" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -508,21 +536,27 @@ def test_a_pr_nothing_has_touched_merges(monkeypatch, record, session):
     ({"diff": DIFF + "+z\n"}, "not what was scored"),
     ({"diff": ""}, "not what was scored"),
     ({"comments": [{"author": {"login": "russ"}, "createdAt": BEFORE_LATER}]}, "spoken since"),
+    ({"state": "MERGED"}, "already merged"),
+    ({"mergeable": "CONFLICTING"}, "conflicts"),
+    ({"checks": "1 failing"}, "checks did not pass"),
 ])
-def test_what_the_pr_shows_holds_it(monkeypatch, record, session, change, reason):
+def test_what_the_pr_shows_holds_it(monkeypatch, capsys, record, session, change, reason):
     session()
-    waits, merged = _release(monkeypatch, **change)
-    assert reason in waits and not merged
+    assert _auto_merge(monkeypatch, **change) == (cc.WAITS, [])
+    assert reason in capsys.readouterr().out
+    assert not cc.scored_prs()[URL]["unsettled"]
 
 
 @pytest.mark.parametrize("at", [BEFORE_LATER, "2026-12-01T15:30:00Z"])  # after it opened; after his answer was read
-def test_what_he_said_in_the_session_holds_it(monkeypatch, record, session, at):
+def test_what_he_said_in_the_session_holds_it(monkeypatch, capsys, record, session, at):
     session((at, "Hold on"))
-    assert "spoken since" in _release(monkeypatch)[0]
+    assert _auto_merge(monkeypatch) == (cc.WAITS, [])
+    assert "spoken since" in capsys.readouterr().out
 
 
-def test_a_session_nobody_can_read_holds_it(monkeypatch, record, session):
-    assert "transcript is gone" in _release(monkeypatch)[0]
+def test_a_session_nobody_can_read_holds_it(monkeypatch, capsys, record, session):
+    assert _auto_merge(monkeypatch) == (cc.WAITS, [])
+    assert "transcript is gone" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("merged, words, disposition", [
@@ -560,12 +594,14 @@ def test_an_undo_is_a_miss_whether_or_not_a_revert_opens(monkeypatch, capsys, st
     assert cc.scm.target(cc.scored_prs()[url]["outcome"]) == 0
 
 
-def test_a_scorer_is_running_done_or_failed():
-    assert cc.scored_or_failed(URL) is None
+def test_a_scorer_is_running_done_or_failed(monkeypatch):
+    monkeypatch.setattr(cc, "SCORE_TIMEOUT", 0)
+    with pytest.raises(RuntimeError, match="no score yet"):
+        cc.wait_for_score(URL)
     cc._log_failure(URL, "gh down")
-    with pytest.raises(RuntimeError):
-        cc.scored_or_failed(URL)
-    assert cc.scored_or_failed(_rule_pr(900))["draft_id"] == "c-900"
+    with pytest.raises(RuntimeError, match="scorer failed"):
+        cc.wait_for_score(URL)
+    assert cc.wait_for_score(_rule_pr(900))["draft_id"] == "c-900"
 
 
 def test_a_clean_merge_of_the_base_leaves_a_pr_s_hash_and_any_other_change_moves_it():
