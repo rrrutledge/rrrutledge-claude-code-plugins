@@ -20,9 +20,12 @@ There are two kinds of session to close, and the first question is always
         does not close it: the service respawns it under a new pid. Its clean
         close is `claude rm <short id>`, which ends the session and removes it
         from Agent View along with its job dir and worktree, keeping the
-        transcript resumable. It falls back to `claude stop <short id>` when
-        `removal_blocker` names a reason (the conditions are in
-        commands/close.md). This holds even when CLAUDE_HOST_PID is set: a
+        transcript resumable. It runs in a process that outlives the session
+        (`--remove`, below). It falls back to `claude stop <short id>` when
+        `removal_blocker` names a reason (--pause, uncommitted or untracked
+        files, or another live session in the same directory), or when
+        `claude rm` refuses for any reason other than commits a merged PR
+        already holds. This holds even when CLAUDE_HOST_PID is set: a
         service started from a profile-loaded PowerShell passes that
         terminal's host pid on to every background session, and killing it
         would take down an unrelated terminal.
@@ -42,6 +45,10 @@ Usage, from inside the session that wants to close (via the Bash tool):
 Pass --pause when the session will be resumed later (a coordinator waiting on workers, a
 resume-on-completion): it keeps the session's worktree.
 
+`--remove <short id>` is how this script starts itself outside the session to finish a removal
+(bg_session.remove_session says why). A worktree that is still there afterwards gets a line in
+CLOSE_LOG saying why, since the session that would have read it is gone.
+
 Everything needed comes from the session's own environment:
 
     CLAUDE_CODE_SESSION_ID - set by Claude Code for its child processes
@@ -51,23 +58,29 @@ Everything needed comes from the session's own environment:
                              PowerShell profile when the tab launched
     CLAUDE_PID             - the session's own claude process pid, set by
                              Claude Code for its child processes
+    CLAUDE_CONFIG_DIR      - the session's account, whose sessions the
+                             shared-directory check lists (unset for main)
 
 If it is none of these, the exit code is 1: nothing is killed, the session
 keeps running, and the real SessionEnd fires whenever it actually ends.
 """
 import argparse
+import datetime
 import json
 import os
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bg_session import is_background_session, record_pause, record_resume  # noqa: E402
+from background_process import spawn_background  # noqa: E402
+from bg_session import (find_job, is_background_session, list_agents, record_pause, record_resume,  # noqa: E402
+                        remove_session, session_worktree, stop_session)
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                            "..", "..", ".."))
 HOOKS_JSON = os.path.join(PLUGIN_ROOT, "hooks", "hooks.json")
 DEFAULT_HOOK_TIMEOUT = 10
+CLOSE_LOG = os.path.expanduser("~/.claude/session-mgr/close.log")
 
 
 def pid_is_ancestor(pid, label):
@@ -138,22 +151,10 @@ def _norm(path):
     return os.path.normcase(os.path.abspath(path))
 
 
-def in_linked_worktree():
-    """True when the current directory is a linked git worktree (not the main checkout) - the only
-    kind of directory `claude rm` deletes."""
-    git_dir, common = _git(["rev-parse", "--git-dir"]), _git(["rev-parse", "--git-common-dir"])
-    return bool(git_dir and common) and _norm(git_dir) != _norm(common)
-
-
-def other_live_session_here(session_id):
-    """True when another live session (`claude agents --json`) shares this working directory."""
-    try:
-        res = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True,
-                             timeout=30, check=False)
-        agents = json.loads(res.stdout or "[]")
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return False
-    here = _norm(os.getcwd())
+def other_live_session_in(folder, session_id):
+    """True when another live session on this session's account is working in `folder`."""
+    agents = list_agents(os.environ.get("CLAUDE_CONFIG_DIR")) or []
+    here = _norm(folder)
     return any(isinstance(a, dict) and a.get("sessionId") != session_id
                and a.get("cwd") and _norm(a["cwd"]) == here for a in agents)
 
@@ -164,10 +165,14 @@ def removal_blocker(session_id, pause):
     be resumed, or whose worktree holds unsaved or shared work, is only stopped."""
     if pause:
         return "--pause was passed (the session will be resumed)"
-    if in_linked_worktree():
-        if _git(["status", "--porcelain"]):
+    worktree = session_worktree(find_job(session_id.split("-", 1)[0])[1] or {})
+    if worktree:
+        status = _git(["-C", worktree, "status", "--porcelain"])
+        if status is None:
+            return "git could not read its worktree's status"
+        if status:
             return "its worktree has uncommitted or untracked files"
-        if other_live_session_here(session_id):
+        if other_live_session_in(worktree, session_id):
             return "another live session is working in the same directory"
     return None
 
@@ -180,23 +185,32 @@ def stop_own_bg_session(session_id, pause=False):
     list (`claude agents`) and deletes its job dir and worktree, keeping the
     transcript, so `claude --resume <guid>` still works. `claude stop` leaves the
     session in Agent View as Stopped, and is the fallback when `removal_blocker`
-    names a reason, or when `claude rm` itself refuses (unpushed commits). The handle
+    names a reason; bg_session.remove_session handles a refusal by `claude rm`. The handle
     both take is the short id: the session guid's first hyphen-delimited segment
-    (its 8-hex prefix); the full guid is rejected. `claude` is a trusted bare
-    command, so this auto-approves even under --permission-mode manual."""
+    (its 8-hex prefix); the full guid is rejected. The removal works from the home
+    folder, since Windows won't delete a folder a process is working in."""
     short_id = session_id.split("-", 1)[0]
     blocker = removal_blocker(session_id, pause)
     if blocker is None:
-        print(f"end-session: removing headless background session {short_id}.")
-        res = subprocess.run(["claude", "rm", short_id], capture_output=True, text=True, check=False)
-        output = ((res.stdout or "") + (res.stderr or "")).strip()
-        if output:
-            print(output)
-        if res.returncode == 0:
-            return 0
-        blocker = "`claude rm` refused (see above)"
+        spawn_background([sys.executable, os.path.abspath(__file__), "--remove", short_id],
+                         cwd=os.path.expanduser("~"))
+        print(f"end-session: removing headless background session {short_id}; it ends in a moment, "
+              f"so end your turn now. If its worktree has to stay, {CLOSE_LOG} says why.")
+        return 0
     print(f"end-session: stopping (not removing) headless background session {short_id}: {blocker}.")
-    subprocess.run(["claude", "stop", short_id], check=False)
+    error = stop_session(short_id, os.environ.get("CLAUDE_CONFIG_DIR"))
+    if error:
+        print(f"end-session: `claude stop` failed, so the session is still running: {error}")
+    return 1 if error else 0
+
+
+def finish_removal(short_id):
+    """Remove the closed session from outside it, and log why when its worktree is still there."""
+    reason = remove_session(short_id)
+    if reason:
+        when = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        with open(CLOSE_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{when} {short_id} {' '.join(reason.split())}\n")
     return 0
 
 
@@ -236,7 +250,11 @@ def main(argv=None):
     ap.add_argument("--pause", action="store_true",
                     help="stop a background session instead of removing it, keeping its worktree "
                          "for a later resume")
-    pause = ap.parse_args(argv).pause
+    ap.add_argument("--remove", metavar="SHORT_ID", help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    if args.remove:
+        return finish_removal(args.remove)
+    pause = args.pause
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
     claude_pid = os.environ.get("CLAUDE_PID")
 

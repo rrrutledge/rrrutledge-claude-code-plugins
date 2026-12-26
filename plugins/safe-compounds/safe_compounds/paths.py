@@ -142,7 +142,7 @@ def stray_root_reason(entry):
     temp = tempfile.gettempdir().replace('\\', '/')
     return (
         f'BLOCKED: This would create "{os.path.basename(entry)}" directly in your home folder or a drive root. '
-        f'Put scratch work in .tmp/ in your working repo, or in a folder under {temp}/ (spelled in full); '
+        f'Put scratch work in .tmp/ in your working repo, or in a folder under {temp}/ (spelled in full), such as the session scratchpad; '
         'otherwise put it inside a git repo. '
         'If the user named this exact path, tell them it needs to go somewhere else or that they should create it themselves.'
     )
@@ -289,6 +289,13 @@ def is_new_loose_project_file(path):
     """
     segs = _canonical(_abs_against_cwd(path)).split('/')
     return len(segs) >= 4 and segs[-4:-2] == ['.claude', 'projects'] and not file_exists(path)
+
+
+def is_null_device(path):
+    """True for /dev/null, as bash passes it to the program. It discards what it
+    is given, so a check that judges an output file treats it as no output file,
+    and calls this before joining the path to a folder."""
+    return path == '/dev/null'
 
 
 def is_within_any_tmp_dir(path):

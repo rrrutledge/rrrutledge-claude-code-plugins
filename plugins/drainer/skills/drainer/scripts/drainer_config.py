@@ -163,7 +163,7 @@ def read_config(repo, runtime_root=None):
         # machine-local drainer.local.md once that background account's CLI is authenticated under the
         # given directory. Background sessions - workers, diagnostics, the digest, orphan resumes -
         # deliberately don't read it: session-mgr's launcher starts them on the account Russell last
-        # selected (a resume on the account holding its transcript), since he works in them himself.
+        # selected (`_resume_account` in `bg_session.py` holds the rule for a resume), since he works in them himself.
         "background_config_dir": scalar("background_config_dir", ""),
         # Reconcile grace: a dispatched item with no live worker session is treated as unfinished and
         # re-queued, but only once it's been launched at least this many minutes - so a just-dispatched

@@ -39,7 +39,10 @@ APPROVED = [
     "awk '{print $1}' x", "awk -F, '$3 > 5 {print $1}' x", "awk '/foo|bar/ {n++} END {print n}' x",
     "awk '{ if (a || b) print }' x", "awk -v n=3 'NR < n' x",
     "awk '/a[0-9]+[]]|[[:space:]]/ {print $1/2 \" MB\"}' x", "awk '{x = /a|b/ ? 1 : /c>d/; print x}' x",
-    "awk '/inet / {print $2}' x", "awk '{print}' /srv/notes/*.html", "awk -F, '{print $1}' logs/app?.csv x", 'awk \'{print}\' "$HOME/notes"/*.html',
+    "awk '/inet / {print $2}' x",
+    "awk '{if (h) printf \"%d\\n\", n/3.6, h; h = $0; n = 0} END {printf \"%d\\n\", n/3.6}' x",
+    "awk '{n /= 2; a[1] /= 2; print $0/2; x = a[1] /3}' x",
+    "awk '{print}' /srv/notes/*.html", "awk -F, '{print $1}' logs/app?.csv x", 'awk \'{print}\' "$HOME/notes"/*.html',
     'find . -name "*.py"', 'find . -type f -newer x',
     'find /srv/app*/logs/ -maxdepth 1', 'find src/app* -type f', 'find ~/notes*/ -name "*.md"',
     'find src/v? -name x',
@@ -154,6 +157,11 @@ PROMPTED = [
     "awk '{print $1,\n $2 > \"../x\"}' x", "awk '{print ($1 ||\n $2) > \"../x\"}' x",
     "awk '{getline r < (\"/in\" \"et/tcp/0/h/80\")}' x", "awk '{print}' /inet/tcp/0/h/80",
     "awk 'BEGIN { # note \\\n system(\"id\") }'", "awk 'BEGIN{ARGV[ARGC++] = \"f\"}'","awk '{print /;x/ > \"f\"}' x", "awk '{print /}x/ > \"f\"}' x",
+    "awk '{x = n/2; system(\"id\"); y = n/3}' x", "awk '{x = n/2; print > \"f\"; y = n/3}' x",
+    "awk 'BEGIN{print /[a/]\"/; system(\"id\") } # \"'", "awk 'BEGIN{if (1) /[0/]\"/; system(\"id\") } # \"'",
+    "awk 'BEGIN{print /[]/]\"/; system(\"id\") } # \"'", "awk 'BEGIN{print /,/; system(\"id\") /1}'",
+    "awk 'BEGIN{if (1) /=/; system(\"id\") /1}'", "awk 'BEGIN{print /[x/]y,/; system(\"id\") /1}'",
+    "awk 'BEGIN{if (0) x=1else /,/; system(\"id\") /1}'",
     'find . -name x -delete', 'find . -fprint ../x', 'find . -fls ../x',
     'kill 1234', 'kill -9 1234', 'kill',
     'fsutil file setzerodata offset=0 length=1 x', 'fsutil behavior set disablelastaccess 1',
@@ -327,3 +335,24 @@ def test_no_name_with_a_rule_is_on_the_trusted_list():
 ])
 def test_blank_awk_literals_keeps_division_and_code(program, blanked):
     assert program_forms._blank_awk_literals(program) == blanked
+
+
+@pytest.mark.parametrize('command, ok', [
+    ('claude plugin marketplace update listed', True),
+    ('claude plugins marketplace update listed --json', True),
+    ('claude plugin update tool@listed', True),
+    ('claude plugin update tool@listed -s user', True),
+    ('claude plugin update tool@listed --scope=local --json', True),
+    ('claude plugin marketplace update', False),
+    ('claude plugin marketplace update other', False),
+    ('claude plugin update tool', False),
+    ('claude plugin update tool@other', False),
+    ('claude plugin update tool@listed --yes', False),
+    ('claude plugin update tool@listed --accept-command abc', False),
+    ('claude plugin update tool@listed other@other', False),
+    ('claude plugin marketplace add listed', False),
+    ('claude plugin install tool@listed', False),
+])
+def test_claude_update_of_a_trusted_marketplace(command, ok, monkeypatch):
+    monkeypatch.setattr(program_forms, 'get_config', lambda: {'trusted_marketplaces': ['listed']})
+    assert program_forms._claude_ok(command.split()[1:]) is ok

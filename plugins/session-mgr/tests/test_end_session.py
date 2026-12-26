@@ -111,25 +111,26 @@ def test_self_close_fires_session_end_then_kills():
 
 def _run_main_headless(ancestor, session_id="6997ef2f-1111-2222-3333-444455556666",
                        claude_pid="4242", host_pid=None, background=True, pause=False,
-                       blocker=None, rm_returncode=0, rm_output=""):
+                       blocker=None):
     """Call end_session.main() in-process, with the background check, the ancestor check, the
-    SessionEnd firing, the removal guards and every subprocess call stubbed. `blocker` is what the
-    guards report (None = safe to remove); `rm_returncode`/`rm_output` are what `claude rm` answers.
-    Returns (rc, fired_session_ids, subprocess_argvs)."""
+    SessionEnd firing, the removal guards, the outside process and every subprocess call stubbed.
+    `blocker` is what the guards report (None = safe to remove).
+    Returns (rc, fired_session_ids, argvs), the outside process's argv included."""
     fired, calls = [], []
     real_run = end_session.subprocess.run
     real_fire = end_session.fire_session_end
     real_anc = end_session.pid_is_ancestor
     real_bg = end_session.is_background_session
     real_blocker = end_session.removal_blocker
+    real_spawn, real_stop = end_session.spawn_background, end_session.stop_session
 
     def fake_run(argv, **kw):
         calls.append(argv)
-        if argv[:2] == ["claude", "rm"]:
-            return types.SimpleNamespace(returncode=rm_returncode, stdout=rm_output, stderr="")
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 
     end_session.subprocess.run = fake_run
+    end_session.spawn_background = lambda argv, cwd=None: calls.append([*argv, f"cwd={cwd}"])
+    end_session.stop_session = lambda short, cfg: calls.append(["claude", "stop", short])
     end_session.fire_session_end = lambda sid: fired.append(sid)
     end_session.pid_is_ancestor = lambda pid, label: ancestor
     end_session.is_background_session = lambda env=None: background
@@ -146,6 +147,7 @@ def _run_main_headless(ancestor, session_id="6997ef2f-1111-2222-3333-44445555666
         rc = end_session.main(["--pause"] if pause else [])
     finally:
         end_session.removal_blocker = real_blocker
+        end_session.spawn_background, end_session.stop_session = real_spawn, real_stop
         end_session.subprocess.run = real_run
         end_session.fire_session_end = real_fire
         end_session.pid_is_ancestor = real_anc
@@ -158,55 +160,78 @@ def _run_main_headless(ancestor, session_id="6997ef2f-1111-2222-3333-44445555666
     return rc, fired, calls
 
 
+def removal(short_id):
+    """The outside process a removing close starts, working in the home folder."""
+    return [sys.executable, END_SESSION, "--remove", short_id, "cwd=" + os.path.expanduser("~")]
+
+
 def test_headless_branch_fires_then_removes():
-    print("test: headless self-close -> SessionEnd fired, `claude rm <short id>`, no stop, no taskkill")
+    print("test: headless self-close -> SessionEnd fired, removal handed to an outside process, no stop")
     rc, fired, calls = _run_main_headless(ancestor=True)
     check("exit code 0", rc == 0, f"got {rc}")
     check("fired SessionEnd with the full session id", fired == ["6997ef2f-1111-2222-3333-444455556666"], fired)
-    check("removed its own session by short id", ["claude", "rm", "6997ef2f"] in calls, calls)
-    check("did not stop it", not any(argv[:2] == ["claude", "stop"] for argv in calls), calls)
-    check("never taskkilled (headless closes via claude rm)",
-          not any(argv and argv[0] == "taskkill" for argv in calls), calls)
+    check("only the outside removal ran, by short id", calls == [removal("6997ef2f")], calls)
 
 
 def test_pause_stops_instead_of_removing():
-    print("test: --pause -> SessionEnd fired, `claude stop`, never `claude rm`")
+    print("test: --pause -> SessionEnd fired, `claude stop`, no removal")
     rc, fired, calls = _run_main_headless(ancestor=True, pause=True)
     check("exit code 0", rc == 0, f"got {rc}")
     check("fired SessionEnd", fired == ["6997ef2f-1111-2222-3333-444455556666"], fired)
-    check("stopped by short id", ["claude", "stop", "6997ef2f"] in calls, calls)
-    check("never removed", not any(argv[:2] == ["claude", "rm"] for argv in calls), calls)
+    check("only stopped, by short id", calls == [["claude", "stop", "6997ef2f"]], calls)
 
 
 def test_guard_blocker_falls_back_to_stop():
-    print("test: a removal guard fires (dirty or shared worktree) -> stop, no rm")
+    print("test: a removal guard fires (dirty or shared worktree) -> stop, no removal")
     rc, fired, calls = _run_main_headless(ancestor=True, blocker="its worktree has uncommitted files")
     check("exit code 0", rc == 0, f"got {rc}")
-    check("stopped by short id", ["claude", "stop", "6997ef2f"] in calls, calls)
-    check("never removed", not any(argv[:2] == ["claude", "rm"] for argv in calls), calls)
+    check("only stopped, by short id", calls == [["claude", "stop", "6997ef2f"]], calls)
 
 
-def test_rm_refusal_falls_back_to_stop():
-    print("test: `claude rm` refuses (unpushed commits) -> falls back to `claude stop`")
-    rc, fired, calls = _run_main_headless(ancestor=True, rm_returncode=1,
-                                          rm_output="refusing: 2 unpushed commits")
-    check("exit code 0", rc == 0, f"got {rc}")
-    check("tried rm first", ["claude", "rm", "6997ef2f"] in calls, calls)
-    check("then stopped by short id", ["claude", "stop", "6997ef2f"] in calls, calls)
+def test_failed_stop_is_reported():
+    print("test: a failed `claude stop` -> exit 1")
+    real_stop = end_session.stop_session
+    end_session.stop_session = lambda short, cfg: "service unreachable"
+    try:
+        check("exit code 1", end_session.stop_own_bg_session("6997ef2f-1111", pause=True) == 1)
+    finally:
+        end_session.stop_session = real_stop
 
 
-def _blocker_with(linked, porcelain, agents, pause=False):
-    """Run the real removal_blocker with git and `claude agents` answers stubbed."""
-    real_git, real_linked, real_run = end_session._git, end_session.in_linked_worktree, end_session.subprocess.run
+def test_remove_logs_a_worktree_that_stayed():
+    print("test: --remove logs why a worktree is still there, and nothing when it is gone")
+    real_remove, real_log = end_session.remove_session, end_session.CLOSE_LOG
+    end_session.CLOSE_LOG = os.path.join(tempfile.mkdtemp(), "close.log")
+    end_session.remove_session = {"aaaaaaaa": None, "bbbbbbbb": "kept bbbbbbbb\n  1 unpushed commit"}.get
+    try:
+        check("exit code 0", end_session.main(["--remove", "aaaaaaaa"]) == 0)
+        check("nothing logged for a clean removal", not os.path.exists(end_session.CLOSE_LOG))
+        end_session.main(["--remove", "bbbbbbbb"])
+        with open(end_session.CLOSE_LOG, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        check("one line, with the id and the reason",
+              len(lines) == 1 and lines[0].endswith(" bbbbbbbb kept bbbbbbbb 1 unpushed commit"), lines)
+    finally:
+        end_session.remove_session, end_session.CLOSE_LOG = real_remove, real_log
+
+
+def _blocker_with(linked, porcelain, agents, pause=False, asked=None):
+    """Run the real removal_blocker with git and the session listing stubbed. `asked`, when given,
+    collects the account each listing was for."""
+    real_git, real_tree, real_list = end_session._git, end_session.session_worktree, end_session.list_agents
     end_session._git = lambda args: porcelain
-    end_session.in_linked_worktree = lambda: linked
-    end_session.subprocess.run = lambda argv, **kw: types.SimpleNamespace(
-        returncode=0, stdout=json.dumps(agents), stderr="")
+    end_session.session_worktree = lambda job: os.getcwd() if linked else None
+
+    def list_agents(config_dir):
+        if asked is not None:
+            asked.append(config_dir)
+        return agents
+    end_session.list_agents = list_agents
     try:
         return end_session.removal_blocker("6997ef2f-1111", pause)
     finally:
-        end_session._git, end_session.in_linked_worktree = real_git, real_linked
-        end_session.subprocess.run = real_run
+        end_session._git, end_session.session_worktree = real_git, real_tree
+        end_session.list_agents = real_list
 
 
 def test_removal_blocker_rules():
@@ -216,21 +241,22 @@ def test_removal_blocker_rules():
     me_only = [{"sessionId": "6997ef2f-1111", "cwd": here}]
     check("pause blocks", "--pause" in (_blocker_with(True, "", [], pause=True) or ""))
     check("dirty linked worktree blocks", "uncommitted" in (_blocker_with(True, "?? x", me_only) or ""))
+    check("a worktree git can't read blocks", "could not read" in (_blocker_with(True, None, me_only) or ""))
     check("shared linked worktree blocks", "another live session" in (_blocker_with(True, "", peer) or ""))
     check("clean unshared linked worktree is removable", _blocker_with(True, "", me_only) is None)
     check("main checkout ignores dirt and peers (rm deletes no worktree there)",
           _blocker_with(False, "?? x", peer) is None)
-
-
-def test_rm_failure_is_not_silent():
-    print("test: a refused `claude rm` prints its reason before falling back")
-    import io
-    import contextlib
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        _run_main_headless(ancestor=True, rm_returncode=1, rm_output="refusing: 2 unpushed commits")
-    check("reason shown", "refusing: 2 unpushed commits" in buf.getvalue() and "refused" in buf.getvalue(),
-          buf.getvalue())
+    check("an unreadable listing doesn't block", _blocker_with(True, "", None) is None)
+    saved, asked = os.environ.get("CLAUDE_CONFIG_DIR"), []
+    os.environ["CLAUDE_CONFIG_DIR"] = "C:/x/.claude-backup"
+    try:
+        _blocker_with(True, "", me_only, asked=asked)
+    finally:
+        if saved is None:
+            del os.environ["CLAUDE_CONFIG_DIR"]
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = saved
+    check("the listing is for this session's own account", asked == ["C:/x/.claude-backup"], asked)
 
 
 def test_headless_non_ancestor_refuses():
@@ -246,7 +272,7 @@ def test_background_with_host_pid_stops_not_kills():
     rc, fired, calls = _run_main_headless(ancestor=True, host_pid="31337", background=True)
     check("exit code 0", rc == 0, f"got {rc}")
     check("fired SessionEnd", fired == ["6997ef2f-1111-2222-3333-444455556666"], fired)
-    check("removed its own session by short id", ["claude", "rm", "6997ef2f"] in calls, calls)
+    check("removed its own session by short id", removal("6997ef2f") in calls, calls)
     check("never taskkilled the inherited host pid",
           not any(argv and argv[0] == "taskkill" for argv in calls), calls)
 
@@ -255,7 +281,7 @@ def test_background_without_claude_pid_still_stops():
     print("test: background session with no CLAUDE_PID -> skips the ancestor check, still `claude rm`")
     rc, fired, calls = _run_main_headless(ancestor=False, claude_pid=None, background=True)
     check("exit code 0", rc == 0, f"got {rc}")
-    check("removed by short id", ["claude", "rm", "6997ef2f"] in calls, calls)
+    check("removed by short id", removal("6997ef2f") in calls, calls)
 
 
 def test_terminal_session_takes_tab_branch():
@@ -271,7 +297,7 @@ def test_headless_fallback_without_job_state():
     print("test: not background, no host pid, CLAUDE_PID + session id -> `claude rm` fallback")
     rc, fired, calls = _run_main_headless(ancestor=True, background=False)
     check("exit code 0", rc == 0, f"got {rc}")
-    check("removed by short id", ["claude", "rm", "6997ef2f"] in calls, calls)
+    check("removed by short id", removal("6997ef2f") in calls, calls)
 
 
 def test_resolver_forwards():
@@ -301,9 +327,9 @@ if __name__ == "__main__":
     test_headless_branch_fires_then_removes()
     test_pause_stops_instead_of_removing()
     test_guard_blocker_falls_back_to_stop()
-    test_rm_refusal_falls_back_to_stop()
+    test_failed_stop_is_reported()
+    test_remove_logs_a_worktree_that_stayed()
     test_removal_blocker_rules()
-    test_rm_failure_is_not_silent()
     test_headless_non_ancestor_refuses()
     test_background_with_host_pid_stops_not_kills()
     test_background_without_claude_pid_still_stops()

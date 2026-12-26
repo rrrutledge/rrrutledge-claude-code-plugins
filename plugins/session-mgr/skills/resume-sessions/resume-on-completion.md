@@ -30,7 +30,6 @@ Resume-on-completion supplements that pattern for the identifiable-session case,
 
 **A fresh spawn does steps 1 and 2 in the launch itself: add `--resume-me` to the `ensure-session.py` call (a drainer worker's `spawn-handoff.py` forwards it).**
 The launcher appends the resume command and the "run it once this is done" instruction to the end of the brief, where the new session reads it with the Read tool (a seed line truncates on the command's quotes), then prints the remaining steps; record the paper trail (step 3) and close paused (step 4) in that same turn.
-It also writes the wake note that step 1 describes, beside the brief (`<brief>.resume-note.md`).
 Steps 1 and 2 below are the by-hand path for a session already running the blocking work, called the peer there.
 
 1. **Capture the resume command.**

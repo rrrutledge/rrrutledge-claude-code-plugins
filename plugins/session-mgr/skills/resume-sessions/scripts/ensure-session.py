@@ -13,6 +13,9 @@ the command line:
                         led by --summary-file's one-line text when given
     --resume GUID       continue an existing session (full guid) with its history, in its own --cwd;
                         add --brief or --prompt-file to hand it a follow-up, or neither to just reopen it
+A brief or prompt file in a linked worktree is launched from a copy in the main checkout's .tmp/, since
+the launching session's close deletes its worktree (bg_session.outside_worktree). The receipt and wake
+note below are written beside that copy.
 
 Usage (via the Bash tool):
     python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --title "<short title>" \
@@ -70,8 +73,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bg_session  # noqa: E402
-from bg_session import (add_duplicate_check, ensure_session, paused_record, record_handoff,  # noqa: E402
-                        session_name)
+from bg_session import (add_duplicate_check, ensure_session, outside_worktree, paused_record,  # noqa: E402
+                        record_handoff, session_name)
 import launch_marker  # noqa: E402
 import worker_job  # noqa: E402
 
@@ -283,6 +286,11 @@ def main(argv=None):
         print("ensure-session: a fresh launch needs --model and a name (--title or --summary-file).")
         return 1
 
+    if brief:
+        brief = anchor = outside_worktree(brief)
+    elif prompt_file:
+        prompt_file = anchor = outside_worktree(prompt_file)
+
     resume_me = None
     launcher_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if a.resume_me:
@@ -328,7 +336,6 @@ def main(argv=None):
         return 3
     if not short_id:
         print("ensure-session: `claude --bg` launch failed or returned no session id; nothing was launched.")
-        print(f"ensure-session: {bg_session.last_launch_error}")
         return 1
     if a.report_file and a.resume and prompt_file and os.path.isfile(a.report_file):
         os.remove(a.report_file)  # consumed, so a later run of a brief with the same name never picks it up
@@ -382,5 +389,5 @@ def _record_launch(a, short_id, receipt, title, resume_me, is_worker):
 
 if __name__ == "__main__":
     if sys.stdout:  # None under pythonw with no redirected handles
-        sys.stdout.reconfigure(errors="replace")  # claude's error text can hold characters the console can't encode
+        sys.stdout.reconfigure(errors="replace")  # a session title can hold characters the console can't encode
     sys.exit(main())

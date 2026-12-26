@@ -7,19 +7,20 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    is_admin_only_program, is_full_local_path, is_node_path_folder, is_on_inherited_path, is_one_trusted_folder,
-    is_trusted_location_program, local_script_path,
+    is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
+    is_one_trusted_folder, is_trusted_location_program, local_script_path,
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
-    is_env_chdir_safe,
+    classify_interpreter_call, is_env_chdir_safe,
     is_unread_script_call,
 )
 from . import tofu_tests
 from .shell import (
     EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, literal_words, shell_tokenize, split_leading_assignments, strip_redirections,
+    unmark_wildcards,
 )
 from .wildcards import write_out_wildcards
 
@@ -35,31 +36,64 @@ from .wildcards import write_out_wildcards
 #   whatever the job does, which its name can't show, so it runs when Russell asks for it in the turn
 #   (its entry in `transcript_approvable.json`).
 # - `view` can run, retry and cancel.
+# The `gh` entries only print or open a browser page under every flag they have.
+# `ls` is gh's own alias of `list`. Unseen input can reach the server as a search
+# term or a `-R` repository, an exposure accepted for these reads.
 READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
     'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
     'grep', 'head', 'hexdump', 'jq', 'ls', 'md5sum', 'nl', 'od', 'printf', 'readlink',
     'realpath', 'rev', 'sha1sum', 'sha256sum', 'sha512sum', 'stat', 'strings', 'tac',
     'tail', 'test', 'true', 'wc',
     'glab ci trace', 'glab ci get', 'glab ci list', 'glab ci status',
+    'gh pr list', 'gh pr ls', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr status',
+    'gh issue list', 'gh issue ls', 'gh issue view', 'gh issue status',
+    'gh run list', 'gh run ls', 'gh run view', 'gh run watch',
+    'gh repo list', 'gh repo ls', 'gh repo view',
+    'gh release list', 'gh release ls', 'gh release view',
+    'gh workflow list', 'gh workflow ls', 'gh workflow view',
+    'gh label list', 'gh label ls',
+    'gh search code', 'gh search commits', 'gh search issues', 'gh search prs', 'gh search repos',
 })
 
 
-def _read_only_entry(seg):
-    """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with, else None.
+# Commands that write, yet may take unseen arguments because nothing those can say
+# does anything that can't be undone: a stopped session keeps its conversation.
+# One input list can stop every session at once, which is accepted for that reason.
+# Each is approved only bare, with no word of its own after it but the `xargs -I`
+# replace string. `respawn` and `rm` stay out: input could add `--all` or
+# `--discard-unpushed`.
+REVERSIBLE_FOR_UNSEEN_ARGS = (('claude', 'stop'), ('claude', 'kill'))
+
+
+def _match_read_only(seg):
+    """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with and the words
+    that choose the command it runs (the program, any global flags, the entry's
+    words), else None.
     The program is read as `first_word` reads it (a path or `.exe` dropped,
     leading assignments and redirections ignored); an entry of several words
     then needs each later word to match exactly, so a quoted word holding
-    spaces never stands for several."""
+    spaces never stands for several. `gh` may take its global flags
+    (`-R owner/repo`) ahead of them."""
     program = first_word(seg)
     _, body = split_leading_assignments(strip_redirections(seg) or seg)
-    words = shell_tokenize(body)[1:]
-    return next((entry for entry in READ_ONLY_FOR_UNSEEN_ARGS
-                 if entry.split()[0] == program and words[:len(entry.split()) - 1] == entry.split()[1:]), None)
+    words = shell_tokenize(body)
+    start = commands._gh_find_group(words)[0] if program == 'gh' else 1
+    for entry in READ_ONLY_FOR_UNSEEN_ARGS:
+        name, *rest = entry.split()
+        if name == program and words[start:start + len(rest)] == rest:
+            return entry, [words[0], *words[1:start:2], *rest]
+    return None
+
+
+def _read_only_entry(seg):
+    """The entry `_match_read_only` finds, else None."""
+    match = _match_read_only(seg)
+    return match and match[0]
 
 
 def takes_unseen_args(seg):
     """True when the segment starts with an entry of READ_ONLY_FOR_UNSEEN_ARGS."""
-    return _read_only_entry(seg) is not None
+    return _match_read_only(seg) is not None
 
 
 # A file name that means the same to bash and to Python: relative, with no
@@ -86,7 +120,7 @@ def files_written_by(segments):
             return None
         if words[0] == 'tee':
             _, outputs = program_forms.writer_outputs('tee', words[1:])
-            outputs = [path for path in outputs if path != '/dev/null']
+            outputs = [path for path in outputs if not is_null_device(path)]
             if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
                 return None
             written += outputs
@@ -351,25 +385,57 @@ def only_harmless_exports(segments):
     return all(harmless(seg) for seg in segments if sets_variables(seg))
 
 
-def takes_appended_args_unread(run):
-    """True when `run` is a python or node script that
-    takes the arguments a wrapper appends without the hook judging them. The
-    script runs unread from a trusted script folder (is_unread_script_call), so
-    the hook approves it whatever arguments it names, and hidden ones add
-    nothing to that.
+def fixed_script_index(tokens):
+    """The index in `tokens`, an interpreter call, of the script the call itself
+    names, else None. Words added after it are the script's arguments.
 
-    The script must be the word right after the interpreter, so no appended
-    word can be an interpreter option or choose the script, and must end in a
-    script suffix, so a word such as `node inspect` doesn't count as one. The
-    interpreter must be a bare name. A run marked `'unfixed'` (wrappers.py)
-    doesn't count, since its script may be a different file than the call names."""
-    return (run.appended is True
-            and len(run.tokens) > 1
-            and run.tokens[0] in ('node', 'python', 'python3', 'py')
-            and run.tokens[1].endswith(SCRIPT_FILE_SUFFIXES)
-            # Only the interpreter and script go to is_unread_script_call, which can't parse a `{}`
-            # among the arguments.
-            and is_unread_script_call(wrappers.join(run.tokens[:2])))
+    The script is found by the shortest start of the call that
+    classify_interpreter_call reads as running a file, so any option that
+    function accepts may come first. The file must end in a script suffix, so a
+    word such as `node inspect` doesn't count, and each word ahead of it must be
+    plain text, since bash could expand a variable, wildcard or brace into words
+    that name another script."""
+    for end in range(2, len(tokens) + 1):
+        kind, script = classify_interpreter_call(wrappers.join(tokens[:end]), _program(tokens[0]))
+        if kind != 'file':
+            continue
+        plain = all(re.fullmatch(r'[\w=:.,/-]+', word) for word in tokens[1:end - 1])
+        return end - 1 if plain and script.endswith(SCRIPT_FILE_SUFFIXES) else None
+    return None
+
+
+def takes_appended_args_unread(run):
+    """The words of `run`, from the interpreter through the script, when it is a
+    python or node script that takes the arguments a wrapper appends without the
+    hook judging them, else None. The script runs unread from a trusted script
+    folder (is_unread_script_call), so the hook approves it whatever arguments it
+    names, and hidden ones add nothing to that.
+
+    The call must name its script (fixed_script_index), so no appended word can
+    be an interpreter option or choose it. The interpreter must be a bare name. A
+    run marked `'unfixed'` (wrappers.py) doesn't count, since its script may be a
+    different file than the call names, and neither does one with find's `{}` in
+    the words returned. The caller checks them for the `xargs -I` replace
+    string."""
+    if run.appended is not True or not run.tokens or run.tokens[0] not in ('node', 'python', 'python3', 'py'):
+        return None
+    index = fixed_script_index(run.tokens)
+    if index is None:
+        return None
+    words = run.tokens[:index + 1]
+    # Only these words go to is_unread_script_call, which can't parse a `{}` among the arguments.
+    if any('{}' in word for word in words) or not is_unread_script_call(wrappers.join(words)):
+        return None
+    return words
+
+
+def _takes_reversible_args(run):
+    """The words of `run` that choose its command, when it is a
+    REVERSIBLE_FOR_UNSEEN_ARGS command given nothing but unseen arguments, else
+    None."""
+    bare = (run.appended is True and tuple(run.tokens[:2]) in REVERSIBLE_FOR_UNSEEN_ARGS
+            and run.tokens[2:] in ([], [run.replace]))
+    return run.tokens[:2] if bare else None
 
 
 def is_run_trusted(run, trusted, words):
@@ -384,11 +450,18 @@ def is_run_trusted(run, trusted, words):
     PATH or home folder variable that passes is_checked_folder_assignment, or one of
     the switch-off settings (is_switch_off_setting).
 
-    A command given arguments the hook can't see prompts when it doesn't start
-    with an entry of READ_ONLY_FOR_UNSEEN_ARGS and isn't a script that takes
-    them unread (takes_appended_args_unread), and so does any program run by
-    its path in a trusted location, whatever its name says it reads
-    (`find -execdir` also resolves its path in another folder).
+    A command may take arguments the hook can't see when nothing they say can
+    make it do anything that can't be undone: a script that takes them unread
+    (takes_appended_args_unread), a read (READ_ONLY_FOR_UNSEEN_ARGS) or a
+    session stop (REVERSIBLE_FOR_UNSEEN_ARGS). Any other command prompts, and so
+    does any program run by its path in a trusted location, whatever its name
+    says it does (`find -execdir` also resolves its path in another folder). So
+    does an `xargs -I` call whose replace string sits in the words that choose
+    what runs (the script and every word ahead of it, or the program, a global
+    flag and the entry's words), where input would choose the command.
+
+    A CWD_FILE_COMMAND_CONFIG command (cp, mv and the like) is judged on text
+    quoted from `words`, variables read, and prompts without them.
 
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds. When
@@ -402,7 +475,13 @@ def is_run_trusted(run, trusted, words):
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
-    if (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
+    if run.tokens and _program(run.tokens[0]) in commands.CWD_FILE_COMMAND_CONFIG:
+        # The paths are judged as bash hands them over: rebuilt text would quote
+        # a `$HOME` into a folder name. `*` and `?` are judged as written.
+        if words is None or any(EXPANSIONS[char] in word for word in words.tokens for char in '[{}'):
+            return False
+        text = shlex.join(map(unmark_wildcards, words.tokens))
+    elif (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
             and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())
             and not any(re.search(r'[$~]', token) for token in run.tokens)):
         text = shlex.join(words.tokens)
@@ -416,10 +495,21 @@ def is_run_trusted(run, trusted, words):
             sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
     if run.appended:
-        if takes_appended_args_unread(run):
-            return True
-        if not takes_unseen_args(text) or is_trusted_location_program(text):
+        own = takes_appended_args_unread(run) or _takes_reversible_args(run)
+        chosen = own
+        if not own:
+            match = _match_read_only(text)
+            if not match or is_trusted_location_program(text):
+                return False
+            chosen = match[1]
+        # The replace string is taken from bash's reading, since shlex reads `$'list'` as `$list`.
+        # A wildcard in it matches no word here, yet bash may expand it to one.
+        if run.replace and (words is None or not words.replace
+                            or any(EXPANSIONS[char] in words.replace for char in '*?[')
+                            or any(words.replace in word for word in chosen)):
             return False
+        if own:
+            return True
     return is_segment_trusted(text, trusted)
 
 

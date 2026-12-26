@@ -2,9 +2,9 @@
 
 A worker that judges an emoji reaction fits a message proposes it here rather than adding it.
 `propose` stages the reaction with send-confidence as a draft of message type `reaction` and scores it.
-When the auto-send test passes, it adds the reaction at once, logs it as
-auto-sent, which is the record the digest lists it from (`auto_sent.py`), and prints the undo command;
-otherwise it prints the draft id, and the worker puts the reaction in front of Russell like any written
+send-confidence's `release` then adds the reaction at once when the auto-send test passes, and logs it as
+auto-sent, which is the record the digest lists it from (`auto_sent.py`); `propose` prints the undo command.
+Otherwise it prints the draft id, and the worker puts the reaction in front of Russell like any written
 draft.
 Russell's answer is the reaction's outcome, recorded by `approve` (which adds it, with a different emoji
 if he chose one) or `discard`.
@@ -51,8 +51,9 @@ def gmail(*argv):
     return run_skill_script("gmail", *argv)
 
 
-def already_reacted(message_id):
-    """Whether a reaction email on this message ever went out, whatever was recorded about it since."""
+def already_reacted(message_id, or_may_have=False):
+    """Whether a reaction email on this message ever went out, whatever was recorded about it since. With
+    `or_may_have`, a send that raised or whose run died counts too."""
     sc = send_confidence()
     if not sc:
         return False
@@ -62,8 +63,11 @@ def already_reacted(message_id):
     def target(draft_id):
         return ((drafts.get(draft_id) or {}).get("scored") or {}).get("reaction") or {}
 
-    return any(e.get("event") == "outcome" and e.get("disposition") in ("auto-sent", "sent-as-is", "edited")
-               and target(e.get("draft_id")).get("message_id") == message_id for e in events)
+    went = [e.get("draft_id") for e in events
+            if e.get("event") == "outcome" and e.get("disposition") in ("auto-sent", "sent-as-is", "edited")]
+    if or_may_have:
+        went += [e["draft_id"] for e in events if e.get("event") == "release"]
+    return any(target(i).get("message_id") == message_id for i in went)
 
 
 class Slack:
@@ -74,6 +78,9 @@ class Slack:
 
     def target(self, args):
         return {"channel": args.channel, "ts": args.ts, "thread_ts": args.thread_ts, "permalink": args.permalink}
+
+    def refusal(self, r, or_may_have=False):
+        return None
 
     def prepare(self, target, emoji):
         return target
@@ -90,7 +97,7 @@ class Slack:
         kind = slack_json(f"--resolve-name={r['channel']}")["kind"]
         return [i for i in (r["channel"] if kind == "channel" else None, person) if i]
 
-    def release(self, r):
+    def drop(self, r):
         pass
 
     def on(self, r):
@@ -117,17 +124,20 @@ class Gmail:
     def target(self, args):
         return {"message_id": args.message_id.strip("<>"), "exclude": args.exclude, "permalink": args.permalink}
 
-    def prepare(self, target, emoji):
+    def refusal(self, r, or_may_have=False):
         # A second send is a second email, so a message gets one reaction.
-        if already_reacted(target["message_id"]):
-            raise RuntimeError("a reaction already went on this message; nothing was sent")
+        if already_reacted(r["message_id"], or_may_have):
+            return f"a reaction {'may already have gone' if or_may_have else 'already went'} on this message; nothing was sent"
+        return None
+
+    def prepare(self, target, emoji):
         argv = [f"--react={target['message_id']}", f"--emoji={emoji}", "--json"]
         if target.get("exclude"):
             argv.append(f"--exclude={target['exclude']}")
         staged = json.loads(gmail(*argv))
         return {**target, "from": staged["from"], "gmail_draft": staged["draftId"]}
 
-    def release(self, r):
+    def drop(self, r):
         if r.get("gmail_draft"):
             gmail(f"--delete-draft={r['gmail_draft']}")
 
@@ -140,10 +150,9 @@ class Gmail:
         return {"recipient": r["from"], "thread_ref": None}
 
     def add(self, r, emoji):
-        # Staged afresh at the moment of sending: a reply drafted since may have replaced the proposal's
-        # draft, and `prepare` is where a message already reacted to is refused.
+        # Staged afresh at the moment of sending: a reply drafted since may have replaced the proposal's draft.
         draft = self.prepare(r, emoji)["gmail_draft"]
-        self.release(r)
+        self.drop(r)
         gmail("--send-draft", f"--draft-id={draft}")
 
 
@@ -152,6 +161,33 @@ CHANNELS = {c.name: c for c in (Slack(), Gmail())}
 
 def channel_of(args):
     return CHANNELS["gmail" if args.message_id else "slack"]
+
+
+class Reaction:
+    """A reaction's releaser (`send_confidence.release`), over its channel."""
+
+    def why_changed(self, scored):
+        return CHANNELS[scored["channel"]].refusal(scored["reaction"], or_may_have=True)
+
+    def send(self, scored):
+        CHANNELS[scored["channel"]].add(scored["reaction"], scored["reaction"]["emoji"])
+
+    def take_back(self, scored):
+        r, channel = scored["reaction"], CHANNELS[scored["channel"]]
+        if not channel.can_remove:
+            return {"removed": None, "note": "the reaction email already went and can't be unsent; recorded his no"}
+        try:
+            channel.remove(r, r["emoji"])
+        except RuntimeError as e:
+            raise RuntimeError(f"his no is recorded, but the reaction may still be on the message; run the same undo "
+                               f"again to take it off ({e})")
+        return {"removed": r["emoji"]}
+
+
+def refuse_twice(channel, r):
+    refusal = channel.refusal(r)
+    if refusal:
+        raise RuntimeError(refusal)
 
 
 def clean(emoji):
@@ -177,26 +213,24 @@ def cmd_propose(args):
     if not sc:
         return {"auto_sent": False, "draft_id": None, "staged": "send-confidence not installed"}
     channel = channel_of(args)
-    target = channel.prepare(channel.target(args), emoji)
+    target = channel.target(args)
+    refuse_twice(channel, target)
+    target = channel.prepare(target, emoji)
     try:
         scored = sc.stage_reaction(emoji, channel.name, target, on=channel.on(target), **channel.staging(target),
                                    session_kind="background" if os.environ.get("CLAUDE_JOB_DIR") else "live")
     except Exception as e:  # fail-open: an unscored reaction is proposed like any other
-        channel.release(target)
+        channel.drop(target)
         return {"auto_sent": False, "draft_id": None, "staged": f"not staged ({e})"}
     # An earlier row for this reaction came back: drop what this call prepared.
     if scored["reaction"].get("gmail_draft") != target.get("gmail_draft"):
-        channel.release(target)
-    model = scored.get("model") or {}
-    out = {"auto_sent": False, "draft_id": scored["draft_id"], "model": model or None}
-    if model.get("auto_send"):
-        try:
-            channel.add(scored["reaction"], emoji)
-        except RuntimeError as e:  # the proposal stays pending, for Russell to answer
-            return {**out, "error": str(e)}
-        sc.record_auto_sent(scored["draft_id"])
-        out.update(auto_sent=True, undo=undo_command(scored["draft_id"]))
-    return out
+        channel.drop(target)
+    out = {"auto_sent": False, "draft_id": scored["draft_id"], "model": scored.get("model")}
+    try:
+        waits = sc.release(scored["draft_id"], Reaction())
+    except RuntimeError as e:  # it may have gone, so it is Russell's to check
+        return {**out, "error": str(e)}
+    return {**out, "waits": waits} if waits else {**out, "auto_sent": True, "undo": undo_command(scored["draft_id"])}
 
 
 def cmd_approve(args):
@@ -204,12 +238,14 @@ def cmd_approve(args):
         # An unstaged proposal has no outcome to record: add the reaction and stop.
         emoji = clean(args.emoji)
         channel = channel_of(args)
+        refuse_twice(channel, channel.target(args))
         channel.add(channel.target(args), emoji)
         return {"reacted": emoji, "disposition": None}
     sc = send_confidence()
     scored = _scored(sc, args.draft_id)
     channel, r = CHANNELS[scored["channel"]], scored["reaction"]
     emoji = clean(args.emoji or r["emoji"])
+    refuse_twice(channel, r)
     channel.add(r, emoji)
     out = sc.record_outcome(args.draft_id, sc.reaction_text(emoji, channel.on(r)),
                             discarded=False, edit_nature=[], reason=None)
@@ -219,7 +255,7 @@ def cmd_approve(args):
 def cmd_discard(args):
     sc = send_confidence()
     scored = _scored(sc, args.draft_id)
-    CHANNELS[scored["channel"]].release(scored["reaction"])
+    CHANNELS[scored["channel"]].drop(scored["reaction"])
     out = sc.record_outcome(args.draft_id, None, discarded=True, edit_nature=[], reason=args.reason,
                             moot=args.moot)
     return {"disposition": out["disposition"], "moot": out["moot"]}
@@ -227,20 +263,8 @@ def cmd_discard(args):
 
 def cmd_undo(args):
     sc = send_confidence()
-    scored = _scored(sc, args.draft_id)
-    r, channel = scored["reaction"], CHANNELS[scored["channel"]]
-    # His no is recorded first, so it counts even when the reaction can't be taken off.
-    out = sc.record_outcome(args.draft_id, None, discarded=True, edit_nature=[],
-                            reason="Russell undid a reaction the model sent on its own")
-    if not channel.can_remove:
-        return {"removed": None, "note": "the reaction email already went and can't be unsent; recorded his no",
-                "disposition": out["disposition"]}
-    try:
-        channel.remove(r, r["emoji"])
-    except RuntimeError as e:
-        raise RuntimeError(f"his no is recorded, but the reaction may still be on the message; run the same undo "
-                           f"again to take it off ({e})")
-    return {"removed": r["emoji"], "disposition": out["disposition"]}
+    _scored(sc, args.draft_id)
+    return {**sc.undo(args.draft_id, Reaction()), "disposition": "discarded"}
 
 
 def main():

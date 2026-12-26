@@ -96,7 +96,7 @@ Write them to `<REPO_DIR>/.tmp/` and reference them by that path.
 python "${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/scripts/ensure-session.py" --title "<SHORT TITLE>" --cwd "<REPO_DIR>" --brief "<REPO_DIR>/.tmp/handoff-<slug>.md" --model opus
 ```
 `--title` names the session in `claude agents`, the `/resume` picker, and the Claude app's session list.
-The launcher seeds the session with "Resume from the handoff at `<brief>`", prints the new session's short id and full guid, and writes the guid to `<brief>.session` as a record of the launched session's id.
+The launcher prints the new session's short id and full guid.
 Those ids are for commands; when you tell Russell about the session, name it by its `--title`, since the title is all he sees in the Claude UI.
 A drainer worker that already resolves the drainer plugin can call the drainer's `spawn-handoff.py` with the same flags instead; it forwards to the same launcher.
 

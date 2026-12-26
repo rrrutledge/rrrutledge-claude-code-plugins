@@ -43,16 +43,24 @@ That gate reads GitHub PRs, so on GitLab the session runs both reviews itself be
 ## Auto Branch/Commit/PR
 **HARD RULE: Never push directly to main. All changes go through a PR - no exceptions.**
 
-**Russell decides when every PR merges** - by doing it himself or by saying to.
-Create the branch/commit/PR, hand Russell the link, and wait.
-Drive the work right up to "PR is open and green," then stop.
-Open the PR as the last step, when every part of the work is done: side jobs finished, reviews run, commits squashed.
+**Russell decides when every PR merges** - by doing it himself, by saying to, or by approving a kind of PR to merge once its score passes a test (`document-authoring`'s `send-confidence.md`, **Which sends go out on their own**).
+Create the branch/commit/PR, and drive the work right up to "PR is open and green."
+Open the PR once every part of the work is done: side jobs finished, reviews run, commits squashed.
+Then, on a finished GitHub PR he hasn't ruled on, run this as a background command; the score decides, so run it whatever the PR changes:
+
+```
+python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/code_confidence.py auto-merge --pr <n>
+```
+
+When it prints `WAITS`, hand Russell the link and wait.
+Otherwise it shipped the PR with the `ship-plugin` skill's script, so handle its output by that skill, from step 2 on.
 
 **Each round of review feedback is exactly one pushed commit, holding everything changed since Russell last gave feedback.**
 A round is the span between two of Russell's turns, so the `/commit/<sha>` link handed back for a round shows the whole round and nothing else.
 This holds for PR branches and plan branches alike.
 He reviews just that round's diff instead of re-reading the whole PR each time.
 So an open PR gets another pushed commit only in response to one of his turns: a message he types, an answer he picks in a question dialog, or a comment or review he leaves on the PR.
+The one other commit is the base-branch merge made while shipping the PR.
 Anything that comes up in your own turn - a slip you spot, a late fact from another session, a build you broke - stays local: the reply says what it changes, that it isn't on the PR yet, that `ship it` includes it, and that the Merge button leaves it out.
 It goes out as part of the round his next turn starts, squashed with that round's work, or re-committed with `git commit --amend --no-edit` when there is none.
 When he says ship it, re-commit a held commit that way, push it, then run the `ship-plugin` skill.
@@ -77,9 +85,10 @@ GitHub's repo-level "auto-delete branch on merge" setting only fires on merge, n
 `gh pr close --delete-branch` deletes it via the GitHub API as part of the close and is already on the trusted `gh pr` allowlist regardless of flags - it never prompts for approval.
 
 **A change that needs a refactor ships as two stacked PRs: the refactor first, then the behavior change.**
-The refactor PR reshapes the existing code and keeps behavior as it is.
+The refactor PR reshapes the existing code and keeps behavior as it is; moving existing code onto a shared function or a single source goes here when its results stay the same, and in the behavior PR when they change.
 The behavior PR branches from the refactor's branch, takes that branch as its base, and adds the new behavior in the place the refactor made.
 Each diff then shows Russell one thing: the first how the code is now arranged, the second what it now does.
+When a new design brings a refactor to a PR that is already open, cut the refactor's branch from main, merge it into the open PR's branch with `git merge --no-commit` so the merge and the round's other work are one commit, and make it that PR's base with `gh pr edit <n> --base <refactor branch>`.
 Hand him both links in the same reply, refactor first.
 
 When Russell asks for a further review on a PR that is already open, run `pr-code-review` on its branch and push the fixes as that round's one commit to the same branch.

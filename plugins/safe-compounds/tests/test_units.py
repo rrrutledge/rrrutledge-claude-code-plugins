@@ -25,7 +25,7 @@ from safe_compounds.commands import (  # noqa: E402
     is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
     is_taskkill_safe, check_cwd_file_command, _curl_has_write_flag,
 )
-from safe_compounds.paths import is_safe_read_location  # noqa: E402
+from safe_compounds.paths import is_safe_read_location, path_under  # noqa: E402
 from safe_compounds import paths  # noqa: E402
 from safe_compounds import commands  # noqa: E402
 from safe_compounds.program_forms import is_program_form_safe  # noqa: E402
@@ -240,6 +240,20 @@ class TestAfterAClosedGroup:
     ])
     def test_stays_unsure(self, cmd):
         assert rewrite_for_judging(cmd)[1] is True
+
+    def test_group_jobs_reads_a_group_ampersand(self):
+        text, unsure, backgrounded = rewrite_for_judging("(ls & pwd & wait)", group_jobs=True)
+        assert (text.split(), unsure, backgrounded) == (['ls', ';', 'pwd', ';', 'wait'], False, True)
+        for cmd in ("(echo ${x} & wait)", "x=$(ls & wait)", "{ (ls & wait); }"):
+            assert rewrite_for_judging(cmd, group_jobs=True)[1] is True, cmd
+
+    def test_grouped_fan_out_the_model_approves_is_blocked(self, tmp_path, monkeypatch, capsys):
+        import hook
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setattr('safe_compounds.commands.is_unknown_command_safe', lambda *a: True)
+        with pytest.raises(SystemExit):
+            hook.dispatch({'tool_name': 'Bash', 'tool_input': {'command': '(mytool a & mytool b & wait)'}})
+        assert hook.BACKGROUND_JOB_REASON[:40] in capsys.readouterr().out
 
 
 class TestLineContinuations:
@@ -2010,7 +2024,8 @@ class TestThrowawayClone:
     counts as temp, since pytest's own folders all sit in system temp."""
 
     COMMANDS = ['reset -q --hard HEAD~1', 'checkout -f main', 'switch -f main',
-                'switch --discard-changes main', 'tag -d v1', 'clean -fdx']
+                'switch --discard-changes main', 'tag -d v1', 'clean -fdx',
+                '-c core.longpaths=true reset -q --hard HEAD~1']
 
     @pytest.fixture(autouse=True)
     def _only_dot_tmp_is_temp(self, tmp_path, monkeypatch):
@@ -2052,7 +2067,8 @@ class TestThrowawayClone:
         assert git_decision('git -C .tmp/clone reset --hard HEAD~1') == 'prompt'
 
     @pytest.mark.parametrize('command', ['--git-dir=../../real/.git reset --hard HEAD~1',
-                                         'clean -i', 'checkout -f --recurse-submodules main'])
+                                         'clean -i', 'checkout -f --recurse-submodules main',
+                                         '-c core.worktree=../../real reset --hard HEAD~1'])
     def test_options_the_check_does_not_read_prompt(self, tmp_path, command):
         self._repo(tmp_path / '.tmp' / 'clone')
         assert git_decision(f'git -C .tmp/clone {command}') == 'prompt'
@@ -2520,10 +2536,12 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         subprocess.run([*git, 'add', '.'], check=True)
         d = repo.as_posix()
         for seg in (f'go -C "{d}" test -race ./...', f'go -C "{d}" vet ./...',
-                    f'go -C {d} test -v -count=1 -run "TestA|TestB" -timeout 30s ./pkg/...'):
+                    f'go -C {d} test -v -count=1 -run "TestA|TestB" -timeout 30s ./pkg/...',
+                    f'go -C "{d}" test -o /dev/null -coverprofile=/dev/null -trace /dev/null ./...'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (f'go -C "{d}" test -exec /tmp/x ./...', f'go -C "{d}" test -o out ./...',
                     f'go -C "{d}" test -coverprofile=c.out ./...', f'go -C "{d}" test ../elsewhere',
+                    f'go -C "{d}" test -cpuprofile=/dev/null ./...',
                     f'go -C "{d}" test example.com/mod/pkg', f'go -C "{d}" test ...',
                     f'go -C "{d}" test ./... -args -x', f'go -C "{d}" run .',
                     f'go -C "{(tmp_path / "elsewhere").as_posix()}" test ./...'):
@@ -2902,6 +2920,20 @@ class TestSensitiveReadDirsExcluded:
         os.environ['CLAUDE_CWD'] = str(tmp_path)
         src = os.path.expanduser("~/notes.txt")
         assert check_cwd_file_command(f'cp "{src}" ".tmp/notes.txt"', "cp") is True
+
+    def test_mv_of_link_in_read_only_folder_not_approved(self, tmp_path, monkeypatch):
+        repo, read_only = tmp_path / "repo", tmp_path / "read-only"
+        repo.mkdir()
+        read_only.mkdir()
+        (repo / "target").write_text("x")
+        try:
+            os.symlink(repo / "target", read_only / "shortcut")
+        except OSError:
+            pytest.skip("this account can't make symlinks")
+        os.environ['CLAUDE_CWD'] = str(repo)
+        monkeypatch.setattr(commands, "_dest_allowed", lambda path: path_under(path, str(repo)))
+        link = (read_only / "shortcut").as_posix()
+        assert check_cwd_file_command(f'mv "{link}" moved', "mv") is False
 
     def test_cp_to_downloads_approved_by_default(self, tmp_path):
         os.environ['CLAUDE_CWD'] = str(tmp_path)

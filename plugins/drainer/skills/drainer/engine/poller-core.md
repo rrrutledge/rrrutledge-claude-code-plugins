@@ -21,7 +21,7 @@ AI is invoked for exactly three judgments, plus the judgment-free sessions in it
 3. **The worker session** - each needs-you (or auto-handle) item, or a batch of needs-you items sharing a conversation key ("One conversation, one worker"), opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule per `engine/auto-handle.md`).
 4. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
    It makes no judgment: the routing decision is code, and code verifies the send (see "One conversation, one worker" below).
-   A delivery call of the same kind carries the wake note to every orphan session the drainer wakes.
+   A delivery call of the same kind carries the wake note to the orphan sessions that get one (`../providers/orphan-sessions-provider.md`, "The wake note").
 5. **Mechanical sessions the code fully briefs** - the Teams mark-read batch worker (step 5) and the diagnostic sessions the poller launches when a source or the session scan fails in a way that won't heal on its own (a deploy error, an auth failure its transport couldn't refresh, a failed `claude agents` scan).
    Each gets a code-written prompt and makes no triage judgment; the diagnostic sessions are visible to Russell in the Claude app, so a broken source can reach him before the daily digest does.
 
@@ -213,7 +213,7 @@ The hand-over itself is session-mgr's too: an item routed to a live worker launc
 When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.
 Each item in the batch is captured, recorded seen, and given a receipt naming the worker, the way a handed-over item is, and the worker's seed lists every item; the batch takes one slot in the worker buffer.
 A screen-flagged item gets its own worker, and an item held by correspondent waits for the open worker on its identity, as either would alone.
-The worker runs a batch by worker-core's "Working a batch".
+The worker runs a batch by `engine/batch.md`.
 
 A source keys a batch of like items on one conversation and names it through `batch_title()`, which also titles the session.
 Forwarding into a named batch's live worker holds a later item back by the batch cap, so one session's context stays bounded, and, for a source that holds by correspondent, by its identity's open worker outside the batch; both holds are at `BATCH_MAX` in `run-poller.py`.

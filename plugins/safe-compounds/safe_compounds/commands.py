@@ -14,13 +14,14 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_admin_only_program, local_script_path, is_path_within_allowed_edits, is_path_within_claude_plugins,
-    is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
-    is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
+    is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
+    is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
+    is_path_within_trusted_destination, is_safe_read_location, local_script_path, overlaps_sensitive_read_path,
+    scratch_text,
 )
 from .shell import (
     WILDCARDS, bash_words, find_redirections, get_subcommands, literal_words, shell_tokenize, split_options,
-    strip_redirections, variables_may_change,
+    strip_redirections, unmark_wildcards, variables_may_change,
 )
 
 # ---------------------------------------------------------------- curl --------
@@ -500,12 +501,13 @@ def read_api_call(args, short_names, readable):
     return given.get('--method', default).upper(), positionals[0] if positionals else '', flags, options
 
 
-def _parse_api_call(args, short_names, valued, switches, readable=None):
+def _parse_api_call(args, short_names, valued, switches, readable=None, neutral=()):
     """`read_api_call`, for approving a call: returns (method, endpoint,
     flags), or None for a flag outside `valued` and `switches`, the flags the
-    approval tables know how to judge."""
+    approval tables know how to judge. An option in `neutral`, a (name, value)
+    pair, passes too."""
     method, endpoint, flags, options = read_api_call(args, short_names, readable or valued)
-    if any(name not in valued | switches for name, _ in options):
+    if any(name not in valued | switches and (name, value) not in neutral for name, value in options):
         return None
     return method, endpoint, flags
 
@@ -693,7 +695,8 @@ def is_gh_command_safe(seg):
 # The `glab api` flags read here. The rest stay unlisted, so they prompt:
 # --input, --form, --placeholder and --header can put text in a request, or
 # change how it is read, in a way the checks below don't see, and --hostname
-# sends it to another server.
+# sends it to another server. `--hostname gitlab.com`, GitLab's own public
+# server, is the exception `is_glab_command_safe` passes.
 _GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field'}
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
                          | {'--output'})
@@ -781,10 +784,10 @@ GLAB_API_WRITES = compile_api_rules([
 ], GLAB_API_PLACEHOLDERS)
 
 
-def parse_glab_api(args):
+def parse_glab_api(args, neutral=()):
     """_parse_api_call with glab's flags."""
     return _parse_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES,
-                           _GLAB_API_READ_VALUE_FLAGS)
+                           _GLAB_API_READ_VALUE_FLAGS, neutral)
 
 
 def read_glab_api(args):
@@ -1014,7 +1017,9 @@ def _glab_endpoint_question_mark(words):
 
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so are the writes `GLAB_API_WRITES` allows;
-    other `glab api` writes prompt. A subcommand in `GLAB_COMMANDS` is approved
+    other `glab api` writes prompt. `--hostname gitlab.com` changes neither
+    answer, and any other host prompts, since the request, and possibly a
+    token, goes to it. A subcommand in `GLAB_COMMANDS` is approved
     in the forms its entry allows, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
@@ -1052,7 +1057,7 @@ def is_glab_command_safe(seg):
     words, endpoint_glob = _glab_endpoint_question_mark(words)
     if words is None:
         return False
-    parsed = parse_glab_api(words[2:])
+    parsed = parse_glab_api(words[2:], neutral={('--hostname', 'gitlab.com')})
     if parsed is None or '://' in parsed[1] or (endpoint_glob and parsed[1] != endpoint_glob):
         return False
     method, endpoint, flags = parsed
@@ -1115,11 +1120,14 @@ def is_pkg_manager_safe(seg, manager):
 
 
 # --------------------------------------------------------------- start --------
-START_SAFE_EXTENSIONS = {
+# Raster images, which Windows opens in Photos. enforce.py blocks opening one
+# (detect_start_image).
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
+                    '.tif', '.tiff', '.heic'}
+START_SAFE_EXTENSIONS = IMAGE_EXTENSIONS | {
     '.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf', '.rtf', '.odt',
     '.md', '.txt', '.csv', '.tsv', '.json', '.log', '.xml', '.yaml', '.yml',
-    '.html', '.htm',
-    '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico', '.tiff',
+    '.html', '.htm', '.svg',
     '.mp4', '.mov', '.webm', '.mp3', '.wav',
 }
 
@@ -1141,11 +1149,10 @@ START_SWITCHES = {'b', 'i', 'min', 'max', 'wait', 'separate', 'shared', 'low', '
 START_SWITCHES_WITH_ARG = {'d', 'node', 'affinity'}
 
 
-def is_start_safe(seg):
-    """Judge the one thing start opens. An empty "" first positional is the
-    window title, so the target follows it; anything more is the target's own
-    arguments, which a viewable file never takes, so it prompts."""
-    tokens = shell_tokenize(seg)[1:]
+def start_positionals(tokens):
+    """The words after `start` that aren't its own switches, an empty ""
+    window title dropped: what it launches, then that target's arguments."""
+    tokens = list(tokens)
     positionals = []
     while tokens:
         tok = tokens.pop(0)
@@ -1159,6 +1166,13 @@ def is_start_safe(seg):
         positionals.append(tok)
     if positionals[:1] == ['']:
         positionals = positionals[1:]
+    return positionals
+
+
+def is_start_safe(seg):
+    """Judge the one thing start opens. Anything after the target is its own
+    arguments, which a viewable file never takes, so it prompts."""
+    positionals = start_positionals(shell_tokenize(seg)[1:])
     return len(positionals) == 1 and is_launch_target_safe(positionals[0])
 
 
@@ -1303,16 +1317,16 @@ def is_powershell_safe(seg):
     powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('NAME')"
     The hook can't check what any other PowerShell command does, so enforce.py
     BLOCKs every other segment that starts with `pwsh`/`powershell` (any
-    letter case, with or without `.exe`), and a PowerShell name is never
-    taken from a settings.json allow entry. A PowerShell run
-    behind a trusted wrapper (`env pwsh ...`) slips past the block, the same
-    wrapper gap `approve.runs_unvetted_copy` describes."""
+    letter case, with or without `.exe`), one a wrapper launches included
+    (`enforce.detect_wrapped_block`, which refuses the env read there too), and a
+    PowerShell name is never taken from a settings.json allow entry."""
     return bool(POWERSHELL_ENV_PATTERN.match(seg.strip()))
 
 
 # ------------------------------------------------------------ taskkill --------
-# Two shapes get auto-approved, both proven via a live OS process-ancestry
-# walk rather than trusting the argument:
+# Viewer programs are approved by image name (below). A `/PID` target is
+# approved in two shapes, both proven via a live OS process-ancestry walk
+# rather than trusting the argument:
 #   1. A drainer worker closing its own tab by killing the terminal's hosting
 #      process (see plugins/drainer/skills/drainer/engine/worker-core.md) -
 #      every PID equals this session's own tab host.
@@ -1321,9 +1335,12 @@ def is_powershell_safe(seg):
 #      every PID is a live descendant of this session's own claude.exe,
 #      confirmed by `procs.is_own_descendant` (ancestry walk + a creation-time
 #      check on each hop, to rule out a reused PID faking the chain).
-# Only `/PID <n>` (plus `/T` `/F`) is recognized - never `/IM`, `/S`, `/U`,
-# `/P`, `/FI`, ... - and a PID that's neither the tab host nor a proven own
-# descendant defers the whole command to a manual prompt.
+# A target is either a `/PID <n>` as above or `/IM <name>` naming a viewer in
+# TASKKILL_VIEWER_IMAGES, with `/T` `/F` as the only other flags. Closing a
+# viewer leaves its files on disk and loses at most an unsaved view edit (a
+# crop or filter). `/S`, `/U`, `/P`, `/FI`, a wildcard, any other image name,
+# or a PID that's neither the tab host nor a proven own descendant defers the
+# whole command to a manual prompt.
 #
 # A PID absent from the live process table also passes: the target already
 # exited, so taskkill just prints "not found". Between the Stop-hook report and
@@ -1343,6 +1360,7 @@ def is_powershell_safe(seg):
 # simple variable expansion (and `for`/`while` loops) upstream and asks for a
 # `.tmp/` Python script instead.
 TASKKILL_NO_ARG_FLAGS = {'/t', '/f'}
+TASKKILL_VIEWER_IMAGES = {'photos.exe'}
 
 
 def _normalize_taskkill_flag(flag):
@@ -1354,9 +1372,16 @@ def is_taskkill_safe(seg):
     if len(tokens) < 2:
         return False
     pids = []
+    viewers = 0
     i = 1
     while i < len(tokens):
         flag = _normalize_taskkill_flag(tokens[i])
+        if flag == '/im':
+            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES:
+                return False
+            viewers += 1
+            i += 2
+            continue
         if flag == '/pid':
             if i + 1 >= len(tokens) or not tokens[i + 1].isdigit():
                 return False
@@ -1368,7 +1393,7 @@ def is_taskkill_safe(seg):
             continue
         return False
     if not pids:
-        return False
+        return viewers > 0
     from . import procs
     host_pid = procs.self_tab_host_pid()
     for pid in pids:
@@ -1415,22 +1440,44 @@ def describe_taskkill(segments):
 
 
 # -------------------------------------------------- CWD-scoped file ops -------
+# Each command's options that take a value, as split_options reads them.
+_TARGET_DIRECTORY = {'-t', '--target-directory'}
+_COPY_VALUED = _TARGET_DIRECTORY | {'-S', '--suffix'}
 CWD_FILE_COMMAND_CONFIG = {
-    'mv':    {'flags_with_args': {'-S', '--suffix', '-t', '--target-directory'}, 'min_args': 2, 'skip_args': 0},
-    'cp':    {'flags_with_args': {'-S', '--suffix', '-t', '--target-directory'}, 'min_args': 2, 'skip_args': 0},
-    'touch': {'flags_with_args': {'-r', '--reference', '-d', '--date', '-t'},    'min_args': 1, 'skip_args': 0},
-    'ln':    {'flags_with_args': {'-t', '--target-directory', '-S', '--suffix'}, 'min_args': 2, 'skip_args': 0},
-    'mkdir': {'flags_with_args': {'-m', '--mode'},                              'min_args': 1, 'skip_args': 0},
-    'chmod': {'flags_with_args': {'--reference'},                                'min_args': 2, 'skip_args': 1},
+    'mv':    _COPY_VALUED,
+    'cp':    _COPY_VALUED | {'--sparse', '--no-preserve'},
+    'ln':    _COPY_VALUED,
+    'touch': {'-r', '--reference', '-d', '--date', '-t', '--time'},
+    'mkdir': {'-m', '--mode'},
+    'chmod': {'--reference'},
 }
+# A dash word holding one of these is a chmod mode (`-w`, `-Rx`), not a switch.
+_CHMOD_MODE_CHARS = set('rwxXstugoa,+=01234567')
+
+
+def file_operands(command, args):
+    """(destinations, sources) of a CWD_FILE_COMMAND_CONFIG command's arguments.
+    cp/mv/ln write to the folder -t/--target-directory names, else to the last
+    positional. touch/mkdir write every positional, and chmod every positional
+    after the mode, which an option may already have given."""
+    options, positionals = split_options(args, CWD_FILE_COMMAND_CONFIG[command])
+    if command in ('cp', 'mv', 'ln'):
+        folders = [value for name, value in options if name in _TARGET_DIRECTORY]
+        if folders:
+            return folders, positionals
+        return positionals[-1:], positionals[:-1]
+    if command == 'chmod' and not any(
+            name == '--reference' or name[1] in _CHMOD_MODE_CHARS for name, _ in options):
+        positionals = positionals[1:]
+    return positionals, []
 
 
 def _dest_allowed(path):
     """Where a command may write a file: the working directory, a trusted
     location (paths.is_in_trusted_location), a worktree the same command
     creates with `git worktree add`, a settings.json allowed-edit path,
-    ~/.claude/plugins/, and /dev/null, which discards what it is given."""
-    if path.strip().strip('"\'') == '/dev/null':
+    ~/.claude/plugins/, and the null device (paths.is_null_device)."""
+    if is_null_device(path.strip().strip('"\'')):
         return True
     return (is_path_within_cwd(path) or is_in_trusted_location(path) or is_path_within_git_worktree(path)
             or is_path_within_allowed_edits(path) or is_path_within_claude_plugins(path))
@@ -1443,58 +1490,45 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/chmod/mkdir only when every destination passes
+    """Approve cp/mv/touch/ln/chmod/mkdir only when every path it writes passes
     _dest_allowed; cp/mv/ln/mkdir may also write to a trusted destination dir.
-    Sources may also come from safe read locations."""
-    cfg = CWD_FILE_COMMAND_CONFIG.get(command)
-    if not cfg:
+    mv removes its sources, so it also writes each one and the folder holding
+    it: the folder catches a link or a whole allowed folder that sits in a
+    read-only place. Every source must also come from a place it may be read
+    (_source_allowed).
+
+    The paths judged are the ones bash hands the program (bash_words), so `$HOME`
+    is read as the folder it names, and a word bash can't be read ahead of time
+    prompts. `*` and `?` are judged as written."""
+    if command not in CWD_FILE_COMMAND_CONFIG:
         return False
-    tokens = shell_tokenize(seg)
-    if not tokens or tokens[0].replace('.exe', '') != command:
+    words = bash_words(seg, wildcards=True)
+    if not words or words[0].replace('.exe', '') != command:
         return False
 
-    args = []
-    i = 1
-    skip_next = False
-    while i < len(tokens):
-        token = tokens[i]
-        if skip_next:
-            skip_next = False
-            i += 1
-            continue
-        if token.startswith('-') and token != '-':
-            if token in cfg['flags_with_args']:
-                skip_next = True
-            i += 1
-            continue
-        args.append(token)
-        i += 1
-
-    if len(args) < cfg['min_args']:
+    dests, sources = file_operands(command, [unmark_wildcards(word) for word in words[1:]])
+    copies = command in ('cp', 'mv', 'ln')
+    if not dests or copies and not sources:
         return False
-    paths = args[cfg['skip_args']:]
 
-    if command in ('cp', 'mv', 'ln') and len(paths) >= 2:
-        dest = paths[-1].strip('"\'')
-        if dest == '/dev/null':
-            # Content copied to /dev/null is discarded, never written or
-            # exposed anywhere -- the source-location check exists to stop
-            # sensitive files from landing somewhere readable, which can't
-            # happen here, so skip it.
-            return True
-        if not (_dest_allowed(dest) or is_path_within_trusted_destination(dest)):
-            log_debug(f"{command} destination outside allowed areas: {dest}")
+    if copies and len(dests) == 1 and is_null_device(dests[0]):
+        # Content copied to /dev/null is discarded, never written or
+        # exposed anywhere -- the source-location check exists to stop
+        # sensitive files from landing somewhere readable, which can't
+        # happen here, so skip it. `mv` removes its source and `ln -f`
+        # replaces the device, so both prompt.
+        return command == 'cp'
+
+    removed = sources if command == 'mv' else []
+    folders = [os.path.dirname(src.rstrip('/\\')) or '.' for src in removed]
+    for path in dests + removed + folders:
+        if not (_dest_allowed(path)
+                or (copies or command == 'mkdir') and is_path_within_trusted_destination(path)):
+            log_debug(f"{command} would write outside allowed areas: {path}")
             return False
-        for src in paths[:-1]:
-            if not _source_allowed(src.strip('"\'')):
-                log_debug(f"{command} source outside allowed areas: {src}")
-                return False
-        return True
-
-    for path in paths:
-        dest = path.strip('"\'')
-        if not (_dest_allowed(dest) or command == 'mkdir' and is_path_within_trusted_destination(dest)):
-            log_debug(f"{command} path outside allowed areas: {path}")
+    for src in sources:
+        if not _source_allowed(src):
+            log_debug(f"{command} source outside allowed areas: {src}")
             return False
     return True
 
@@ -1514,7 +1548,7 @@ def is_output_redirection_safe(segment):
         target = redirection.word()
         if target is None:
             return False
-        if target == '/dev/null':
+        if is_null_device(target):
             continue
         # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.
         if not (is_path_within_cwd(target) or is_in_trusted_location(target)):

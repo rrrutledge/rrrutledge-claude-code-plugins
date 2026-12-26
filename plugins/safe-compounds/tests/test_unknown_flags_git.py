@@ -47,6 +47,8 @@ def test_blocks_a_flag_git_lacks(command, flag):
     'git log --oneline -n 5 -- --nosuchflag',
     'git log -n5 -S"a=b" -G -x --grep --nosuchflag --author=me',
     'git log --end-of-options --nosuchflag',
+    'git log --no-walk=unsorted --output=/etc/x HEAD',
+    'git show --no-walk=sorted HEAD',
     'git diff --stat --cached -U3 -M50% --output=out.txt',
     'git status -sb --porcelain=v2 -uno',
     'git commit -am "-x is broken"',

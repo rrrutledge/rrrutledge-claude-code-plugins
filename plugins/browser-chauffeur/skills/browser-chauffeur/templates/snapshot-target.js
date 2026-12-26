@@ -18,7 +18,7 @@
 // app-shell element (e.g. '[data-app-section="CalendarModuleSurface"]' for
 // Outlook calendar).
 
-const { connectBrowser, registerTab, touchTab } = (() => {
+const { connectBrowser, openTab, touchTab } = (() => {
   try { return require('browser-chauffeur-helpers'); }
   catch { return require(require('path').join(require('os').homedir(), '.claude', 'browser-chauffeur', 'node_modules', 'browser-chauffeur-helpers')); }
 })();
@@ -69,13 +69,9 @@ async function snapshot() {
   const context = contexts.length > 1
     ? (contexts.find(ctx => ctx.pages().some(p => p.url().startsWith('http'))) ?? contexts[0])
     : (contexts[0] ?? await browser.newContext());
-  const page = await context.newPage();
-  // Register the tab under this session before anything else can throw, so a
-  // caller that later needs to re-find this exact tab (findTab) - a gate hit
-  // right here at orientation, before any task-specific openTab call - gets a
-  // tab that's actually owned and re-findable, not an orphan only the age/count
-  // sweep backstop will ever touch.
-  await registerTab(context, page);
+  // Opened empty, so the tab is owned and re-findable (findTab) even when the
+  // navigation below hits a gate right here at orientation.
+  const page = await openTab(context);
 
   try {
     const navStart = Date.now();

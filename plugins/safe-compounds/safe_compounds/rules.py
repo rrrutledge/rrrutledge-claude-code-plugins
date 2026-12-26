@@ -19,14 +19,14 @@ it carries passes:
 - paths_inside_repo: every argument that isn't a flag, every `--flag=value`
   value, and every path attached to a single-dash flag (`-o../x`, `-out:C:/x`) is inside
   the working directory or a trusted location (paths.is_in_trusted_location),
-  and none is a URL or holds a variable.
+  and none is a URL or holds a variable. /dev/null passes too.
   A bundle can end in a flag that takes the value (`-co../x` is `-c -o ../x`),
   so the text after each character of a bundle is checked too, `=` or not.
   A word after `--`, and a dash with no flag letter after it (`-/../x`), count
   as paths.
   A plain word counts as a file name in the working directory, which is harmless.
-  `xargs` or `find -exec` adding names to such a program is BLOCKed
-  (enforce.detect_fed_file_names).
+  `xargs` or `find -exec` adding names to such a program, or to one with a
+  spec, is BLOCKed (enforce.detect_fed_file_names).
 
 A command a rule doesn't pass goes to the AI, which judges that one call
 (commands.is_unknown_command_safe).
@@ -37,7 +37,7 @@ import json
 import os
 import re
 
-from .paths import is_in_trusted_location, is_path_within_cwd
+from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd
 from .shell import shell_tokenize, split_leading_assignments
 
 # An attached value that names a place outside the working directory: one with a
@@ -82,6 +82,8 @@ def _has_flag(args, flags):
 
 
 def _path_ok(value):
+    if is_null_device(value):
+        return True
     # A URL, or a variable the shell expands to a place this can't see.
     if '://' in value or re.search(r'[$`]|%\w+%', value):
         return False

@@ -18,7 +18,8 @@ hook never sees (`xargs` input, the file names `find` puts in `{}`), and
 empty when none), which approve.py judges. The `appended` mark is `'unfixed'`
 when the word after the program may run a different file than the one it names:
 under `find -execdir` or `-okdir`, which run the command in another folder, and
-when the `xargs -I` replace string sits in that word.
+when the `xargs -I` replace string sits in that word. `replace` carries that
+string (None without `-I`), so approve.py can see which words input rewrites.
 
 A `find` run by `xargs -I` is judged as a typed call when input can only be
 the value of a test (`xargs_find`).
@@ -74,7 +75,7 @@ SHELLS = SCRIPT_SHELLS | frozenset({
 })
 
 
-Run = collections.namedtuple('Run', 'tokens appended env_set')
+Run = collections.namedtuple('Run', 'tokens appended env_set replace', defaults=(None,))
 
 
 def join(tokens):
@@ -157,7 +158,10 @@ def _unwrap(tokens, appended, env_set):
     # In the word after the program it can rewrite which script an interpreter runs.
     if replace and any(replace in t for t in tokens[i + 1:i + 2]):
         appended = 'unfixed'
-    return _resolve(tokens[i:], appended, env_set)
+    runs = _resolve(tokens[i:], appended, env_set)
+    if replace and runs:
+        return [run._replace(replace=replace) for run in runs]
+    return runs
 
 
 def _calls_mise_exec(tokens):

@@ -56,7 +56,10 @@ Role fields, on an option, positional or subcommand entry:
                        `requires_any`
     with_only          beside `check`: the options the call may carry, any
                        other sending it to a prompt, since the check reads
-                       the call as only these options leave it
+                       the call as only these options leave it. A `chdir` or
+                       `sets_config` option needs no listing: the check reads
+                       from that folder, and the config rule judges the
+                       setting
     unless_first_positional
                        a pattern: the role is lifted when the call's first
                        positional fully matches it and none follows `--`
@@ -92,7 +95,8 @@ The roles:
 The config rule: a key must be in `config_keys.settable` (matched without
 case, `*` as a wildcard), and its value must be one the entry allows: "*"
 for any, a list of values, or `{"role": "writes"}` to judge the value as a
-path, one with no wildcard.
+path, one with no wildcard. A settable key must leave unchanged where a
+checked call acts and what it can lose, since no check reads `-c` settings.
 
 Every chdir in the call is read before any role judges a path, since the
 program reads each path from the last folder `-C` names, wherever the path
@@ -473,7 +477,8 @@ def _judge(spec, call, alone, run_checks):
     if pending:
         names = [form['check'] for form in pending]
         allowed = set().union(*(form.get('with_only', []) for form in pending))
-        extra = [use.name for use, _ in call.uses + call.shadow_uses if allowed and use.name not in allowed]
+        extra = [use.name for use, _ in call.uses + call.shadow_uses
+                 if allowed and use.name not in allowed and use.entry.get('role') not in ('chdir', 'sets_config')]
         if extra:
             raise _Stop('prompt', f'{", ".join(names)} reads the call without {", ".join(extra)}')
         if not alone:

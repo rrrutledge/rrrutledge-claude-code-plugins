@@ -22,7 +22,8 @@ Decision order (preserved from the original single-file hook):
   Bash             -> shell.rewrite_for_judging, then enforce.enforce_bash (deny),
                        then a defer if the rewrite is unsure, then per-segment
                        trust (allow), except that a trusted command that
-                       starts jobs with `&` and then `wait`s is denied
+                       starts jobs with `&` and then `wait`s is denied,
+                       inside a subshell group too
                        (BACKGROUND_JOB_REASON gives the reason). A call headed
                        for a defer is denied when it passes a flag its program
                        doesn't have (unknown_flags.py), bash can't parse it
@@ -57,6 +58,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -70,6 +72,7 @@ from safe_compounds.commands import describe_taskkill, set_written_beside  # noq
 from safe_compounds.enforce import detect_syntax_error, enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
+from safe_compounds.program_forms import note_lead_segment  # noqa: E402
 from safe_compounds.shell import (  # noqa: E402
     SHELL_RESERVED_WORDS, first_word, rewrite_for_judging, set_exports_are_harmless, set_variables_may_change,
     sets_variables, split_segments, strip_command_prefixes,
@@ -116,6 +119,15 @@ def allow():
 
 
 def deny(reason):
+    # Claude Code itself can refuse a write to .tmp/, so each message that sends work there also names a
+    # place outside the checkout.
+    # The subprocess block judges only scripts in `.tmp/`, so naming another folder there would route around it.
+    if '.tmp/' in reason and 'scratchpad' not in reason and 'subprocess' not in reason:
+        temp = tempfile.gettempdir().replace('\\', '/')
+        reason += (
+            ' If Claude Code refuses a write to .tmp/ because a background job has no worktree yet, use the '
+            f'session scratchpad or a folder under {temp}/, and write its path out in full.'
+        )
     print(json.dumps({'hookSpecificOutput': {
         'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
         'permissionDecisionReason': reason}}))
@@ -260,6 +272,7 @@ def prepare_segments(judged):
     set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     set_exports_are_harmless(only_harmless_exports(non_empty))
     set_written_beside(files_written_by(non_empty[1:]))
+    note_lead_segment(non_empty)
     set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
     paths.record_assigned_vars(non_empty)
     return non_empty, get_trusted()
@@ -295,6 +308,10 @@ def on_permission_request(data):
     prompts.on_prompt(data)
 
 
+def waits(segments):
+    return any(first_word(s) == 'wait' for s in segments)
+
+
 def handle_bash(command):
     if not command:
         defer('empty Bash command')
@@ -302,6 +319,13 @@ def handle_bash(command):
     log_debug(f"=== Hook evaluating command: {command[:200]}")
 
     judged, unsure, backgrounded = rewrite_for_judging(command)
+    if unsure:
+        # `(a & b & wait)` is judged as `a & b & wait`, so it gets the same
+        # decision as those jobs without the parentheses. A trusted one is then
+        # denied (BACKGROUND_JOB_REASON).
+        text, in_doubt, _ = rewrite_for_judging(command, group_jobs=True)
+        if not in_doubt and waits(split_segments(text)):
+            judged, unsure, backgrounded = text, False, True
     reason = enforce_bash(judged, written=command)
     if reason:
         log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
@@ -344,7 +368,7 @@ def handle_bash(command):
     # single-file hook carried a substitution-trust loop here that was therefore
     # unreachable; extract_substitutions remains in shell.py as a tested helper.)
 
-    if backgrounded and any(first_word(s) == 'wait' for s in non_empty):
+    if backgrounded and waits(non_empty):
         log_debug("DECISION: Deny (background jobs then wait): Claude Code's own check can prompt anyway")
         deny(BACKGROUND_JOB_REASON)
 

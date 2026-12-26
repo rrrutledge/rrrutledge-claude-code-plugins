@@ -16,7 +16,10 @@ and approval settings without a hook prompt. Claude Code may still confirm that
 write itself.
 
 A write that would create a file or folder directly in the home folder or a
-drive root is BLOCKed (paths.stray_root_entry gives the reason). A trusted
+drive root is BLOCKed (paths.stray_root_entry gives the reason). So is a write
+that would create a folder anywhere outside a git work tree, a temp folder, a
+trusted destination dir and the folders is_in_trusted_script_dir names, even
+where an Edit/Write allow rule covers it. A trusted
 destination dir takes new and existing files alike; the reason sits beside
 that check in decide_write_edit.
 """
@@ -27,8 +30,8 @@ from . import ai
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
-    is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
-    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
+    file_exists, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
+    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -39,6 +42,17 @@ TEMP_FILE_NAME_PATTERNS = [
     re.compile(r'[_.-][Ss][Cc][Rr][Aa][Tt][Cc][Hh]$'),
     re.compile(r'[_.-][Ss][Tt][Aa][Gg][Ii][Nn][Gg]$'),
 ]
+
+
+def first_new_folder(path):
+    """The highest folder that writing `path` would create, or None."""
+    local = local_script_path(os.path.expanduser(path))
+    if local is None:
+        return None
+    new, folder = None, os.path.dirname(local)
+    while not file_exists(folder) and os.path.dirname(folder) != folder:
+        new, folder = folder, os.path.dirname(folder)
+    return new
 
 
 def looks_like_temp_file_by_name(file_path):
@@ -69,8 +83,7 @@ def _temp_redirect_reason(file_path):
     base = os.path.basename(file_path.replace('\\', '/'))
     return (
         f'BLOCKED: "{base}" looks like a temporary file but is not in .tmp/. '
-        'Write it to .tmp/ instead (e.g. .tmp/commit-msg.txt). '
-        'Per CLAUDE.md, .tmp/ is the only location for temporary staging files.'
+        'Write it to .tmp/ instead (e.g. .tmp/commit-msg.txt).'
     )
 
 
@@ -141,6 +154,19 @@ def _blocked_dir_reason(file_path, entry):
     )
 
 
+def _creates_folder_outside_repos(new_folder):
+    """True if `new_folder` would be made outside every git repo, judged by the existing folder that
+    takes it. A repo's `.git` folder counts, since it is part of the repo though outside its work tree."""
+    existing = os.path.dirname(new_folder)
+    if '.git' in existing.replace('\\', '/').lower().split('/'):
+        return False
+    # git_work_tree_top answers None for a name bash would expand, which a Write path holds literally
+    # (`app/[id]`), so ask about the nearest folder above without one.
+    while re.search(r'[$%*?\[{`]', existing) and os.path.dirname(existing) != existing:
+        existing = os.path.dirname(existing)
+    return not is_in_git_work_tree(existing)
+
+
 def decide_write_edit(file_path):
     """Return ('allow'|'block'|'prompt', reason_or_None) for a Write/Edit path."""
     for entry in BLOCKED_CLAUDE_DIRS:
@@ -184,6 +210,18 @@ def decide_write_edit(file_path):
     # Any git work tree, the rest of the trusted locations, wherever it sits.
     if (is_in_git_repo(cwd) and is_path_within_cwd(file_path)) or is_in_git_work_tree(file_path):
         return 'allow', None
+
+    # A new folder outside these places is where scratch work lands when it skips `.tmp/`, and an
+    # allow rule as wide as a whole projects folder covers it too, so this runs ahead of the grants.
+    new_folder = first_new_folder(file_path)
+    if new_folder and _creates_folder_outside_repos(new_folder) and not (
+            is_path_within_trusted_destination(file_path) or is_in_trusted_script_dir(file_path)):
+        return 'block', (
+            f'BLOCKED: This would create the folder "{os.path.basename(new_folder)}" outside a git repo, a temp '
+            'folder and ~/Downloads. Write the file to .tmp/ in your working repo instead. If the user named '
+            'this exact path, tell them it needs to go somewhere else or that they should create the folder '
+            'themselves.'
+        )
 
     # The same places cp/mv/ln/mkdir may write outside the repo. A dir the user already covered with an
     # Edit/Write allow rule is theirs to have granted. A trusted destination dir (~/Downloads plus

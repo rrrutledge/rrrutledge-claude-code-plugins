@@ -11,18 +11,20 @@ Each heading names the core section its rules extend, and a pointer to a section
   An invitation for the reader to join gives how many have joined or shown interest so far, when a source shows it, so they feel they could miss out.
   A request for referrals or introductions leaves the count out, even when the request also invites the reader, since a count can make the referral seem unimportant.
 - **A first contact builds trust first.**
-  When outreach courts someone who doesn't know Russell yet, any ask beyond meeting waits until they connect or reply, while business the reader's role already handles states its request.
+  When outreach courts someone who doesn't know Russell yet, any ask beyond meeting waits until they have said something of substance about themselves or their work, while business the reader's role already handles states its request.
   Lead with what will earn that trust fastest and the reader can recognize, told in their terms.
   For someone a mutual contact suggested, that is the contact's name, the concrete history Russell shares with the contact as it involved the reader's own organization, and what the contact actually suggested, such as meeting and staying in touch.
   With no mutual contact, it is who Russell is, or the org he speaks for, and the tie a source shows between it and the reader's organization or community, or else the real reason he thought of them.
-  The message ends on the wish to meet and stay in touch, and what Russell wants them to join or do comes later with the ask.
+  The first message ends on the wish to meet and stay in touch, and what Russell wants them to join or do comes later with the ask.
+  **When they answer with only a greeting or an accepted connection, the whole reply is their warmth returned and an open question or two about them,** and the two questions may share the message despite **One concrete question or request per message**.
+  **Their answer about themselves is conversation to carry on,** so the reply to it takes up what they said.
   An introduction the mutual contact has already made lends that trust, so **First introduction via an intermediary** and **When someone hands you off to a third party** set what that message asks and how it closes.
 
 ## Brevity (overrides everything but a bad-news response)
 
 - **First-touch outreach: keep the ask to one low-commitment thing, and warm the reference to their past work.**
   This is for a reader who knows Russell; one who doesn't yet gets **A first contact builds trust first** under this file's **Asks**.
-  After a long gap, ask for a single easy yes rather than stacking asks, and affirm that their earlier contribution still matters in plain words.
+  After a long gap, ask for a single easy yes rather than stacking asks, and affirm that their earlier contribution still matters in plain words (a big one Russell never properly thanked takes the core's fuller thanks under **Reopening an old thread** instead).
   Cut any salesy bridge before the ask.
   **When reconnecting with someone whose current situation you don't know, the single easy ask is an open question about where things stand, and the answer decides whether a call comes next.**
   **An opener that recalls shared history with them (a role of theirs, an event you both run) is one sentence:** the next sentence goes to the ask, or to the favor naming below where one applies, and a line restating what that history gives you is the **Brevity** restatement to cut.
@@ -103,15 +105,16 @@ Each heading names the core section its rules extend, and a pointer to a section
   When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
+  A tool or process set up to make their own work easier is offered per **Keep asks open and tentative** in the core.
   **A group post asking for introductions to an initiative its readers could join also invites the readers:** right after describing it, ask them to say if it interests them, which takes the place of the closing what-do-they-think question and stands beside the introduction request despite **One concrete question or request per message**.
-- Land on a single concrete question or request (see **Asks**, its exceptions included); in a first contact, that is the closing wish to meet.
+- Land on a single concrete question or request (see **Asks**, its exceptions included); in a first contact, that is the closing wish to meet, or the questions about them that **A first contact builds trust first** sets.
 - Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group; a plan of Russell's own put up for colleagues' OK keeps "I" per **Put a plan of your own up for colleagues' OK** in `groups-and-org.md`.
 - Plain framing over clever phrasing — drop quoted catchphrases, and when you do state what a commitment costs, state it plainly rather than selling how small or easy it is.
 - **Don't pitch why someone or their org is a good fit when asking them to participate.**
   Trust the context; the ask stands on its own — cut the "your experience in A, B, C is exactly what we need" list.
 - **A first ask to take on a commitment opens soft, for a cold contact or one you know.**
-  For a cold contact it comes after the message **A first contact builds trust first** sets, under this file's **Asks**.
-  Name the role and gauge interest ("is this of interest?", "can we talk?"), and leave the time it takes, the dates, and any change in the plan since they last heard of it for after they've engaged, even when your sources have them (the time case of the significant-ask bullet in `money-sponsors-partners.md`).
+  For a cold contact it waits as long as **A first contact builds trust first** sets, under this file's **Asks**.
+  Name the role and gauge interest ("is this of interest?", "can we talk?"), and leave the time it takes and the dates for after they've engaged, even when your sources have them (the time case of the significant-ask bullet in `money-sponsors-partners.md`).
   Ask one thing, not a menu of next steps.
   The same softening governs pivoting an already-warm thread toward a commitment: keep it to one open "is that something we could explore together?" and cut both the concrete call-to-action and the list of benefits — then close with a no-pressure release per **Core voice**, same as any other ask.
   **When that pivot would hand the other person a specific role, go further than a softened direct question: take the harder logistics on yourself and make their part conditional on something they'd already have.** Offering to handle the setup yourself and inviting them to contribute only if they already have something ready reads as an open door; asking them to take on a piece of it, even softened and released, still reads as an assignment.

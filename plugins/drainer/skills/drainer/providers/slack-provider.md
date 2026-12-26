@@ -52,9 +52,8 @@ There is no refresh-token flow; never surface a raw auth error to the user.
 The captured item is the message as it arrived; the conversation may have moved on.
 Re-read the full surrounding context with `node slack.js --history --channel=<C>` (add `--thread-ts=<threadTs>` for a thread item) - not `--show` alone, which returns only the single captured message.
 `--history` surfaces everything posted since, in both directions: the counterparty may have already replied, or - easy to miss - Russell may have posted his own follow-up that's still unanswered, which means the item is blocked on them, not ready to act on.
+A Slack item's body carries the **full unread span**, so read the whole span and group it into distinct asks per `../engine/chat-span.md`.
 Then apply worker-core §2's done test (an acknowledgement doesn't count, per "An acknowledgement is not a reply") and reply only to what is still open.
-
-A Slack item's body carries the **full unread span**, so apply worker-core §2's group-then-handle model to it: read the whole span and decide how many distinct asks it holds before you draft.
 
 ## READ-IN-CONTEXT (triage, the worker, and the digest all follow this)
 When a message does not make sense on its own, fetch the messages just before it and read it against them before judging it.
@@ -87,7 +86,7 @@ Narrate it.
 Never delete messages.
 
 Marking read advances the cursor to `ts` in one move, clearing every unread message under it.
-The poller marks a needs-you conversation read after its worker launches (`../engine/poller-core.md` step 6); worker-core §2d covers what that means for this worker.
+The poller marks a needs-you conversation read after its worker launches (`../engine/poller-core.md` step 6); `../engine/chat-span.md` covers what that means for this worker.
 
 - **DM / group DM / channel** - `node slack.js --mark --channel=<channel> --ts=<ts>` (`conversations.mark`).
   Advances the read cursor to `ts` (above).

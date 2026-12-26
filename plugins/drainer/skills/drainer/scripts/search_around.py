@@ -6,7 +6,7 @@ Each `--term` is a name or identifier: a company, platform, person, order or doc
 A term matches whole words loosely: case is ignored, and spaces, underscores, hyphens, and CamelCase
 joins are optional, so `AcmeCorp` also finds "Acme Corp" and "acme-corp", and "Dan" skips "Jordan".
 
-Sessions: every top-level transcript under each non-backup ~/.claude*/projects (and
+Sessions: every top-level transcript under each ~/.claude*/projects (and
 `CLAUDE_CONFIG_DIR`'s) modified in the last `DAYS`,
 except this session's own (CLAUDE_CODE_SESSION_ID) and any session whose first prompt names
 `--item`'s id (the drainer's own triage and worker runs for this same item).
@@ -68,9 +68,9 @@ SESSION_LIST_LINE = re.compile(
 
 
 def transcripts():
-    """Top-level transcripts under every Claude config dir's projects folder; a backup copy of a config
-    dir holds old duplicates of the same sessions, so it is left out."""
-    roots = {r for r in Path.home().glob(".claude*") if r.is_dir() and "backup" not in r.name}
+    """Top-level transcripts under every Claude account's projects folder. A session's transcript is in the
+    account it last ran on."""
+    roots = {r for r in Path.home().glob(".claude*") if r.is_dir()}
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         roots.add(Path(os.environ["CLAUDE_CONFIG_DIR"]))
     for root in roots:

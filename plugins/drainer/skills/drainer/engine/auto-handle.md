@@ -38,4 +38,4 @@ An `auto-handle` item is executing a **standing rule** Russell decided in advanc
    2. **Queue it and close up**, per worker-core's "Close silently", its opening exception and steps 3-5 (the captured item already carries `triage: "auto-handle"`, so there's nothing to re-tag).
       The digest is how Russell learns it happened.
 
-Closing straight after acting is **auto-handle only** - a needs-you item closes per worker-core §6.
+Step 4's close applies to an item whose rule ran, or was already handled; an item this file turns into needs-you closes per worker-core §6a or §6b.

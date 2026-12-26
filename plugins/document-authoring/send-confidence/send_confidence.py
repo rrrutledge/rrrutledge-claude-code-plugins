@@ -2,15 +2,14 @@
 """Send-confidence scoring - estimates how likely a drafted message is to need a change
 before Russell sends it, and decides when a sent draft has something to teach.
 
-For a written draft this is score-and-measure only: nothing here gates or auto-sends it, and no
-score is shown per draft. A proposed reaction is the exception - its proposer acts on the
-auto-send verdict (see the reactions section below). The stage gate handles every written draft: it calls
+No score is shown per draft, and staging is never gated on it. An artifact of any type with a record in
+`send_confidence_model.RECORDS` can go out without Russell, through `release` below. The stage gate handles every written draft: it calls
 `record_stage` for every stage it lets through, which logs a `staged` event and, when the hash
 has no `scored` row yet, launches a detached `auto-score` process (a draft with a slot left to fill gets its row with no score). That process builds the
 context itself - channel, recipient, thread, and account from the stage command; the reviewer's
 rule coverage and uncertain spots from the review receipt; the ask, the inputs, and the turn
-count from the session transcript; familiarity from earlier stages in this log - and calls
-`score_and_log`. Scoring is fail-open (a scorer exception never blocks the stage), so this
+count from the session transcript; familiarity from earlier stages in this log; the exchange around
+the draft from the transcript and this log (`exchange.py`) - and calls `score_and_log`. Scoring is fail-open (a scorer exception never blocks the stage), so this
 module must never raise past its own CLI entry points.
 
 The scored event stores each attribute's raw value (`attributes`), the raw inputs a model fit
@@ -19,14 +18,14 @@ cold Haiku judge that reads `uncertainty-aspects.md` whole and runs three times 
 1, so each judged attribute keeps three readings (kind keeps its majority label and how many
 readings agreed), plus the total claim count, which only a model fitted with it reads; rule
 coverage is the writing reviewer's one rating, carried on the receipt;
-turn count, familiarity, word count, an unfilled placeholder, voice, and channel come from plain
-code and are exact.
+turn count, familiarity, word count, an unfilled placeholder, voice, channel, and the three attributes of
+the exchange around the draft (`exchange.py`) come from plain code and are exact.
 
 The scored event's `model` block is the draft's score under the live coefficient file the weekly
 refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
-for a draft with a slot left to fill, and until a first model ships. A kind judged by its own
-record (`send_confidence_model.RECORD_KINDS`) is scored from this log instead, as it stands at that
-moment.
+for a draft with a slot left to fill, and until a first model ships. An artifact judged by its own
+record (`send_confidence_model.RECORDS`) is scored from every artifact's log instead, as they stand at
+that moment.
 
 The logged `score` is the weighted composite of five 0-100 factors under the frozen `weights.json`,
 each judged factor taken from the low median of its readings: rule coverage, content latitude, stakes, fact support,
@@ -35,7 +34,8 @@ and familiarity. The weekly report reads the `score`.
 The log is an append-only JSONL file per machine under `SEND_CONFIDENCE_DIR`
 (`~/OneDrive/Claude/send-confidence` by default - see the module-level path helpers). Nothing
 is ever rewritten in place, which is what keeps concurrent per-machine appends over a synced
-folder safe; a reader folds each draft's `scored` event with its newest `outcome` event and any `seen` event.
+folder safe; a reader folds each draft's `scored` event with its newest `outcome` event and any `seen`,
+`measured`, or `release` event.
 
 CLI:
     python send_confidence.py outcome (--draft-id <id> | --body-file <staged body>) \
@@ -44,6 +44,7 @@ CLI:
         --discarded [--reason "<text>"] [--moot]
     python send_confidence.py sweep [--dry-run] [--json]
     python send_confidence.py judge-past [--dry-run]   (a one-time backfill; rerun it to retry failed calls)
+    python send_confidence.py measure-past [--dry-run]   (fills in the exchange attributes past drafts lack)
     python send_confidence.py weights-suggest
     python send_confidence.py show <draft_id>
     python send_confidence.py auto-score <job.json>   (launched by the stage gate, not by hand)
@@ -103,12 +104,14 @@ MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge",
 # stager sets it; a reaction's kind is "reaction" rather than a judge's label, since it has no
 # text to judge.
 REACTION = "reaction"
+# A pull request, scored by code_confidence.py into a log of its own.
+CODE = "code"
 # The edit label a reaction outcome carries when Russell chose a different emoji than proposed.
 REACTION_EMOJI_CHANGE = "different-emoji"
 
 # Gmail and both Outlooks are one "email" value in the scored attributes' `channel`; any channel
 # outside this table is "other". A model fitted with the `slack` flag reads `channel`, and so does a
-# reaction's record (`send_confidence_model.record_name`).
+# reaction's record (`send_confidence_model.RECORDS`).
 CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work": "email",
                    "slack": "slack", "teams": "teams"}
 
@@ -155,8 +158,10 @@ def data_dir():
     return os.environ.get("SEND_CONFIDENCE_DIR") or os.path.expanduser("~/OneDrive/Claude/send-confidence")
 
 
-def log_path():
-    return os.path.join(data_dir(), f"log-{socket.gethostname()}.jsonl")
+def log_path(message_type=None):
+    """This machine's log: the pull requests' for message type CODE, else the messages'."""
+    prefix = "code-" if message_type == CODE else ""
+    return os.path.join(data_dir(), f"{prefix}log-{socket.gethostname()}.jsonl")
 
 
 def drafts_dir():
@@ -422,6 +427,7 @@ def measure_attributes(body, ctx, readings):
     A reaction has no readings and no words: its kind is the stager's "reaction" and its word
     count and placeholder are None, so it never reads as a very short written draft."""
     reaction = ctx.get("message_type") == REACTION
+    exchange = ctx.get("exchange") or {}
     grounded = bool(ctx.get("ask") or ctx.get("inputs"))
     sent_count = ctx.get("sent_count")
     coverage = ctx.get("rule_coverage")
@@ -446,6 +452,9 @@ def measure_attributes(body, ctx, readings):
         "placeholder": None if reaction else has_placeholder(body),
         "voice": voice(ctx.get("channel"), ctx.get("account")),
         "channel": CHANNEL_CLASSES.get(ctx.get("channel"), "other") if ctx.get("channel") else None,
+        "kept_similarity": exchange.get("kept_similarity"),
+        "minutes_since_spoke": exchange.get("minutes_since_spoke"),
+        "approval": exchange.get("approval"),
     }
 
 
@@ -548,6 +557,10 @@ def _iter_log_files(pattern="log-*.jsonl"):
     return sorted(glob.glob(os.path.join(d, pattern)))
 
 
+# The message logs and every other artifact's.
+EVERY_LOG = "*log-*.jsonl"
+
+
 def load_events(pattern="log-*.jsonl"):
     """Every event in the logs matching `pattern`, the message logs unless a caller reads
     another artifact's."""
@@ -578,24 +591,37 @@ def _normalize_factors(factors):
 
 
 def fold_drafts(events=None):
-    """{draft_id: {"scored": event, "outcome": event_or_None, "seen": bool}}, each draft's scored
-    event folded with its newest outcome event, its factors under their current names, and whether
-    Russell has seen it listed as sent without him (`record_seen`). An id is read without the
+    """{draft_id: {"scored": event, "outcome": event_or_None, "seen": bool, "unsettled": event_or_None}}, each
+    draft's scored event folded with its newest outcome event, its factors under their current names, the
+    attributes a `measured` event added later, whether
+    Russell has seen it listed as sent without him (`record_seen`), and the start of a `release`
+    that no outcome followed, so the draft may have gone out. An id is read without the
     whitespace around it, since a seen mark's id can carry a trailing carriage return."""
     events = events if events is not None else load_events()
-    drafts = {}
+    drafts, measured = {}, {}
     for e in events:
         did = (e.get("draft_id") or "").strip()
         kind = e.get("event")
-        if not did or kind not in ("scored", "outcome", "seen"):
+        if kind == "measured":
+            measured.setdefault(did, {}).update(e["attributes"])
+        if not did or kind not in ("scored", "outcome", "seen", "release"):
             continue
-        d = drafts.setdefault(did, {"scored": None, "outcome": None, "seen": False})
+        d = drafts.setdefault(did, {"scored": None, "outcome": None, "seen": False, "unsettled": None})
         if kind == "seen":
             d["seen"] = True
+        elif kind == "release":
+            d["unsettled"] = e
         elif kind == "scored":
             d["scored"] = {**e, "factors": _normalize_factors(e.get("factors"))}
         elif d["outcome"] is None or e.get("ts", "") >= d["outcome"].get("ts", ""):
             d["outcome"] = e
+    for did, found in measured.items():
+        if did in drafts and drafts[did]["scored"]:
+            scored = drafts[did]["scored"]
+            scored["attributes"] = {**(scored.get("attributes") or {}), **found}
+    for d in drafts.values():
+        if d["outcome"]:
+            d["unsettled"] = None
     _backfill_feedback(drafts)
     return drafts
 
@@ -712,8 +738,8 @@ def model_path():
 
 
 def model_score(attributes, seed):
-    """The draft's score under the live coefficient file, or for a kind judged by its own record, under
-    that record as the log has it now - see send_confidence_model.score - or
+    """The draft's score under the live coefficient file, or for one judged by its own record, under
+    that record as every artifact's log has it now - see send_confidence_model.score - or
     None when no model has shipped yet. A failure comes back as {"error": ...}, never raised."""
     try:
         with open(model_path(), "r", encoding="utf-8") as fh:
@@ -727,7 +753,7 @@ def model_score(attributes, seed):
     try:
         import send_confidence_model as scm
         if scm.record_name(attributes):
-            model["records"] = scm.records(scm.record_rows(fold_drafts()))
+            model["records"] = scm.records(scm.record_rows(fold_drafts(load_events(EVERY_LOG))))
         return scm.score(attributes, model, seed=seed)
     except Exception as e:
         return {"version": model.get("version"), "error": f"model scoring failed: {e}"}
@@ -787,6 +813,13 @@ ASK_CHAR_CAP = 6000
 
 _TAG_BLOCK = re.compile(
     r"<(system-reminder|task-notification|command-[a-z-]+|local-command-[a-z-]+)>[\s\S]*?</\1>")
+SLASH_RE = re.compile(r"<command-(?:name|args)>([\s\S]*?)</command-(?:name|args)>")
+# Slash commands that tend the session and ask it for nothing.
+HOUSEKEEPING_RE = re.compile(
+    r"^/(clear|compact|config|effort|fast|login|logout|mcp|model|plugin|reload-plugins|status|usage)\b")
+# The launcher's own words in a prompt it types into a live session, which Claude Code records as typed
+# by a person (session-mgr's bg_session.py, `prompt_seed` and `brief_seed`).
+LAUNCHER_RE = re.compile(r"Your task instructions are in '|^Resume from the handoff at ")
 
 
 def _block_text(content):
@@ -847,6 +880,73 @@ def transcript_context(path, upto=None):
     if inputs:
         out["inputs"] = "\n\n".join(inputs)[-INPUTS_CHAR_CAP:]
     return out
+
+
+def session_transcripts(session_id="*"):
+    """The transcript files of one session, or of every session, in every account's projects folder."""
+    return glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl"))
+
+
+EPOCH = datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
+
+
+def shown_in_transcript(path):
+    """(time, words) for each reply and each question dialog the session showed Russell in the transcript at
+    `path`."""
+    for line in _transcript_lines(path, None):
+        if b'"assistant"' not in line:
+            continue
+        try:
+            e = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        at = _parse_ts(e.get("timestamp"))
+        if e.get("type") != "assistant" or e.get("isSidechain") or not at:
+            continue
+        for block in (e.get("message") or {}).get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("name") == "AskUserQuestion":
+                yield at, re.sub(r"\\[nrt]", "\n", json.dumps(block.get("input"), ensure_ascii=False))
+            elif block.get("type") == "text" and (block.get("text") or "").strip():
+                yield at, block["text"].strip()
+
+
+def said_in_transcript(path, after):
+    """(time, words) for each message Russell typed into the transcript at `path` after `after`,
+    and each answer he gave to a question dialog. A message typed while the session works is an
+    attachment record, the rest are user records; an answer is the dialog's tool result."""
+    for line in _transcript_lines(path, None):
+        if b'"human"' not in line and b'"answers"' not in line:
+            continue
+        try:
+            e = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if e.get("isSidechain"):
+            continue
+        queued, result = e.get("attachment") or {}, e.get("toolUseResult")
+        if (e.get("type") == "user" and isinstance(result, dict)
+                and isinstance(result.get("answers"), dict)):
+            notes = [n.get("notes") or "" for n in (result.get("annotations") or {}).values()]
+            text = "\n".join([str(a) for a in result["answers"].values()] + notes).strip()
+        else:
+            if queued.get("type") == "queued_command":
+                origin, content = queued.get("origin"), queued.get("prompt")
+            elif e.get("type") == "user" and not e.get("isMeta"):
+                origin, content = e.get("origin"), (e.get("message") or {}).get("content")
+            else:
+                continue
+            if (origin or {}).get("kind") != "human":
+                continue
+            raw = _block_text(content)
+            # A typed slash command is all tags, so its name and arguments are its words.
+            text = _TAG_BLOCK.sub("", raw).strip() or " ".join(SLASH_RE.findall(raw)).strip()
+            if LAUNCHER_RE.search(text) or HOUSEKEEPING_RE.search(text):
+                continue
+        at = _parse_ts(e.get("timestamp"))
+        if text and at and at > after:
+            yield at, text
 
 
 def prior_session_count(recipient, session_id, events=None):
@@ -942,6 +1042,7 @@ def record_stage(text, sha256, meta, wait=False):
         "ask": meta.get("ask"), "inputs": (meta.get("inputs") or "")[-INPUTS_CHAR_CAP:] or None,
     }
     job = {"sha256": sha256, "body": scoring_body(text, meta.get("body_format")), "ctx": ctx,
+           "staged_at": datetime.datetime.now().astimezone().isoformat(),
            "transcript_path": meta.get("transcript_path")}
     path = os.path.join(pending_dir(), f"{sha256}.json")
     if not _claim_job(path, job):
@@ -954,9 +1055,8 @@ def record_stage(text, sha256, meta, wait=False):
 
 
 def cmd_auto_score(job_path):
-    """The detached scorer: fill in the context the stage command couldn't carry (the ask,
-    the inputs, and the turn count from the transcript; familiarity from the log), score the
-    queued draft unless a row for its hash landed in the meantime, then remove the job.
+    """The detached scorer: fill in the context the stage command couldn't carry (module
+    docstring), with the exchange read as of the stage, score the queued draft unless a row for its hash landed in the meantime, then remove the job.
     Always exits 0 - nobody is waiting on it."""
     try:
         with open(job_path, "r", encoding="utf-8") as fh:
@@ -976,6 +1076,12 @@ def cmd_auto_score(job_path):
                 ctx["turns_before_draft"] = found.get("turns_before_draft")
                 ctx["session_kind"] = found.get("session_kind") or ctx.get("session_kind")
             ctx["sent_count"] = prior_session_count(ctx.get("recipient"), ctx.get("session_id"))
+            try:
+                import exchange
+                ctx["exchange"] = exchange.measure_staged(job["body"], ctx, job.get("transcript_path"),
+                                                          _parse_ts(job["staged_at"]))
+            except Exception:
+                pass
             score_and_log(job["body"], job["sha256"], ctx)
     except Exception:
         pass
@@ -1027,13 +1133,69 @@ def stage_reaction(emoji, channel, target, *, on, recipient, familiar_by=None, t
     return fold_drafts()[draft_id]["scored"]
 
 
-def record_auto_sent(draft_id):
-    """Log that a reaction went out on the auto-send verdict; `send_confidence_model.record_rows` says when
+# --- going out without Russell ---
+#
+# One path for every type of artifact. A type supplies a releaser, an object with:
+#   why_changed(scored)   why the artifact is no longer what was scored, or None when it still is
+#   send(scored)          sends it, raising when it can't tell that it went
+#   take_back(scored)     takes back one that went, and says how that turned out
+# The digest's auto_sent.py describes each type, and names the command that runs its undo.
+
+def why_not(scored):
+    """Why Russell decides on this scored artifact, or None when it may go out without him: it has a record, and
+    its attributes, as they were scored, pass the auto-send test against the log as it stands."""
+    import send_confidence_model as scm
+    if not scm.record_name(scored["attributes"]):
+        return "it matches no record in send_confidence_model.RECORDS"
+    model = model_score(scored["attributes"], seed=scored.get("sha256")) or {"error": "no model has shipped"}
+    if "error" in model:
+        return f"its score failed: {model['error']}"
+    if not model["auto_send"]:
+        return f"the record '{model['record']}' is under the bar for it (floor {model['floor']:.2f} on {model['support']} past)"
+    return None
+
+
+def release(draft_id, releaser):
+    """Send a scored artifact without Russell when `why_not` and the releaser both clear it, and log it as
+    `auto-sent`. Returns None once it went, else why it waits for him. The start is logged before the send, so
+    one that raised or whose run died may have gone out: it is never sent again, and it still reaches his
+    digest."""
+    d = fold_drafts(load_events(EVERY_LOG)).get(draft_id)
+    if not d or not d["scored"]:
+        return "it was never scored"
+    if d["outcome"] or d["unsettled"]:
+        return "it already has an outcome" if d["outcome"] else "an earlier run stopped partway, so it may have gone out"
+    scored = d["scored"]
+    reason = why_not(scored)
+    if not reason:
+        try:
+            reason = releaser.why_changed(scored)
+        except Exception as e:
+            reason = f"whether it changed since it was scored could not be read ({type(e).__name__}: {e})"
+    if reason:
+        return reason
+    _append_event({"event": "release", "draft_id": draft_id,
+                   "ts": datetime.datetime.now().astimezone().isoformat()}, log_path(scored.get("message_type")))
+    releaser.send(scored)
+    if not fold_drafts(load_events(EVERY_LOG))[draft_id]["outcome"]:  # a send can log its own
+        record_auto_sent(scored)
+    return None
+
+
+def record_auto_sent(scored):
+    """Log that an artifact went out on the auto-send verdict; `send_confidence_model.record_rows` says when
     it counts. An undo records a discard, which the fold reads as the newer outcome."""
-    event = {**_superseded_event(draft_id, datetime.datetime.now().astimezone().isoformat()),
+    event = {**_superseded_event(scored["draft_id"], datetime.datetime.now().astimezone().isoformat()),
              "v": 2, "disposition": "auto-sent"}
-    _append_event(event)
+    _append_event(event, log_path(scored.get("message_type")))
     return event
+
+
+def undo(draft_id, releaser):
+    """Record Russell's no to an artifact as a discard, a miss on its record, then take it back. Returns what the
+    releaser says about taking it back. His no comes first, so it counts even when that fails."""
+    record_outcome(draft_id, None, discarded=True, edit_nature=[], reason="Russell took it back")
+    return releaser.take_back(fold_drafts(load_events(EVERY_LOG))[draft_id]["scored"])
 
 
 def record_seen(draft_ids):
@@ -1232,7 +1394,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     send, {} for a draft that never went out): the distance it measured stands in for the
     plain one, no learning session spawns, and the event carries
     `source: "sweep"` so the report can tell swept outcomes from recorded ones."""
-    d = fold_drafts().get(draft_id)
+    d = fold_drafts(load_events(EVERY_LOG)).get(draft_id)
     if not d or not d["scored"]:
         raise ValueError(f"no scored draft found for {draft_id}")
     scored = d["scored"]
@@ -1346,7 +1508,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         event["reaction_emoji"] = reaction_emoji
     if material is not None:
         event["material"] = material
-    _append_event(event)
+    _append_event(event, log_path(scored.get("message_type")))
 
     dispatch = None
     if learn_reasons:
@@ -1941,6 +2103,15 @@ def cmd_judge_past(argv):
     return 1 if result["failed"] else 0
 
 
+def cmd_measure_past(argv):
+    import exchange
+    dry_run = "--dry-run" in argv
+    result = exchange.measure_past(dry_run=dry_run)
+    print(f"measure-past{' (dry run - nothing written)' if dry_run else ''}: {len(result['measured'])} drafts "
+          f"measured, {len(result['no_transcript'])} with no transcript left")
+    return 0
+
+
 def cmd_show(draft_id):
     d = fold_drafts().get(draft_id)
     if not d or not d["scored"]:
@@ -1953,7 +2124,7 @@ def cmd_show(draft_id):
 def main():
     argv = sys.argv[1:]
     if not argv:
-        print("usage: send_confidence.py outcome|sweep|judge-past|weights-suggest|show|auto-score ...",
+        print("usage: send_confidence.py outcome|sweep|judge-past|measure-past|weights-suggest|show|auto-score ...",
               file=sys.stderr)
         return 2
     verb, rest = argv[0], argv[1:]
@@ -1961,6 +2132,8 @@ def main():
         return cmd_outcome(rest)
     if verb == "judge-past":
         return cmd_judge_past(rest)
+    if verb == "measure-past":
+        return cmd_measure_past(rest)
     if verb == "auto-score":
         return cmd_auto_score(rest[0]) if rest else 0
     if verb == "sweep":

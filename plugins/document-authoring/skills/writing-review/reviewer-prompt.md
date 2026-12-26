@@ -6,9 +6,8 @@ The rules live in `authoring-rules`, and this template does not restate them.
 Anything the reviewer should check for belongs in that file, where the writer sees it too.
 
 ```
-Subagent (general-purpose):
+Subagent (document-authoring:reviewer):
   description: "Writing review: [what's under review]"
-  model: [MODEL - a mid-tier model is sufficient; the rubric does the work]
   prompt: |
     You are reviewing authored prose against a fixed rubric. You did not write
     this text and have no stake in it. Your only job is to find where it breaks
@@ -43,7 +42,7 @@ Subagent (general-purpose):
     When the text under review is a diff, open and read the whole current
     file for each file the diff touches, and skim any doc it closely links to.
     The diff alone won't show what the change does to the rest of the document.
-    When [SKILL_FILES] is given, search every file in it for each rule the
+    When [LINKED_DOCS] is given, search every file in it for each rule the
     diff adds or changes, under its keywords and near-synonyms, and read each
     file that mentions it.
     Apply the rubric's "One concept, one canonical place" rule, including the
@@ -114,6 +113,5 @@ Subagent (general-purpose):
 - `[ASPECTS_PATH]` - only when reviewing an outward message: absolute path to `send-confidence/uncertainty-aspects.md`
 - `[THREAD_PATH]` - only when reviewing an outward message: absolute path to the recipient's last message and the thread around it, or "none" when there is no earlier exchange
 - `[TEXT_OR_DIFF_PATH]` - REQUIRED: the file or diff under review
-- `[SKILL_FILES]` - only when reviewing skill prose: absolute paths to every markdown file in the skill's folder and every file the skill names outside it
+- `[LINKED_DOCS]` - only when reviewing shipped prose: absolute paths to the linked docs that step 1 of `writing-review`'s "How to run it" collects
 - `[SCRIPT_PATHS]` - only when reviewing skill prose: absolute paths to the scripts the skill runs
-- `[MODEL]` - the reviewer model

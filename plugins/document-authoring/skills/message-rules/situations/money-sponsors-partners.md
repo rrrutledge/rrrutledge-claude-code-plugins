@@ -42,5 +42,5 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 - Under **Energizing close**: When onboarding a partner or sponsor, that close can be the concrete next step their deliverable unlocks - for a just-published sponsorship or asset, a coordinated announcement they can amplify too.
 - Under **Energizing close**: **Exception — a sponsor or partner relationship may carry an offer of further help in its warm close, except in a reply to critical feedback (see **Core voice**).**
-  In a sponsor or partner close the offer counts as warmth, and genuine personal warmth about the relationship may accompany it or stand in its place.
+  In a sponsor or partner close the offer counts as warmth, and genuine personal warmth about the relationship, where the history supports it (see **Register** in the core), may accompany it or stand in its place.
   **Exception to that latitude - when the sponsor or partner has said they're unsure about renewing, the close is a direct question about how to make the engagement more valuable to their organization, after the no-pressure release per **Core voice**.**

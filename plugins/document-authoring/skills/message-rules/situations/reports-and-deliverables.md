@@ -19,10 +19,11 @@ Use for: Confluence specs, how-to guides, PRDs, PR descriptions, Word docs, publ
 - **Summarize — give the gist, hold the detail.**
   Even formal replies lead with the point and the few facts that matter, and let the reader ask for the full breakdown.
   Resist listing every permission, alternative, and implementation note.
-- **When a document is attached or linked, the body summarizes — it doesn't restate what's attached.**
-  Applies equally to a chat link that auto-unfurls a rich preview (Slack, Teams). Give a few high-level points, point to the document, and end there — no follow-on offer, no restated checklist.
+- **A document handed over takes a few high-level points at most** (the gist that **Leave what a handed-over link or attachment holds for the reader to open** under **Links** in the core allows).
+  Applies equally to a chat link that auto-unfurls a rich preview (Slack, Teams).
+  Point to the document and end there, with no follow-on offer and no restated checklist.
   **Holds in conversational/1on1 register too, not formal writing only** — even a warm email handing a contact a resource compresses to one gist sentence ("a cost model, in team hours, of what the shared tooling saves") rather than itemizing the document's sections, its methodology, or how it's meant to be read, and ends right after it with no closing "let me know what you think" unless their reaction is the ask (see **Handing off a finished deliverable**); otherwise the link and the one line are the whole message.
-  **When the attachment itself is the answer, drop the summary too** — say what it is, point at it, and carry in the body only what the attachment leaves out, never the facts it already states.
+  **When the attachment itself is the answer, drop the summary too:** say what it is and point at it.
   This covers an image or screenshot of the thing, where any description just repeats the picture (except a screenshot of an unwanted element, per **Screenshot an unwanted element; state a missing one in text**), a linked how-to whether or not the reader asked for it (keep the link, and let the how-to alone carry its steps, any ask for what those steps require, and any timing they promise), and equally a document sent because someone asked for exactly what it contains (a prospectus in answer to "what are the options?"): pulling its contents into the body pre-empts the read and buries the one line that matters.
   **A handoff or acknowledgement completes the current item and says nothing about what happens next.**
   A sentence about a later step the recipient has no part in (who will review the item, what the org does with it) is a helper tail and gets cut, whether it forecasts the step or states it as a plain fact; only a closing line that names no step, owner, or timing stays.

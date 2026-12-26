@@ -8,6 +8,8 @@ import os
 import re
 import shlex
 
+from .paths import is_null_device
+
 # Sentinel returned by first_word for a pure variable assignment (no command).
 ASSIGNMENT_ONLY = '__assignment__'
 
@@ -727,7 +729,7 @@ def open_groups(cmd):
     return ''.join(chars).strip()
 
 
-def rewrite_for_judging(cmd, keep_groups=False):
+def rewrite_for_judging(cmd, keep_groups=False, group_jobs=False):
     """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with the line
     continuations bash drops removed (so `$\\<newline>(` reads as `$(`), brace
     expansions written out (expand_braces) and subshell groups opened
@@ -740,10 +742,14 @@ def rewrite_for_judging(cmd, keep_groups=False):
     `unsure` is True when this scan can't tell how bash reads the command: a `#`
     right after `)`, `|`, `<`, or `>`; any `#` or `&` that follows a `$`,
     backtick, `[`, `{`, or a `(` that opens no subshell group, each of which
-    opens syntax with its own rules; a `#` or `&` inside a subshell group; or a
-    quote left open. A `#` or `&` in doubt stays as written. A `case` pattern's
+    opens syntax with its own rules; a `#` inside a subshell group, or a `&`
+    there unless `group_jobs`; or a quote left open. A `#` or `&` in doubt stays as written. A `case` pattern's
     `)` inside a group reads as the group's end; the call still prompts, since
-    `case` is untrusted."""
+    `case` is untrusted.
+
+    `group_jobs` reads a `&` inside a subshell group as the control operator
+    too. The hook uses that reading for a command that waits on its jobs
+    (hook.handle_bash)."""
     rewritten = list(cmd)
     unsure = False
     backgrounded = False
@@ -782,7 +788,8 @@ def rewrite_for_judging(cmd, keep_groups=False):
             comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
             background = (ch == '&' and cmd[tok.pos + 1:].replace('\\\n', '')[:1] not in ('&', '>')
                           and prev not in ('<', '>', '|', ';', '&'))
-            if (comment or background) and (nested or any(groups) or (comment and prev in (')', '|', '<', '>'))):
+            in_group = any(groups) and not (group_jobs and background)
+            if (comment or background) and (nested or in_group or (comment and prev in (')', '|', '<', '>'))):
                 unsure = True
             elif comment:
                 while not tok.at_end() and tok.peek() != '\n':
@@ -1009,7 +1016,7 @@ class Redirection:
     def feeds_input(self):
         """True when it hands the program input the hook never reads: a file
         other than /dev/null, a here-string, or a here-document."""
-        if self.word() == '/dev/null':
+        if is_null_device(self.word()):
             return False
         return self.operator in _INPUT_OPERATORS or (self.operator == '<&' and not self._copies_stream())
 

@@ -52,9 +52,11 @@ class FakeRun:
     def __init__(self, script):
         self.script = script
         self.calls = []
+        self.envs = []
 
-    def __call__(self, cmd, cwd=None, timeout=None):
+    def __call__(self, cmd, cwd=None, timeout=None, env=None):
         self.calls.append((cmd, cwd))
+        self.envs.append((cmd, env))
         for prefix, result in self.script:
             if cmd[:len(prefix)] == prefix:
                 if isinstance(result, list):
@@ -68,7 +70,8 @@ class FakeRun:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self._saved = {k: getattr(ship, k) for k in ('run', 'CACHE', 'INSTALLED', 'HOME', 'PLUGINS_HOME', 'POLL_SECONDS', 'GH_REPO')}
+        self._saved = {k: getattr(ship, k) for k in ('run', 'CACHE', 'INSTALLED', 'HOME', 'PLUGINS_HOME', 'POLL_SECONDS', 'GH_REPO', 'account_dirs')}
+        ship.account_dirs = lambda: [None]
         self.tmp = Path(tempfile.mkdtemp())
         ship.PLUGINS_HOME = self.tmp / 'plugins_home'
         ship.CACHE = self.tmp / 'cache'
@@ -563,6 +566,62 @@ class Sync(Base):
         rows = ship.sync()
         self.assertIn(('drainer', 'launcher', 'ok'), rows)
         self.assertEqual((ship.HOME / '.claude' / 'drainer' / 'launch-drainer.py').read_text(), 'new')
+
+    def test_sync_updates_each_account_from_its_own_install_list(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'user'}]})
+        backup = self.tmp / '.claude-backup'
+        (backup / 'plugins').mkdir(parents=True)
+        (backup / 'plugins' / 'installed_plugins.json').write_text(
+            json.dumps({'plugins': {f'b@{m}': [{'scope': 'user'}]}}), encoding='utf-8')
+        ship.account_dirs = lambda: [None, str(backup)]
+        fake = self.fake([])
+        self.assertEqual(ship.sync(), [('a', 'user', 'ok'), ('b', 'user in .claude-backup', 'ok')])
+        accounts = [(c[3], env.get('CLAUDE_CONFIG_DIR')) for c, env in fake.envs if c[:3] == ['claude', 'plugin', 'update']]
+        self.assertEqual(accounts, [(f'a@{m}', None), (f'b@{m}', str(backup))])
+
+    def test_post_step_reads_the_cache_of_the_account_that_updated(self):
+        m = ship.MARKETPLACE
+        backup = self.tmp / '.claude-backup'
+        cached = backup / 'plugins' / 'cache' / m / 'drainer' / '2.0.0' / 'skills' / 'drainer' / 'scripts'
+        cached.mkdir(parents=True)
+        (cached / 'launch-drainer.py').write_text('backup')
+        (backup / 'plugins' / 'installed_plugins.json').write_text(
+            json.dumps({'plugins': {f'drainer@{m}': [{'scope': 'user'}]}}), encoding='utf-8')
+        self.write_installed({})
+        (ship.HOME / '.claude' / 'drainer').mkdir(parents=True)
+        ship.account_dirs = lambda: [None, str(backup)]
+        self.fake([])
+        self.assertIn(('drainer', 'launcher', 'ok'), ship.sync())
+
+    def test_an_account_with_the_marketplace_and_nothing_installed_is_refreshed(self):
+        self.write_installed({})
+        backup = self.tmp / '.claude-backup'
+        (backup / 'plugins').mkdir(parents=True)
+        (backup / 'plugins' / 'installed_plugins.json').write_text('{}', encoding='utf-8')
+        (backup / 'plugins' / 'known_marketplaces.json').write_text(
+            json.dumps({ship.MARKETPLACE: {}}), encoding='utf-8')
+        ship.account_dirs = lambda: [None, str(backup)]
+        fake = self.fake([])
+        ship.sync()
+        self.assertEqual(len(fake.ran(['claude', 'plugin', 'marketplace', 'update'])), 2)
+
+    def test_one_accounts_broken_install_list_leaves_the_others_synced(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'user'}]})
+        backup = self.tmp / '.claude-backup'
+        (backup / 'plugins').mkdir(parents=True)
+        (backup / 'plugins' / 'installed_plugins.json').write_text('{', encoding='utf-8')
+        ship.account_dirs = lambda: [None, str(backup)]
+        self.fake([])
+        rows = ship.sync()
+        self.assertEqual(rows[0], ('a', 'user', 'ok'))
+        self.assertTrue(rows[1][2].startswith('ERR'))
+
+    def test_sync_only_exits_1_on_an_err_row(self):
+        self.fake([(['git'], done(returncode=1))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ship.main(['--sync-only']), 1)
 
     def test_missing_installed_file_is_an_error_row(self):
         self.assertTrue(ship.sync()[0][2].startswith('ERR'))

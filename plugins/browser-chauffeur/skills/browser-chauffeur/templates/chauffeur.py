@@ -17,6 +17,14 @@ Default (persistent) mode - launch or reuse:
   The persistent browser stays running across Claude instances. DO NOT kill it
   manually - this preserves your logged-in sessions for future tasks.
 
+Site mode - the same, for a site whose terms ask agents to identify themselves:
+    python chauffeur.py --site amazon.com
+
+  Launches or reuses that site's own persistent browser, with its own profile
+  and state file. Its user agent ends in Agent/<name>, the name coming from
+  BROWSER_CHAUFFEUR_AGENT, so every request says an agent sent it. The other
+  modes launch browsers that cannot reach such a site (sites.json lists them).
+
 Fresh mode (one-off, temporary browser):
     python chauffeur.py --fresh --port 9222 --url https://example.com
 
@@ -44,6 +52,7 @@ import socket
 import subprocess
 import sys
 import time
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -78,8 +87,25 @@ EDGE_AWAKE_DISABLE_FEATURES = (
 
 # Global state directory shared across all Claude instances
 CHAUFFEUR_DIR = Path.home() / ".claude" / "browser-chauffeur"
-STATE_FILE = str(CHAUFFEUR_DIR / "state.json")
-PERSISTENT_PROFILE = str(CHAUFFEUR_DIR / "profile")
+
+# Per-site rules, shared with site-pacing.js, whose header describes the fields.
+SITES = json.loads(Path(__file__).with_name("sites.json").read_text(encoding="utf-8"))
+LABELED_SITES = [site for site, rules in SITES.items() if rules.get("requiresAgentLabel")]
+# The name an agent gives itself on those sites, such as "MyAgent (runs on Claude)".
+AGENT_NAME = os.environ.get("BROWSER_CHAUFFEUR_AGENT", "").strip()
+
+# A site's browser takes its port from here, clear of the regular browser's
+# range: scripts default to 9222, and a labeled browser there would name the
+# agent to every site they visit.
+PORT_START = 9222
+SITE_PORT_START = 9232
+PORT_COUNT = 5
+
+
+def state_file(site: str | None = None) -> Path:
+    return CHAUFFEUR_DIR / (f"state-{site}.json" if site else "state.json")
+
+
 # One file per open tab: tabs/<ownerPid>-<targetId>.json, with mtime as the
 # tab's last-activity time. Owner and targetId live in the filename, so the
 # sweep answers "whose session has ended" from a directory listing alone. See
@@ -115,7 +141,7 @@ def is_port_available(port: int) -> bool:
     return True
 
 
-def find_free_port(start: int = 9222, count: int = 5) -> int | None:
+def find_free_port(start: int = PORT_START, count: int = PORT_COUNT) -> int | None:
     for port in range(start, start + count):
         if is_port_available(port):
             return port
@@ -355,13 +381,38 @@ def _resolve_owner_pid() -> int | None:
     return None
 
 
-def is_cdp_alive(port: int) -> bool:
+def devtools_json(port: int, path: str, timeout: int, shape: type):
+    """A DevTools endpoint's answer, or None when nothing on the port gives one
+    of that shape: the browser is silent, or another program holds the port."""
     try:
-        resp = urlopen(f"http://localhost:{port}/json/version", timeout=2)
-        data = json.loads(resp.read())
-        return "Browser" in data
-    except (URLError, OSError, json.JSONDecodeError, KeyError):
-        return False
+        data = json.loads(urlopen(f"http://localhost:{port}/{path}", timeout=timeout).read())
+    except (OSError, HTTPException, ValueError):
+        return None
+    return data if isinstance(data, shape) else None
+
+
+def browser_version(port: int) -> dict:
+    """What the browser on this port says it is; empty when none answers."""
+    return devtools_json(port, "json/version", 2, dict) or {}
+
+
+def is_cdp_alive(port: int) -> bool:
+    return "Browser" in browser_version(port)
+
+
+def page_ids(port: int) -> set[str] | None:
+    """The browser's open page ids, or None when /json doesn't answer."""
+    targets = devtools_json(port, "json", 5, list)
+    if targets is None:
+        return None
+    return {t["id"] for t in targets if t.get("type") == "page" and "id" in t}
+
+
+def persistent_ports() -> list[int]:
+    """The port of every persistent browser still listening. One that listens
+    without answering is included, so its tabs read as unknown, not gone."""
+    states = [load_state(site) for site in (None, *SITES)]
+    return [s["port"] for s in states if s and not is_port_available(s["port"])]
 
 
 def sweep_tabs(port: int) -> None:
@@ -399,16 +450,17 @@ def sweep_tabs(port: int) -> None:
     # for the target list isn't in the answer, so treating its file as stale
     # would strip a brand-new tab of its owner.
     snapshot_ms = int(time.time() * 1000)
-    try:
-        resp = urlopen(f"http://localhost:{port}/json", timeout=5)
-        targets = json.loads(resp.read())
-    except (URLError, OSError, json.JSONDecodeError):
+    targets = devtools_json(port, "json", 5, list)
+    if targets is None:
         return
 
     live = {t["id"]: t for t in targets if t.get("type") == "page" and "id" in t}
     if not live:
         return
 
+    # Every persistent browser records its tabs in the same place, so a tab
+    # missing here is gone only when each of the others answers without it.
+    others = [page_ids(p) for p in persistent_ports() if p != port]
     recs: dict[str, TabRecord] = {}
     for rec in read_tabs():
         if rec.target_id in live:
@@ -419,7 +471,8 @@ def sweep_tabs(port: int) -> None:
             prev = recs.get(rec.target_id)
             if prev is None or (prev.owner_pid is None and rec.owner_pid is not None):
                 recs[rec.target_id] = rec
-        elif rec.last_active_ms < snapshot_ms:
+        elif (rec.last_active_ms < snapshot_ms
+              and all(ids is not None and rec.target_id not in ids for ids in others)):
             # The tab is gone and its file predates the snapshot, so it is
             # genuinely stale. A file newer than the snapshot belongs to a tab
             # opened after we looked - leave it be.
@@ -510,17 +563,17 @@ def sweep_tabs(port: int) -> None:
         print(f"Swept {closed} tab(s) to keep the browser healthy.")
 
 
-def load_state() -> dict | None:
+def load_state(site: str | None = None) -> dict | None:
     try:
-        with open(STATE_FILE, encoding="utf-8") as f:
+        with open(state_file(site), encoding="utf-8") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
         return None
 
 
-def save_state(pid: int, port: int, profile_dir: str) -> None:
-    Path(STATE_FILE).parent.mkdir(parents=True, exist_ok=True)
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
+def save_state(pid: int, port: int, profile_dir: str, site: str | None = None) -> None:
+    CHAUFFEUR_DIR.mkdir(parents=True, exist_ok=True)
+    with open(state_file(site), "w", encoding="utf-8") as f:
         json.dump({"pid": pid, "port": port, "profile_dir": profile_dir}, f)
 
 
@@ -532,38 +585,33 @@ def close_owned_tabs() -> int:
     owner is this session's CLAUDE_PID - the session's own claude process, the same
     owner the open path (tab-registry.js ownerInfo) records. Uses the raw CDP HTTP
     endpoint (never auto-attaches, can't hang, and closes a tab whose renderer is
-    wedged), only ever touches this session's own tabs, and never closes the
-    browser's last remaining page. Best-effort.
+    wedged), only ever touches this session's own tabs, and never closes a
+    browser's last remaining page. Covers every persistent browser. Best-effort.
     """
     owner = _resolve_owner_pid()
     if owner is None:
         print("No CLAUDE_PID set (not running under a Claude session) - nothing owned to close.")
         return 0
 
-    state = load_state()
-    if not state or not is_cdp_alive(state["port"]):
+    pages = {port: page_ids(port) for port in persistent_ports()}
+    if not pages:
         print("No live browser - nothing to close.")
         return 0
-    port = state["port"]
-
-    try:
-        resp = urlopen(f"http://localhost:{port}/json", timeout=5)
-        targets = json.loads(resp.read())
-    except (URLError, OSError, json.JSONDecodeError):
-        print("The browser's /json endpoint did not answer.")
-        return 0
-    live = {t["id"] for t in targets if t.get("type") == "page" and "id" in t}
-    open_count = len(live)
+    silent = [port for port, ids in pages.items() if ids is None]
+    if silent:
+        print(f"The browser on port {', '.join(map(str, silent))} did not answer.")
 
     closed = 0
     for rec in read_tabs():
         if rec.owner_pid != owner:
             continue  # another session's tab, or one nobody claimed
-        if rec.target_id not in live:
-            rec.remove()  # my tab, already gone
+        port = next((p for p, ids in pages.items() if ids and rec.target_id in ids), None)
+        if port is None:
+            if not silent:
+                rec.remove()  # my tab, already gone
             continue
-        # Close my own tabs, but never the browser's last remaining page.
-        if open_count <= 1:
+        # Close my own tabs, but never a browser's last remaining page.
+        if len(pages[port]) <= 1:
             continue
         try:
             urlopen(f"http://localhost:{port}/json/close/{rec.target_id}", timeout=5).read()
@@ -571,7 +619,7 @@ def close_owned_tabs() -> int:
             continue
         rec.remove()
         closed += 1
-        open_count -= 1
+        pages[port].discard(rec.target_id)
 
     print(f"Closed {closed} tab(s) owned by this session.")
     return 0
@@ -614,15 +662,6 @@ def started(session: dict) -> str:
         return "unknown"
 
 
-def page_ids(port: int) -> set[str] | None:
-    """The browser's open page ids, or None when /json doesn't answer."""
-    try:
-        targets = json.loads(urlopen(f"http://localhost:{port}/json", timeout=5).read())
-    except (URLError, OSError, json.JSONDecodeError):
-        return None
-    return {t["id"] for t in targets if t.get("type") == "page" and "id" in t}
-
-
 def hung_tab_owners(target_ids: list[str]) -> int:
     """Close each hung tab a connect timeout named, and name its owner.
 
@@ -642,23 +681,28 @@ def hung_tab_owners(target_ids: list[str]) -> int:
       CLOSED         - closed now; when another running Claude session owned
                        it, the report carries that session's name and the
                        message to send it
-      NOT CLOSED     - the close failed, it is the browser's last page, or the
-                       tab holding a named frame could not be found
+      NOT CLOSED     - the close failed, it is the browser's last page, the
+                       tab holding a named frame could not be found, or no
+                       browser that answered holds it while another is silent
     An iframe target is reported through the page that holds it. The next step
     for each verdict: SKILL.md Resilient Connection.
     """
-    state = load_state()
-    if not state or not is_cdp_alive(state["port"]):
+    ports = persistent_ports()
+    if not ports:
         print("No live browser - nothing to look up.")
         return 1
-    port = state["port"]
-    sweep_tabs(port)
-    try:
-        resp = urlopen(f"http://localhost:{port}/json", timeout=5)
-        targets = {t["id"]: t for t in json.loads(resp.read()) if "id" in t}
-    except (URLError, OSError, json.JSONDecodeError):
-        print("The browser's /json endpoint did not answer.")
-        return 1
+    targets = {}
+    port_of = {}
+    silent = []
+    for port in ports:
+        sweep_tabs(port)
+        listed = devtools_json(port, "json", 5, list)
+        if listed is None:
+            silent.append(str(port))
+        for t in listed or []:
+            if "id" in t:
+                targets[t["id"]] = t
+                port_of[t["id"]] = port
 
     recs = {r.target_id: r for r in read_tabs() if r.owner_pid is not None}
     me = _resolve_owner_pid()
@@ -666,6 +710,9 @@ def hung_tab_owners(target_ids: list[str]) -> int:
     reported = set()
     for tid in target_ids:
         t = targets.get(tid)
+        if not t and silent:
+            print(f"NOT CLOSED {tid} - it may be in the browser on port {', '.join(silent)}, which did not answer.")
+            continue
         if not t:
             print(f"GONE {tid} - the tab is already gone; retry the script.")
             continue
@@ -674,6 +721,7 @@ def hung_tab_owners(target_ids: list[str]) -> int:
         if tid in reported:
             continue
         reported.add(tid)
+        port = port_of[tid]
         label = f'"{t.get("title") or "(untitled)"}" ({t.get("url", "")}, target {tid})'
         if t.get("type") != "page":
             print(f"NOT CLOSED {label} - the tab holding this frame could not be found.")
@@ -774,10 +822,48 @@ def turn_off_sleeping_tabs(profile_dir: str) -> None:
             pass
 
 
-def launch_browser(port: int, url: str, profile_dir: str) -> tuple[str, int]:
+def major_version(browser_path: str) -> int:
+    """The executable's own major version. The version folders beside it can
+    already hold an update that takes effect only at a later launch."""
+    api = ctypes.WinDLL("version")
+    info = ctypes.create_string_buffer(api.GetFileVersionInfoSizeW(browser_path, None))
+    api.GetFileVersionInfoW(browser_path, 0, len(info), info)
+    fixed, size = ctypes.POINTER(wintypes.DWORD)(), wintypes.UINT()
+    if not api.VerQueryValueW(info, "\\", ctypes.byref(fixed), ctypes.byref(size)):
+        raise OSError(f"no version recorded in {browser_path}")
+    return fixed[2] >> 16  # high word of VS_FIXEDFILEINFO.dwFileVersionMS
+
+
+def labeled_user_agent(browser_path: str) -> str:
+    """The browser's normal user agent, which carries only its major version,
+    with the agent's name added."""
+    major = major_version(browser_path)
+    edge = f" Edg/{major}.0.0.0" if browser_path == EDGE_PATH else ""
+    return (f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            f"Chrome/{major}.0.0.0 Safari/537.36{edge} Agent/{AGENT_NAME}")
+
+
+def blocked_hosts_arg() -> str:
+    """The switch that makes every labeled site unreachable, whether a script, a
+    click, a redirect, or a typed address asks for it."""
+    rules = []
+    for site in LABELED_SITES:
+        rules += [f"MAP {site} ~NOTFOUND", f"MAP *.{site} ~NOTFOUND"]
+        for host in SITES[site].get("except", []):
+            rules += [f"EXCLUDE {host}", f"EXCLUDE *.{host}"]
+    return f"--host-resolver-rules={', '.join(rules)}"
+
+
+def launch_browser(port: int, url: str, profile_dir: str, site: str | None = None) -> tuple[str, int]:
     Path(profile_dir).mkdir(parents=True, exist_ok=True)
 
+    browser_path = next((p for p in (EDGE_PATH, CHROME_PATH) if os.path.isfile(p)), None)
+    if browser_path is None:
+        print("No supported browser found (Edge or Chrome)", file=sys.stderr)
+        sys.exit(1)
+
     common_args = [
+        f"--user-agent={labeled_user_agent(browser_path)}" if site else blocked_hosts_arg(),
         f"--remote-debugging-port={port}",
         f"--user-data-dir={profile_dir}",
         "--no-first-run",
@@ -788,24 +874,36 @@ def launch_browser(port: int, url: str, profile_dir: str) -> tuple[str, int]:
         url,
     ]
 
-    if os.path.isfile(EDGE_PATH):
+    if browser_path == EDGE_PATH:
         turn_off_sleeping_tabs(profile_dir)
         features = f"{EDGE_DISABLE_FEATURES},{EDGE_AWAKE_DISABLE_FEATURES},{AWAKE_DISABLE_FEATURES}"
         cmd = [EDGE_PATH, f"--disable-features={features}", *common_args]
         browser_name = "Edge"
-    elif os.path.isfile(CHROME_PATH):
+    else:
         cmd = [CHROME_PATH, f"--disable-features={AWAKE_DISABLE_FEATURES}", *common_args]
         browser_name = "Chrome"
-    else:
-        print("No supported browser found (Edge or Chrome)", file=sys.stderr)
-        sys.exit(1)
 
     proc = subprocess.Popen(cmd)
     return browser_name, proc.pid
 
 
-def run_persistent(url: str) -> int:
-    state = load_state()
+def is_labeled(port: int) -> bool:
+    """Whether the browser itself reports the agent's name, so a port is handed
+    out for a labeled site only when its requests will carry it."""
+    if browser_version(port).get("User-Agent", "").endswith(f" Agent/{AGENT_NAME}"):
+        return True
+    print(f"The browser on port {port} does not identify itself as Agent/{AGENT_NAME}. "
+          "Close that browser window, then run this again.", file=sys.stderr)
+    return False
+
+
+def run_persistent(url: str, site: str | None = None) -> int:
+    if site and not AGENT_NAME:
+        print(f"{site} asks agents to identify themselves, and this agent has no name yet.\n"
+              'Set the BROWSER_CHAUFFEUR_AGENT environment variable, such as "MyAgent (runs on Claude)".',
+              file=sys.stderr)
+        return 1
+    state = load_state(site)
     if state:
         pid, port, profile_dir = state["pid"], state["port"], state["profile_dir"]
         # Edge process sharing can change PIDs - if CDP responds, browser is alive
@@ -813,6 +911,8 @@ def run_persistent(url: str) -> int:
             # Reap orphaned, aged-out, and over-the-cap tabs before handing the
             # browser back - keeps the target count low so connectOverCDP stays
             # healthy and the browser can't accumulate enough tabs to crash.
+            if site and not is_labeled(port):
+                return 1
             sweep_tabs(port)
             print(f"Reusing existing browser on port {port} (original PID {pid})")
             print(f"PID={pid}")
@@ -823,12 +923,14 @@ def run_persistent(url: str) -> int:
             print(f"Warning: PID {pid} running but CDP port {port} not responding. Launching new browser.")
             # PID exists but CDP dead - likely a different process reused the PID
 
-    port = find_free_port()
+    start = SITE_PORT_START if site else PORT_START
+    port = find_free_port(start)
     if port is None:
-        print("No available port in range 9222-9226", file=sys.stderr)
+        print(f"No available port in range {start}-{start + PORT_COUNT - 1}", file=sys.stderr)
         return 1
 
-    browser_name, pid = launch_browser(port, url, PERSISTENT_PROFILE)
+    profile_dir = str(CHAUFFEUR_DIR / (f"profile-{site}" if site else "profile"))
+    browser_name, pid = launch_browser(port, url, profile_dir, site)
 
     # Verify CDP port actually bound (Edge process sharing can prevent it)
     print(f"Launched {browser_name} (PID {pid}), waiting for CDP on port {port}...")
@@ -841,16 +943,19 @@ def run_persistent(url: str) -> int:
         print("1. Close ALL Edge windows (personal browser too)", file=sys.stderr)
         print("2. Run: taskkill /F /IM msedge.exe", file=sys.stderr)
         print("3. Try launching again", file=sys.stderr)
-        print(f"\nIf that doesn't work, try --fresh mode with a different port:", file=sys.stderr)
-        print(f"  python chauffeur.py --fresh --port 9226 --url {url}", file=sys.stderr)
+        if not site:  # a fresh browser has no label, so it can't reach a labeled site
+            print(f"\nIf that doesn't work, try --fresh mode with a different port:", file=sys.stderr)
+            print(f"  python chauffeur.py --fresh --port 9226 --url {url}", file=sys.stderr)
         return 1
 
-    save_state(pid, port, PERSISTENT_PROFILE)
+    save_state(pid, port, profile_dir, site)
+    if site and not is_labeled(port):
+        return 1
 
     print(f"[OK] {browser_name} on port {port} (PID {pid})")
     print(f"PID={pid}")
     print(f"PORT={port}")
-    print(f"PROFILE_DIR={PERSISTENT_PROFILE}")
+    print(f"PROFILE_DIR={profile_dir}")
     return 0
 
 
@@ -877,6 +982,8 @@ def main() -> int:
                    help="Launch a one-off browser with a unique profile (old behavior)")
     p.add_argument("--port", type=int, default=None,
                    help="CDP port (required for --fresh, ignored in persistent mode)")
+    p.add_argument("--site", choices=LABELED_SITES,
+                   help="Launch or reuse the browser that identifies itself as an agent to this site")
     p.add_argument("--url", default="about:blank",
                    help="Initial URL (default: about:blank)")
     p.add_argument("--profile-dir", default=None,
@@ -893,13 +1000,16 @@ def main() -> int:
     if args.hung_tabs:
         return hung_tab_owners(args.hung_tabs)
 
+    if args.site and (args.fresh or args.url != p.get_default("url")):
+        p.error("--site only launches or reuses its persistent browser; open pages there with openTab, "
+                "which paces them")
     if args.fresh:
         if args.port is None:
             print("--port is required with --fresh", file=sys.stderr)
             return 1
         return run_fresh(args.port, args.url, args.profile_dir)
 
-    return run_persistent(args.url)
+    return run_persistent(args.url, args.site)
 
 
 if __name__ == "__main__":
