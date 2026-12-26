@@ -8,7 +8,9 @@ also holds a single-instance lock, so a second start from any other path exits a
 
 Two threads:
   - the dispatch loop (the main thread) runs `dispatch()` every `dispatch_interval` seconds, and at once
-    whenever a feed cycle finishes, so new items wait seconds for a slot;
+    whenever a feed cycle finishes, so new items wait seconds for a slot. The first pass waits for the
+    first feed cycle to end, however it ends, so the list it works includes what the sources hold now.
+    It waits at most `first_feed_wait` seconds, so a slow cycle holds up the saved list only that long;
   - the feed thread runs the feed command as a subprocess, starting each cycle `feed_interval` seconds
     after the previous one started, or straight away when one ran longer than that, so an overrun never
     makes the next cycle skip. A cycle that runs past `feed_timeout` is killed and the next one starts.
@@ -133,8 +135,8 @@ def kill_tree(proc):
 
 
 def run(runtime_dir, dispatch, feed_cmd, *, dispatch_interval=60, feed_interval=300, feed_timeout=1800,
-        max_age=4 * 3600, max_rss_mb=600, should_recycle=None, clock=time.monotonic, log=None,
-        popen=subprocess.Popen):
+        first_feed_wait=600, max_age=4 * 3600, max_rss_mb=600, should_recycle=None, clock=time.monotonic,
+        log=None, popen=subprocess.Popen):
     """Run the keeper until it recycles. Returns "locked" when another keeper holds the lock, else the
     recycle reason."""
     log = log or Log(os.path.join(runtime_dir, LOG_FILE))
@@ -177,6 +179,8 @@ def run(runtime_dir, dispatch, feed_cmd, *, dispatch_interval=60, feed_interval=
     feeder = threading.Thread(target=feed_loop, name="drainer-feed", daemon=True)
     feeder.start()
     try:
+        wake.wait(first_feed_wait)
+        wake.clear()
         while not reason:  # a recycle the feed thread decided (a new version installed) runs no further pass
             try:
                 dispatch()

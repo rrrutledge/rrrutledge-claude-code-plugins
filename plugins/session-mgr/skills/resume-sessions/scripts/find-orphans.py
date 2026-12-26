@@ -25,12 +25,14 @@ Run directly, prints JSON to stdout:
     [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456"}, ...]
 A session found through its job record also carries "ended_at", when the service last touched it,
 and "waiting", whether it ended on a message saying what it needs from Russell.
+When `claude agents` can't be read, it prints no list and exits 1 with the reason on stderr.
 
 Shared by two callers:
   - the resume-sessions skill, from its Step 1
   - the drainer's orphan-sessions-adapter.py, via subprocess, resolved to the newest
     installed copy of this plugin (see that adapter's _find_orphans_script())
 """
+import getpass
 import json
 import os
 import re
@@ -72,8 +74,11 @@ RESPAWNS_AT_ONCE = 8
 # began losing sessions on 2026-09-28; everything older predates that and is left where it lies, so
 # older job records aren't mass-resurrected.
 JOBS_SINCE = datetime(2026, 9, 28, tzinfo=timezone.utc)
-# A job touched within this window is left for the next run: a session launched or woken just after
-# `claude agents` was read isn't listed yet, and a retirement may still be settling.
+# A job touched within this window is left for the next run when its session has been active since the
+# Windows sign-in: a session launched just after `claude agents` was read isn't listed yet, and a
+# retirement may still be settling. A session quiet since before the sign-in ended with the previous
+# sign-in, so it is listed at once, even though the background service stamps its job afresh on starting.
+# That also lists a quiet session respawned during the scan.
 JOB_SETTLE_GRACE = timedelta(minutes=5)
 # Per retired job, whether it is free of a self-close, keyed by the job's updatedAt - so the transcript
 # tails are read once per updatedAt, not on every drainer cycle.
@@ -231,12 +236,20 @@ def _waiting(job):
     return job.get("state") == "blocked" and not job.get("block")
 
 
-def retired_job_orphans(jobs, active, now=None):
+def signed_in_at():
+    """When this account's Windows sign-in began, as a Unix time, or 0 when Windows reports none. Every
+    session runs inside the sign-in, so all of them end with it. A shut down and power on ends it too,
+    even when Fast Startup carries the uptime clock across."""
+    return min((u.started for u in psutil.users() if u.name == getpass.getuser()), default=0)
+
+
+def retired_job_orphans(jobs, active, signed_in, now=None):
     """Background sessions the service has stopped running without anyone closing them: every job
     record in `jobs` (bg_session.job_records) whose session isn't live, whose state isn't one left
-    alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
-    the settle grace - minus any a resume continued under a new id, which has its own job, and any whose
-    transcript shows an executed self-close or is missing (nothing to resume)."""
+    alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside the
+    settle grace, which a session quiet since before `signed_in` (signed_in_at) skips - minus any a
+    resume continued under a new id, which has its own job, and any whose transcript shows an executed
+    self-close or is missing (nothing to resume)."""
     now = now or datetime.now(timezone.utc)
     # The retention cleanup can delete a transcript after its verdict was cached, so presence is
     # checked every run, from one listing.
@@ -251,7 +264,9 @@ def retired_job_orphans(jobs, active, now=None):
                 or job.get("state") in JOB_STATES_LEFT_ALONE):
             continue
         ended = _parse_time(job.get("updatedAt") or job.get("lastTerminalAt") or job.get("createdAt"))
-        if ended is None or ended < JOBS_SINCE or now - ended < JOB_SETTLE_GRACE:
+        if ended is None or ended < JOBS_SINCE:
+            continue
+        if now - ended < JOB_SETTLE_GRACE and os.path.getmtime(transcripts[sid]) >= signed_in:
             continue
         # The transcript can only change when the session runs again, and every run bumps the job's
         # updatedAt - so read it once per updatedAt.
@@ -360,8 +375,8 @@ def find_confirmed_orphans():
     """Registry entries and retired background jobs whose session isn't currently running, minus
     any that closed themselves on purpose. A session is running when `claude agents` lists it as
     live in any account, when a claude.exe command line names it, or when its recorded pid is still
-    a claude.exe - any one of those is enough. When `claude agents` can't be read at all, nothing
-    is reported: a background session has no process of its own to find, so missing data would
+    a claude.exe - any one of those is enough. Returns None when `claude agents` can't be read at
+    all: a background session has no process of its own to find, so missing data would
     otherwise resurrect every live one.
     Self-closed entries are pruned from the registry in place (not
     just excluded from the return value) so a later run doesn't re-litigate them - same
@@ -370,7 +385,7 @@ def find_confirmed_orphans():
     just means the same (harmless) exclusion happens again next run, never a lost orphan."""
     agents = bg_session.claude_agents()
     if agents is None:
-        return []
+        return None
     active = agent_session_ids(agents) | active_session_ids()
     jobs = list(bg_session.job_records())
     job_ids = {job["sessionId"] for _, job in jobs}
@@ -398,11 +413,14 @@ def find_confirmed_orphans():
                 registry.pop(sid, None)
         bg_session.update_record(REGISTRY_PATH, prune)
     keep_alive(jobs, active)
-    return orphans + retired_job_orphans(jobs, active) + bridgeless_orphans(jobs, active)
+    return orphans + retired_job_orphans(jobs, active, signed_in_at()) + bridgeless_orphans(jobs, active)
 
 
 def main():
-    print(json.dumps(find_confirmed_orphans()))
+    orphans = find_confirmed_orphans()
+    if orphans is None:
+        sys.exit("`claude agents` could not be read, so which sessions are running is unknown")
+    print(json.dumps(orphans))
 
 
 if __name__ == "__main__":
