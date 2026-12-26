@@ -149,7 +149,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
-| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir`, `unzip -n` and Write/Edit may write to |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n` and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
@@ -226,6 +226,7 @@ One that passes goes where its form belongs:
 | Case | Where to add |
 |------|-------------|
 | New tool that is read-only or surely reversible in every form, whatever its arguments | `TRUSTED_COMMANDS` in `trust.py` |
+| A reviewed program's lone `--help` or `--version` | `HELP_OR_VERSION_PROGRAMS` in `approve.py` |
 | A command, or a command and subcommand, that reads in every form whatever words follow, so `xargs` may append arguments to it | `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` |
 | A command that writes, yet nothing `xargs` could append to it does anything that can't be undone | `REVERSIBLE_FOR_UNSEEN_ARGS` in `approve.py` |
 | A program safe only in some forms that [Rule or code](#rule-or-code) puts in data | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |

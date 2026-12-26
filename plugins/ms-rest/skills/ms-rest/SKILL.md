@@ -23,16 +23,12 @@ session-token sniff). The **`ms-graph`** skill is Russell's **personal** Microso
 Graph SDK, `russell.rutledge@outlook.com`). Different auth path, different mailbox. Pick by whose
 mail you mean.
 
-## Invocation (resolve the installed copy)
+## Invocation
 
-These scripts ship inside this plugin, which Claude Code installs into a versioned cache -
-`~/.claude/plugins/cache/<marketplace>/ms-rest/<version>/skills/ms-rest/`. They are **not** copied
-into any consuming repo's `.claude/`, so address them through the cache glob below and run from the
-repo root (the script resolves `.tmp/` relative to your current repo for token caching). The glob
-resolves the installed `ms-rest`; if more than one version is cached, run the newest.
+Address these scripts from this skill's base directory, written `<base directory>` below, and run from the repo root (the script resolves `.tmp/` relative to your current repo for token caching).
 
 ```
-node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js <command>
+node "<base directory>/outlook-mail.js" <command>
 ```
 
 ## Commands
@@ -67,7 +63,7 @@ Recipients accept a plain address string or `{ "address": "...", "name": "..." }
 ## Calendar commands
 
 ```
-node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-calendar.js <command>
+node "<base directory>/outlook-calendar.js" <command>
 ```
 
 | Command | What it does |
@@ -91,7 +87,7 @@ Sending is a separate, gated step (`send-draft --yes`); load `document-authoring
 Drafting lands the message in **Drafts** for Russell to review, edit, and send himself - which also preserves learning from the send (`document-authoring`'s `learn-from-send.md`).
 
 ## AUTH-GLANCE (is a token available?)
-Run `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js token`. `Token OK ✅` means a valid token is cached
+Run `node "<base directory>/outlook-mail.js" token`. `Token OK ✅` means a valid token is cached
 or was just sniffed and the skill is ready. If it reports **"No Mail.ReadWrite token sniffed"**,
 Outlook web needs a signed-in tab on the CDP browser (port 9222) to sniff from. Open one via
 browser-chauffeur (navigate to `https://outlook.cloud.microsoft/mail/` and sign in), or reuse the

@@ -33,7 +33,7 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
+    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
     is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path,
     read_script_file, stray_root_entry,
 )
@@ -393,13 +393,12 @@ def _pytest_stays_in_repo(args, folder=None):
 
 
 def _from_folder(path, folder):
-    """`path` as a program running in `folder` reads it, for the path checks,
-    which read from the working directory (`folder` None). A rooted path, and
-    one starting with `~`, stay as written, so those checks judge or refuse
-    them as they would there."""
-    if folder is None or path.startswith(('~', '/', '\\')):
+    """paths.from_folder for the path checks, which read from the working
+    directory (`folder` None). A path starting with `~` stays as written, so
+    those checks judge or refuse it as they would there."""
+    if folder is None or path.startswith('~'):
         return path
-    return os.path.join(folder, path)
+    return from_folder(path, folder)
 
 
 def _is_pytest_code_path(path, folder):

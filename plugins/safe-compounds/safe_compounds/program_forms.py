@@ -20,7 +20,7 @@ from .config import get_config
 from .checks import _git_read, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
-    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
+    claude_temp_dirs, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
     is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, local_script_path,
     path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
 )
@@ -332,9 +332,7 @@ def _ytdlp_print_files(args):
 def _ytdlp_under(folder, path):
     """Where yt-dlp puts `path` when `folder` is a `-P` folder."""
     path = os.path.expanduser(path)
-    if not folder or path.startswith(('/', '\\')) or os.path.isabs(path):
-        return path
-    return os.path.join(os.path.expanduser(folder), path)
+    return from_folder(path, os.path.expanduser(folder))
 
 
 def _ytdlp_literal(path):
