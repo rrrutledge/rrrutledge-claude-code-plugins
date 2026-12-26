@@ -10,9 +10,9 @@ What happens once he sends or discards a written draft is `learn-from-send.md`.
 
 ## Which sends go out on their own
 
-This section lists every send that send-confidence releases without Russell, and a new kind is recorded here.
-
-- **A proposed Slack or Gmail reaction** that passes the auto-send test (**Reactions**, below).
+`RECORDS` in `send-confidence/send_confidence_model.py` is the one list of what send-confidence may release without Russell.
+An artifact on a record goes out when it still is what was scored and passes the auto-send test (**The model and its weekly refit**, below).
+The comment above the table says how to add work to it, and the `going out without Russell` comment in `send-confidence/send_confidence.py` holds the path every type of artifact takes.
 
 ## How the gate scores a draft
 
@@ -35,13 +35,12 @@ His answer is the outcome, one of three: approving the emoji as proposed counts 
 
 A pull request is a draft too, with message type `code`; the gate scores every PR a `gh pr create` opens, reading the ask from the session transcript, so a code review's mint takes no `--rule-coverage`.
 `send-confidence/code_confidence.py`'s docstring holds what it measures and where its log lives, and `send-confidence/code-aspects.md` holds the judge's scales.
-A PR's outcome is recorded by `ship.py` at merge, with no session step; the same docstring holds what each outcome means and how it is decided.
+The same docstring holds what each PR outcome means, how it is decided, and what records it.
 
 ## The model and its weekly refit
 
-Each `words` or `reaction` draft with a score carries a `model` block; `score` in `send-confidence/send_confidence_model.py` defines the block's fields and the auto-send test.
-`RECORD_KINDS` in the same file lists the kinds judged on their own record.
-The coefficient file that scores every other kind comes from the weekly refit, a plain-code job:
+`score` in `send-confidence/send_confidence_model.py` defines the fields of a scored row's `model` block and the auto-send test.
+The coefficient file that scores every message with no record of its own comes from the weekly refit, a plain-code job:
 
 ```
 python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/refit.py [--dry-run] [--json]

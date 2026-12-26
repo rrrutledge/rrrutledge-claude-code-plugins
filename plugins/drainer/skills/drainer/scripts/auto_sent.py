@@ -1,13 +1,14 @@
 """Everything the pod sent without Russell that no seen digest has listed, as the digest's fixed section.
 
 send-confidence is the one gate an unreviewed send passes through: whatever goes out on the model's
-say-so is logged there with `disposition: "auto-sent"` (`record_auto_sent`), by the script that sent it,
-at the moment it sent. So this reads that log, and every auto-sent action reaches the digest whether or
-not its worker closed out an item, and whatever kind of send it was.
+say-so goes through its `release`, which logs it with `disposition: "auto-sent"` the moment it went, a
+merged PR in a log of its own. So this reads every log, and each auto-sent action reaches the digest whether
+or not its worker closed out an item, and whatever kind of send it was. One whose run died partway, so
+nobody knows whether it went, is listed as that.
 
 The digest launcher (`run-digest.py`) renders the section into the digest seed. The session presents the
 entries, turns each `[raw context ...]` line into one sentence or drops it, and keeps the undo commands
-(listed under a line marking them for the session alone) from Russell. A send undone since (`reaction.py undo`) is listed as undone. The section lists
+(listed under a line marking them for the session alone) from Russell. A send undone since (`reaction.py undo`, or `code_confidence.py undo` for a PR) is listed as undone. The section lists
 every auto-sent draft Russell hasn't seen, and the digest session records the ids it listed as seen by
 running `reported` once he has answered the digest, so a digest that never reaches him leaves its sends
 for the next one.
@@ -19,27 +20,30 @@ CLI:
 """
 import datetime
 import json
+import os
 import sys
 
 NOTHING = "Sent without you since the last digest: nothing."
 
 
 def collect(sc):
-    """Each send logged auto-sent that Russell hasn't seen, oldest first, with whether it was undone since."""
-    events = sc.load_events()
+    """Each send logged auto-sent that Russell hasn't seen, oldest first, with whether it was undone since, and
+    each whose release no outcome followed (`unsettled`)."""
+    events = sc.load_events(sc.EVERY_LOG)
     drafts = sc.fold_drafts(events)
     out = []
-    for e in events:
+    sent = [e for e in events if e.get("event") == "outcome" and e.get("disposition") == "auto-sent"]
+    for e in sent + [d["unsettled"] for d in drafts.values() if d["unsettled"]]:
         did = e.get("draft_id")
-        if e.get("event") != "outcome" or e.get("disposition") != "auto-sent" or not did or drafts[did]["seen"]:
+        if not did or drafts[did]["seen"]:
             continue
         try:
             ts = datetime.datetime.fromisoformat(e.get("ts")).astimezone()
         except (TypeError, ValueError):
             continue
         d = drafts[did]
-        out.append({"draft_id": did, "ts": ts, "scored": d["scored"] or {},
-                    "undone": d["outcome"].get("disposition") == "discarded"})
+        out.append({"draft_id": did, "ts": ts, "scored": d["scored"] or {}, "unsettled": bool(d["unsettled"]),
+                    "undone": (d["outcome"] or {}).get("disposition") == "discarded"})
     return sorted(out, key=lambda s: s["ts"])
 
 
@@ -137,8 +141,12 @@ def describe(sc, sent, facts=None):
     undone = " (undone since)" if sent["undone"] else ""
     if facts and facts.get("unsendable"):
         undone = " (he said no since; the email had already gone)" if sent["undone"] else " (an email, can't be unsent)"
+    if sent.get("unsettled"):
+        undone = " (its run stopped partway, so it may not have gone out)"
     if not r:
         when = sent["ts"].strftime("%b %d").replace(" 0", " ")
+        if scored.get("message_type") == sc.CODE:
+            return f"- **Merged PR** - [{scored['title']}]({scored['url']}/changes) ({when}){undone}"
         return (f"- **{scored.get('channel') or '?'}** - sent a {scored.get('message_type') or 'message'} "
                 f"to {scored.get('recipient') or '?'} ({when}){undone}")
     f = facts
@@ -196,8 +204,13 @@ def section(sc, queue, undo_command, call=slack_json):
         if r:
             facts = gmail_facts(r) if s["scored"].get("channel") == "gmail" else reaction_facts(r, call)
         lines += ["    " + e for e in describe(sc, s, facts).split("\n")]
-        if r and not s["undone"]:
+        if s["undone"]:
+            continue
+        if r:
             undos.append(f"    entry {n} above: {undo_command(s['draft_id'])}")
+        elif s["scored"].get("message_type") == sc.CODE:
+            script = os.path.join(os.path.dirname(os.path.abspath(sc.__file__)), "code_confidence.py")
+            undos.append(f'    entry {n} above: python "{script}" undo --url {s["scored"]["url"]}')
     if undos:
         lines.append("    Undo commands, for you alone, not for Russell (run one when he asks to take a send back):")
         lines += undos
