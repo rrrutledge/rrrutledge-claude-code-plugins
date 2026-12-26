@@ -2,8 +2,30 @@
   "docx2pdf": {
     "paths_inside_repo": true
   },
+  "eslint": {
+    "unless_flags": [
+      "--cache-location",
+      "--fix",
+      "--fix-dry-run",
+      "--fix-type",
+      "--output-file",
+      "-o"
+    ]
+  },
   "ffmpeg": {
     "paths_inside_repo": true
+  },
+  "gcc": {
+    "paths_inside_repo": true
+  },
+  "go": {
+    "subcommands": [
+      "doc",
+      "env",
+      "list",
+      "version",
+      "vet"
+    ]
   },
   "gofmt": {
     "unless_flags": [
@@ -11,6 +33,9 @@
     ]
   },
   "heif-convert": {
+    "paths_inside_repo": true
+  },
+  "magick": {
     "paths_inside_repo": true
   },
   "mise": {
@@ -35,6 +60,24 @@
   "mktemp": {
     "paths_inside_repo": true
   },
+  "mypy": {
+    "unless_flags": [
+      "--any-exprs-report",
+      "--cache-dir",
+      "--cobertura-xml-report",
+      "--html-report",
+      "--index-report",
+      "--install-types",
+      "--junit-format",
+      "--junit-xml",
+      "--linecount-report",
+      "--lineprecision-report",
+      "--txt-report",
+      "--xml-report",
+      "--xslt-html-report",
+      "--xslt-txt-report"
+    ]
+  },
   "pdfimages": {
     "paths_inside_repo": true
   },
@@ -50,6 +93,13 @@
   "pdfunite": {
     "paths_inside_repo": true
   },
+  "prettier": {
+    "unless_flags": [
+      "--cache-location",
+      "--write",
+      "-w"
+    ]
+  },
   "rg": {
     "unless_flags": [
       "--hostname-bin",
@@ -60,9 +110,18 @@
   },
   "ruff": {
     "subcommands": [
+      "check",
+      "format",
       "linter",
       "rule",
       "version"
+    ],
+    "unless_flags": [
+      "--add-noqa",
+      "--fix",
+      "--fix-only",
+      "--output-file",
+      "--unsafe-fixes"
     ]
   },
   "sc": {
@@ -73,6 +132,14 @@
       "query",
       "queryex"
     ]
+  },
+  "shellcheck": {
+    "unless_flags": [
+      "--fix"
+    ]
+  },
+  "soffice": {
+    "paths_inside_repo": true
   },
   "tailscale": {
     "subcommands": [
@@ -104,6 +171,12 @@
     "unless_flags": [
       "--output",
       "-o"
+    ]
+  },
+  "yq": {
+    "unless_flags": [
+      "--inplace",
+      "-i"
     ]
   }
 }
