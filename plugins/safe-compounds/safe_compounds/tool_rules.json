@@ -4,6 +4,8 @@
       "--delete",
       "--file",
       "--set",
+      "--use-device",
+      "-D",
       "-Ds",
       "-S",
       "-d",

@@ -910,5 +910,41 @@
   "tool": "Bash",
   "command": "winget uninstall name",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_allow_9",
+  "tool": "Bash",
+  "command": "arp -a",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_allow_10",
+  "tool": "Bash",
+  "command": "arp -n",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_allow_11",
+  "tool": "Bash",
+  "command": "arp -a -n",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_prompt_9",
+  "tool": "Bash",
+  "command": "arp -d host",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_prompt_10",
+  "tool": "Bash",
+  "command": "arp -s host 00:11:22:33:44:55",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_prompt_11",
+  "tool": "Bash",
+  "command": "arp -f entries.txt",
+  "expect": "PROMPT"
  }
 ]
