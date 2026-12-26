@@ -718,5 +718,35 @@
   "tool": "Bash",
   "command": "arp -d 192.0.2.1",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_nbtstat_allow_1",
+  "tool": "Bash",
+  "command": "nbtstat -A 192.0.2.10",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_nbtstat_allow_2",
+  "tool": "Bash",
+  "command": "nbtstat -n",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_nbtstat_allow_3",
+  "tool": "Bash",
+  "command": "nbtstat -c",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_nbtstat_prompt_1",
+  "tool": "Bash",
+  "command": "nbtstat -R",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_nbtstat_prompt_2",
+  "tool": "Bash",
+  "command": "nbtstat -RR",
+  "expect": "PROMPT"
  }
 ]

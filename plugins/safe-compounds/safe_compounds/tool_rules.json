@@ -91,6 +91,12 @@
       "--xslt-txt-report"
     ]
   },
+  "nbtstat": {
+    "unless_flags": [
+      "-R",
+      "-RR"
+    ]
+  },
   "pdfimages": {
     "paths_inside_repo": true
   },
