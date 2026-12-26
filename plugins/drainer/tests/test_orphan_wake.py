@@ -33,12 +33,12 @@ def check(name, got, want):
 
 
 print("delivering the wake note")
-names = ("live_agent", "session_address", "send_note", "record_note", "_notes_in_transcript")
+names = ("live_agent", "session_address", "send_note", "_notes_in_transcript")
 saved = {n: getattr(poller, n) for n in names}
 tmp = tempfile.mkdtemp(prefix="test-orphan-wake-")
 try:
     notes_seen = {"guid-b": 1}  # b's note already landed; the others hold none yet
-    sent, noted = [], []
+    sent = []
     poller._notes_in_transcript = lambda guid: notes_seen.get(guid, 0)
     poller.live_agent = lambda short, agents: next((a for a in agents if a["id"] == short), None)
     # c is listed but has no inbox yet; d is not listed at all.
@@ -46,18 +46,20 @@ try:
         ("pipe-" + short, None) if short != "c" and poller.live_agent(short, agents) else None)
     messages = []
     poller.send_note = lambda address, message, cwd: sent.append(address) or messages.append(message) or True
-    poller.record_note = lambda guid, n: noted.append((guid, n))
     now = datetime.now(timezone.utc)
     agents = [{"id": short, "sessionId": "guid-" + short, "pid": 1} for short in "abc"]
-    poller.owe_wake_note(tmp, "a", {"session_id": "guid-a", "_id": "orphan-a"}, agents, ("guid-a", 0, 3))
+    poller.owe_wake_note(tmp, "a", {"session_id": "guid-a", "_id": "orphan-a", "waiting": False}, agents,
+                         ("guid-a", 0))
+    poller.owe_wake_note(tmp, "w", {"session_id": "guid-w", "_id": "orphan-w", "waiting": True}, agents, ("guid-w", 0))
     owed = poller._load_wake_notes_owed(tmp)
+    check("a session waiting on Russell is owed none", sorted(owed), ["a"])
     with open(owed["a"]["note_file"], encoding="utf-8") as f:
         check("owing writes session-mgr's orphan wake note to a file", f.read(),
               poller.bg_session.orphan_wake_note(agents))
-    check("with the baseline read before the wake", (owed["a"]["notes"], owed["a"]["typed"]), (0, 3))
+    check("with the baseline read before the wake", owed["a"]["notes"], 0)
     owed.update({short: {"session_id": "guid-" + short, "item": "orphan-" + short, "note_file": "n.md",
-                         "woken_at": now.isoformat(), "notes": 0, "typed": typed}
-                 for short, typed in (("b", 4), ("c", 0))})
+                         "woken_at": now.isoformat(), "notes": 0}
+                 for short in "bc"})
     expired_note = os.path.join(tmp, "wake-d.md")
     open(expired_note, "w").close()
     owed["d"] = {"session_id": "guid-d", "item": "orphan-d", "note_file": expired_note,
@@ -69,18 +71,15 @@ try:
     check("it is sent a short pointer to the note's file",
           messages and messages[0].startswith(poller.WAKE_MARK) and owed["a"]["note_file"].replace("\\", "/")
           in messages[0], True)
-    check("a note already in the transcript is logged with the count as of the wake, not sent again",
-          noted, [("guid-b", 4)])
     left = poller._load_wake_notes_owed(tmp)
-    check("the sent one waits to show up, the unreachable one stays owed, the expired and malformed ones are dropped",
+    check("the sent one waits to show up, the unreachable one stays owed, the landed, expired and malformed ones are dropped",
           sorted(left), ["a", "c"])
     check("the expired one's note file is removed", os.path.exists(expired_note), False)
     poller.deliver_wake_notes(tmp, ".", agents, now)
     check("a confirmed send isn't repeated while it waits to show up", sent, [("pipe-a", None)])
     notes_seen["guid-a"] = 1
     poller.deliver_wake_notes(tmp, ".", agents, now)
-    check("once it shows up it is logged with the count as of the wake", noted[-1], ("guid-a", 3))
-    check("and leaves the owed list", sorted(poller._load_wake_notes_owed(tmp)), ["c"])
+    check("once it shows up it leaves the owed list", sorted(poller._load_wake_notes_owed(tmp)), ["c"])
 finally:
     for n, v in saved.items():
         setattr(poller, n, v)

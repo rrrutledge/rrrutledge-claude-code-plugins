@@ -21,7 +21,6 @@ import bg_session  # noqa: E402
 TMP = tempfile.mkdtemp()
 bg_session.PAUSED_PATH = os.path.join(TMP, "paused.json")
 bg_session.REGISTRY_PATH = os.path.join(TMP, "live-sessions.json")
-bg_session.WAKES_PATH = os.path.join(TMP, "wakes.json")
 
 A, B, C = ("aaaaaaaa-0000-0000-0000-000000000001", "bbbbbbbb-0000-0000-0000-000000000002",
            "cccccccc-0000-0000-0000-000000000003")

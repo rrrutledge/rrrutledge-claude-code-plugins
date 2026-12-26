@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 
 import pytest
 
@@ -73,11 +74,87 @@ def write(path, text):
     return str(path)
 
 
-def test_transcript_dir_mangles_cwd(rm):
-    assert rm.transcript_dir(r"C:\Users\x\Dev\a.b").endswith(os.path.join("projects", "C--Users-x-Dev-a-b"))
+@pytest.mark.parametrize("account", [".claude", ".claude-background"])
+def test_transcript_dirs_covers_every_account(rm, tmp_path, account):
+    folder = tmp_path / account / "projects" / "C--Users-x-Dev-a-b"
+    folder.mkdir(parents=True)
+    assert rm.transcript_dirs(r"C:\Users\x\Dev\a.b") == [str(folder)]
+
+
+def transcript(path, *replies):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps({"type": "assistant", "message": {
+        "model": model, "content": [{"type": "text", "text": text} if text else {"type": "tool_use"}]}}) + "\n"
+        for model, text in replies),
+        encoding="utf-8")
+
+
+def logged(rm):
+    return rm.read_log(rm.log_path("owner/repo", "feature/x"))
+
+
+def test_log_agent_takes_the_reply_and_model_from_its_transcript(rm, tmp_path):
+    transcript(tmp_path / ".claude-background/projects/p/s/subagents/agent-a1.jsonl",
+               ("sonnet", "Reading."), ("sonnet", "CLEAN"))
+    rm.main(["log", "--kind", "design-review", "--agent", "a1"])
+    (entry,) = logged(rm)
+    assert (entry["model"], entry["text"]) == ("sonnet", "CLEAN")
+
+
+def test_log_agent_reads_the_newest_copy_of_its_transcript(rm, tmp_path):
+    for age, account, reply in ((1, ".claude", "Reading."), (2, ".claude-backup", "CLEAN")):
+        path = tmp_path / account / "projects/p/s/subagents/agent-a1.jsonl"
+        transcript(path, ("sonnet", reply))
+        os.utime(path, (age, age))
+    rm.main(["log", "--kind", "lean", "--agent", "a1"])
+    assert logged(rm)[0]["text"] == "CLEAN"
+
+
+@pytest.mark.parametrize("replies", [None, [("sonnet", "Reading."), ("<synthetic>", "API error")],
+                                     [("sonnet", "Reading."), ("sonnet", None)]])
+def test_log_refuses_an_agent_that_never_finished(rm, tmp_path, replies):
+    if replies:
+        transcript(tmp_path / ".claude/projects/p/s/subagents/agent-a1.jsonl", *replies)
+    with pytest.raises(SystemExit):
+        rm.main(["log", "--kind", "lean", "--agent", "a1"])
+
+
+def test_log_file_takes_the_sessions_model(rm, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    transcript(tmp_path / ".claude/projects/p/s1.jsonl", ("opus", "Hello."))
+    rm.main(["log", "--kind", "correctness", "--file", write(tmp_path / "r.md", "None.")])
+    assert logged(rm)[0]["model"] == "opus"
+
+
+def test_miss_counts_against_the_review_it_names(rm, tmp_path, capsys):
+    old = "2026-01-02T00:00:00-06:00"
+    rm.append("owner/repo", "feature/x", kind="design-review", model="opus", at=old, text="CLEAN")
+    rm.append("owner/repo", "feature/x", kind="design-review", model="sonnet", text="CLEAN")
+    rm.append("owner/repo", "other", kind="lean", text="CLEAN")
+    rm.main(["miss", "--pr", URL, "--review", old, "--file", write(tmp_path / "m.md", "The undo fails.")])
+    capsys.readouterr()
+
+    def rows(*args):
+        rm.main(["count", *args])
+        return [line.split() for line in capsys.readouterr().out.splitlines()[1:]]
+
+    recent = [["design-review", "sonnet", "1", "0"], ["lean", "unknown", "1", "0"]]
+    assert rows() == [["design-review", "opus", "1", "1"], *recent]
+    assert rows("--since", "2026-01-03") == recent
+    with pytest.raises(SystemExit):
+        rows("--since", "1/3/2026")
+
+    rm.main(["record", "--pr", URL, "--feedback-file", write(tmp_path / "fb.md", "x")])
+    assert "The undo fails." not in only_brief(tmp_path)
+
+
+def test_miss_refuses_a_review_the_branch_never_logged(rm, tmp_path):
+    with pytest.raises(SystemExit):
+        rm.main(["miss", "--pr", URL, "--review", "2026-01-02T00:00:00-06:00", "--file", write(tmp_path / "m.md", "x")])
 
 
 def test_log_then_record_builds_brief(rm, tmp_path):
+    (tmp_path / ".claude/projects" / re.sub(r"[^A-Za-z0-9-]", "-", os.getcwd())).mkdir(parents=True)
     rm.main(["log", "--kind", "design-note", "--file", write(tmp_path / "note.md", "Design: one call.")])
     rm.main(["log", "--kind", "lean", "--file", write(tmp_path / "reply.md", "CLEAN")])
     rm.main(["record", "--pr", URL, "--feedback-file", write(tmp_path / "fb.md", "Should be a couple lines.")])
