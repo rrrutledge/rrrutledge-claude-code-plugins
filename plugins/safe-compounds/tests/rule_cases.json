@@ -766,5 +766,41 @@
   "tool": "Bash",
   "command": "gh run view 123",
   "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_allow_3",
+  "tool": "Bash",
+  "command": "arp -a",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_allow_4",
+  "tool": "Bash",
+  "command": "arp -n",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_allow_5",
+  "tool": "Bash",
+  "command": "arp -a -N 192.0.2.1",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_prompt_3",
+  "tool": "Bash",
+  "command": "arp -d 192.0.2.1",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_prompt_4",
+  "tool": "Bash",
+  "command": "arp -s 192.0.2.1 00:11:22:33:44:55",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_prompt_5",
+  "tool": "Bash",
+  "command": "arp -f in.txt",
+  "expect": "PROMPT"
  }
 ]

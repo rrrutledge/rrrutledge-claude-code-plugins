@@ -4,12 +4,21 @@
       "--delete",
       "--device",
       "--file",
+      "--hw-type",
+      "--protocol",
       "--set",
+      "--type",
+      "--version",
+      "-A",
       "-Ds",
+      "-H",
       "-d",
       "-f",
       "-i",
-      "-s"
+      "-p",
+      "-s",
+      "-t",
+      "-v"
     ]
   },
   "docx2pdf": {
