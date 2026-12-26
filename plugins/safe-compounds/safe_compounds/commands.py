@@ -461,7 +461,7 @@ GH_API_WRITES = compile_api_rules([
 ], GH_API_PLACEHOLDERS)
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
-    'agents:*', 'at:*',
+    'agent-tasks:*', 'agents:*', 'at:*',
     'codespace:*', 'cs:*',
     'help:*',
     'issue:list', 'issue:status', 'issue:view',

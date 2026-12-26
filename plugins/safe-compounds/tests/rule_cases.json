@@ -748,5 +748,23 @@
   "tool": "Bash",
   "command": "nbtstat -RR",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_gh_allow_7",
+  "tool": "Bash",
+  "command": "gh pr list",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gh_allow_8",
+  "tool": "Bash",
+  "command": "gh issue view 12",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gh_allow_9",
+  "tool": "Bash",
+  "command": "gh run view 123",
+  "expect": "ALLOW"
  }
 ]
