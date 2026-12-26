@@ -96,6 +96,7 @@ class Provider(ProviderBase):
                 "cwd": o.get("cwd"),
                 "started_at": o.get("started_at"),
                 "ended_at": o.get("ended_at"),
+                "waiting": o.get("waiting"),
                 # Orders orphans against each other (most recently ended first) and decides
                 # which ones are recent enough to lead the needs-you queue - see order_needs
                 # in run-poller.py.
@@ -107,8 +108,8 @@ class Provider(ProviderBase):
         # Baking a timestamp into the id (not just session_id) means a session already
         # auto-resumed once, that later ends AGAIN, gets a fresh id the second time, so it
         # resurfaces as a new item instead of staying permanently seen after the first resume.
-        # A background session the service retired carries ended_at - its retirement time, which
-        # advances each time the service retires it again. Any other session carries only started_at,
+        # A session found through its job record carries ended_at - when the service last touched the
+        # job, which advances each time the session ends again. Any other session carries only started_at,
         # which SessionStart advances when the resume re-registers it. Same idiom the trello
         # adapter uses baking a card's go-live date into its id.
         stamp = slug(item.get("ended_at") or item.get("started_at"), 32) or "unknown"
