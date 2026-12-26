@@ -62,7 +62,7 @@ def snapshot(live_running, live_blocked, stopped, other_account_live=None, backu
 
 @contextlib.contextmanager
 def sandbox(agents, active=(), pid_alive=lambda pid: False):
-    """A temp registry and wake log, a temp main account dir (plus a backup account dir), a stubbed
+    """A temp registry, a temp main account dir (plus a backup account dir), a stubbed
     `claude agents` snapshot, and stubbed cmdline/pid liveness. Yields (registry_seed,
     write_transcript, backup_dir)."""
     tmp = tempfile.mkdtemp(prefix="test-find-orphans-")
@@ -72,12 +72,8 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     os.makedirs(backup_dir)
     saved = (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
              bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-             bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH,
-             bg_session.NOTES_PATH)
+             find_orphans.RETIRED_VERDICTS_PATH)
     find_orphans.RETIRED_VERDICTS_PATH = os.path.join(tmp, "retired-verdicts.json")
-    bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
-    bg_session.NOTES_PATH = os.path.join(tmp, "wake-notes.json")
-    find_orphans.STALE_RESPAWNS_PATH = os.path.join(tmp, "stale-respawns.json")
     find_orphans.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
     find_orphans.active_session_ids = lambda: set(active)
     find_orphans.pid_still_claude = pid_alive
@@ -101,8 +97,7 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     finally:
         (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
          bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-         bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH,
-         bg_session.NOTES_PATH) = saved
+         find_orphans.RETIRED_VERDICTS_PATH) = saved
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -427,51 +422,22 @@ def test_registry_entry_judged_by_its_job():
         check("reported with ended_at", all(o.get("ended_at") for o in orphans if o["session_id"] == retired))
 
 
-def test_wake_backoff():
-    print("test: a session woken before and left untouched waits out a doubling backoff; a message "
-          "from Russell lifts it")
-    sid = new_id()
+def test_waiting_session_comes_back_after_every_retirement():
+    print("test: a session left waiting on Russell is an orphan again each time it is retired, marked "
+          "waiting; one a resume continued under a new id is left alone")
+    sid, continued = new_id(), new_id()
     with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [said("one")])
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
-        bg_session.record_wake(sid)
-        check("first wake counted as touched", bg_session.load_wakes()[sid]["untouched"] == 0,
-              bg_session.load_wakes())
-        check("untouched since the wake -> held 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=13))
-        check("past 12h -> orphan again", sid in orphan_ids())
-        bg_session.record_wake(sid)
-        check("second untouched wake counted", bg_session.load_wakes()[sid]["untouched"] == 1,
-              bg_session.load_wakes())
-        check("second round held past 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=25))
-        check("past 24h -> orphan again", sid in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
-        write_transcript(sid, [said("one"), said("two")])
-        check("a new message lifts the backoff", sid in orphan_ids())
-        bg_session.record_wake(sid)
-        check("a touched round resets the count", bg_session.load_wakes()[sid]["untouched"] == 0,
-              bg_session.load_wakes())
-
-
-def test_noted_session_left_alone_until_answered():
-    print("test: a session the drainer woke and sent its wake note is left alone while it waits on the "
-          "blocked: line until a new message reaches it; one retired in any other state comes back")
-    sid = new_id()
-    with sandbox([]) as (_, write_transcript, _b):
-        pointer = ('<cross-session-message from="uds:x">\n' + bg_session.ORPHAN_WAKE_LEAD
-                   + " Your task instructions are in 'wake.md'.\n</cross-session-message>")
-        write_transcript(sid, [said("one"), said(pointer),
-                               said("<local-command-stdout>x</local-command-stdout>")])
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=9))
-        bg_session.record_note(sid, 1)
-        check("noted and unanswered -> left alone; the pointer and injected text aren't typed messages",
-              sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="done", updated=ago(hours=8))
-        check("retired done after the note (its turn ended on other work) -> reported", sid in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=7, minutes=30))
-        write_transcript(sid, [said("one"), said(pointer), said("done, thanks")])
-        check("blocked but answered since the note -> reported again", sid in orphan_ids())
+        for s in (sid, continued):
+            write_transcript(s, [said("one")])
+            write_job(bg_session.DEFAULT_CONFIG_DIR, s, state="blocked", updated=ago(hours=3))
+        bg_session.record_resume(continued, continued_as=new_id())
+        first = find_orphans.find_confirmed_orphans()
+        check("only the current one, as waiting", [(o["session_id"], o["waiting"]) for o in first] == [(sid, True)], first)
+        check("one that lost an open dialog isn't waiting", not find_orphans._waiting({"state": "blocked", "block": {"questions": []}}))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=1))
+        again = find_orphans.find_confirmed_orphans()
+        check("retired again with no reply -> back at once, as a new retirement",
+              [o["session_id"] for o in again] == [sid] and again[0]["ended_at"] != first[0]["ended_at"], again)
 
 
 def test_deleted_transcript_drops_cached_orphan():
@@ -483,32 +449,6 @@ def test_deleted_transcript_drops_cached_orphan():
         check("orphan while its transcript exists", sid in orphan_ids())
         os.remove(bg_session.transcript_files()[sid])
         check("gone with its transcript, cached verdict or not", sid not in orphan_ids())
-
-
-def test_backoff_capped():
-    print("test: the backoff stops doubling at WAKE_BACKOFF_CAP")
-    sid = new_id()
-    with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [said("one")])
-        wakes = {sid: {"woken_at": ago(days=30), "typed": 1, "untouched": 40}}
-        check("an entry logged with the older `turns` count still holds",
-              find_orphans.wake_backoff(sid, {sid: {"turns": 3, "untouched": 0}}) == find_orphans.WAKE_BACKOFF_BASE)
-        check("capped", find_orphans.wake_backoff(sid, wakes) == find_orphans.WAKE_BACKOFF_CAP)
-
-
-def test_human_turns_counts_only_typed_messages():
-    print("test: human_turns counts typed messages, not tool results, meta records or bookkeeping")
-    sid = new_id()
-    with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [
-            said("plain string"),
-            {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "block"}]}},
-            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x"}]}},
-            {"type": "user", "isMeta": True, "message": {"role": "user", "content": "skill body"}},
-            {"type": "cost-state", "sessionId": sid},
-            ran("ls")])
-        check("two typed messages", bg_session.human_turns(sid) == 2, bg_session.human_turns(sid))
-        check("no transcript -> 0", bg_session.human_turns(new_id()) == 0)
 
 
 def test_self_close_read_from_tail_of_large_transcript():
@@ -538,42 +478,34 @@ def test_cli_prints_json():
         check("stdout is valid JSON", False, result.stdout[:200])
 
 
-def test_stale_bridge_respawned_once_per_turn():
-    print("test: a live blocked/done session with a bridge id on record and no turn for STALE_BRIDGE_AFTER "
-          "is respawned once for that turn; a fresh, working, bridge-less or not-live one is left")
-    saved = {k: getattr(bg_session, k) for k in ("respawn_session", "find_job")}
-    saved_path = find_orphans.STALE_RESPAWNS_PATH
-    tmp = tempfile.mkdtemp(prefix="test-stale-bridge-")
-    find_orphans.STALE_RESPAWNS_PATH = os.path.join(tmp, "stale-respawns.json")
-    resumed = []
-    bg_session.find_job = lambda short: (None, {})
-    bg_session.respawn_session = lambda short, cfg: resumed.append(short)
+def test_keep_alive():
+    print("test: a live blocked/done session is respawned KEEP_ALIVE_AFTER after its job was last touched, before "
+          "the service's 8 hours; a fresh, working, bridge-less, not-live, continued or dialog-paused one is left")
+    saved = bg_session.respawn_session
+    calls = []
+    bg_session.respawn_session = lambda short, cfg: calls.append((short, cfg)) or True
     try:
-        def job(sid, state, updated, bridge="cse_x"):
-            return ("", {"sessionId": sid, "state": state, "bridgeSessionId": bridge, "backend": "daemon",
-                         "updatedAt": updated})
-        stale, fresh, working, nobridge, notlive = new_id(), new_id(), new_id(), new_id(), new_id()
-        old_turn = ago(hours=9)
-        jobs = [job(stale, "blocked", old_turn), job(fresh, "blocked", ago(hours=1)),
-                job(working, "working", old_turn), job(nobridge, "blocked", old_turn, bridge=None),
-                job(notlive, "blocked", old_turn)]
-        active = {stale, fresh, working, nobridge}
+        def job(sid, state, updated, bridge="cse_x", account=None):
+            return (account, {"sessionId": sid, "state": state, "bridgeSessionId": bridge, "backend": "daemon",
+                              "updatedAt": updated})
+        blocked, done, fresh, working, nobridge, notlive, continued, dialog = (new_id() for _ in range(8))
+        bg_session.record_resume(continued, continued_as=new_id())
+        due = ago(hours=7, minutes=1)
+        jobs = [job(blocked, "blocked", due), job(done, "done", due, account="C:/backup"),
+                job(fresh, "blocked", ago(hours=6)), job(working, "working", due),
+                job(nobridge, "blocked", due, bridge=None), job(notlive, "blocked", due), job(continued, "blocked", due),
+                ("", {**job(dialog, "blocked", due)[1], "block": {"questions": []}})]
+        active = {blocked, done, fresh, working, nobridge, continued, dialog}
         short = lambda sid: sid.split("-", 1)[0]
-        check("only the stale idle session is respawned",
-              find_orphans.stale_bridge_respawns(jobs, active) == [short(stale)], resumed)
-        check("a second sweep on the same turn leaves it alone",
-              find_orphans.stale_bridge_respawns(jobs, active) == [], resumed)
-        jobs[0] = job(stale, "blocked", ago(hours=10, minutes=1))
-        check("a new turn that goes stale is respawned again",
-              find_orphans.stale_bridge_respawns(jobs, active) == [short(stale)], resumed)
-        find_orphans.stale_bridge_respawns(jobs, set())
-        check("a session no longer live drops out of the log", find_orphans._load_json(
-            find_orphans.STALE_RESPAWNS_PATH) == {}, find_orphans._load_json(find_orphans.STALE_RESPAWNS_PATH))
+        find_orphans.keep_alive(jobs, active)
+        check("only the due sessions are respawned, each on the account holding its job",
+              set(calls) == {(short(blocked), None), (short(done), "C:/backup")} and len(calls) == 2, calls)
+        calls.clear()
+        jobs[0] = job(blocked, "blocked", ago(minutes=5))
+        find_orphans.keep_alive(jobs, active)
+        check("a respawn that touched the job puts the next one off", calls == [(short(done), "C:/backup")], calls)
     finally:
-        for k, v in saved.items():
-            setattr(bg_session, k, v)
-        find_orphans.STALE_RESPAWNS_PATH = saved_path
-        shutil.rmtree(tmp, ignore_errors=True)
+        bg_session.respawn_session = saved
 
 
 def test_bridgeless_live_sessions_repaired_then_raised():
@@ -609,8 +541,9 @@ def test_bridgeless_live_sessions_repaired_then_raised():
               find_orphans.bridgeless_orphans(jobs, active) == []
               and find_orphans._load_repairs() == {done: 2}, find_orphans._load_repairs())
         resumed.clear()
-        check("still bridge-less after the attempts: raised as an orphan",
-              [o["session_id"] for o in find_orphans.bridgeless_orphans(jobs, active)] == [done])
+        raised = find_orphans.bridgeless_orphans(jobs, active)
+        check("still bridge-less after the attempts: raised as an orphan, not waiting",
+              [(o["session_id"], o["waiting"]) for o in raised] == [(done, False)], raised)
         check("the orphan is stopped, not respawned again", stopped == [short(done)] and not resumed,
               (stopped, resumed))
         check("count cleared once raised", not find_orphans._load_repairs())
@@ -645,15 +578,12 @@ if __name__ == "__main__":
     test_retired_verdict_cached_per_turn()
     test_job_in_backup_account_is_orphan()
     test_registry_entry_judged_by_its_job()
-    test_wake_backoff()
-    test_backoff_capped()
-    test_noted_session_left_alone_until_answered()
+    test_waiting_session_comes_back_after_every_retirement()
     test_deleted_transcript_drops_cached_orphan()
-    test_human_turns_counts_only_typed_messages()
     test_self_close_read_from_tail_of_large_transcript()
     test_pid_still_claude_false_for_missing_pid()
     test_cli_prints_json()
-    test_stale_bridge_respawned_once_per_turn()
+    test_keep_alive()
     test_bridgeless_live_sessions_repaired_then_raised()
     print()
     if failures:
