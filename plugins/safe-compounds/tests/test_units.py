@@ -1048,10 +1048,34 @@ class TestTaskkill:
     the host-pid path is exercised deterministically; `test_own_descendant_*`
     below covers the descendant path directly against `procs.is_own_descendant`."""
 
-    def _mock(self, monkeypatch, host_pid, descendants=(), absent=()):
+    def _mock(self, monkeypatch, host_pid, descendants=(), absent=(), running=None):
+        monkeypatch.setattr(procs, "_snapshot",
+                            lambda: {pid: (1, name) for pid, name in (running or {}).items()})
         monkeypatch.setattr(procs, "self_tab_host_pid", lambda: host_pid)
         monkeypatch.setattr(procs, "is_own_descendant", lambda pid: pid in descendants)
         monkeypatch.setattr(procs, "is_absent", lambda pid: pid in absent)
+
+    RUNNING = {10: "onedrive.exe", 11: "onedrive.exe", 12: "onedrive.sync.service.exe"}
+
+    def test_restartable_pids_approved(self, monkeypatch):
+        self._mock(monkeypatch, 16552, running=self.RUNNING)
+        assert is_taskkill_safe("taskkill //F //PID 10 //PID 11") is True
+
+    def test_restartable_pid_with_tree_rejected(self, monkeypatch):
+        self._mock(monkeypatch, 16552, running=self.RUNNING)
+        assert is_taskkill_safe("taskkill /F /PID 10 /T") is False
+
+    def test_restartable_plus_other_program_rejected(self, monkeypatch):
+        self._mock(monkeypatch, 16552, running=self.RUNNING)
+        assert is_taskkill_safe("taskkill /F /PID 10 /PID 12") is False
+
+    def test_viewer_pid_approved_with_tree(self, monkeypatch):
+        self._mock(monkeypatch, 16552, running={20: "photos.exe"})
+        assert is_taskkill_safe("taskkill /F /T /PID 20") is True
+
+    def test_unreadable_process_list_rejected(self, monkeypatch):
+        self._mock(monkeypatch, 16552)
+        assert is_taskkill_safe("taskkill /F /PID 10") is False
 
     def test_absent_pid_approved(self, monkeypatch):
         self._mock(monkeypatch, 16552, absent={7777})

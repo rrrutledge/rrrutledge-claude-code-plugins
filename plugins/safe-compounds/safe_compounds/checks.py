@@ -12,6 +12,7 @@ it reads.
 """
 import functools
 import os
+import re
 import subprocess
 
 from .paths import is_in_git_work_tree, is_in_temp_location, is_in_trusted_location, is_path_within_cwd
@@ -134,6 +135,111 @@ def remote_branch_held(call):
     return True, 'every deleted branch tip stays held or is your own pushed work'
 
 
+def repo_paths(folder):
+    """(work tree top, common git folder) as git reports them in `folder`, links
+    followed, or None when git can't read a repository there."""
+    found = (_git_read(folder, 'rev-parse', '--path-format=absolute', '--show-toplevel',
+                       '--git-common-dir') or '').splitlines()
+    if len(found) != 2:
+        return None
+    return tuple(os.path.normcase(os.path.realpath(p)) for p in found)
+
+
+def holds_no_local_work(folder, git_dir):
+    """True when the work tree at `folder`, whose git folder is `git_dir`, holds
+    nothing that only it has, apart from commits on refs and ignored files:
+
+    - no uncommitted or untracked file, and no file marked assume-unchanged or
+      skip-worktree, whose edits `git status` hides
+    - no submodule, whose unpushed commits are stored inside the git folder
+    - no ref private to the work tree (`refs/worktree`, `refs/bisect`,
+      `refs/rewritten`)
+    - no rebase, `am`, or autostashed merge under way, whose stashed edits only
+      the git folder points at
+    """
+    if any(os.path.lexists(os.path.join(git_dir, name))
+           for name in ('modules', 'rebase-merge', 'rebase-apply', 'MERGE_AUTOSTASH')):
+        return False
+    # `ls-files -v --stage`: a status letter, then the file mode. `H` is a plain tracked file.
+    # It runs first: on a gitlink, `status` would run git in the nested repo, under that repo's config.
+    index = _git_read(folder, 'ls-files', '-v', '--stage')
+    if index is None or any(not line.startswith('H ') or line.startswith('H 160000 ') for line in index.splitlines()):
+        return False
+    if _git_read(folder, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all') != '':
+        return False
+    return _git_read(folder, 'for-each-ref', 'refs/worktree', 'refs/bisect', 'refs/rewritten') == ''
+
+
+# The settings a clone and everyday work write into a repo's own config. Any
+# other may name a program git runs while it reads, which an unpacked download
+# could carry.
+_CLONE_CONFIG = re.compile(
+    r'core\.(repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|precomposeunicode'
+    r'|autocrlf|longpaths)'
+    r'|remote\..+\.(url|pushurl|fetch|tagopt|gh-resolved)'
+    r'|branch\..+\.(remote|merge|rebase|vscode-merge-base)'
+    r'|user\.(name|email)')
+_NETWORK_URL = re.compile(r'(https|ssh)://|[\w.-]+@[\w.-]+:')
+
+
+def can_be_cloned_again(folder, target):
+    """True when deleting `target`, which holds the repo work tree at `folder`,
+    loses nothing of that repo that cloning it again wouldn't bring back,
+    ignored files, local settings, reflog-only commits, and local branch names
+    aside:
+
+    - the work tree and its git folder are in a temp folder, the git folder
+      inside `target`, and every linked worktree of the repo inside it too and
+      outside any `.git` folder, where the scan for repos doesn't look
+    - its own config holds only what _CLONE_CONFIG lists
+    - nothing only the work tree has (holds_no_local_work)
+    - every remote is reached over https or ssh, and every commit on a ref or
+      HEAD is on one of them, as of the last fetch
+    - every local tag is on a remote, read live
+    """
+    names = _git_read(folder, 'config', '--local', '--name-only', '--list')
+    if names is None or not all(_CLONE_CONFIG.fullmatch(name) for name in names.splitlines()):
+        return False
+    found = repo_paths(folder)
+    git_dir = (_git_read(folder, 'rev-parse', '--absolute-git-dir') or '').strip()
+    if not found or not git_dir:
+        return False
+    top, common = found
+
+    def goes(path):
+        # Case counts where the file system counts it (normcase).
+        real, gone = os.path.normcase(os.path.realpath(path)), os.path.normcase(os.path.normpath(target))
+        return real == gone or real.startswith(gone + os.sep)
+
+    if not (top == os.path.normcase(os.path.realpath(folder)) and is_in_temp_location(top)
+            and os.path.basename(common) == '.git' and goes(common)):
+        return False
+    worktrees = (_git_read(folder, 'worktree', 'list', '--porcelain') or '').splitlines()
+    listed = [line.removeprefix('worktree ') for line in worktrees if line.startswith('worktree ')]
+    if (not listed or any(line.startswith('prunable') for line in worktrees)
+            or not all(goes(path) and '.git' not in path.lower().split('/') for path in listed)):
+        return False
+    if not holds_no_local_work(folder, git_dir):
+        return False
+    remotes = (_git_read(folder, 'remote') or '').split()
+    urls = []
+    for remote in remotes:
+        for push in ((), ('--push',)):
+            urls += (_git_read(folder, 'remote', 'get-url', *push, '--all', remote) or '').splitlines()
+    if not urls or not all(_NETWORK_URL.match(url) for url in urls):
+        return False
+    pushed = [f'--remotes={remote}' for remote in remotes]
+    # Tags are left to the live check below: one can sit on a commit no remote branch holds.
+    if _git_read(folder, 'log', '-1', '--format=%H', '--exclude=refs/tags/*', '--all', 'HEAD', '--not', *pushed) != '':
+        return False
+    tags = _git_read(folder, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/tags')
+    if not tags:
+        return tags == ''
+    listings = [_remote_refs(folder, remote) for remote in remotes]
+    return all(any(listing and listing[1].get(ref) == commit for listing in listings)
+               for commit, ref in (line.split(' ', 1) for line in tags.splitlines()))
+
+
 def throwaway_clone(call):
     """A command that discards work or deletes refs passes when git, run where
     the call acts, uses a repository that lives wholly in a temp folder: the
@@ -147,11 +253,10 @@ def throwaway_clone(call):
     refused = False, f'{folder} is not in a clone that lives wholly in a temp folder'
     if not (os.path.isdir(folder) and is_in_temp_location(folder)):
         return refused
-    found = (_git_read(folder, 'rev-parse', '--path-format=absolute', '--show-toplevel',
-                       '--git-common-dir') or '').splitlines()
-    if len(found) != 2:
+    found = repo_paths(folder)
+    if not found:
         return refused
-    top, git_dir = (os.path.normcase(os.path.realpath(p)) for p in found)
+    top, git_dir = found
     if git_dir != os.path.normcase(os.path.join(top, '.git')) or not is_in_temp_location(top):
         return refused
     return True, 'changes only a clone in a temp folder'
