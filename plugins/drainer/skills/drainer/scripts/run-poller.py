@@ -1645,8 +1645,8 @@ def spawn_resume(session_id, cwd, repo):
     --resume <session_id>`, in ITS OWN original `cwd` (not the drainer's repo) - unlike every other
     source, there's no prompt seed to write; the session already has its full history. The resumed session
     keeps the orphan's own name (so a later re-crash still reads it back); a session with no recorded name
-    is titled `Resume: <cwd basename>`. A background session the service retired is woken in place under
-    its own id and name instead (spawn_bg says when). Returns the short id the launch printed, or None."""
+    is titled `Resume: <cwd basename>`. A background session the service retired can be woken in place
+    under its own id and name instead (spawn_bg says when). Returns the short id the launch printed, or None."""
     base = os.path.basename((cwd or "").rstrip("/\\")) or session_id[:8]
     own = _orphan_session_name(session_id)
     title = _session_title(own or f"Resume: {base}", f"resume:{session_id[:8]}")

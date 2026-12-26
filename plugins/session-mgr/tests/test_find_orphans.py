@@ -304,6 +304,19 @@ def test_running_or_stopped_jobs_not_orphans():
             check(f"{label} not an orphan", sid not in ids, f"got {ids}")
 
 
+def test_job_continued_under_new_id_not_orphan():
+    print("test: a retired job whose session a resume continued under a new id is not an orphan; the new one is")
+    old, new = new_id(), new_id()
+    with sandbox([]) as (_, write_transcript, backup_dir):
+        write_job(backup_dir, old, state="blocked")
+        write_job(bg_session.DEFAULT_CONFIG_DIR, new, state="blocked")
+        for sid in (old, new):
+            write_transcript(sid, [said("hi")])
+        bg_session.record_resume(old, continued_as=new)
+        ids = orphan_ids()
+        check("only the continuation is raised", old not in ids and new in ids, f"got {ids}")
+
+
 def test_retired_blocked_job_is_orphan():
     print("test: a job retired as blocked (waiting on Russell, no process) is an orphan, listed or not")
     listed, unlisted = new_id(), new_id()
@@ -624,6 +637,7 @@ if __name__ == "__main__":
     test_retired_done_job_is_orphan()
     test_retired_job_listed_done_without_pid_is_orphan()
     test_running_or_stopped_jobs_not_orphans()
+    test_job_continued_under_new_id_not_orphan()
     test_retired_blocked_job_is_orphan()
     test_job_label_does_not_matter()
     test_job_time_bounds()

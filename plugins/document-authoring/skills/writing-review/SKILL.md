@@ -22,6 +22,11 @@ This is the same reason code review catches what the author read past.
 Running the check inline, in the session that wrote the prose, reproduces the exact blindness the review exists to correct.
 The reviewer must come to the text cold.
 
+**Dispatch it as this plugin's `document-authoring:reviewer` agent, with the `model` parameter left off.**
+The agent's definition picks the model, and a `model` on the call overrides it.
+It starts without any `CLAUDE.md` or the skill list, which keeps each review cheap, so the brief names every file it needs.
+Name a `CLAUDE.md` in the brief only when step 1 below collects it.
+
 ## When to run it
 
 This is the **Review** step of `writing-flow`, the cold pass every piece of writing runs before it stages or ships.
@@ -38,13 +43,15 @@ Which mode each case collects - diff or whole-document - is "How to run it" step
    Default to diff mode - `git diff <base>..<head>` restricted to prose-bearing files - any time the text lives in a file that already existed before this change.
    Reserve whole-document mode - the file itself - for a brand-new file with no `<base>` version to diff against, or an explicit, standalone request to review an existing document for its own sake, unrelated to any specific change.
    Whole-document mode has no "stay on what changed" guardrail: it reviews everything the file contains against the rubric, so picking it for an existing file under active change reopens prose the change never touched.
-   When the text is skill prose, also collect the path of every markdown file in the skill's folder and every file the skill names outside it, so the reviewer can find each copy of a rule the change touches.
+   When the text is skill prose, also collect the path of every closely-linked doc that `authoring-rules`' "One concept, one canonical place" lists for a skill, `CLAUDE.md` files included, so the reviewer can find each copy of a rule the change touches.
+   When the text is any other repo doc or a code comment, collect the path of the repo's `CLAUDE.md` for the same purpose.
+   When the text is a PR body, quote in the brief the "Explaining a code change" rule from the global `CLAUDE.md`'s Voice section.
    Collect the current path of every script the skill runs too, for the script test in `authoring-rules`' "Skill prose carries only the steps that need the running Claude session".
    A change that edits a script brings in every skill that runs it (search the repo for the script's file name), whether or not the skill's own prose changed, because behavior moved into a script is what leaves a skill restating it.
-2. Skip `.tmp/`.
+2. Skip `.tmp/`, apart from a message or PR body staged there for this review.
    Plans, specs, handoffs, and staged commit messages live there, and they are change-explanations rather than shipped artifacts.
    Different rules apply to them, so reviewing them against this rubric produces false findings.
-3. Dispatch a subagent using `reviewer-prompt.md`, giving it the text, the rubric path, and any skill file and script paths from step 1.
+3. Dispatch the reviewer agent using `reviewer-prompt.md`, giving it the text, the rubric path, and any linked doc and script paths from step 1.
    For an outward message, also give it the recipient's last message and the thread around it, saved to a `.tmp/` file, the `message-rules` core path and the path of each situation file the writer read, from the situations the writer named.
 4. Revise against the findings you accept, then dispatch a **fresh** reviewer on the revised text.
    A reviewer that has already seen an earlier draft reads its own prior findings rather than the words in front of it.

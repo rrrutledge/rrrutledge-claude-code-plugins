@@ -212,9 +212,7 @@ instructions: |-
     (the command above points there), backed by `bg_session.py` beside it. It is the one launcher
     for every automated session: a fresh session seeded with `--brief <handoff doc>` or
     `--prompt-file <instructions file>`, or an existing one continued with `--resume <guid>`. Every
-    launch is a `claude --bg --remote-control` background session: a fresh one runs on whichever
-    Claude account `claude-account main|backup` last selected, and a resume on the account that
-    holds its transcript. The drainer plugin ships a thin forwarder of its own
+    launch is a `claude --bg --remote-control` background session. The drainer plugin ships a thin forwarder of its own
     (`spawn-handoff.py`) that finds this launcher, so drainer workers keep one stable path.
   - `--resume <session_id>` continues an existing session by its UUID, carrying the full
     conversation history - under a new session id, or under its own id when a retired background
