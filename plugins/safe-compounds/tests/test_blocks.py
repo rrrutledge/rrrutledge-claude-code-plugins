@@ -44,6 +44,7 @@ def test_entry_has_a_block_case_in_the_corpus(entry):
 def test_the_viewer_the_message_names_is_approved(command):
     message = block_message(list(_launched_runs(command)))
     suggested = re.search(r'`(python [^`]*)`', message).group(1)
+    assert os.path.isfile(re.search(r'"([^"]+)"', suggested).group(1))
     assert check_python_segment(suggested.replace(' [-chdir=<dir>] <planfile>', ' p.tfplan'), 'python')
 
 
