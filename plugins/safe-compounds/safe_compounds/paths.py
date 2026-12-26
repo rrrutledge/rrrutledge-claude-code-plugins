@@ -66,6 +66,15 @@ def resolve_against_cwd(path):
     return _abs_against_cwd(path)
 
 
+def from_folder(path, folder):
+    """`path` as a program running in `folder` reads it: a relative path starts
+    at `folder`, and a rooted one stays as written. `~` gets no special reading,
+    so the caller expands it first."""
+    if path.startswith(('/', '\\')):
+        return path
+    return os.path.join(folder, path)
+
+
 def path_under(path, base, *, resolve_cwd=True):
     """True if `path` equals or is nested within `base` directory."""
     try:

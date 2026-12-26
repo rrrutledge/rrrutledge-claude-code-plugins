@@ -183,13 +183,24 @@ HELP_GROUPS = {
 }
 
 
+# Reviewed programs that only print text when their one argument is `--help` or
+# `--version`. A program joins by name; one nobody reviewed may ignore the flag and act.
+HELP_OR_VERSION_PROGRAMS = frozenset({*commands.CWD_FILE_COMMAND_CONFIG, *archives.CHECKERS})
+
+
 def is_help_request(seg):
-    """True for `gh` or `glab` `<group> [<sub>...] --help` with <group> in
-    HELP_GROUPS: a request that only prints usage text. The program is exactly
-    `gh` or `glab`, every word before `--help` is a plain lowercase name, so no
-    variable, wildcard, quote or option can change what is asked, and `--help`
-    is the last word, so it takes no value."""
+    """True for a request that only prints text about the program. Two shapes:
+
+    - A HELP_OR_VERSION_PROGRAMS program whose only argument is `--help` or
+      `--version`. The program may be named by a path (runs_unvetted_copy has
+      judged it by now) or end in `.exe`, in any case.
+    - `gh` or `glab` `<group> [<sub>...] --help` with <group> in HELP_GROUPS.
+      The program is exactly `gh` or `glab`, every word before `--help` is a
+      plain lowercase name, so no variable, wildcard, quote or option can change
+      what is asked, and `--help` is the last word, so it takes no value."""
     tokens = shell_tokenize(seg)
+    if len(tokens) == 2 and tokens[1] in ('--help', '--version'):
+        return first_word(seg).lower().removesuffix('.exe') in HELP_OR_VERSION_PROGRAMS
     if len(tokens) < 3 or tokens[-1] != '--help' or tokens[1] not in HELP_GROUPS.get(tokens[0], ()):
         return False
     return all(HELP_WORD.fullmatch(word) for word in tokens[1:-1])
