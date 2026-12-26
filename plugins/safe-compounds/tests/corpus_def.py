@@ -32,6 +32,10 @@ CASES = [
     # A trusted command that starts jobs with `&` and then waits is blocked: Claude Code's
     # own background-operator check can prompt anyway (BACKGROUND_JOB_REASON in hook.py).
     {"id": "background_all_trusted", "tool": "Bash", "command": "ls & wc -l x & wait", "expect": "BLOCK"},
+    {"id": "background_grouped_script_fanout", "tool": "Bash",
+     "command": "mkdir -p .tmp/out && (python -I .tmp/measure.py a .tmp/out & python -I .tmp/measure.py b .tmp/out & wait)",
+     "files": {".tmp/measure.py": "print(1)\n"}, "expect": "BLOCK"},
+    {"id": "background_grouped_then_untrusted", "tool": "Bash", "command": "(ls & shutdown /s & wait)", "expect": "PROMPT"},
     {"id": "background_then_disown", "tool": "Bash", "command": "ls & disown", "expect": "ALLOW"},
     {"id": "background_lone_job", "tool": "Bash", "command": "ls &", "expect": "ALLOW"},
     {"id": "background_trusted_script_fanout", "tool": "Bash",
