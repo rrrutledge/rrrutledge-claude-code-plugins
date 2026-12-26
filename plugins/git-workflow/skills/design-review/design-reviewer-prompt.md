@@ -107,6 +107,10 @@ Read the note, then report each of these:
   Name the operation and the smallest thing that covers it.
 - **Proof that departs from the rule.** The design departs from what **The proof** in the same step asks, or plans a test the tool can't run.
   Name the check, and the test or the CI job.
+- **Refactor and behavior in one PR.** The design rearranges existing code and adds behavior, and **The PRs** in the same step puts both in one PR or doesn't say, against the rule on stacked PRs in `../git-workflow/SKILL.md`, beside the skill file's folder.
+  Name the existing code the refactor PR rearranges, and the behavior left for the second PR.
+- **A step 1 item left out.** The note is silent on an item the skill file's step 1 lists.
+  Name the item.
 
 Every change is held to one feature per need, one way per technical job, and one source per piece of information across the whole project, whether or not Russell says so.
 

@@ -9,7 +9,7 @@ Read the change with `git diff <base>...<head> -- <files>`, or `git diff <range>
 ## Check 1 - the code matches the reviewed design
 
 The note names the design and its rough size.
-Net lines added well beyond the note's count, or mechanism the note doesn't name (any kind listed under **A bigger design** in the design-reviewer prompt), is a finding: name what the note's design would do in its place.
+Net lines added well beyond the note's count for this PR (its share under the note's **The PRs** item), or mechanism the note doesn't name (any kind listed under **A bigger design** in the design-reviewer prompt), is a finding: name what the note's design would do in its place.
 Code that does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 of the design-reviewer prompt defines it, or leaves a sibling place the note names doing it the old way, is a finding too: name the project's existing way and the files that use it.
 So is new code for a job existing code already does that leaves out a kind of input, state, or failure the existing code handles, per **A second way of doing something** in the design-reviewer prompt: name what it leaves out.
 So is one edit repeated across several copies of the same job, per **The same edit made to several copies** in the design-reviewer prompt: name the copies and the one function the edit belongs in.
@@ -18,7 +18,8 @@ So is information that has a second source, or a value acted on after it may hav
 So is code that handles one case of a broader pattern, per **A one-off where more are coming** in the design-reviewer prompt: name the pattern and where the next case is added.
 So is a name the code coins, per **A name that differs from common use** in the design-reviewer prompt: name the common term.
 So is a test or a CI job the diff adds that departs from **The proof** in step 1 of the `SKILL.md` beside the design-reviewer prompt: read the diff of the repo's CI config files for this one too, and name the test or job and the fix **The proof** calls for.
-When no note was given, sketch the smallest change the way Step 1 of the design-reviewer prompt does, and measure the diff's net lines added against that sketch.
+So is a diff that both rearranges existing code and adds behavior, per **Refactor and behavior in one PR** in the design-reviewer prompt: name the files and functions that move to the refactor PR, and give their line count as the lines saved.
+When no note was given, or the note gives no rough size, sketch the smallest change the way Step 1 of the design-reviewer prompt does, and measure the diff's net lines added against that sketch.
 
 ## Check 2 - every added line is used
 

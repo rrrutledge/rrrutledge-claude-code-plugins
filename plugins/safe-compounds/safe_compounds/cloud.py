@@ -39,7 +39,7 @@ import itertools
 import os
 import re
 
-from .paths import is_in_trusted_location, is_path_within_cwd, local_script_path
+from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd, local_script_path
 from .shell import shell_tokenize
 from .tofu_tests import every_run_plans
 
@@ -245,7 +245,7 @@ def _terraform_guard(words, args):
     """Veto a `test` that fails `_test_only_plans`, `providers mirror` (it writes provider binaries to any folder), a
     `providers lock` that fails `_providers_lock_is_safe`, `show -json` (which
     prints sensitive values), any flag in `TOFU_STATE_WRITE_FLAGS`, output files outside
-    the working directory and .tmp/, and any `init` that neither asks for `-help`
+    the working directory and .tmp/ (/dev/null passes), and any `init` that neither asks for `-help`
     nor passes `_init_is_safe`. A `-help` beside a variable, brace group or glob
     doesn't count, for the reason `help_depth` in the module docstring gives.
 
@@ -280,7 +280,7 @@ def _terraform_guard(words, args):
         following = value if eq else ''.join(args[i + 1:i + 2])
         if name == '-chdir':
             chdir = value
-        elif name in _OUTPUT_FILE_FLAGS:
+        elif name in _OUTPUT_FILE_FLAGS and not is_null_device(following):
             targets.append(following)
         elif name == '-test-directory':
             test_directories.append(following)
