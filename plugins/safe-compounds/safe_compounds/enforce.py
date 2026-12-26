@@ -975,7 +975,7 @@ def _xxd_outputs(args):
 
 def _written_paths(command):
     """Yield (program, destination, sources) for each path a segment creates or
-    writes: the destinations file_operands reads for cp/mv/ln (the only
+    writes: the destinations file_operands reads for cp/mv/ln/link (the only
     programs with sources) and mkdir/touch/chmod, and the output files of the
     programs in WRITER_SPECS (tee, sort -o, ...). Redirections are blocked on
     their own."""
