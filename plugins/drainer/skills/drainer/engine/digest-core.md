@@ -84,6 +84,8 @@ Replace it with one plain line on what the reaction answered when the quoted mes
 When Russell asks to take back a send or a merged PR, or says a reaction was the wrong answer to the message, run the undo command for its entry number from the "Undo commands" lines yourself.
 Undoing a merged PR prints a PR that reverts it; hand that one off to ship per the Hard rules' "Dispatch execution work", since asking for the undo was his go-ahead.
 When the undo command says no revert PR opened, hand off reverting the change, through to shipping the revert, the same way.
+When the PR made a safe-compounds rule, the session you hand it to also records his no, so the next investigation of that command doesn't recommend the rule again: `python plugins/safe-compounds/tools/explain.py record --shape "<the shape>" --verdict stays-prompt --reason "<why he took it back>"`, with the shape from the line in `~/.claude/safe-compounds-explained.jsonl` that names the PR's branch.
+For an entry whose run stopped partway, look up the PR it links to, or the message it names and quotes, and tell Russell whether it went out.
 For an entry marked as an email that can't be unsent, run its command all the same and tell him the email had already gone.
 When he says only that work the message called for was left undone, keep the reaction and hand that work off per the Hard rules' "Dispatch execution work".
 Once Russell has replied to the digest, run the Sent without you reported command from the runtime facts, when they carry one, so the next digest lists only sends Russell hasn't seen.

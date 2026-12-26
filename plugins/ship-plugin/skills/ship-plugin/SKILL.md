@@ -1,15 +1,15 @@
 ---
 name: ship-plugin
-description: "Merge a PR in any repo and sync the checkout. Use on \"ship it\", \"ship PR <n>\", or \"merge and pull\"."
+description: "Merge a PR in any repo and sync the checkout. Use on \"ship it\", \"ship PR <n>\", \"merge and pull\", or a finished PR he hasn't ruled on."
 ---
 
 # ship-plugin
 
-Russell's word to ship, or a PR of a kind he approved to merge on its own (step 1's `--unattended`), authorizes this skill to merge the PR, mark it ready if it's a draft, and leave the session's worktree to sync the main checkout.
+Russell's word to ship, or a passing score in an `--unattended` run (step 1), authorizes this skill to merge the PR, mark it ready if it's a draft, and leave the session's worktree to sync the main checkout.
 
 ## The goal
 
-The PR is merged and the repo's main checkout on this machine holds the merged result.
+The PR is merged and the repo's main checkout on this machine holds the merged result, or an `--unattended` run has said why the PR waits for Russell.
 For a PR in the plugins repo, the goal also covers a new Claude session loading the change.
 Two things stand between a merged plugin PR and that outcome.
 The plugin cache is version-pinned, so a session keeps loading the cached version until the version number moves and the cache is refreshed.
@@ -27,7 +27,7 @@ The session handles the two calls a script can't make: leaving a worktree throug
    `python "<base directory>/scripts/ship.py" --pr <n>`, or with no `--pr` for the open PR on the current branch.
    Add `--repo <path to a local checkout>` when the PR lives in a repo other than the one holding the session's working directory.
    Add `--admin` only when Russell explicitly says to override branch protection.
-   Add `--unattended` when Russell hasn't said to merge this PR and it is a kind `document-authoring`'s `send-confidence.md` lists under **Which sends go out on their own**.
+   Add `--unattended` on a finished PR Russell hasn't ruled on: it merges only a PR whose score passes (`document-authoring`'s `send-confidence.md`, **Which sends go out on their own**).
    Run it as a background command (`run_in_background`): the merge waits on checks and the version bump, and the cache sync can outlast the shell's foreground timeout, so a foreground run gets moved to the background mid-way.
    The harness notifies you when it exits.
 2. **On exit code 3, leave the worktree and rerun.**

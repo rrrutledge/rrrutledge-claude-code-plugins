@@ -108,7 +108,7 @@ A session sends it in two cases:
   His answer to a batch counts for exactly the entries it names.
   Silence, ambiguous phrasing, and a general go-ahead from earlier in the conversation leave the draft waiting, and an autonomous run has nobody to give that instruction.
 - **On a send-confidence release.**
-  `send-confidence.md`, **Which sends go out on their own**, lists what goes out without him, autonomous runs included.
+  `send-confidence.md`, **Which sends go out on their own**, names the list of what goes out without him, autonomous runs included.
 
 ### Direct sends
 

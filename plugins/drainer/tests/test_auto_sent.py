@@ -144,11 +144,16 @@ check("three sends listed", len(ids), 3)
 print("a PR that merged without him is listed from the code log, with its own undo")
 import code_confidence as cc  # noqa: E402  (beside send_confidence, which is on the path by now)
 PR = "https://github.com/Owner/Repo/pull/900"
-sc._append_event({"event": "scored", "draft_id": "c-1", "ts": now(), "message_type": "code", "url": PR}, cc.log_path())
-sc._append_event({"event": "outcome", "draft_id": "c-1", "ts": now(), "disposition": "auto-sent", "title": "allow x"},
-                 cc.log_path())
+sc._append_event({"event": "scored", "draft_id": "c-1", "ts": now(), "message_type": "code", "url": PR,
+                  "title": "allow x"}, cc.log_path())
+sc._append_event({"event": "release", "draft_id": "c-1", "ts": now()}, cc.log_path())
+STOPPED = "its run stopped partway"
+check("one whose run died before it logged the merge is listed as that",
+      (STOPPED in section()[0], "c-1" in section()[1]), (True, True))
+sc._append_event({"event": "outcome", "draft_id": "c-1", "ts": now(), "disposition": "auto-sent"}, cc.log_path())
 block, ids = section()
 check("its title links to the change", f"**Merged PR** - [allow x]({PR}/changes)" in block, True)
+check("and once logged, only as merged", (STOPPED in block, ids.count("c-1")), (False, 1))
 check("its undo reverts the PR", f'code_confidence.py" undo --url {PR}' in block, True)
 check("it is among the ids to report", "c-1" in ids, True)
 sc._append_event({"event": "outcome", "draft_id": "c-1", "ts": now(), "disposition": "discarded"}, cc.log_path())

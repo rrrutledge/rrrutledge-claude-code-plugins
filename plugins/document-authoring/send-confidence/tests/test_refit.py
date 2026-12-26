@@ -77,6 +77,8 @@ EDITED = {"disposition": "edited", "edit_distance": 0.3}
     ({"disposition": "superseded", "feedback": False}, None),
     ({"disposition": "superseded", "feedback": True}, 0),
     ({"disposition": "auto-sent"}, None),
+    ({"disposition": "merged-as-is"}, 1),
+    ({"disposition": "changed"}, 0),
     (None, None),
 ])
 def test_target(outcome, expected):
@@ -97,6 +99,8 @@ def test_target(outcome, expected):
     ({"disposition": "superseded"}, "superseded"),
     ({"disposition": "superseded", "feedback": False}, "superseded"),
     ({"disposition": "superseded", "feedback": True}, "edited"),
+    ({"disposition": "merged-as-is"}, "as-is"),
+    ({"disposition": "changed"}, "edited"),
 ])
 def test_outcome_class(outcome, expected):
     assert scm.outcome_class(outcome) == expected
@@ -471,7 +475,7 @@ UNDONE = {"disposition": "discarded", "reason": "Russell undid the auto-sent rea
 
 def _records():
     return {name: (kept, missed) for name, (kept, missed, *_)
-            in scm.records(scm.record_rows(sc.fold_drafts())).items()}
+            in scm.records(scm.record_rows(sc.fold_drafts(sc.load_events(sc.EVERY_LOG)))).items()}
 
 
 def _past(kept, missed, **attrs):
@@ -565,14 +569,52 @@ def test_a_reaction_undone_then_approved_counts_once_by_its_newest_answer():
     assert _records() == {"reaction on slack": (1, 0)}
 
 
+def _rule_attrs(**overrides):
+    return {"areas": ["plugins/safe-compounds"], "recommended": "allow-rule", "response": "accepted",
+            "as_recommended": True, "matches_answer": True, "kind": {"label": "fix"}, **overrides}
+
+
+@pytest.mark.parametrize("change", [
+    {"areas": ["plugins/other", "plugins/safe-compounds"]}, {"recommended": "transcript-rule"},
+    {"recommended": "stays-prompt"}, {"response": "changed-scope"}, {"response": None}, {"as_recommended": False},
+    {"matches_answer": False}, {"matches_answer": None}])
+def test_a_rule_pr_that_misses_any_part_of_its_row_has_no_record(change):
+    assert scm.record_name(_rule_attrs()) == scm.record_name(_rule_attrs(response="accepted-after-question")) == "accepted rule"
+    assert scm.record_name(_rule_attrs(**change)) is None
+
+
+def test_a_kept_allow_rule_vouches_for_a_block_and_not_the_reverse():
+    def judged(recommended, past):
+        rows = [{"attrs": _rule_attrs(recommended=kind), "y": y} for kind, y in past]
+        attrs = _rule_attrs(recommended=recommended)
+        model = {"records": scm.records(rows)}
+        return scm._record(attrs, model)
+
+    past = [("allow-rule", 1), ("allow-rule", 0), ("block-rule", 1), ("block-rule", 0)]
+    assert judged("block-rule", past) == (2, 1)  # an allow rule he changed was the harder case
+    assert judged("allow-rule", past) == (1, 2)
+
+
+def test_the_weekly_run_counts_a_pull_requests_record_beside_the_messages():
+    _seed_history()
+    _write(sc.model_path(), _passing_model(version=3))
+    for i in range(45):
+        sc._append_event({"event": "scored", "draft_id": f"c-{i}", "ts": NOW.isoformat(), "message_type": "code",
+                          "attributes": _rule_attrs()}, sc.log_path("code"))
+        sc._append_event({"event": "outcome", "draft_id": f"c-{i}", "ts": NOW.isoformat(),
+                          "disposition": "merged-as-is"}, sc.log_path("code"))
+    record = refit.run(now=NOW, dry_run=True, fit_fn=StubFit(0.25))
+    assert record["n"] == 30
+    assert record["passes"]["kinds"]["accepted rule"] == {"passed": 45, "kept": 45}
+
+
 def test_a_written_kind_joins_by_one_table_entry(monkeypatch):
-    monkeypatch.setattr(scm, "RECORD_KINDS", ("reaction", "thanks-ack"))
+    monkeypatch.setattr(scm, "RECORDS", (*scm.RECORDS, ("thanks-ack on slack", {"kind": "thanks-ack", "channel": "slack"})))
     _seed("t-short", NOW - datetime.timedelta(days=40), _attrs(word_count=6), SENT)
     _seed("t-long", NOW - datetime.timedelta(days=40), _attrs(word_count=200), EDITED)
     assert _records() == {"thanks-ack on slack": (1, 1)}
     model = {"records": scm.records(scm.record_rows(sc.fold_drafts()))}
     assert scm.support(_attrs(word_count=300), model) == 1
-    assert ["kind:thanks-ack"] not in scm.default_binary_terms()
     assert refit.gather(sc.fold_drafts()) == []
 
 

@@ -10,11 +10,9 @@ What happens once he sends or discards a written draft is `learn-from-send.md`.
 
 ## Which sends go out on their own
 
-This section lists every send that send-confidence releases without Russell, and a new kind is recorded here.
-
-- **A proposed Slack or Gmail reaction** that passes the auto-send test (**Reactions**, below).
-- **A safe-compounds rule PR** whose recommendation Russell took as made, when it passes the test in `send-confidence/rule_confidence.py`'s docstring.
-  `ship.py --unattended` runs that test and merges the PR.
+`RECORDS` in `send-confidence/send_confidence_model.py` is the one list of what send-confidence may release without Russell.
+An artifact on a record goes out when it still is what was scored and passes the auto-send test (**The model and its weekly refit**, below).
+The comment above the table says how to add work to it, and the `going out without Russell` comment in `send-confidence/send_confidence.py` holds the path every type of artifact takes.
 
 ## How the gate scores a draft
 
@@ -41,9 +39,8 @@ The same docstring holds what each PR outcome means, how it is decided, and what
 
 ## The model and its weekly refit
 
-Each `words` or `reaction` draft with a score carries a `model` block; `score` in `send-confidence/send_confidence_model.py` defines the block's fields and the auto-send test.
-`RECORD_KINDS` in the same file lists the kinds judged on their own record.
-The coefficient file that scores every other kind comes from the weekly refit, a plain-code job:
+`score` in `send-confidence/send_confidence_model.py` defines the fields of a scored row's `model` block and the auto-send test.
+The coefficient file that scores every message with no record of its own comes from the weekly refit, a plain-code job:
 
 ```
 python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/refit.py [--dry-run] [--json]

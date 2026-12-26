@@ -28,7 +28,7 @@ The trace shows one of three results:
 - **Timing**: the refusal turned on a path an earlier command in the same turn created.
 - **Main covers it**: a rule on main says allow or deny.
 - **Main refuses it**: any other result, including an allow from the AI judge.
-  Run `explain.py trace-waiting <call file> --shape "<shape from the brief>"` to replay the call against the rules waiting to reach main and against each earlier investigation of this shape that pushed a branch but recorded no verdict.
+  Run `explain.py trace-waiting <call file> --shape "<shape from the brief>"` to replay the call against the rules waiting to reach main and against each earlier investigation of this shape that pushed a rule but never finished.
 
 The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
 When it lists any, step 3 tells whether one of their rules already handles this call and is waiting to reach main.
@@ -46,13 +46,13 @@ A call is handled when either of these holds:
 - **Main already covers it**: step 2's second result.
 - **A waiting branch covers it**: `trace-waiting` shows the branch of an open PR giving the decision that one of the recorded rule verdicts listed under that branch intends.
   A branch from another command shape counts.
-- **An earlier investigation of this shape covers it**: `trace-waiting` lists a branch headed "Earlier investigation of this shape, no verdict recorded" and its replay allows or denies the call.
+- **An earlier investigation of this shape covers it**: `trace-waiting` lists a branch headed "Earlier investigation of this shape, unfinished" and its replay allows or denies the call.
   What you do depends on the state it prints for that session:
   - **live**: that session keeps the work, per the duplicate-sessions rule from "Before you start".
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
   - **gone** or **unknown**: you adopt the branch.
     Verify it by running `python -m pytest plugins/safe-compounds -q` on that branch (a worktree on it).
-    Then review it and open its PR (step 6, from item 5 on), record its verdict with `--branch <that branch>` (step 7), and go on to step 8.
+    Then review and push it (step 6, item 5), record its verdict with `--branch <that branch>` (step 7), and go on to step 8.
     A branch whose tests fail, or whose rule does not decide the call, stays unhandled: continue to step 4.
 
 Each of these leaves the call unhandled, whatever a replay says:
@@ -112,20 +112,23 @@ When he picks an allow rule, a block rule, or approvable on his word:
    Read the rule against [Philosophy](README.md#philosophy) as well: narrow an allow rule until every form it approves is read-only or surely reversible.
    An entry approvable on his word covers an irreversible call by design.
    Run the tests again, commit what the review changed, squash what isn't pushed yet into one commit, and push.
-6. Open a draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`, or keep the open one `gh pr list --head <branch>` shows.
-   Its body says what the rule allows or blocks, why that is safe, and an example command.
-   When item 5's checks leave no rule worth keeping, open no PR, tell him why, and record `stays-prompt`.
+   When these checks leave no rule worth keeping, tell him why and record `stays-prompt` in step 7.
 
 ## 7. Record the verdict
+
+Record it before the PR opens, since the PR is scored as it opens and the score reads how Russell answered from this record.
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
 The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 records `covered`.
 When he leaves a question open, add `--question "<the question>"`, so a later investigation of this shape sees it in its brief.
 For `stays-prompt`, add `--covers "<the pattern>"` when he agreed to the covers pattern from step 5.
 
-When you opened no PR, close with the `session-mgr:close` skill.
+When the verdict is `stays-prompt` or `timing`, close with the `session-mgr:close` skill.
 
-## 8. Ship the PR, or stay open on it
+## 8. Open the PR, then ship it or stay open on it
+
+Open a draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`, or keep the open one `gh pr list --head <branch>` shows.
+Its body says what the rule allows or blocks, why that is safe, and an example command.
 
 Run the `ship-plugin` skill with `--unattended`, which merges the PR or says why it waits for Russell.
 When it merges, close with the `session-mgr:close` skill.

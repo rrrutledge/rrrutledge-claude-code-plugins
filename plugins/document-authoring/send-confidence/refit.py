@@ -15,8 +15,8 @@ One run:
    Event v1 rated phrasing complexity and task ambiguity rather than stakes and latitude, so it
    stays out.
    Any draft whose scored event has no voice takes it from its channel and account.
-   A draft that held a slot for Russell to fill stays out, and so does a kind judged by its own
-   record (`send_confidence_model.RECORD_KINDS`), which needs no fit.
+   A draft that held a slot for Russell to fill stays out, and so does one judged by its own
+   record (`send_confidence_model.RECORDS`), which needs no fit.
    Only drafts the current judge (`send_confidence.JUDGE_MODEL`) scored count, since another
    judge's readings sit on a scale of their own.
    While a live model exists and the current judge has scored fewer than GENERATION_MIN_DRAFTS
@@ -50,8 +50,8 @@ One run:
 Every run builds a record for the weekly report, and every run but a dry run appends it to
 `refit-runs.jsonl`. The record holds the split, both log losses, the verdict and why a fit was
 held back, the back-test (fields in `backtest`'s docstring), passing and kept counts per kind
-and cluster under the model live after the run (in a dry run, the one that would be), each kind
-judged by its own record counted under that record, each cluster's verdict, the noise figures, and
+and cluster under the model live after the run (in a dry run, the one that would be), every artifact
+judged by its own record, a pull request included, counted under that record, each cluster's verdict, the noise figures, and
 the new fit's clearly nonzero effects.
 
 CLI:
@@ -471,8 +471,7 @@ def pass_counts(model, rows):
     def count(term):
         return tally([r for r in fitted if scm.binary_row(r["attrs"], [term])[0]])
 
-    kinds = {k: count([f"kind:{k}"])
-             for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS if k not in scm.RECORD_KINDS}
+    kinds = {k: count([f"kind:{k}"]) for k in scm.MESSAGE_KINDS}
     for name in sorted({scm.record_name(r["attrs"]) for r in rows} - {None}):
         kinds[name] = tally([r for r in passed if scm.record_name(r["attrs"]) == name])
     return {"kinds": kinds,
@@ -493,8 +492,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     `dry_run`; writes the next model version when the new fit passes the gate and the back-test."""
     fit_fn = fit_fn or fit
     now = now or datetime.datetime.now().astimezone()
-    drafts = sc.fold_drafts()
-    rows, own = gather(drafts), scm.record_rows(drafts)
+    rows, own = gather(sc.fold_drafts()), scm.record_rows(sc.fold_drafts(sc.load_events(sc.EVERY_LOG)))
     noise = pooled_noise()
     # A model file that exists but can't be read fails the run, so no fit replaces a model it
     # wasn't back-tested against.

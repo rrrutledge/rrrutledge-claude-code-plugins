@@ -9,7 +9,7 @@ The provider's REACTION-PROPOSAL section has the `propose` command, and the drai
   When the reaction and the work in worker-core step 3 were the whole of what the item needed, close out per worker-core §6a with `disposition` `advanced`, recording the printed `draft_id` per `auto-handle.md` step 4's `autoSent` list.
 - **`auto_sent` false:** present the reaction to Russell like a staged draft, with the emoji and the message's permalink, and wait for his answer.
   When more than one emoji fits, propose the best one and name the others as alternatives he can pick.
-  When the output carries an `error`, sending failed: tell him, and check that no reaction went before running `approve`.
+  When the output carries an `error`, or a `waits` saying a reaction may already have gone, tell him, and check that no reaction went before running `approve`.
   Record his answer with the printed `draft_id`:
   - **He approves:** `reaction.py approve --draft-id=<id>`; this adds the reaction.
   - **He picks a different emoji:** the same `approve`, adding `--emoji=<his pick>`.

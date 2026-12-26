@@ -24,8 +24,8 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
     A verdict that settles a choice Russell made also logs how he took the
-    recommendation, for the auto-merge test in document-authoring's
-    rule_confidence.py.
+    recommendation (document-authoring's rule_choice.py), which the PR's score
+    reads when it opens.
 
 trace CALL_FILE
     Runs one call (a JSON file holding tool_name, tool_input, cwd, and session_id) through
@@ -41,7 +41,7 @@ trace-waiting CALL_FILE
     code can decide. Prints each branch's decision, and for a branch that
     decides, its hook log and the rule verdicts recorded on it. With
     `--shape S`, also traces each earlier launch of shape S whose lesson branch
-    origin holds unmerged with no verdict recorded (`earlier_branches`), and
+    origin holds unmerged and unfinished (`earlier_branches`), and
     prints whether that launch's session is live, gone, or unknown.
 
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
@@ -550,6 +550,16 @@ def open_pr_heads(repo):
     return set(result.stdout.split()) if result.returncode == 0 else None
 
 
+def had_pr(repo, branch):
+    """Whether a PR, open or closed, ever came from `branch`. True when gh can't say."""
+    try:
+        result = subprocess.run(['gh', 'pr', 'list', '--state', 'all', '--head', branch, '--json', 'number',
+                                 '--jq', 'length'], cwd=repo, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return result.returncode != 0 or result.stdout.strip() != '0'
+
+
 def live_session_ids():
     """The full ids of the sessions running on this machine, across every
     account, or None when no session list can be read."""
@@ -578,7 +588,7 @@ def record(args):
 
 def log_choice(verdict, branch):
     """Log how Russell answered the recommendation. A failure leaves the verdict recorded and the PR his."""
-    script = session_mgr.plugin_file('document-authoring', os.path.join('send-confidence', 'rule_confidence.py'))
+    script = session_mgr.plugin_file('document-authoring', os.path.join('send-confidence', 'rule_choice.py'))
     if not script:
         return
     try:
@@ -635,10 +645,11 @@ def waiting_branches(repo, heads):
 
 
 def earlier_branches(repo, ledger, shape, live):
-    """The shape's earlier launches whose lesson branch origin still holds unmerged with no verdict
-    recorded for it, as (branch, session id, state) with state `live`, `gone`, or `unknown`
-    (no session list). Such a launch pushed a rule and ended, or is still running, before recording."""
-    judged = {e.get('branch') for e in ledger if e.get('status') in VERDICTS and e.get('branch')}
+    """The shape's earlier launches whose lesson branch origin still holds unmerged and unfinished, as
+    (branch, session id, state) with state `live`, `gone`, or `unknown` (no session list). Unfinished means
+    no verdict is recorded for the branch, or its newest is a rule that never got a PR: the launch pushed a
+    rule and ended, or is still running, before recording or before opening the PR."""
+    verdicts = {e['branch']: e['status'] for e in ledger if e.get('status') in VERDICTS and e.get('branch')}
     found = {}
     for e in ledger:
         branch = e.get('branch') or ''
@@ -646,7 +657,9 @@ def earlier_branches(repo, ledger, shape, live):
             found[branch] = e.get('session_id') or ''
     result = []
     for branch, session in sorted(found.items()):
-        if branch in judged or not unmerged(repo, f'origin/{branch}'):
+        if not unmerged(repo, f'origin/{branch}'):
+            continue
+        if branch in verdicts and (verdicts[branch] not in RULE_VERDICTS or had_pr(repo, branch)):
             continue
         if live is None or not session:
             state = 'unknown'
@@ -697,7 +710,7 @@ def trace_waiting(args):
     earlier = {}
     if getattr(args, 'shape', None):
         earlier = {b: (s, st) for b, s, st in earlier_branches(repo, ledger, args.shape, live)}
-    # A branch with no verdict yet shows as an earlier investigation even once its PR is open.
+    # An unfinished branch shows as an earlier investigation even once its PR is open.
     names = [b for b in waiting_branches(repo, heads) if b not in earlier]
     if not names and not earlier:
         print('No branch to trace.')
@@ -709,7 +722,7 @@ def trace_waiting(args):
         print(f'## {name}')
         if name in earlier:
             session, state = earlier[name]
-            print(f'Earlier investigation of this shape, no verdict recorded: session `{session or "unknown"}` is {state}.')
+            print(f'Earlier investigation of this shape, unfinished: session `{session or "unknown"}` is {state}.')
         if not output.startswith(('Decision: allow', 'Decision: deny')):
             print(output.split('\n', 1)[0])
             continue
