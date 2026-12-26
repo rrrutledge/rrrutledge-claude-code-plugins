@@ -49,7 +49,8 @@ from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
-                      extract_script_filename, has_parent_part, is_unread_script_call, split_chdir_option)
+                      extract_script_filename, has_parent_part, is_unread_script_call, split_chdir_option,
+                      takes_next_word)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -309,12 +310,13 @@ def detect_inline_script(command):
 
 
 def detect_wrapper_picks_script(command):
-    """True if `xargs` or `find -exec` supplies the script a Python or node
-    interpreter runs: the call names no script (`xargs -n1 python`), or names it
-    with the `-I` replace string (`{}` for find). The hook never sees those file
-    names, while the same scripts named on the command line are each judged. A
-    fixed script or `-m` module that the wrapper only feeds arguments to is left
-    to the trust check, as are the help, version and syntax-check flags."""
+    """True if `xargs` or `find -exec` supplies the script or `-m` module a
+    Python or node interpreter runs: the call names no script
+    (`xargs -n1 python`), or names the script or module with the `-I` replace
+    string (`{}` for find). The hook never sees those names, while the same
+    scripts named on the command line are each judged. A fixed script or module
+    that the wrapper only feeds arguments to is left to the trust check, as are
+    the help, version and syntax-check flags."""
     interpreters = ('python', 'python3', 'py', 'node')
     for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
@@ -329,16 +331,22 @@ def detect_wrapper_picks_script(command):
             if not run.appended or _program(run.tokens[0]) not in interpreters:
                 continue
             args = run.tokens[1:]
-            script = next((a for a in args if not a.startswith('-')), None)
-            flags = args if script is None else args[:args.index(script)]
+            language = 'node' if _program(run.tokens[0]) == 'node' else 'python'
+            at = next((i for i, a in enumerate(args)
+                       if not a.startswith('-') and not (i and takes_next_word(args[i - 1], language))), len(args))
+            script = args[at] if at < len(args) else None
+            flags = args[:at]
+            module = next((f[2:] or script or '' for f in flags if f.startswith('-m')), '')
+            if replace and replace in module:
+                return True
             node_version = _program(run.tokens[0]) == 'node' and '-v' in flags
             if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
                                    for f in flags):
                 continue
             # A script the call certainly names is checked with the words ahead of it. A script file
             # right after the interpreter is certainly the script even when its name can't be read (a
-            # wildcard). Otherwise the placeholder anywhere in the arguments counts: a valued option
-            # (`-W ignore`) or a word with no script suffix (`node inspect`) can hide the script.
+            # wildcard). Otherwise the placeholder anywhere in the arguments counts: an option no table lists
+            # (`--env-file x`) or a word with no script suffix (`node inspect`) can hide the script.
             index = fixed_script_index(run.tokens)
             if index is not None:
                 chosen = run.tokens[1:index + 1]
