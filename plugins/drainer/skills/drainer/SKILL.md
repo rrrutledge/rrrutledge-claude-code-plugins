@@ -1,6 +1,6 @@
 ---
 skill: drainer
-description: Drain human-touch queues to zero - email, Teams, Slack, Trello outreach - with one shared loop. For each item: read the thread, do the action it implies (open a PR, file a ticket, run a check, update a system), draft any reply in the user's voice (staged for review), then clear the item. Use to drain the inbox / Teams / Slack / outreach to zero. Per-machine settings come from .claude/drainer.local.md.
+description: "Drain email, Teams, Slack, and Trello outreach queues to zero, acting on each item and staging replies."
 instructions: |-
   ## Drainer
 
@@ -18,8 +18,8 @@ instructions: |-
   - **`engine/poller-core.md`** - the poller: where AI is used, its feed cycle and dispatch pass, when it clears an item, reconcile, and the fail-safes.
   - **`engine/triage.md`** - the one rubric: the four buckets, plus `sender` and `chaser`.
   - **`engine/screen.md`** - the security screen every non-junk item passes, and what a flag does.
-  - **`engine/worker-core.md`** - the per-item worker's needs-you flow, including when anything is sent ("Sending") and how an item resolves without Russell ("Close silently").
-    It names the situational files at the point each one applies: `engine/pointers.md` (resolving a pointer to its real content) and `engine/browser-gate.md` (a browser gate only Russell can clear, or a site that times out).
+  - **`engine/worker-core.md`** - the worker's needs-you flow (one item or one batch), including when anything is sent ("Sending") and how an item resolves without Russell ("Close silently").
+    It names the situational files at the point each one applies: `engine/pointers.md` (resolving a pointer to its real content), `engine/browser-gate.md` (a browser gate only Russell can clear, or a site that times out), `engine/batch.md` (a seed listing several items), `engine/chat-span.md` (any Slack or Teams item), and `engine/nudge-dates.md` (setting a nudge's date or staging a nudge).
   - **`engine/auto-handle.md`** - an `auto-handle` item's autonomous branch and the disposition values, named directly in the worker's seed.
   - **`engine/digest-core.md`** - the daily digest that empties the fyi/junk queue with Russell's review (`scripts/run-digest.py`).
   - **`engine/ack-review.md`** - the end-of-day acknowledgement batch for a person left waiting 48 business hours.

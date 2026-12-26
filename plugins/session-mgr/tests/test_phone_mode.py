@@ -151,11 +151,25 @@ t = FakeTrello()
 out = park(t, card="C1")
 check("order", [c[0] for c in t.calls], ["comment", "update"])
 check("dated comment carries the description",
-      (t.calls[0][2].startswith("Parked for phone mode, 20"), t.calls[0][2].endswith("\n\nthe description")),
+      (t.calls[0][2].startswith("Parked, 20"), t.calls[0][2].endswith("\n\nthe description")),
       (True, True))
 check("only Start moves, an hour out",
       (t.calls[1][1], list(t.calls[1][2]), an_hour_out(t.calls[1][2]["start"])), ("C1", ["start"], True))
 check("prints the card link", "https://trello.com/c/old" in out, True)
+
+print("\npark --on: Start at 8:00 AM local on that day")
+DAY = datetime.date(2026, 12, 3)
+want = phone_mode.start_on(DAY).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+for day in (DAY, datetime.date(2026, 7, 3)):
+    local = phone_mode.start_on(day).astimezone()
+    check(f"8:00 AM local on {day}, across daylight time", (local.date(), local.hour, local.minute), (day, 8, 0))
+t = FakeTrello()
+out = park(t, card="C1", on=DAY)
+check("an existing card's Start", t.calls[1][2]["start"], want)
+check("prints the date", "starts 2026-12-03 08:00" in out, True)
+t = FakeTrello()
+park(t, board="B", name="n", on=DAY)
+check("a new card's Start", t.calls[0][2]["start"], want)
 
 print("\nthe trello plugin's own writers keep the hour, not just the day")
 trello = phone_mode.load_trello()
@@ -174,7 +188,8 @@ desc = os.path.join(tempfile.mkdtemp(), "desc.md")
 with open(desc, "w", encoding="utf-8") as f:
     f.write("d")
 for name, argv in (("--board needs --name", ["park", "--board", "B", "--desc-file", desc]),
-                   ("a board or a card", ["park", "--desc-file", desc])):
+                   ("a board or a card", ["park", "--desc-file", desc]),
+                   ("--on takes a YYYY-MM-DD date", ["park", "--card", "C", "--desc-file", desc, "--on", "12-3-2026"])):
     try:
         with contextlib.redirect_stderr(io.StringIO()):
             phone_mode.main(argv)

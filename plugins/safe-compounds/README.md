@@ -20,15 +20,20 @@ normal prompt.** Two things are "safe":
    revert it), creating a branch or label (you can delete it), an MCP "create"
    (you can delete it). These get approved even though they write.
 
-What is *not* safe - irreversible or unknowable - is never auto-approved. It
-isn't forbidden; it just falls through to a manual prompt so you decide. The
-hook is deliberately **deny-by-default**: it approves from an allowlist of
-known-safe forms rather than trying to enumerate everything dangerous.
-Scripts in a trusted folder ([Configuration](#configuration)) and programs in
-`.tmp/` ([What it does](#what-it-does)) are the exceptions, approved by where
-they sit.
+Reversibility turns on who sees the change.
+A change only you see - local files, a throwaway folder, a setting on your own machine - costs little to undo.
+A change others see or act on - a sent message, a published page, shared state - can't be pulled back, so it isn't surely reversible.
+A small, deletable side effect others might see (an empty workspace) doesn't change a read-only call's standing, but a call whose purpose is to change what others see stays a prompt.
 
-Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
+What is *not* safe - irreversible or unknowable - is never auto-approved by the allowlist.
+It isn't forbidden; it just falls through to a manual prompt so you decide.
+The hook is deliberately **deny-by-default**: it approves from an allowlist of known-safe forms rather than trying to enumerate everything dangerous.
+Two exceptions approve outside the allowlist: what happens in a [trusted location](#trusted-locations), approved by where it sits, and a call you asked for in the current turn ([Calls you ask for](#calls-you-ask-for)).
+
+Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup named in the [`cloud.py` docstring](safe_compounds/cloud.py).
+
+When no rule covers a command or a script, the command and script judges apply this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), which also says where the curl and workflow judges differ.
+`tools/judge_eval.py` measures a change to that text; its docstring says when and how to run it.
 
 ## Vocabulary
 
@@ -38,6 +43,7 @@ Cloud, container, infrastructure, and database CLIs reach live systems, so for t
   `cloud.py`.
   Fed by `TRUSTED_COMMANDS` + config + your settings.json.
 - **rule** - an entry that approves a program in only some of its forms: data in `tool_rules.json` (`rules.py`) or code in `CHECKERS` (`program_forms.py`); [Rule or code](#rule-or-code) says which.
+- **spec** - a program's file in `safe_compounds/specs/`, which the shape engine reads; see [Programs with a spec](#programs-with-a-spec).
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -45,77 +51,71 @@ Cloud, container, infrastructure, and database CLIs reach live systems, so for t
 ("allowed" appears only for filesystem dirs your settings.json grants Edit/Write
 on - a separate idea.)
 
+- **trusted location** - a folder approved by where it sits; see [Trusted locations](#trusted-locations).
+
+## Trusted locations
+
+A trusted location is a folder where a command may run, write, edit, or delete without a prompt:
+
+- **A temp folder anywhere on disk**: a `.tmp` folder, the jobs folder of a Claude config folder, and system temp.
+  What lands there is throwaway.
+- **Any Git work tree**, outside its `.git` folder: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
+
+Every check that decides by where a path sits uses this one definition, `is_in_trusted_location` in `paths.py`, then adds or removes places by its own rule.
+The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches.
+
+Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
+
 ## Three decisions
 
 For each tool call the hook produces one of:
 
 - **ALLOW** - auto-approve (read-only or surely-reversible).
-- **PROMPT** - stay silent and let Claude Code's normal permission flow ask you.
-  This is the default for anything not provably safe.
+- **PROMPT** - add no decision and let Claude Code's normal permission flow ask you.
+  This is the default for anything not provably safe, a script or Workflow the AI judges unsafe included; Claude is told the judge's reason.
+  Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
+  The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop, even when an allow rule matches (the `describe_taskkill` docstring in `commands.py` says which calls).
+  A call that would prompt can run instead when your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for) says which calls).
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
-  "forbidden". It means the command is in a form whose safety can't be
-  statically determined, so the hook asks for an equivalent form it can validate -
+  "forbidden". It means the hook asks for a different call: an equivalent form it
+  can validate when the command's safety can't be statically determined -
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
-  check), or use the Write tool instead of `>` redirection.
+  check), or use the Write tool instead of `>` redirection - or a corrected one
+  when the call would fail as written (a nonexistent flag, or a command bash can't parse).
+  A block overrides your allow rules, so it is kept for those two cases.
 
 ## What it does
 
-- **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
-  it only if *every* segment is trusted or a recognized-safe form: read-only/
-  reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
-  `curl` to localhost / a configured domain / any GET, package-manager installs,
-  CWD-scoped `cp`/`mv`/`touch`/`ln` (`cp`/`mv`/`ln` also trust `~/Downloads` as a
-  destination by default, plus any dirs in `trusted_destination_dirs`),
-  `unzip`/`tar`/`zip` (see `archives.py`),
-  and `start`/`explorer` opening a viewable file, a folder, or a web URL.
-  Each check that judges a program by its words reads the segment with its redirections taken out, wherever they stand, so it judges the program and arguments bash runs (the `find_redirections` docstring in `shell.py`).
-  A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is judged by that rule, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes and where a form it refuses goes.
-  A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
-  A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
-  Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`), run from outside `.tmp/`, is approved.
-  Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command in that set takes it.
-  A command given a variable through `env` prompts, under any wrapper.
-  `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
-  A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
-  A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `shell.py`).
-  A bash reserved word (`SHELL_RESERVED_WORDS` in `shell.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
-  `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
-  A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
-  This holds in a `trusted_script_dirs` folder too.
-  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
-  A program in `.tmp/` with no extension, or `.exe`, is approved whatever its name, except that a name with a checker or rule of its own is judged by that (the `is_tmp_program` docstring in `paths.py` says which paths count).
-  Any other program path prompts, because a file there could be named anything.
-  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
-  A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
-- **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
-  A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
-  The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
-- **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
-  `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
-  The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
-- **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
-  `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
-  expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, and complex bash (loops, `$()`, conditionals,
-  3+-stage pipelines, brace groups), and shell scripts run directly or via
-  `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
-  (rewrite as a `.tmp/` Python script).
-  Also BLOCKed: `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home; a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
-  So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
-  Each returns a message pointing at the validatable alternative.
-- **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
-  and files inside a git repo's working tree; redirects stray temp-named files,
-  and new files in system temp that no approval above covers (outside Claude Code's own folder there),
-  into `.tmp/`.
-  The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
-  A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the reasons: the trusted-destination check in `writes.py` and the `is_stray_root_file` docstring in `paths.py`).
-- **MCP** - approves read-only and reversible-write verbs; prompts on destructive
-  verbs (`delete`, `purge`, …).
-  Known read-only tools whose names carry no verb from the lists in `mcp.py` are
-  built in and approved by full name.
-  Whole servers can be blanket-approved via config, and individual tools (by full
-  name) can be blanket-approved too.
-- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved or BLOCKed by the AI, which reads the prompts it hands to `agent()` on each run, and prompts when the AI can't decide.
-- **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
+A compound command (`a && b | c & d`) is split into segments, and it is approved only if *every* segment is.
+Each kind of call is judged in one place, and the docstrings, comments, and `why` texts there hold its specific rules:
+
+| Call | What the hook decides | Where its rules live |
+|------|-----------------------|----------------------|
+| A program safe in every form | Approves it by name | `TRUSTED_COMMANDS` in `trust.py` |
+| A program safe in some forms | Approves those forms | `tool_rules.json` or `CHECKERS` in `program_forms.py` ([Rule or code](#rule-or-code)) |
+| `git` | Approves reads and what Git can undo | `specs/git.json` and `checks.py` ([Programs with a spec](#programs-with-a-spec)) |
+| `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
+| `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names | `commands.py`; `archives.py` for archives |
+| Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
+| `python` and `node` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
+| `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
+| A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
+| A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
+| A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py` for the rest; `"on_use": "block"` entries in `specs/` |
+| A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
+| A call that would prompt, though the hook would approve it as two calls | BLOCKs it, asking for two calls | `find_split_block` in `hook.py` |
+| Write and Edit | Approves trusted locations, redirects stray temp files to `.tmp/`, and blocks creating a folder outside the places it names | `writes.py` |
+| MCP tools | Approves read-only and reversible verbs | `mcp.py` |
+| Workflow | Approves saved workflows you name, and has the AI read an inline script's prompts | `workflow.py` |
+| EnterWorktree and ExitWorktree | Approves a new worktree and a leave that loses no work | `worktree_tool.py` |
+| TaskStop | Approves stopping a task this session started | `hook.py` |
+
+## Programs with a spec
+
+A program with a file in `safe_compounds/specs/` (git) is judged by the shape engine in `engine.py`, whose docstring defines the spec format, the roles and the config rule, and gives the order of decisions under "Where a call lands".
+The named checks a spec entry calls live in `checks.py`.
+
+`tools/spec_skeleton.py` generates a new spec's skeleton from the program's help output; its docstring gives the steps.
 
 ## Configuration
 
@@ -131,27 +131,31 @@ blanket-approved, etc.).
   "curl_domains": ["atlassian.net", "mycorp.sharepoint.com"],
   "mcp_blanket_servers": ["plugin_product-management_atlassian"],
   "mcp_blanket_tools": ["mcp__claude_ai_Gmail__apply_sensitive_message_label"],
-  "trusted_script_dirs": ["~/Dev/my-tools", "my-plugins/"],
-  "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
+  "trusted_script_dirs": ["~/tools"],
+  "trusted_destination_dirs": ["~/OneDrive/Deliverables"],
+  "recoverable_delete_dirs": ["~/OneDrive/Scratch"]
 }
 ```
 
-A script in a trusted folder runs without the AI check of its contents.
-Built in, those folders are `.tmp/`, `.claude/` (its worktrees aside), `plugins/` and `scripts/` inside the session's repo and a worktree's main checkout, `.tmp/` in the working directory, `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins and job scratch), and Claude Code's session scratchpad.
-A script path that still holds a shell variable the hook can't resolve goes to the AI check.
+A script in a [trusted location](#trusted-locations), the Claude config folder, or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
+Any other script gets the check.
 
-A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
+A `trusted_script_dirs` entry adds one folder, named by its absolute path; a relative entry adds nothing, since a folder inside a repo is already trusted.
 
 | Key | Purpose |
 |-----|---------|
-| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule stays under that rule, per "What it does") |
-| `curl_domains` | Domains curl may reach with any method |
+| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule stays under that rule) |
+| `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
-| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
-| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln` and `unzip -n` may write to and Write/Edit may create new files in |
+| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir`, `unzip -n` and Write/Edit may write to |
+| `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
+| `trusted_marketplaces` | Plugin marketplaces, by name, whose updates are approved (the `plugin_update_target` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
+| `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
+| `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
 ### Environment variables
 
@@ -162,6 +166,12 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
   verbatim (used by tests to pin behavior).
 - `SAFE_COMPOUNDS_LEARNED_JSON=<path>` - override the location of the `curl` judge's store.
 - `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
+- `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
+- `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of calls that prompted (deferred calls wait beside it in `<path>-pending`) and the investigation ledger (`prompts.py`).
+- `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
+- `SAFE_COMPOUNDS_WORKTREES=<path>` - override the record of the worktrees each session made (`paths.py`).
+- `SAFE_COMPOUNDS_NO_LAUNCH=1` - record no prompted call, and start no investigation or rule proposer (used by the test suite and `explain.py trace`).
+- `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
 via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
@@ -169,12 +179,13 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 
 ## Proposed rules
 
-When no rule covers a command - a program the hook doesn't recognize, run from outside the `.tmp/` folders that [What it does](#what-it-does) approves, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
-The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
+When no rule covers a command - a program the hook doesn't recognize, run from outside a [trusted location](#trusted-locations), or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
+The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
-At session end a `SessionEnd` hook starts `tools/sync_learned.py` in the background, which turns the journal into proposed rules in one rolling `safe-compounds-learned` PR.
+`tools/sync_learned.py` turns the journal into proposed rules in one rolling PR from the `safe-compounds-learned` branch.
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
-The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
+The script's docstring gives its steps, and what it does when a run fails.
+As soon as the AI judges a command safe, the hook starts the script in the background through the `session-mgr` plugin.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
 A rule takes the widest scope that keeps every form it approves read-only or surely reversible; [Rule or code](#rule-or-code) says where a proposed rule lands.
@@ -182,18 +193,48 @@ A rule takes the widest scope that keeps every form it approves read-only or sur
 A name in your `trusted_commands` or `learned_sync_exclude` config is never proposed, as a program or a subcommand, so internal tool names stay out of the public repo.
 The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
 
+## Calls you ask for
+
+An irreversible call you asked for in the current turn runs without a prompt.
+The global `CLAUDE.md` rule that a final act waits for you "unless he says to do it in that moment" is the standard, and the hook reads that moment from the session transcript just before the prompt would appear.
+
+The hook checks such a call by one of two paths:
+
+- **A listed shape**: an entry in `safe_compounds/transcript_approvable.json`.
+  A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
+- **The general path**: any other call that only talks to a server and prints, when `transcript_approval_general` in your [config](#configuration) is `on`.
+  With `shadow`, it records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.
+
+On either path the AI checks that your own words this turn authorize the call, and each approval runs once.
+The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, how explicit your words must be, the kinds of call the general path holds back, and every other check.
+`tools/judge_eval.py --judge transcript` measures both paths' AI step against labeled cases.
+
+## Investigating prompts
+
+With `auto_explain_repo` set in your config, a call the hook defers that goes on to prompt you starts a background Sonnet session that investigates it.
+That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's shape against [Philosophy](#philosophy), brings you its recommendation, and opens a draft PR when you pick a rule.
+When you take the recommendation as made, the PR can merge without you: document-authoring's `send-confidence.md` says when under **Which sends go out on their own**, and the drainer's daily digest lists each one, where you can ask to undo it.
+It records the verdict you settle on in a ledger on this machine, so a repeat you already settled as a prompt starts nothing.
+The `prompts.py` docstring says which calls are recorded, and the `tools/explain.py` docstrings say how a launch, a repeat, and the ledger work.
+For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
+
 ## Adding a safe command
 
-When a command prompted and you believe it is safe, check it against [Philosophy](#philosophy) first, including its looking-only standard for cloud and database CLIs.
+When a command prompted and you believe it is safe, check it against [Philosophy](#philosophy) first, including its standard for cloud and database CLIs.
 One that passes goes where its form belongs:
 
 | Case | Where to add |
 |------|-------------|
 | New tool that is read-only or surely reversible in every form, whatever its arguments | `TRUSTED_COMMANDS` in `trust.py` |
+| A command, or a command and subcommand, that reads in every form whatever words follow, so `xargs` may append arguments to it | `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` |
+| A command that writes, yet nothing `xargs` could append to it does anything that can't be undone | `REVERSIBLE_FOR_UNSEEN_ARGS` in `approve.py` |
 | A program safe only in some forms that [Rule or code](#rule-or-code) puts in data | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |
 | A program safe only in some forms that [Rule or code](#rule-or-code) puts in code | A rule in `CHECKERS` in `program_forms.py` |
-| New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
-| Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
+| A subcommand, option, or config key of a program with a spec | Its entry, with a role where one applies, in `safe_compounds/specs/<program>.json` |
+| New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
+| A `gh api` or `glab api` write | A rule in that host's `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py` |
+| A `glab` subcommand safe with some flags | An entry in `GLAB_COMMANDS` in `commands.py` |
+| A block: this program, these subcommand words, this flag (or this `gh api` / `glab api` endpoint), use that form instead | An entry in `safe_compounds/blocks.json` (the `blocks.py` docstring defines each key) and a BLOCK case in the corpus that fires it; a program with a spec keeps its blocks in that spec as `"on_use": "block"`; a shape that reads more than words, flags and an endpoint is code in `enforce.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
@@ -201,11 +242,18 @@ One that passes goes where its form belongs:
 | Private or company command, kept out of the public repo | `trusted_commands` in your config |
 | A saved Workflow you always want to run | `workflow_blanket_names` in your config |
 | A folder outside the repo to write to (the Configuration table says which commands may) | `trusted_destination_dirs` in your config |
+| A folder where deleted files can be brought back | `recoverable_delete_dirs` in your config |
+
+Look for a shared shape first.
+A command of a shape that already has a table, a set, or a spec gets an entry there, and a reviewer reads one line of data.
+A shape nothing holds yet gets a new home, data or code as [Rule or code](#rule-or-code) decides, built so the next command like it is an entry.
 
 Judge the whole program in the same change.
 List every subcommand and flag from its `--help` pages and its documentation, nested subcommands included, and judge each against [Philosophy](#philosophy).
 Trust the program outright when every form passes, and otherwise write the rule for the subcommands and flags that do, with a comment that records why each remaining one prompts.
 A later prompt for that program then means a form nobody reviewed, and the last fix left no gap.
+
+A program judged for the first time also gets its flag-check decision in the same change, as the [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) describes.
 
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
 
@@ -218,7 +266,7 @@ Two differences between the homes settle most cases:
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
   A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
   A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
-  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the session-end proposals land there for that reason.
+  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the proposed rules land there for that reason.
 - **What the `tool_rules.json` keys can read.**
   Its keys read a subcommand in first place, a flag by name, and every path argument.
   A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
@@ -233,44 +281,53 @@ safe_compounds/
   trust.py               the trusted command set (base + config + settings)
   config.py              consumer config (domains, servers, commands, dirs)
   ai.py                  single Claude Haiku request impl (fallback classifier)
+  standard.py            the Philosophy as the command and script judges state it
   learned.py             machine-local store of the curl judge's endpoints
-  journal.py             machine-local journal of AI verdicts, read at session end
+  journal.py             machine-local journal of AI verdicts, read by the rule proposer
+  prompts.py             records each deferred call and starts its investigation when it prompts
+  transcript_approval.py approves an eligible call you asked for in the current turn
+  transcript_approvable.json  the shapes it may approve
+  session_mgr.py         finds sibling plugins' scripts, above all session-mgr's for background work
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
-  commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
+  engine.py              the shape engine: judges a program by its spec in specs/
+  specs/                 one JSON spec per program the engine judges (git)
+  checks.py              the live-state checks a spec entry names
+  tofu_tests.py          reads the test files a `tofu test` would load
+  commands.py            subcommand table (gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
-  procs.py               live Windows process-ancestry walk (ctypes, no deps) -
-                         backs the taskkill checker's tab-host and own-descendant proofs
-                         and the kill rule's own-descendant proof,
-                         and treats a PID already gone from the process table as safe
+  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones and `node --test`'s negated classes
+  unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
+  procs.py               live Windows process-ancestry walk behind the taskkill and kill rules
+  process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
-  enforce.py             the BLOCK rules ("rewrite into a validatable form")
+  enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
+  blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
+  blocks.py              reads blocks.json
   approve.py             per-segment trust decision
+  go_tests.py            go test/vet checker: which folders, options, and packages pass
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling
   curl_judge.py          AI judgment of a write-flagged curl to an untrusted host
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
-tools/sync_learned.py    session-end rule proposer (SessionEnd hook + on demand): journal -> PR
+tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journal -> commits in a rolling PR
+tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
+tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
+tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
+investigate-prompt.md    what an investigation session does
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
 
-Subcommand-shaped tools (git, gh, the package managers, the cloud and database
-CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
-`commands.py` - adding a new such tool is a table entry (in `CLOUD_SPECS` in
-`cloud.py` for a cloud or database CLI), not new code.
-Tools whose safety isn't
-subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
-CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
-`taskkill` (see `procs.py` above), and the programs whose rule lives in code
-(see `program_forms.py` above)) stay
-as small purpose-built checkers.
+Git is judged by `engine.py` from its spec.
+The other subcommand-shaped tools share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in `commands.py`, so a new such tool is a table entry (in `CLOUD_SPECS` in `cloud.py` for a cloud or database CLI).
+Tools whose safety isn't subcommand-shaped stay as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-
 approve ordering, which the Write/Edit path depends on (a temp-named file
@@ -287,12 +344,12 @@ python -m pytest plugins/safe-compounds
 hook must produce (`expect`). `test_characterization.py` runs the hook as a
 subprocess (exactly how the harness invokes it) over the corpus and asserts each
 decision; `test_units.py` covers the parsing/classification helpers. Everything
-is hermetic - AI disabled and the learned store in a temp file for every test
-(the autouse fixture in `tests/conftest.py`), the trusted set pinned (generated from `trust.py` at
+is hermetic - the autouse fixture in `tests/conftest.py` keeps every test off
+this machine's `~/.claude` files and the AI, with the trusted set pinned (generated from `trust.py` at
 test time, so it can't drift), config from a fixture, temp working dirs. There's
 no CI; run these locally when you change the hook.
 
 ## Requirements
 
 - Python 3 on `PATH` (the harness runs `python "${CLAUDE_PLUGIN_ROOT}/hook.py"`).
-- The `session-mgr` plugin, to start the [session-end run](#proposed-rules) of `tools/sync_learned.py`.
+- The `session-mgr` plugin, to start the [investigation sessions](#investigating-prompts) and the [rule proposer](#proposed-rules).

@@ -3,7 +3,7 @@ import os
 import pytest
 
 from safe_compounds import ai, writes
-from safe_compounds.approve import is_segment_trusted
+from safe_compounds.approve import has_own_checker, is_segment_trusted
 from safe_compounds.commands import is_output_redirection_safe, is_start_safe
 from safe_compounds.enforce import enforce_bash
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
@@ -52,7 +52,7 @@ def cwd(tmp_path, monkeypatch):
     'timeout 5 env PATH=.tmp git status',
     'nice env PATH=.tmp git status',
     'env -u {X,./evil.cmd} ls',
-    'env -u -u ./evil.exe git status',
+    'env -u -u /c/Users/someone/Downloads/evil.exe git status',
     'ENV.EXE git reset --hard',
 ])
 def test_wrapper_judges_what_it_runs(command):
@@ -66,6 +66,110 @@ def test_wrapper_judges_what_it_runs(command):
 ])
 def test_wrapper_around_a_safe_command_is_approved(command):
     assert is_segment_trusted(command, TRUSTED) is True
+
+
+@pytest.mark.parametrize('command', [
+    'ls -la', 'git status', 'git log -1', 'git push --force origin main', 'git push origin --delete feat',
+    'cp a.txt /etc/a.txt', 'rm -rf /etc', 'pwsh -c "Remove-Item x"', 'python -c "print(1)"', 'bash',
+    'tofu fmt -check', 'tofu apply', 'tofu show -json plan.out', 'gh repo delete owner/repo --yes',
+    'env -C .tmp git status', 'xargs rm', 'find . -exec cp {} /etc ;', './x.cmd', 'cmd //c dir',
+])
+def test_mise_exec_is_judged_like_any_wrapper(command):
+    wrapped = f'timeout 5 {command}'
+    for mise in (f'mise x -- {command}', f'mise exec -- {command}'):
+        assert is_segment_trusted(mise, TRUSTED) is is_segment_trusted(wrapped, TRUSTED)
+        assert enforce_bash(mise) == enforce_bash(wrapped)
+
+
+@pytest.mark.parametrize('command', [
+    'mise x -c "ls"', 'mise x -C /etc -- ls', 'mise x node@20 -- ls', 'mise x ls', 'mise exec --raw -- ls',
+    'mise -C /etc x -- ls', 'mise -y exec -- ls',
+])
+def test_other_mise_exec_forms_prompt(command):
+    assert is_segment_trusted(command, TRUSTED) is False
+
+
+@pytest.mark.parametrize('command', ['mise x -- ls', 'mise exec -- git status', 'timeout 5 mise x -- ls'])
+def test_mise_exec_around_a_safe_command_is_approved(command):
+    assert is_segment_trusted(command, TRUSTED) is True
+
+
+def test_mise_keeps_rules_for_its_other_subcommands():
+    assert has_own_checker('mise') is False
+
+
+@pytest.mark.parametrize('command', [
+    'env -C .tmp node step.js --port=9222',
+    'env --chdir=.tmp python step.py a b',
+    'env --chdir .tmp python3 -u sub/step.py',
+    'env -C C:/Windows node {cwd}/.tmp/step.js',
+    'then env -C .tmp node step.js',
+])
+def test_env_chdir_running_a_trusted_script_is_approved(command, cwd):
+    assert is_segment_trusted(command.format(cwd=cwd.as_posix()), TRUSTED) is True
+
+
+@pytest.mark.parametrize('command', [
+    'env -C .tmp pytest',
+    'env -C .tmp python -m pytest -q',
+    'env -C .tmp python -m pytest -q -n 8',
+    'env --chdir=.tmp python3 -B -m pytest suite/test_a.py::test_b -k name',
+    'env --chdir .tmp py -m pytest suite --junitxml=report.xml',
+    'env -C {cwd}/.tmp pytest --rootdir . -c pytest.ini',
+])
+def test_env_chdir_running_pytest_in_a_trusted_location_is_approved(command, cwd):
+    assert is_segment_trusted(command.format(cwd=cwd.as_posix()), TRUSTED) is True
+
+
+@pytest.mark.parametrize('command', [
+    'env -C /etc pytest',
+    'env -C /etc python -m pytest {cwd}/.tmp',
+    'env -C ~ pytest',
+    'env -C .tmp/.. pytest',
+    'env -C .tmp pytest /etc/suite',
+    'env -C .tmp pytest ../../../../../../../../etc/suite',
+    'env -C .tmp pytest "~/suite"',
+    'env -C .tmp pytest --rootdir=/etc',
+    'env -C .tmp pytest --junitxml=/etc/report.xml',
+    'env -C .tmp pytest --junitxml ../../../../../../../../etc/report.xml',
+    'env -C .tmp pytest --basetemp=x',
+    'env -C .tmp pytest -p someplugin',
+    'env -C .tmp pytest ../.tmp/suite',
+    'env -C .tmp pytest --junitxml=../notes.xml',
+    'env -C .tmp pytest -c../pytest.ini',
+    'env -C .tmp pytest ..::test_a',
+    'env -C .tmp pytest suite/..::test_a',
+    'env -C .tmp pytest "..[x]"',
+    'env -C .tmp pytest @args.txt',
+    'env -C .tmp python -m pytest_other',
+    'env -C .tmp python -c "import pytest"',
+    'env -C .tmp PYTEST_ADDOPTS=--pdb pytest',
+    'env -C .tmp /etc/pytest',
+])
+def test_env_chdir_any_other_pytest_run_prompts(command, cwd):
+    assert is_segment_trusted(command.format(cwd=cwd.as_posix()), TRUSTED) is False
+
+
+@pytest.mark.parametrize('command', [
+    'env -C /etc node step.js',
+    'env -C .tmp node /etc/step.js',
+    'env -C .tmp node ../../step.js',
+    'env -C .tmp/.. node step.js',
+    'env -C /etc python /tmp-not-mapped/../step.py',
+    'env -C .tmp git status',
+    'env -C .tmp ./step.py',
+    'env -C .tmp python -m http.server',
+    'env -C .tmp python -c "print(1)"',
+    'env -C .tmp node --test',
+    'env -C .tmp -C /etc node step.js',
+    'env -i -C .tmp node step.js',
+    'env -C .tmp FOO=1 node step.js',
+    'FOO=1 env -C .tmp node step.js',
+    'env -C node step.js',
+    'timeout 5 env -C .tmp node step.js',
+])
+def test_env_chdir_anything_else_prompts(command):
+    assert is_segment_trusted(command, TRUSTED) is False
 
 
 @pytest.mark.parametrize('command, approved', [
@@ -211,7 +315,7 @@ def test_write_climbing_out_of_tmp_is_judged_where_it_lands():
 
 def test_write_inside_tmp_is_approved(cwd):
     assert writes.decide_write_edit('.tmp/a/../b.txt') == ('allow', None)
-    assert writes.decide_write_edit(os.path.join(os.path.expanduser('~'), 'x', '.tmp', 'y.txt')) == ('allow', None)
+    assert writes.decide_write_edit(os.path.join(os.path.expanduser('~'), '.x', '.tmp', 'y.txt')) == ('allow', None)
 
 
 def test_redirect_climbing_out_of_tmp_is_judged_where_it_lands():
@@ -223,7 +327,7 @@ def test_redirect_climbing_out_of_tmp_is_judged_where_it_lands():
 
 @pytest.mark.parametrize('word', ['case', 'coproc', 'function'])
 def test_shell_keyword_is_never_asked_about_or_learned(word, monkeypatch):
-    monkeypatch.setattr(ai, 'call_ai', lambda prompt: pytest.fail('AI asked about a keyword'))
+    monkeypatch.setattr(ai, 'call_ai', lambda prompt, **_: pytest.fail('AI asked about a keyword'))
     assert is_segment_trusted(f'{word} rm -rf ~', TRUSTED) is False
 
 

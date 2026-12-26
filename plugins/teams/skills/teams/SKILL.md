@@ -1,6 +1,6 @@
 ---
 name: teams
-description: Read and send Microsoft Teams chats and watched-team channels via the Teams internal REST services - fast, no DOM hydration. Use to list unread DMs / group chats / meeting chats / watched-team channels, read a conversation's recent messages, or send a message when document-authoring's send rule allows. Tokens are sniffed once from the live Teams web session (CDP). Mark-read and reply drafting are browser-driven (drainer worker + message-draft skill).
+description: "Read and send Microsoft Teams chats and channels without a browser. Use to list unread, read, or send."
 ---
 
 # Teams - Read & send in chats and watched-team channels via the internal REST services
@@ -72,8 +72,7 @@ Russ sends a message with an @-mention, or a reply inside a channel thread, from
 For any other message, when Russ says to send:
 
 1. Take the conversation id from the captured item or `enumerate`.
-2. Run `send` on the body file.
-3. Clear the matching draft from the composer, as `message-draft`'s composer invariants allow for text already sent, so the message goes out once.
+2. Carry out **Direct sends**' **Looks good**, with the composer for the read-back (in the browser subagent, per `message-draft`'s `teams` mode), `send` on the body file, and clearing the matching composer draft after a send, as `message-draft`'s composer invariants allow for text already sent, so the message goes out once.
 
 ## Notes
 

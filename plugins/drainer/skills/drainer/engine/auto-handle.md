@@ -1,10 +1,10 @@
-# drainer auto-handle branch - run a standing rule autonomously, never wait
+# drainer auto-handle branch - run a standing rule autonomously
 
 This is the **`auto-handle`** branch of `engine/worker-core.md`, kept in its own file because only an item whose `triage` field is `auto-handle` follows it - a needs-you item never reads it.
 Your seed prompt names this file directly when the item is auto-handle, so you reach it without going through worker-core's needs-you flow.
 `<skill>` means this drainer skill's root folder (the directory containing the `engine/` folder), the same absolute path your seed prompt gave you for `worker-core.md`; substitute it into the `<skill>/scripts/...` commands below.
 
-An `auto-handle` item is executing a **standing rule** Russell decided in advance - do the action without presenting or waiting, then record it for the digest:
+An `auto-handle` item is executing a **standing rule** Russell decided in advance - do the action, record it for the digest, and close per step 4:
 
 1. **Read the shared brain (worker-core step 0)** and your item's data, then **situational-check (worker-core step 2)** - confirm the action is still pending and the rule still applies (e.g. the button is still there, not already approved).
    If it's already handled, skip the action: do only step 3's CLEAR, then continue with step 4.
@@ -19,11 +19,13 @@ An `auto-handle` item is executing a **standing rule** Russell decided in advanc
 4. **Stamp the disposition, then queue a digest entry** describing what you did, so the daily digest shows it under "Auto-handled" with the right framing:
    1. **Record the disposition** on `items/<id>.json` (Edit tool) before queuing - a `disposition` field naming which kind of outcome this was, plus a one-line `dispositionReason` in the terms Russell would want to read.
       The canonical values are shared across every source:
-      - `abandoned` - terminal: the item is finished and will not recur (a dead/closed job req, a request withdrawn, a thread that ended).
+      - `abandoned` - terminal: the item is over and will not recur (a dead/closed job req, a request withdrawn, a thread that ended).
         A real signal, always worth a glance.
+      - `finished` - terminal: the card moved to Finished under the `trello` skill's "Ending a card".
+        Worth a glance.
       - `advanced` - a state change short of terminal: the item moved a stage, or a standing action ran that changed something (an approved workspace invite).
         Worth a glance.
-      - `nudged` - nothing was sent, and the item's ping-back date moved later under the trello provider's DUE-CARD outcome 4.
+      - `nudged` - nothing was sent, and the item's Start moved later under the trello provider's DUE-CARD outcome 4.
         Routine, and the digest lists every nudge individually with its reason.
         A nudge's `dispositionReason` always states what happened and when, and the new Start date.
       - `briefed` - done, and what's left is findings for Russell to read (worker-core §6a): `dispositionReason` is a one-line headline, and the briefing itself goes in a `summary` field on the same file, which the digest prints in full.
@@ -33,8 +35,7 @@ An `auto-handle` item is executing a **standing rule** Russell decided in advanc
       A nudge example: "they replied Sep 30 and Russell answered Oct 1, restarting the 1-week cadence; Start moved to Oct 8 2026".
       Make the entry self-explanatory on its own - if the action revealed a detail worth recording (the invitee, the requester), put it in `dispositionReason` rather than leaving it to the captured body.
       A send that went out on send-confidence's say-so goes in an `autoSent` list of its printed `draft_id`s, since the digest lists it in its own Sent without you section (`engine/digest-core.md` step 1c); `dispositionReason` carries the item's other actions, and stays empty when the send was the whole action.
-   2. **Queue it and close up**, per worker-core's "Close silently" steps 3-5 (the captured item already carries `triage: "auto-handle"`, so there's nothing to re-tag).
-      There is **no presentation and no wait-for-acknowledgment**, because nothing was put in front of Russell - the digest is how he learns it happened.
-      An auto-handle item has no one to wait for, so anything left open just sits there reading "finished" until Russell checks it by hand - exactly the interruption auto-handle exists to avoid.
+   2. **Queue it and close up**, per worker-core's "Close silently", its opening exception and steps 3-5 (the captured item already carries `triage: "auto-handle"`, so there's nothing to re-tag).
+      The digest is how Russell learns it happened.
 
-Closing straight after acting is **auto-handle only** - a needs-you item closes per worker-core §6.
+Step 4's close applies to an item whose rule ran, or was already handled; an item this file turns into needs-you closes per worker-core §6a or §6b.

@@ -9,7 +9,7 @@
 //
 // Auth glance:   node slack.js --check
 //                (calls auth.test; prints the signed-in user/team; non-zero exit on auth failure)
-// List unread:   node slack.js --list-unread [--top=50] [--json]
+// List unread:   node slack.js --list-unread [--top=50] [--json] [--skip-posts=<JSON array>]
 //                (unread DMs + group DMs + @-mentions + channel unreads + unread subscribed-thread
 //                 replies, newest-first; muting a channel/DM skips its plain unreads and @-mentions, but
 //                 a thread you're actually a participant in (replied to, or mentioned in) still surfaces
@@ -22,26 +22,39 @@
 //                 reads exposes every one, not only its newest message. Each item also carries
 //                 `knownContact`: true when the DM/group DM/thread's history already has a message from
 //                 you — channel items always get false, since a per-sender lookup there is too costly —
-//                 and `fromBot`: true when the newest unread message came from a bot user or an app)
+//                 and `fromBot`: true when the newest unread message came from a bot user or an app.
+//                 --skip-posts takes ["<user id>:<text prefix>", ...]: an unread message by that user whose
+//                 raw text starts with the prefix is left out of every item. A conversation holding only
+//                 such messages is, under --json, a bare {channel, ts, threadTs, skipped: true}
+//                 entry, so the caller can mark it read)
 // Show one:      node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]
 //                (the message text + a chat.getPermalink url; pass --thread-ts for a threaded reply)
-// History:       node slack.js --history --channel=<C> [--thread-ts=<tts>] [--limit=50] [--json]
+// Save files:    node slack.js --save-files --channel=<C> --ts=<ts> [--thread-ts=<tts>] --out-dir=<dir> [--json]
+//                (downloads every file the message carries into <dir>, so a posted screenshot can be
+//                 opened and looked at; prints each saved path, or why a file wasn't saved. Read-only on Slack)
+// History:       node slack.js --history --channel=<C> [--thread-ts=<tts> | --with-threads] [--limit=50] [--json]
 //                (recent messages, oldest first — a whole thread when --thread-ts is given, else the
 //                 channel/DM/group-DM timeline; use this before deciding a move so you see anything
 //                 posted after the one message a captured item happens to link to, including your own
-//                 follow-up; each --json entry's `isMe` marks a message you posted)
+//                 follow-up; each --json entry's `isMe` marks a message you posted, and each message
+//                 lists its reactions, yours marked. --with-threads puts every reply of each timeline
+//                 message under it)
 // Sent since:    node slack.js --sent-since=<YYYY-MM-DD> [--json]
 //                (every message you posted on or after that day, oldest first, from search.messages
 //                 `from:me`: channel, ts, threadTs, sent time, and the raw mrkdwn text as posted. Read-only;
 //                 the send-confidence outcome sweep matches staged drafts against it. Search indexing lags
 //                 a post by a few seconds, so a just-sent message can be missing for a moment)
-// Search:        node slack.js --search=<query> [--top=20] [--json]
+// Search:        node slack.js --search=<query> [--top=20] [--top-level] [--json]
 //                (search.messages across every DM, group DM, and channel you can read, newest first:
 //                 channel, sender, sent time, text, and permalink. Takes Slack's search syntax, so a
 //                 person's name, a company, or an identifier finds a heads-up wherever it was posted.
-//                 Read-only)
-// Resolve name:  node slack.js --resolve-name=<U|D|C|G id> [--json]
-//                (the person's or channel's display name for an id; a DM resolves to the other member;
+//                 --top-level keeps the hits posted at a conversation's top level, dropping thread
+//                 replies, and reads up to 5 pages to fill --top. Read-only)
+// Every read command above prints message text with its mention chips rendered as names (chips.js);
+// --sent-since and --list-drafts keep the raw mrkdwn, since each is matched against staged draft bodies.
+// Resolve name:  node slack.js --resolve-name=<U|W|S|D|C|G id> [--json]
+//                (the person's or channel's display name for an id, or a usergroup's @handle; a DM
+//                 resolves to the other member;
 //                 prints the id unchanged when the lookup fails. Read-only)
 // Read cursor:   node slack.js --read-cursor --channel=<C> [--thread-ts=<tts>] [--json]
 //                (your last_read ts on the conversation, plus on the thread when --thread-ts is given;
@@ -74,15 +87,15 @@
 //                 --channel, only those addressed to that conversation (plus --thread-ts for one thread).
 //                 This is the server's own draft list, the one Russell's Slack apps sync from, so it is
 //                 where a staged draft's saved text is read back.
-//                 Each draft lists its attached files by name, via files.info)
+//                 Each draft lists its attached files by name, via files.info. --json also carries each
+//                 draft's rich_text `blocks`, which hold the link URLs and styles `text` leaves out)
 // Create draft:  node slack.js --create-draft --channel=<C> --body-file=<file> [--thread-ts=<tts> [--broadcast]] [--replace] [--file=<path>[,<path>...]]
 //                (drafts.create of the reviewed body as an unsent draft in that conversation - it reaches
 //                 no one, and shows under Drafts & sent in Russell's own Slack for him to review and send.
 //                 Links written as Slack mrkdwn `<url|anchor text>` become real links, and `<@U...>`,
-//                 `<#C...>` (a private channel is `<#G...>`), `<!here>`, `<!channel>` become real mentions, and `*bold*`, `_italic_`,
-//                 `~strike~` spans become styled text (a lone `*`, snake_case_words, and anything inside
-//                 a URL or `code span` stay literal). Gated by the
-//                 writing-review receipt on <file>, the same as --send.
+//                 `<#C...>` (a private channel is `<#G...>`), `<!here>`, `<!channel>` become real mentions, and mrkdwn styles, quotes,
+//                 and code blocks render as rich text (see draft-body.js and rich-text-style.js). Gated
+//                 by the writing-review receipt on <file>, the same as --send.
 //                 --broadcast stages the thread reply with "Also send to <channel>" ticked. Slack allows
 //                 one draft per conversation and one per thread, so a second create fails with
 //                 attached_draft_exists unless --replace deletes the existing draft first.
@@ -91,12 +104,21 @@
 //                 `attachment: <absolute path>` line per attached file after the saved line)
 // Delete draft:  node slack.js --delete-draft=<draft id>
 //                (drafts.delete of one unsent draft, found via --list-drafts; it never reaches anyone)
+// Send draft (REAL): node slack.js --send-draft=<draft id> --channel=<C> [--thread-ts=<tts>] [--keep-unread] [--json]
+//                (chat.postMessage of the staged draft's saved blocks, Russell's edits in Slack included, to
+//                 the draft's own conversation, thread, and broadcast setting, then drafts.delete so no
+//                 sendable copy is left. The draft was gated by writing-review when --create-draft staged
+//                 it, like gmail.js/mail.js --send-draft, and runs only as "Sending" in SKILL.md allows.
+//                 --channel/--thread-ts name the target it was staged for; a draft addressed elsewhere is
+//                 refused. An id no longer active exits 2, posting nothing: gone, or stale with the
+//                 conversation's current draft id. A draft carrying files is refused. --keep-unread as for --send. --json prints {status, draftId,
+//                 draftDeleted, text, channel, ts, permalink, cursor}, where text is the plain text posted)
 // Find DM:       node slack.js --find-dm=<name substring> [--json]
 //                (users.list matched against real name, then conversations.open per match to resolve the
 //                 1:1 DM channel id — conversations.open only opens/returns the existing DM, it never
 //                 sends anything; use the returned channel id with --history to read a named contact's
 //                 DM before --list-unread would show anything, e.g. a reply Russell already read)
-// Open DM:       node slack.js --open-dm=<user ID> [--json]
+// Open DM:       node slack.js --open-dm=<user ID> [--existing] [--json]   (--existing only looks one up)
 //                (conversations.open for a Slack user ID directly, for when you already have the ID and
 //                 --find-dm's name-substring search would be the wrong tool — e.g. resolving 47 known
 //                 member IDs from a roster rather than searching by name one at a time)
@@ -110,9 +132,11 @@
 //                 instead of a generic company inbox)
 
 // TOKEN/COOKIE are `let`, not `const` — refreshCreds() below reassigns them in place after a successful
-// auto-refresh, so every call after the first retry (in THIS process) uses the fresh pair too.
-let TOKEN = process.env.SLACK_BOT_TOKEN;
-let COOKIE = process.env.SLACK_COOKIE_D;
+// auto-refresh, so every call after the first retry (in THIS process) uses the fresh pair too. The pair is
+// read registry-first, so a pair another process refreshed since this one's session started is used as is.
+const { credential } = require('./credential-env');
+let TOKEN = credential('SLACK_BOT_TOKEN');
+let COOKIE = credential('SLACK_COOKIE_D');
 const TEAM = process.env.SLACK_TEAM_ID;
 
 const args = Object.fromEntries(
@@ -200,18 +224,22 @@ async function call(method, params = {}, _isRetry = false) {
   return json;
 }
 
+const { renderChips } = require('./chips');
+const { withThreads, reactionsOf, reactionLine } = require('./history-view');
+
 const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
 const tsToIso = (ts) => new Date(parseFloat(ts) * 1000).toISOString();
 const newer = (a, b) => parseFloat(a) > parseFloat(b || '0');
 
 // Slack drops an image/file's metadata into a `files` array on the message object — a screenshot or
 // document attached alongside (or instead of) text. Surface just enough that a caller knows one exists
-// and where to look: name, a mime/file type, and the permalink a human can open. Never fetch the bytes
-// here — that's a deliberate non-goal (see the handoff this closes).
+// and where to look: name, a mime/file type, and the permalink a human can open. The bytes are fetched
+// only by --save-files, when a reader is about to look at them.
 // Slack builds a file's permalink as /files/<viewer id>/<file id>/..., so as served it carries the
 // signed-in user's own id whoever posted the file. The link resolves by file id, so the owner's id goes
 // in that segment, and every id this script prints names the person it belongs to.
 const fileMeta = (files) => (files || []).map(f => ({
+  id: f.id || '',
   name: f.name || f.title || '(unnamed)',
   mimetype: f.mimetype || f.filetype || '',
   permalink: f.user ? (f.permalink || '').replace(/\/files\/[UW][A-Z0-9]+\//, `/files/${f.user}/`) : f.permalink || '',
@@ -221,15 +249,20 @@ const fileMeta = (files) => (files || []).map(f => ({
 const userCache = new Map();
 async function userInfo(id) {
   if (userCache.has(id)) return userCache.get(id);
-  let info = { name: id, isBot: false };
   try {
     const r = await call('users.info', { user: id });
     const u = r.user || {};
-    info = { name: u.real_name || (u.profile && u.profile.real_name) || u.name || id,
-             isBot: !!u.is_bot || id === 'USLACKBOT' };
-  } catch { /* fall back to the id */ }
-  userCache.set(id, info);
-  return info;
+    const info = { name: u.real_name || (u.profile && u.profile.real_name) || u.name || id,
+                   isBot: !!u.is_bot || id === 'USLACKBOT' };
+    userCache.set(id, info);
+    return info;
+  } catch (e) {
+    // Fall back to the id. A rate-limited lookup stays uncached so a later message retries it; any
+    // other failure (a bot id, a deleted or external user) is cached, since retrying can't fix it.
+    const info = { name: id, isBot: false };
+    if (!/ratelimited/.test(e.message)) userCache.set(id, info);
+    return info;
+  }
 }
 async function userName(id) {
   if (!id) return '?';
@@ -289,12 +322,31 @@ async function mutedSet() {
   }
 }
 
-// Resolve <@U...> mentions in message text to readable @Name, keeping the message's line breaks.
+// The usergroups' handles by id, disabled groups included, fetched once per run on the first usergroup
+// chip. The pending fetch is what's cached, so messages rendered side by side all wait on the one list;
+// a failed fetch is dropped so the next chip retries, and meanwhile chips fall back to their label.
+let groupHandles = null;
+async function usergroupHandle(id) {
+  groupHandles ??= call('usergroups.list', { include_disabled: 'true' })
+    .then(r => new Map((r.usergroups || []).map(g => [g.id, g.handle])))
+    .catch(() => { groupHandles = null; return new Map(); });
+  return (await groupHandles).get(id) || null;
+}
+
+// The lookups chips.js renders mention chips with; each returns null when Slack knows nothing more.
+const chipResolvers = {
+  user: async (id) => { const n = await userName(id); return n === id ? null : n; },
+  channel: async (id) => {
+    const r = await convName(id, await convInfo(id));
+    return r.kind === 'channel' ? r.name : null;
+  },
+  usergroup: usergroupHandle,
+};
+
+// Render every mention chip in message text as the name Slack shows (see chips.js), keeping the
+// message's line breaks.
 async function renderText(text) {
-  let out = text || '';
-  const ids = [...new Set([...out.matchAll(/<@([A-Z0-9]+)>/g)].map(m => m[1]))];
-  for (const id of ids) out = out.replaceAll(`<@${id}>`, `@${await userName(id)}`);
-  return out.trim();
+  return (await renderChips(text, chipResolvers)).trim();
 }
 
 // Bot/app posts (the GitHub app, CI, forms) usually carry an empty `text` and put the readable content
@@ -329,8 +381,9 @@ function blockLines(m) {
 // `<url|label>` link markup is reduced to the label.
 async function messageText(m) {
   const base = await renderText(m.text);
-  const extra = attachmentLines(m);
-  if (!base) extra.push(...blockLines(m));
+  const lines = attachmentLines(m);
+  if (!base) lines.push(...blockLines(m));
+  const extra = await Promise.all(lines.map(renderText));
   const flat = clean(base);
   const joined = [base, ...extra.filter(l => l !== flat)].filter(Boolean).join('\n');
   return joined.replace(/<([^|>]+)\|([^>]+)>/g, '$2').replace(/<(https?:[^>]+)>/g, '$1');
@@ -355,16 +408,35 @@ async function unreadSpan(msgs) {
   return out;
 }
 
+const skipPosts = JSON.parse(args['skip-posts'] || '[]').map((entry) => {
+  const at = entry.indexOf(':');
+  return { user: entry.slice(0, at), prefix: entry.slice(at + 1) };
+});
+const isSkipped = (m) => skipPosts.some(s => m.user === s.user && (m.text || '').startsWith(s.prefix));
+
+// The unread messages among `messages`, newest first: newer than the read cursor and someone else's.
+// Those matching a --skip-posts entry are left out, unless they are all there is: then `skipped` is true.
+function unreadOf(messages, lastRead, myId) {
+  const unread = messages
+    .filter(m => m.ts && newer(m.ts, lastRead) && m.user && m.user !== myId)
+    .sort((a, b) => parseFloat(b.ts) - parseFloat(a.ts));
+  const kept = unread.filter(m => !isSkipped(m));
+  return kept.length || !unread.length ? { msgs: kept } : { msgs: unread, skipped: true };
+}
+
+// The entry for a conversation or thread holding nothing but skipped posts, keyed to the newest.
+function skippedItem(channel, ts, threadTs = '') {
+  return { channel, ts, threadTs, skipped: true };
+}
+
 // Unread top-level messages in one conversation: recent history filtered to ts > last_read, excluding our
 // own and pure system join/leave noise. (Passing oldest=last_read is unreliable — some conversations
 // carry a last_read value Slack rejects with invalid_ts_oldest — so we filter client-side.)
 async function unreadMessages(channel, lastRead, myId, limit = 30) {
   const r = await call('conversations.history', { channel, limit: String(limit) });
-  return (r.messages || [])
-    .filter(m => m.ts && newer(m.ts, lastRead))
-    .filter(m => m.user && m.user !== myId)
-    .filter(m => !m.subtype || m.subtype === 'thread_broadcast' || m.subtype === 'me_message')
-    .sort((a, b) => parseFloat(b.ts) - parseFloat(a.ts));
+  const said = (r.messages || [])
+    .filter(m => !m.subtype || m.subtype === 'thread_broadcast' || m.subtype === 'me_message');
+  return unreadOf(said, lastRead, myId);
 }
 
 // Whether Russell has ever posted in this conversation/thread before — a signal the junk gate
@@ -393,9 +465,13 @@ async function listUnread() {
   for (const kind of ['ims', 'mpims']) {
     for (const c of counts[kind] || []) {
       if (!c.has_unreads || muted.has(c.id)) continue;
-      const msgs = await unreadMessages(c.id, c.last_read, me);
+      const { msgs, skipped } = await unreadMessages(c.id, c.last_read, me);
       if (!msgs.length) continue;
       const latest = msgs[0];
+      if (skipped) {
+        items.push(skippedItem(c.id, latest.ts));
+        continue;
+      }
       const info = await convInfo(c.id);
       const from = await userName(latest.user);
       const subject = kind === 'ims' ? `DM from ${from}` : `Group DM (${info.name || 'group'})`;
@@ -411,7 +487,7 @@ async function listUnread() {
   }
 
   // Channels with unread activity: one item per channel, keyed to the latest unread top-level message, its
-  // span holding every unread message, @-mentions of me included. The channel's top-level timeline is one
+  // span holding every unread message no --skip-posts entry matches, @-mentions of me included. The channel's top-level timeline is one
   // conversation, so a mention rides in it rather than becoming its own item; the subject says when the
   // span mentions me, the way a thread item's does, and the item's sender is whoever mentioned me last,
   // since that is who is asking. `mention_count` also opens the channel, so a mention whose has_unreads
@@ -419,8 +495,12 @@ async function listUnread() {
   // and adds nothing.
   for (const c of counts.channels || []) {
     if (muted.has(c.id) || (!c.has_unreads && !(c.mention_count > 0))) continue;
-    const msgs = await unreadMessages(c.id, c.last_read, me);
+    const { msgs, skipped } = await unreadMessages(c.id, c.last_read, me);
     if (!msgs.length) continue;
+    if (skipped) {
+      items.push(skippedItem(c.id, msgs[0].ts));
+      continue;
+    }
     const info = await convInfo(c.id);
     const chName = await convDisplayName(c.id, info);
     const mention = msgs.find(m => (m.text || '').includes(`<@${me}>`));
@@ -451,11 +531,13 @@ async function listUnread() {
       const channel = root.channel;
       if (!channel) continue;
       if (!newer(root.latest_reply, root.last_read)) continue;  // no unread replies
-      const unread = (t.unread_replies || [])
-        .filter(m => m.ts && newer(m.ts, root.last_read) && m.user && m.user !== me)
-        .sort((a, b) => parseFloat(b.ts) - parseFloat(a.ts));
+      const { msgs: unread, skipped } = unreadOf(t.unread_replies || [], root.last_read, me);
       if (!unread.length) continue;
       const latest = unread[0];
+      if (skipped) {
+        items.push(skippedItem(channel, latest.ts, root.thread_ts || root.ts));
+        continue;
+      }
       const info = await convInfo(channel);
       const chName = await convDisplayName(channel, info);
       const from = await userName(latest.user);
@@ -474,7 +556,7 @@ async function listUnread() {
 
   items.sort((a, b) => parseFloat(b.ts) - parseFloat(a.ts));
   const top = parseInt(args.top || '50', 10);
-  const out = items.slice(0, top);
+  const out = items.filter(it => args.json || !it.skipped).slice(0, top);
 
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   if (!out.length) { console.log('No unread DMs, mentions, channel messages, or thread replies.'); return; }
@@ -491,7 +573,9 @@ async function listUnread() {
 // channel timeline (conversations.history). A threaded reply is not reliably returned by history.
 async function fetchOne(channel, ts, threadTs) {
   if (threadTs && threadTs !== ts) {
-    const r = await call('conversations.replies', { channel, ts: threadTs, limit: '100' });
+    // Bounded to the one reply, so a reply past the first page of a long thread is still found.
+    const r = await call('conversations.replies',
+      { channel, ts: threadTs, oldest: ts, latest: ts, inclusive: 'true', limit: '2' });
     return (r.messages || []).find(m => m.ts === ts) || null;
   }
   const r = await call('conversations.history',
@@ -522,6 +606,65 @@ async function show() {
   if (permalink) console.log(`Link: ${permalink}`);
   console.log(`\n${text || '(no text)'}`);
   for (const f of files) console.log(`\n[Attachment: ${f.name} (${f.mimetype})] ${f.permalink}`);
+  if (files.length) {
+    const thread = args['thread-ts'] ? ` --thread-ts=${args['thread-ts']}` : '';
+    console.log('\nThe files are part of the message: open each image before judging or answering it. Save them with '
+      + `\`node slack.js --save-files --channel=${args.channel} --ts=${args.ts}${thread} --out-dir=<dir>\``);
+  }
+}
+
+// Save the files one message carries into --out-dir, so a reader can open a posted screenshot rather
+// than judge the message by its words alone. The bytes come from each file's url_private_download with the
+// same token and cookie as every API call. Prints one line per file (saved path, or why it wasn't saved);
+// --json prints [{id, name, mimetype, saved}] or [{id, name, mimetype, error}]. Each download gets 30s. Exits non-zero when a download or
+// write failed; a file that can't be saved by its nature (see message-files.js) is reported, not failed. Names already in --out-dir are left alone, so the files of several messages can share it.
+async function saveFiles() {
+  if (!args.channel || !args.ts || !args['out-dir'] || args['out-dir'] === true) {
+    throw new Error('--save-files requires --channel, --ts, and --out-dir');
+  }
+  const fs = require('fs');
+  const path = require('path');
+  const { MAX_SAVE_BYTES, unsavable, savedName } = require('./message-files');
+  const m = await fetchOne(args.channel, args.ts, args['thread-ts']);
+  if (!m) throw new Error('Message not found.');
+  const outDir = path.resolve(String(args['out-dir']));
+  fs.mkdirSync(outDir, { recursive: true });
+  const taken = new Set(fs.readdirSync(outDir).map(n => n.toLowerCase()));
+  const out = [];
+  for (const [i, f] of (m.files || []).entries()) {
+    const { id, name, mimetype } = fileMeta([f])[0];
+    let error = unsavable(f);
+    if (!error) {
+      try {
+        const res = await fetch(f.url_private_download, { headers: { Authorization: `Bearer ${TOKEN}`, Cookie: `d=${COOKIE}` },
+          signal: AbortSignal.timeout(30000) });
+        const type = res.headers.get('content-type') || '';
+        // A sign-in page comes back as HTML with a 200, so a file that isn't HTML itself never accepts one.
+        if (!res.ok) error = `download failed: HTTP ${res.status}`;
+        else if (/text\/html/i.test(type) && !/html/i.test(`${mimetype} ${f.filetype || ''}`)) error = 'download returned a sign-in page';
+        else if (Number(res.headers.get('content-length')) > MAX_SAVE_BYTES) error = `larger than ${MAX_SAVE_BYTES / 1024 / 1024} MB`;
+        else {
+          const bytes = Buffer.from(await res.arrayBuffer());
+          const saved = path.join(outDir, savedName(f, i, taken));
+          try {
+            fs.writeFileSync(saved, bytes);
+            out.push({ id, name, mimetype, saved });
+            continue;
+          } catch (e) {
+            error = `could not write the file: ${e.message}`;
+          }
+        }
+      } catch (e) {
+        error = `download failed: ${e.message}`;
+      }
+      // A file unsavable() turns away is a fact about the file; a failed download or write is a failure.
+      process.exitCode = 1;
+    }
+    out.push({ id, name, mimetype, error });
+  }
+  if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
+  if (!out.length) { console.log('The message carries no files.'); return; }
+  for (const r of out) console.log(r.saved ? `saved: ${r.saved}` : `not saved: ${r.name} (${r.mimetype}) - ${r.error}`);
 }
 
 // Recent messages, oldest first: a whole thread (conversations.replies) when --thread-ts is given,
@@ -538,6 +681,7 @@ async function history() {
   } else {
     const r = await call('conversations.history', { channel: args.channel, limit });
     msgs = (r.messages || []).slice().reverse();
+    if (args['with-threads']) msgs = await withThreads(call, args.channel, msgs);
   }
   const me = (await call('auth.test')).user_id;
   const out = [];
@@ -548,17 +692,19 @@ async function history() {
       received: tsToIso(m.ts), text: await messageText(m),
     };
     if (m.files && m.files.length) entry.files = fileMeta(m.files);
+    if (m.reactions) entry.reactions = reactionsOf(m, me);
     out.push(entry);
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   if (!out.length) { console.log('No messages.'); return; }
-  console.log(`${out.length} message(s), oldest first:`);
+  console.log(`${out.length} message(s), oldest first${args['with-threads'] ? ', each thread together at its parent' : ''}:`);
   for (const m of out) {
     console.log(`\n--- ${m.received.slice(0, 16)} | ${m.from}${m.isMe ? ' (you)' : m.fromId ? ` <@${m.fromId}>` : ''} (ts=${m.ts}` +
       `${m.threadTs ? `, thread=${m.threadTs}` : ''}${m.replyCount ? `, replies=${m.replyCount}` : ''})`);
     // Every body line is indented so message text can't pass for a header or attachment line.
     console.log((m.text || '(no text)').replace(/^/gm, '  '));
     for (const f of m.files || []) console.log(`[Attachment: ${f.name} (${f.mimetype})] ${f.permalink}`);
+    if (m.reactions) console.log(reactionLine(m.reactions));
   }
 }
 
@@ -595,20 +741,38 @@ async function sentSince() {
   }
 }
 
+// A search hit's sender: the person's name, else the Slack handle the hit carries, else the id.
+async function searchSender(hit) {
+  const name = hit.user ? await userName(hit.user) : '';
+  return name && name !== hit.user ? name : hit.username || hit.user || '';
+}
+
+const SEARCH_PAGES = 5;
+
 async function search() {
   if (typeof args.search !== 'string' || !args.search.trim()) throw new Error('--search takes a query: --search=<query>');
   const query = args.search;
   const top = Math.max(1, Math.min(parseInt(args.top, 10) || 20, 100));
-  const r = await call('search.messages', { query, sort: 'timestamp', sort_dir: 'desc', count: String(top) });
   // An IM hit's channel `name` is the other member's user id.
   const where = async (c) => (c.is_im ? `a DM with ${await userName(c.name)}` : c.is_mpim ? 'a group DM' : `#${c.name || c.id}`);
   const out = [];
-  for (const hit of (r.messages || {}).matches || []) {
-    out.push({
-      channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
-      ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink), from: hit.username || hit.user || '',
-      sent: tsToIso(hit.ts), text: hit.text || '', permalink: hit.permalink || '',
-    });
+  // --top-level drops replies after each page, so it reads further pages (up to SEARCH_PAGES) to fill `top`.
+  const pages = args['top-level'] ? SEARCH_PAGES : 1;
+  for (let page = 1; page <= pages && out.length < top; page++) {
+    const r = await call('search.messages', { query, sort: 'timestamp', sort_dir: 'desc', count: String(top), page: String(page) });
+    const matches = (r.messages || {}).matches || [];
+    for (const hit of matches) {
+      if (out.length >= top) break;
+      const rootTs = permalinkThreadTs(hit.permalink);
+      if (args['top-level'] && rootTs && rootTs !== hit.ts) continue;  // a reply; a thread's parent stays
+      out.push({
+        channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
+        ts: hit.ts, threadTs: rootTs,
+        from: await searchSender(hit),
+        sent: tsToIso(hit.ts), text: await messageText(hit), permalink: hit.permalink || '',
+      });
+    }
+    if (matches.length < top) break;  // the last page
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   console.log(`${out.length} message(s) matching ${JSON.stringify(query)}, newest first:`);
@@ -636,7 +800,14 @@ async function react() {
 async function unreact() {
   if (!args.channel || !args.ts || !args.emoji) throw new Error('--unreact requires --channel, --ts, and --emoji');
   const name = args.emoji.replace(/^:|:$/g, '');
-  await call('reactions.remove', { channel: args.channel, timestamp: args.ts, name });
+  try {
+    await call('reactions.remove', { channel: args.channel, timestamp: args.ts, name });
+  } catch (e) {
+    // Russell may have taken it off himself in Slack; the reaction is gone either way.
+    if (!/no_reaction/.test(e.message)) throw e;
+    console.log(`:${name}: was already off message ${args.ts} in ${args.channel}.`);
+    return;
+  }
   console.log(`Removed :${name}: from message ${args.ts} in ${args.channel}.`);
 }
 
@@ -788,23 +959,72 @@ async function send() {
   const params = { channel: args.channel, text };
   if (args['thread-ts']) params.thread_ts = args['thread-ts'];
   if (args.broadcast) params.reply_broadcast = 'true';
-  // --keep-unread leaves the conversation exactly as unread as it was: it reads the read cursors before
-  // the post and again after, and puts back any cursor the post moved. The drainer's acknowledgement
-  // sweep sends with it, because its ack must not mark the person's still-unhandled message read.
+  report(await post(params));
+}
+
+// REAL SEND of a staged draft: post what the draft holds now, Russell's edits in Slack included, to the
+// draft's own destination, then delete the draft so no sendable copy is left. Slack has no API that
+// sends a draft, so this posts its saved rich_text blocks the way --send posts a body. --channel (and
+// --thread-ts for a thread reply) name the conversation it was staged for, and a draft addressed
+// anywhere else is refused, so a mistyped id can't post another conversation's draft. An id no longer
+// active exits 2: as gone when that conversation holds no draft (he sent or deleted it), as stale when
+// it holds another one (re-staged), naming it. A draft carrying files is refused, since its uploads
+// can't be attached to a posted message; Russell sends that one from Slack.
+async function sendDraft() {
+  const id = args['send-draft'];
+  if (!id || id === true) throw new Error('--send-draft requires a draft id (see --list-drafts)');
+  if (!args.channel || args.channel === true) throw new Error('--send-draft requires --channel, the conversation the draft was staged for');
+  const threadTs = args['thread-ts'] && args['thread-ts'] !== true ? args['thread-ts'] : '';
+  const found = findStagedDraft(await activeDrafts(), id, args.channel, threadTs);
+  if (!found.draft) {
+    process.exitCode = 2;
+    if (args.json) { console.log(JSON.stringify({ ...found, draftId: id }, null, 2)); return; }
+    console.log(found.status === 'stale'
+      ? `Draft ${id} is no longer active, but draft ${found.current} is staged there now. Nothing posted.`
+      : `Draft ${id} is gone: it was sent or deleted in Slack. Nothing posted.`);
+    return;
+  }
+  const draft = found.draft;
+  const params = draftPostParams(draft);
+  const sent = await post(params);
+  let draftDeleted = true;
+  try {
+    await deleteDraftById(draft);
+  } catch (e) {
+    draftDeleted = false;
+    console.error(`Warning: sent, but draft ${id} is still in Slack and could be sent again; delete it with --delete-draft: ${e.message}`);
+  }
+  report(sent, { status: 'sent', draftId: id, draftDeleted, text: params.text });
+}
+
+// Post one message and settle its read cursor; --send and --send-draft both post through here.
+// --keep-unread leaves the conversation exactly as unread as it was: it reads the read cursors before
+// the post and again after, and puts back any cursor the post moved. The drainer's acknowledgement
+// sweep sends with it, because its ack must not mark the person's still-unhandled message read.
+async function post(params) {
   const keepUnread = !!args['keep-unread'];
-  const before = keepUnread ? await cursors(args.channel, params.thread_ts) : null;
+  const before = keepUnread ? await cursors(params.channel, params.thread_ts) : null;
   const r = await call('chat.postMessage', params);
   let cursor = null;
   if (keepUnread) {
-    const after = await cursors(r.channel, params.thread_ts);
-    const restored = [];
-    for (const which of Object.keys(before)) {
-      if (before[which] && after[which] && after[which] !== before[which]) {
-        await markRead(r.channel, before[which], which === 'thread' ? params.thread_ts : '');
-        restored.push(which);
+    // The message is already out, so a cursor failure here is a warning: throwing would read as a
+    // failed send and invite a second one.
+    try {
+      const after = await cursors(r.channel, params.thread_ts);
+      const restored = [];
+      for (const which of Object.keys(before)) {
+        if (before[which] && after[which] && after[which] !== before[which]) {
+          await markRead(r.channel, before[which], which === 'thread' ? params.thread_ts : '');
+          restored.push(which);
+        }
       }
+      cursor = { before, after, restored };
+    } catch (e) {
+      // Exit 3: sent, but the conversation may now read as read, which a caller has to flag.
+      console.error(`Warning: sent, but failed to put the read cursor back: ${e.message}`);
+      cursor = { before, error: e.message, restored: [] };
+      process.exitCode = 3;
     }
-    cursor = { before, after, restored };
   } else {
     // A post doesn't advance the read cursor the way the Slack client does, so the conversation
     // stays bold forever with our own reply as the only "unread" message. Mark it ourselves —
@@ -819,12 +1039,16 @@ async function send() {
   try {
     permalink = (await call('chat.getPermalink', { channel: r.channel, message_ts: r.ts })).permalink || '';
   } catch { /* permalink optional — the send already succeeded */ }
+  return { channel: r.channel, ts: r.ts, permalink, cursor };
+}
+
+function report({ channel, ts, permalink, cursor }, extra = {}) {
   if (args.json) {
-    console.log(JSON.stringify({ channel: r.channel, ts: r.ts, permalink, ...(cursor ? { cursor } : {}) }, null, 2));
+    console.log(JSON.stringify({ ...extra, channel, ts, permalink, ...(cursor ? { cursor } : {}) }, null, 2));
     return;
   }
-  console.log(`Sent to ${r.channel} at ts ${r.ts}.${permalink ? ` Link: ${permalink}` : ''}`);
-  if (cursor) {
+  console.log(`Sent to ${channel} at ts ${ts}.${permalink ? ` Link: ${permalink}` : ''}`);
+  if (cursor && !cursor.error) {
     console.log(cursor.restored.length
       ? `Read cursor moved on send and was put back (${cursor.restored.join(', ')}).`
       : 'Read cursor did not move on send.');
@@ -847,24 +1071,7 @@ function readBody(verb) {
   return text;
 }
 
-const { richTextBlocks, rawTokensIn } = require('./draft-body');
-
-// The plain text of a draft's rich_text blocks, for listing.
-function draftText(blocks) {
-  const out = [];
-  const walk = (els) => {
-    for (const e of els || []) {
-      if (e.type === 'text') out.push(e.text || '');
-      else if (e.type === 'link') out.push(e.text || e.url || '');
-      else if (e.type === 'user') out.push(`<@${e.user_id}>`);
-      else if (e.type === 'channel') out.push(`<#${e.channel_id}>`);
-      else if (e.type === 'emoji') out.push(`:${e.name}:`);
-      else if (e.elements) walk(e.elements);
-    }
-  };
-  for (const b of blocks || []) walk(b.elements);
-  return out.join('');
-}
+const { richTextBlocks, rawTokensIn, draftText, draftPostParams, findStagedDraft } = require('./draft-body');
 
 async function listDrafts() {
   const drafts = await activeDrafts();
@@ -878,6 +1085,7 @@ async function listDrafts() {
       destinations: (d.destinations || []).map(x => ({ channel: x.channel_id, threadTs: x.thread_ts || '', broadcast: !!x.broadcast })),
       updated: d.last_updated_ts ? tsToIso(d.last_updated_ts) : '',
       text: draftText(d.blocks),
+      blocks: d.blocks,
       rawTokens: rawTokensIn(d.blocks),
       files: d.file_ids,
     }));
@@ -1023,6 +1231,19 @@ async function findDm() {
   for (const o of out) console.log(`${o.name} (${o.userId}) -> DM channel ${o.channel}`);
 }
 
+// The id of the DM already open with a user, or '' when there is none. It reads the DM list because
+// conversations.open creates a missing DM even when passed prevent_creation.
+async function existingDm(userId) {
+  let cursor = '';
+  do {
+    const r = await call('conversations.list', { types: 'im', limit: '1000', cursor });
+    const dm = (r.channels || []).find(c => c.user === userId);
+    if (dm) return dm.id;
+    cursor = (r.response_metadata && r.response_metadata.next_cursor) || '';
+  } while (cursor);
+  return '';
+}
+
 // Open (or find the existing) 1:1 DM with a known Slack user ID — the ID-based counterpart to --find-dm's
 // name-substring search, for when a batch of member IDs is already in hand (e.g. from a roster) and
 // searching users.list by name one at a time would be the wrong tool.
@@ -1031,8 +1252,8 @@ async function openDm() {
   if (!userId || userId === true) {
     throw new Error('--open-dm requires a Slack user ID, e.g. --open-dm=U0123456');
   }
-  const r = await call('conversations.open', { users: userId });
-  const channel = (r.channel && r.channel.id) || '';
+  const channel = args.existing ? await existingDm(userId)
+    : ((await call('conversations.open', { users: userId })).channel || {}).id || '';
   if (args.json) { console.log(JSON.stringify({ userId, channel }, null, 2)); return; }
   console.log(`DM channel with ${userId}: ${channel}`);
 }
@@ -1043,13 +1264,18 @@ async function openDm() {
 async function resolveName() {
   const id = String(args['resolve-name']);
   let name = id;
-  if (/^U[A-Z0-9]+$/.test(id)) {
+  let kind;
+  if (/^[UW][A-Z0-9]+$/.test(id)) {
     name = await userName(id);
+  } else if (/^S[A-Z0-9]+$/.test(id)) {
+    const handle = await usergroupHandle(id);
+    name = handle ? `@${handle}` : id;
   } else {
     const r = await convName(id, await convInfo(id));
+    kind = r.kind;
     name = r.kind === 'channel' ? `#${r.name}` : (r.name || id);
   }
-  if (args.json) { console.log(JSON.stringify({ id, name }, null, 2)); return; }
+  if (args.json) { console.log(JSON.stringify({ id, name, kind }, null, 2)); return; }
   console.log(name);
 }
 
@@ -1104,6 +1330,7 @@ async function findByDomain() {
   if (args.check) return await check();
   if (args['list-unread']) return await listUnread();
   if (args.show) return await show();
+  if (args['save-files']) return await saveFiles();
   if (args.history) return await history();
   if (args['sent-since']) return await sentSince();
   if ('search' in args) return await search();
@@ -1111,6 +1338,7 @@ async function findByDomain() {
   if (args.unreact) return await unreact();
   if (args.mark) return await mark();
   if (args['read-cursor']) return await readCursorCmd();
+  if (args['send-draft']) return await sendDraft();
   if (args.send) return await send();
   if (args['list-drafts']) return await listDrafts();
   if (args['create-draft']) return await createDraft();
@@ -1120,5 +1348,5 @@ async function findByDomain() {
   if ('find-channel' in args) return await findChannel();
   if (args['find-by-domain']) return await findByDomain();
   if (args['resolve-name']) return await resolveName();
-  throw new Error('Specify --check, --list-unread, --show, --history, --sent-since, --search, --react, --unreact, --mark, --read-cursor, --send, --list-drafts, --create-draft, --delete-draft, --find-dm, --open-dm, --find-channel, --find-by-domain, or --resolve-name');
+  throw new Error('Specify --check, --list-unread, --show, --history, --sent-since, --search, --react, --unreact, --mark, --read-cursor, --send, --send-draft, --list-drafts, --create-draft, --delete-draft, --find-dm, --open-dm, --find-channel, --find-by-domain, or --resolve-name');
 })().catch(e => { console.error('Error:', e.message); process.exit(1); });

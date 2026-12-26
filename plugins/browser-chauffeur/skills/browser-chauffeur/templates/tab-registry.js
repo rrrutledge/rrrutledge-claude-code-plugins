@@ -274,6 +274,11 @@ const tabIds = new WeakMap();
 // findTab called repeatedly in a loop) doesn't stack duplicate listeners.
 const popupTracked = new WeakSet();
 
+// The tabs this script process is driving: the ones it took with openTab or
+// findTab, plus their popups. The registry files cover the whole session, which
+// spans many scripts, so they cannot answer this.
+const drivenPages = new Set();
+
 // Own the tabs a page spawns itself. A click that opens window.open /
 // target=_blank / ctrl-click fires 'popup' ON THIS page, so the new tab is by
 // definition a child of a tab this session owns - record it under the same
@@ -286,10 +291,11 @@ function trackPopups(context, page) {
   popupTracked.add(page);
   page.on('popup', async (popup) => {
     pacePage(popup);
+    drivenPages.add(popup);
+    trackPopups(context, popup);  // before any await, so an immediate child popup is caught
     try {
       const id = await registerTab(context, popup);  // create ownership under this session
       if (id) tabIds.set(popup, id);
-      trackPopups(context, popup);
     } catch {
       // best-effort
     }
@@ -331,6 +337,7 @@ async function findTab(context, predicate) {
   if (!best) return null;
 
   await touchTab(context, best.page);
+  drivenPages.add(best.page);
   trackPopups(context, best.page);
   return pacePage(best.page);
 }
@@ -341,6 +348,7 @@ async function openTab(context, url) {
   const page = pacePage(await context.newPage());
   const tabId = await registerTab(context, page);
   tabIds.set(page, tabId);
+  drivenPages.add(page);
   trackPopups(context, page);
   if (url) await page.goto(url);
   return page;
@@ -361,7 +369,8 @@ async function closeTab(page) {
   } finally {
     unregisterTab(tabIds.get(page));
     tabIds.delete(page);
+    drivenPages.delete(page);  // a parked tab stays open but is no longer driven
   }
 }
 
-module.exports = { openTab, closeTab, findTab, touchTab, registerTab, unregisterTab, TABS_DIR };
+module.exports = { openTab, closeTab, findTab, touchTab, registerTab, unregisterTab, drivenPages, TABS_DIR };

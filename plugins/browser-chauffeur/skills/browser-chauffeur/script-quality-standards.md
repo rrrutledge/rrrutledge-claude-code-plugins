@@ -22,7 +22,11 @@ await page.waitForLoadState('networkidle');
 await page.waitForFunction(() => document.readyState === 'complete');
 ```
 
-**Exception:** a short poll (≤300ms interval) with a deadline, exiting as soon as its condition is met, when no waitable locator exists.
+A wait with more than one outcome races the waits for each: `locator.or()` for either of two elements, or `Promise.race` over a locator's `waitFor` and `page.waitForURL`.
+A network response is awaited with `page.waitForResponse`, started before the navigation or action that triggers it.
+A count of rendered rows is awaited with `locator.nth(count - 1).waitFor()`, and any other DOM condition with `page.waitForFunction`.
+
+**Exception:** a short poll (≤300ms interval) with a deadline, exiting as soon as its condition is met, when none of the waits above can observe the condition.
 
 ## ❌ BANNED: Retrying an Action
 
@@ -80,6 +84,7 @@ Many frameworks keep dialog DOM mounted and toggle `display: none` to hide close
 
 - Get every tab through `openTab` or `findTab` (SKILL.md Phase 1, **Getting a tab**).
 - Close the tabs the script opened with `closeTab` in a `finally` (SKILL.md Phase 3, **Tab cleanup**).
+  A tab where the user cleared a gate stays out of that `finally` until its result has been read (SKILL.md **After the user resolves the blocker**).
 - Resolve `browser-chauffeur-helpers`, and `playwright-core` when the script calls it directly, with the try/catch fallback (SKILL.md **Prerequisite Check**).
 
 ## ✅ REQUIRED: The Final Irreversible Click
@@ -119,7 +124,7 @@ What counts as evidence that a mutation succeeded is SKILL.md Key Rules, **Verif
 
 Every script - a quick one-off as much as one built from the full template - must guarantee its process exits when its work ends. A script connects to the browser over a live CDP socket, and that open socket keeps Node's event loop alive: if a step throws or hangs, `browser.close()` never runs, the socket stays open, and the process lingers as an orphan (with the shell and console host that launched it) until the browser closes hours later. Accumulate a session's worth of these and they exhaust memory.
 
-Wrap the whole body in `try { ... } finally { await closeTab(page); await browser.close().catch(() => {}); }`, and end the file with the guaranteed-exit line so a rejection can never leave the process hanging:
+Wrap the whole body in `try { ... } finally { await closeTab(page); await browser.close().catch(() => {}); }`, and end the file with the guaranteed-exit line so a rejection can never leave the process hanging (which tabs that `finally` closes: **Tabs and Packages**):
 
 ```javascript
 run().catch(e => { console.error(e.message); process.exit(1); });

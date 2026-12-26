@@ -173,7 +173,7 @@ check("no backoff file is written", os.path.exists(os.path.join(rt_dry, poller.B
 print("\na backed-off cycle: skip the AI step, keep serving the cache")
 del calls[:]
 rt = tempfile.mkdtemp()
-CFG = {"background_config_dir": "", "local_dir": "L", "triage_model": "M"}
+CFG = {"background_config_dir": "", "local_dir": "L", "triage_model": "M", "runtime_dir": rt}
 
 
 class Provider:

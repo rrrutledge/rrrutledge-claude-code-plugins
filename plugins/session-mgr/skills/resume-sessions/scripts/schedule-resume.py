@@ -8,7 +8,7 @@ work is genuinely done, it runs the command this script prints and the blocked
 session comes back in the background, with full history, to finish the rest. See
 resume-on-completion.md next to this file for the whole pattern.
 
-This script produces the fiddly part - the exact `spawn-session.py --resume <id>`
+This script produces the fiddly part - the exact `ensure-session.py --resume <id>`
 line, pointed at the version-pinned installed launcher - so no session has to
 hand-assemble it. It only PRINTS the command; delivering it (a SendMessage to a
 peer, a line in a spawned session's handoff doc) and self-closing afterward are
@@ -37,7 +37,7 @@ import os
 import sys
 
 # The launcher's CLI, relative to a session-mgr plugin-cache version dir.
-LAUNCHER_REL = os.path.join("skills", "resume-sessions", "scripts", "spawn-session.py")
+LAUNCHER_REL = os.path.join("skills", "resume-sessions", "scripts", "ensure-session.py")
 
 
 def parse_version(name):
@@ -48,7 +48,7 @@ def parse_version(name):
 
 
 def resolve_launcher():
-    """Newest INSTALLED copy of spawn-session.py, else the working-clone sibling.
+    """Newest INSTALLED copy of ensure-session.py, else the working-clone sibling.
 
     Mirrors close-session.py's find_real(): whichever copy of this script runs, the
     command it emits points at the version-pinned installed launcher, so a resume is
@@ -61,7 +61,7 @@ def resolve_launcher():
             candidate = os.path.join(base, version, LAUNCHER_REL)
             if os.path.isfile(candidate):
                 return candidate
-    sibling = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spawn-session.py")
+    sibling = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ensure-session.py")
     if os.path.isfile(sibling):
         return sibling
     return None
@@ -89,8 +89,8 @@ def write_wake_note(path, done_title):
 
 
 def resume_command(session_id, cwd, title=None, note_file=None):
-    """The `spawn-session.py --resume` line that brings session_id back in cwd, or None when no
-    launcher can be found. spawn-session.py's --resume-me builds its handoff instruction from this.
+    """The `ensure-session.py --resume` line that brings session_id back in cwd, or None when no
+    launcher can be found. ensure-session.py's --resume-me builds its handoff instruction from this.
     note_file, when given, rides along as --prompt-file: the follow-up that tells the woken session
     why it woke."""
     launcher = resolve_launcher()
@@ -133,7 +133,7 @@ def main(argv=None):
 
     command = resume_command(args.session_id, args.cwd, args.title, args.note_file)
     if not command:
-        print("schedule-resume: could not locate spawn-session.py (no installed copy and no "
+        print("schedule-resume: could not locate ensure-session.py (no installed copy and no "
               "working-clone sibling).", file=sys.stderr)
         return 1
     print(command)

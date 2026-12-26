@@ -1,7 +1,7 @@
 """Programs safe in only some forms: each case pins one form approved or prompted."""
 import pytest
 
-from safe_compounds import paths, procs, program_forms, trust
+from safe_compounds import enforce, paths, procs, program_forms, shell, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
 
@@ -23,23 +23,35 @@ def repo(tmp_path, monkeypatch):
 
 APPROVED = [
     'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
-    'claude mcp list', 'claude doctor', 'claude -p --output-format json "summarize this"',
+    'rm -f tests/test_x.py.tmp.*', 'rm .tmp/*.png', 'rm -fv .tmp/shot-?.png', 'rm -f run.log*',
+    'rm --force -- ./*.log',
+    'claude mcp list', 'claude doctor',
     'echo hi | tee .tmp/log.txt', 'tee', 'tee -a out.txt',
     'sort -u x', 'sort -o .tmp/s.txt x', 'uniq in.txt .tmp/out.txt', 'iconv -f utf8 -t ascii x',
     'xxd x', 'xxd -r hex .tmp/bin',
     'pandoc in.md -o .tmp/o.docx', 'pandoc in.md --pdf-engine=xelatex -o .tmp/o.pdf',
     'decktape reveal --size 1920x1080 http://localhost:8000 .tmp/out.pdf',
     'yt-dlp https://example.com/v', 'yt-dlp -o "%(title)s.%(ext)s" https://example.com/v',
+    'yt-dlp --print title https://e.com/v', 'yt-dlp --print-to-file "%(duration)s" meta.txt https://e.com/v',
+    'yt-dlp -P .tmp/run -o opening --print-to-file "%(id)s %(chapters)s" meta.txt https://e.com/v',
+    'yt-dlp -P temp:part -o "subtitle:%(id)s" https://e.com/v',
+    'yt-dlp --no-playlist --skip-download --print "%(channel)s,%(id)s" https://example.com/v',
     "awk '{print $1}' x", "awk -F, '$3 > 5 {print $1}' x", "awk '/foo|bar/ {n++} END {print n}' x",
     "awk '{ if (a || b) print }' x", "awk -v n=3 'NR < n' x",
+    "awk '/a[0-9]+[]]|[[:space:]]/ {print $1/2 \" MB\"}' x", "awk '{x = /a|b/ ? 1 : /c>d/; print x}' x",
+    "awk '/inet / {print $2}' x",
+    "awk '{if (h) printf \"%d\\n\", n/3.6, h; h = $0; n = 0} END {printf \"%d\\n\", n/3.6}' x",
+    "awk '{n /= 2; a[1] /= 2; print $0/2; x = a[1] /3}' x",
+    "awk '{print}' /srv/notes/*.html", "awk -F, '{print $1}' logs/app?.csv x", 'awk \'{print}\' "$HOME/notes"/*.html',
     'find . -name "*.py"', 'find . -type f -newer x',
+    'find /srv/app*/logs/ -maxdepth 1', 'find src/app* -type f', 'find ~/notes*/ -name "*.md"',
+    'find src/v? -name x',
     'kill %1', 'kill -9 %2', 'kill -s TERM %%', 'kill -l',
     'fsutil fsinfo drives', 'fsutil reparsepoint query x', 'fsutil volume diskfree c:', 'fsutil',
     'snyk test', 'snyk code test', 'snyk container test alpine',
     'snyk test --json-file-output=.tmp/s.json',
     'trivy image alpine', 'trivy fs .', 'trivy image -o .tmp/r.json alpine', 'grype alpine',
-    'claude -p "say hi"', 'claude --version', 'claude --permission-mode plan -p "say hi"',
-    'claude -p --model sonnet "say hi"',
+    'claude --version', 'claude --version --debug-file=.tmp/d.log',
     'claude agents --json', 'claude agents --json --all', 'claude agents --json --all --cwd .tmp',
     'claude logs 6d173417', 'claude logs "Voice Journal"', 'claude auth status', 'claude auth status --text',
     'claude daemon status', 'claude auto-mode config', 'claude auto-mode defaults --label allow',
@@ -51,15 +63,32 @@ APPROVED = [
     'claude plugin tag plugins/x --dry-run -m "release %s" --remote origin',
     'claude agents --help', 'claude rm --help', 'claude plugin eval --help', 'claude mcp serve -h',
     'claude daemon --help', 'claude remote-control --help', 'claude self-hosted-runner --help',
+    'claude stop 6d173417', 'claude kill 6d173417', 'claude rm 6d173417', 'claude stop --help', 'claude respawn 6d173417',
+    'claude daemon stop --keep-workers', 'claude daemon stop --any --keep-workers',
+    'claude daemon stop --help', 'claude daemon stop -h',
     'date', 'date +%Y-%m-%d', 'date -u -d "2020-01-01" +%s', 'date -Iseconds',
     'hostname', 'hostname -f',
+    'powercfg //list', 'powercfg -q SCHEME_CURRENT SUB_PROCESSOR', 'powercfg //getactivescheme',
+    'powercfg //aliases', 'powercfg -devicequery wake_armed', 'powercfg.exe //requests', 'powercfg "-?" query',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SCHEDPOLICY 5',
+    'powercfg //setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1 100',
+    'powercfg -SETACVALUEINDEX scheme_current sub_processor SHORTSCHEDPOLICY 2',
+    'powercfg //setactive SCHEME_CURRENT', 'powercfg //s SCHEME_CURRENT',
+    'powercfg //powerthrottling list', 'powercfg //powerthrottling disable //path "C:\\\\Tools\\\\app.exe"',
+    'powercfg -powerthrottling reset -path C:/Tools/app.exe', 'powercfg //PowerThrottling disable //pfn Some.App_abc123',
+    'powercfg //overlaysetactive OVERLAY_SCHEME_MAX', 'powercfg -OverlaySetActive overlay_scheme_none',
 ]
 
 PROMPTED = [
+    'find * -name x', 'find ?x -type f', 'find . -del*', 'find src* -delete', 'find src* -fprint out',
+    'find . -exec echo {} +* ";"', 'find src/{a,b}*', 'find $UNSET_DIR/a*', 'find src/[ab]*',
     'rm -rf ~/Documents', 'rm -rf ../other', 'rm -rf .', 'rm -rf .git', 'rm -rf .tmp', 'rm -rf *',
     'rm *.log', 'rm', 'rm -rf ../granted/x',
-    'rm .tmp/*.png', 'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*',
-    'rm -rf .GIT', 'rm -rf .Tmp', 'rm -rf ~/.claude/plugins', 'rm -rf ~/.claude/jobs', 'rm -rf ~/.claude',
+    'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*', 'rm -rf dist/app*',
+    'rm -d dist/app*', 'rm -f build/*', 'rm -f build/??', 'rm -f .env*', 'rm -f conf/.*', 'rm -f -- -x*',
+    'rm -f *x', 'rm -f src/*/x.tmp', 'rm -f x* ../other/y*', 'rm -f ../other/x*', 'rm -f ~/x*',
+    'rm -f .git/ind*', 'rm -f x[ab]', 'rm -f x*{a,b}', 'tee out*',
+    'rm -rf .GIT', 'rm -rf .Tmp', 'rm -rf ~/.claude/plugins', 'rm -rf ~/.claude/jobs', 'rm -rf ~/.claude-backup/jobs', 'rm -rf ~/.claude',
     'claude mcp add evil -- calc.exe', 'claude plugin uninstall safe-compounds', 'claude config set x y',
     'claude update', 'claude -p mcp add x', 'claude --mcp-config m.json -p x', 'claude --plugin-dir p -p x',
     "awk '# \"\nBEGIN { system(\"id\") }'", "awk '{ print $1 \\\n > \"../x\" }' x",
@@ -71,8 +100,12 @@ PROMPTED = [
     'claude -p auth logout', 'claude -p update',
     'claude agents', 'claude agents --all', 'claude agents --json --model sonnet',
     'claude agents --json --dangerously-skip-permissions', 'claude agents --cwd --json',
-    'claude attach 6d173417', 'claude rm 6d173417', 'claude rm 6d173417 --help', 'claude stop 6d173417',
-    'claude kill 6d173417', 'claude respawn --all', 'claude respawn 6d173417 --help',
+    'claude attach 6d173417', 'claude rm', 'claude rm 6d173417 --help', 'claude rm 6d173417 4242', 'claude stop',
+    'claude rm 6d173417 --discard-unpushed 1a2b3c4@wt1', 'claude rm 6d173417 --force-remove-worktree wt1',
+    'claude rm -- 6d173417 --discard-unpushed',
+    'claude stop 6d173417 --force', 'claude kill 6d173417 4242', 'claude respawn --all', 'claude respawn 6d173417 --help',
+    'claude respawn', 'claude respawn 6d173417 4242', 'claude respawn 6d173417 --all',
+    'claude respawn -- --all',
     'claude auth login', 'claude auth logout', 'claude setup-token', 'claude auto-mode reset',
     'claude auto-mode reset --yes', 'claude install', 'claude install latest --force', 'claude upgrade',
     'claude mcp add x http://localhost:1', 'claude mcp remove x', 'claude mcp login x', 'claude mcp logout x',
@@ -83,6 +116,8 @@ PROMPTED = [
     'claude plugin marketplace remove x', 'claude plugin tag plugins/x', 'claude plugin tag --dry-run --push',
     'claude plugin configure drainer --values-stdin', 'claude plugins install x',
     'claude daemon run', 'claude daemon stop --any', 'claude daemon logs', 'claude daemon stop --help --any',
+    'claude daemon stop', 'claude daemon stop --keep-workers=0', 'claude daemon stop --keep-workers --json-path x.json',
+    'claude daemon stop --keep-workers --help', 'claude daemon --help stop', 'claude --help daemon stop',
     'claude gateway --config g.yaml', 'claude remote-control', 'claude rc', 'claude self-hosted-runner',
     'claude import codex', 'claude import codex --dry-run --yes', 'claude purge', 'claude purge --all --yes',
     'claude purge --dry-run -y', 'claude ultrareview', 'claude ultrareview 12 --post',
@@ -92,7 +127,15 @@ PROMPTED = [
     'pandoc in.md -t evil.lua+smart',
     'yt-dlp --ffmpeg-location .tmp/evil.exe https://e.com/v', 'yt-dlp --print-to-file title ../x https://e.com/v',
     'yt-dlp --download-archive ../a.txt https://e.com/v', 'yt-dlp --ffmpeg-loc .tmp/evil.exe https://e.com/v',
-    'snyk --org test monitor', 'grype -c cfg.yaml alpine', 'trivy image -c cfg.yaml alpine',
+    'yt-dlp --js-runtimes node:.tmp/evil.exe https://e.com/v', 'yt-dlp --js-r=node:x https://e.com/v',
+    'yt-dlp --remote-components ejs:github https://e.com/v', 'yt-dlp --rm-cache-dir',
+    'yt-dlp --enable-file-urls file:///c/x', 'yt-dlp --mark-watched https://e.com/v',
+    'yt-dlp --print-to-file title', 'yt-dlp --print-to=title ../x https://e.com/v',
+    'yt-dlp -P ~ --print-to-file title .bashrc https://e.com/v', 'yt-dlp -P ~ -o .bashrc https://e.com/v',
+    'yt-dlp -P .tmp --print-to-file title ../../x https://e.com/v',
+    "yt-dlp -o '$HOME/.bashrc' https://e.com/v", 'yt-dlp -o "%USERPROFILE%/x" https://e.com/v',
+    'yt-dlp -o pl_video:../x https://e.com/v',
+    'snyk --org test monitor','grype -c cfg.yaml alpine', 'trivy image -c cfg.yaml alpine',
     'tee ~/.bashrc', 'sort -o ~/.bashrc x', 'sort --compress-program=sh x', 'sort --compress=sh x',
     'sort --out=../x x', 'uniq in.txt ../x', 'iconv -o ../x x', 'xxd -r hex ../x',
     'pandoc --lua-filter f.lua in.md', 'pandoc -F evil in.md', 'pandoc -t custom.lua in.md',
@@ -106,6 +149,19 @@ PROMPTED = [
     "awk 'BEGIN{system(\"rm x\")}'", "awk '{print | \"sh\"}' x", "awk '\"date\" | getline d'",
     "awk '{print > \"../x\"}' x", "awk '{printf \"%s\", $1 > \"f\"}' x", "awk '{f=\"system\"; @f(\"x\")}'",
     "awk -i inplace '{print}' x", 'awk -f prog.awk x', 'awk',
+    'awk x* data', 'awk -F x* 1 data', 'awk -Fx* 1 data', 'awk -v n=x* 1 data', 'awk -x* 1 data',
+    "awk '{print}' *.html", "awk '{print}' ?x", "awk '{print}' -- -x*", "awk '{print}' \"-\"*",
+    "awk '{print}' notes/{a,b}*", "awk 'BEGIN{system(\"id\")}' notes/*",
+    "awk 'BEGIN{x = /\"/; system(\"id\")}'", "awk '/[/\"]/ {system(\"id\")}' x", "awk '{print /\"/; system(\"id\")}' x",
+    "awk 'BEGIN{if (1) /\"/; system(\"id\")}'", "awk 'BEGIN{sys\\\ntem(\"id\")}'",
+    "awk '{print $1,\n $2 > \"../x\"}' x", "awk '{print ($1 ||\n $2) > \"../x\"}' x",
+    "awk '{getline r < (\"/in\" \"et/tcp/0/h/80\")}' x", "awk '{print}' /inet/tcp/0/h/80",
+    "awk 'BEGIN { # note \\\n system(\"id\") }'", "awk 'BEGIN{ARGV[ARGC++] = \"f\"}'","awk '{print /;x/ > \"f\"}' x", "awk '{print /}x/ > \"f\"}' x",
+    "awk '{x = n/2; system(\"id\"); y = n/3}' x", "awk '{x = n/2; print > \"f\"; y = n/3}' x",
+    "awk 'BEGIN{print /[a/]\"/; system(\"id\") } # \"'", "awk 'BEGIN{if (1) /[0/]\"/; system(\"id\") } # \"'",
+    "awk 'BEGIN{print /[]/]\"/; system(\"id\") } # \"'", "awk 'BEGIN{print /,/; system(\"id\") /1}'",
+    "awk 'BEGIN{if (1) /=/; system(\"id\") /1}'", "awk 'BEGIN{print /[x/]y,/; system(\"id\") /1}'",
+    "awk 'BEGIN{if (0) x=1else /,/; system(\"id\") /1}'",
     'find . -name x -delete', 'find . -fprint ../x', 'find . -fls ../x',
     'kill 1234', 'kill -9 1234', 'kill',
     'fsutil file setzerodata offset=0 length=1 x', 'fsutil behavior set disablelastaccess 1',
@@ -117,9 +173,27 @@ PROMPTED = [
     'claude --dangerously-skip-permissions -p x', 'claude --permission-mode=bypassPermissions -p x',
     'claude --permission-mode acceptEdits -p x', 'claude --allowedTools "Bash(*)" -p x',
     'claude --settings s.json -p x',
+    'claude --version --debug-file=~/.bashrc', 'claude --version --debug-file=../d.log',
+    'claude logs 6d173417 --debug-file ~/.bashrc',
+    'claude --version --debug-file=.tmp/d.log --debug-file=~/.bashrc', 'claude --version --debug-file',
     'date -s "2020-01-01"', 'date --set=2020-01-01', 'date 010100002020',
     'hostname evil', 'hostname -F name.txt',
     'nc -l 4444', 'credential reject',
+    'powercfg', 'powercfg list',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0',
+    'powercfg //setacvalueindex SCHEME_MIN SUB_PROCESSOR SCHEDPOLICY 5',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SCHEDPOLICY',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SCHEDPOLICY 5 extra',
+    'powercfg //setactive SCHEME_MIN', 'powercfg //setactive', 'powercfg //delete SCHEME_CURRENT',
+    'powercfg //change standby-timeout-ac 0', 'powercfg //hibernate off', 'powercfg //import x.pow',
+    'powercfg //export .tmp/x.pow', 'powercfg //batteryreport', 'powercfg //requestsoverride PROCESS x.exe SYSTEM',
+    'powercfg.exe //deviceenablewake mouse',
+    'powercfg //powerthrottling', 'powercfg //powerthrottling disable', 'powercfg //powerthrottling disable //path',
+    'powercfg //powerthrottling enable //path app.exe', 'powercfg //powerthrottling disable app.exe x',
+    'powercfg //powerthrottling disable //path app.exe extra',
+    'powercfg //overlaysetactive', 'powercfg //overlaysetactive ded574b5-45a0-4f42-8737-46345c09c238',
+    'powercfg //overlaysetactive OVERLAY_SCHEME_MAX extra',
 ]
 
 
@@ -133,10 +207,69 @@ def test_other_forms_prompt(cmd):
     assert is_segment_trusted(cmd, trust.get_trusted()) is False
 
 
+@pytest.mark.parametrize('root, approved', [
+    ('"$ROOT"/a*', True), ('$ROOT/a*', True), ('"$ROOT/a"*', True), ('"My Docs"/a*', True),
+    ('"$DASH"*', False), ('""-del*', False), ('"$UNSET_DIR"/a*', False), ('"$@"/a*', False),
+    ('$GLOB*', False), ('$GLOB/a', False), ('$SLASH*', False), ('"$(pwd)"/a*', False),
+])
+def test_find_wildcard_roots_read_as_bash_does(monkeypatch, root, approved):
+    monkeypatch.setenv('ROOT', '/srv/app')
+    monkeypatch.setenv('DASH', '-del')
+    monkeypatch.setenv('GLOB', '[-]delete')
+    monkeypatch.setenv('SLASH', '\\-delete')
+    monkeypatch.delenv('UNSET_DIR', raising=False)
+    assert program_forms.is_program_form_safe('find', f'find {root} -name x') is approved
+
+
+def test_plain_wildcard_root_passes_when_variables_may_change(monkeypatch):
+    monkeypatch.setattr(shell, '_variables_may_change', True)
+    assert program_forms.is_program_form_safe('find', 'find ~/proj* -maxdepth 2') is True
+
+
+@pytest.mark.parametrize('loop', ['for ROOT in -delete', '(for ROOT in -delete'])
+def test_loop_variable_value_is_unknown(monkeypatch, loop):
+    monkeypatch.setenv('ROOT', '/srv/app')
+    paths.record_assigned_vars([loop, 'do find . "$ROOT"*'])
+    try:
+        assert program_forms.is_program_form_safe('find', 'find . "$ROOT"*') is False
+    finally:
+        paths.record_assigned_vars([])
+
+
+@pytest.mark.parametrize('root, wide', [
+    ('/*', True), ('/c*', True), ('C:/*', True), ('~/*', True), ('/c/Use*', True), ('/c/Users/*', True),
+    ('C:/Users/som*', True), ('/c/*/someone', True), ('~/?*', True), ('~/***', True), ('-- ~/*', True),
+    ('~/*/src', False), ('/c/*/project/logs', False), ('~/notes*/', False), ('c*', False), ('src/*', False),
+    ('/srv/app*', False),
+])
+def test_wildcard_find_roots(monkeypatch, root, wide):
+    monkeypatch.setattr(enforce.os.path, 'expanduser', lambda path: 'C:/Users/someone')
+    assert enforce.detect_unbounded_wide_find(f'find {root} -name x') is wide
+
+
 def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):
     granted = tmp_path / 'granted' / 'x'
     assert program_forms.is_program_form_safe('tee', f'tee "{granted}"') is True
     assert program_forms.is_program_form_safe('rm', f'rm -rf "{granted}"') is False
+
+
+def test_rm_inside_another_repo_spares_repo_roots(tmp_path):
+    other = tmp_path / 'other'
+    (other / '.git').mkdir(parents=True)
+    (other / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+    (other / 'docs').mkdir()
+    (other / 'trees' / 'wt').mkdir(parents=True)
+    (other / 'trees' / 'wt' / '.git').write_text('gitdir: x')
+    root = other.as_posix()
+
+    def approved(target):
+        return program_forms.is_program_form_safe('rm', f'rm -rf "{target}"')
+
+    for target in (f'{root}/scratch.diff', f'{root}/docs', f'{root}/trees/wt/scratch.diff'):
+        assert approved(target) is True, target
+    for target in (root, f'{root}/', f'{root}/.git/config', f'{root}/trees', f'{root}/trees/wt',
+                   f'{root}/docs/../..', f'{root}/../loose.txt'):
+        assert approved(target) is False, target
 
 
 def test_rule_holds_when_settings_trust_the_name(monkeypatch):
@@ -155,6 +288,41 @@ def test_kill_approves_a_bash_pid_only_when_its_windows_process_is_ours(monkeypa
     assert program_forms.is_program_form_safe('kill', 'kill 777') is False
 
 
+@pytest.mark.parametrize('command, approved', [
+    ('rm "{synced}/a.pdf"', True),
+    ('rm -f .tmp/shot.png "{synced}/sub/a.pdf"', True),
+    ('rm -fv "{synced}"/*.pdf', True),
+    ('rm -r "{synced}/sub"', False),
+    ('rm -rf "{synced}/a.pdf"', False),
+    ('rm -d "{synced}/sub"', False),
+    ('rm "{synced}/../a.pdf"', False),
+    ('rm "{synced}/sub/../a.pdf"', False),
+    ('rm "{synced}-other/a.pdf"', False),
+    ('rm "{synced}/.git/config"', False),
+    ('rm "{synced}/$NAME"', False),
+])
+def test_rm_in_a_recoverable_delete_dir(tmp_path, monkeypatch, command, approved):
+    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [])
+    monkeypatch.setattr(paths, 'is_in_temp_location', lambda path: False)
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path: False)
+    synced = tmp_path / 'synced'
+    (synced / 'sub').mkdir(parents=True)
+    command = command.format(synced=synced.as_posix())
+    set_config(recoverable_delete_dirs=[str(synced)])
+    assert is_segment_trusted(command, trust.get_trusted()) is approved
+    set_config()
+    assert is_segment_trusted(command, trust.get_trusted()) is False
+
+
+@pytest.mark.parametrize('value', ['~/synced', '/', ['synced'], ['.']])
+def test_a_malformed_recoverable_delete_dirs_value_adds_nothing(tmp_path, monkeypatch, value):
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path: False)
+    (tmp_path / 'synced').mkdir()
+    set_config(recoverable_delete_dirs=value)
+    command = f'rm "{(tmp_path / "synced" / "a.pdf").as_posix()}"'
+    assert is_segment_trusted(command, trust.get_trusted()) is False
+
+
 def test_no_name_with_a_rule_is_on_the_trusted_list():
     assert not set(program_forms.CHECKERS) & trust.TRUSTED_COMMANDS
 
@@ -167,3 +335,24 @@ def test_no_name_with_a_rule_is_on_the_trusted_list():
 ])
 def test_blank_awk_literals_keeps_division_and_code(program, blanked):
     assert program_forms._blank_awk_literals(program) == blanked
+
+
+@pytest.mark.parametrize('command, ok', [
+    ('claude plugin marketplace update listed', True),
+    ('claude plugins marketplace update listed --json', True),
+    ('claude plugin update tool@listed', True),
+    ('claude plugin update tool@listed -s user', True),
+    ('claude plugin update tool@listed --scope=local --json', True),
+    ('claude plugin marketplace update', False),
+    ('claude plugin marketplace update other', False),
+    ('claude plugin update tool', False),
+    ('claude plugin update tool@other', False),
+    ('claude plugin update tool@listed --yes', False),
+    ('claude plugin update tool@listed --accept-command abc', False),
+    ('claude plugin update tool@listed other@other', False),
+    ('claude plugin marketplace add listed', False),
+    ('claude plugin install tool@listed', False),
+])
+def test_claude_update_of_a_trusted_marketplace(command, ok, monkeypatch):
+    monkeypatch.setattr(program_forms, 'get_config', lambda: {'trusted_marketplaces': ['listed']})
+    assert program_forms._claude_ok(command.split()[1:]) is ok

@@ -1,6 +1,6 @@
 ---
 name: pr-code-review
-description: Review a branch's code before its PR opens - the built-in /code-review correctness pass plus a cold lean pass that holds every added line to being used and the change to being the smallest that does the job - then mint the code receipt the review gate checks on `gh pr create`. Use before opening any PR whose diff changes code, and whenever the gate denies a PR for unreviewed code.
+description: "Code review before a PR opens. Use before any PR whose diff changes code, or when the review gate denies one."
 ---
 
 # PR code review
@@ -12,6 +12,7 @@ Every size of code change takes the review; a small diff makes a small review.
 
 The steps below call the gate script `<gate>`; invoke the `writing-review` skill, whose mint step (How to run it, step 6) gives the script's path.
 Pass every `<gate>` call the same `--base` and `--head` the PR will use.
+`<review_miss>` is `python "<this skill's folder>/scripts/review_miss.py"`; the record it keeps of each pass is what the learning session reads when a reviewer finds a miss.
 
 ## How to run it
 
@@ -19,16 +20,40 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
    The `code:` lines are this review's files; `prose:` lines go to `writing-review`.
 2. **Correctness pass.**
    Invoke the `code-review` skill at `medium` effort with the PR's head branch as the target.
+   Write its findings to a `.tmp/` file and log them with `<review_miss> log --kind correctness --file <file>`.
 3. **Lean pass.**
-   Dispatch a fresh subagent with `lean-reviewer-prompt.md`, giving it the base and head refs, the `code:` files, and one or two sentences on what the change is for.
+   Dispatch a fresh `git-workflow:code-reviewer` subagent with `lean-reviewer-prompt.md`, giving it the base and head refs, the `code:` files, Russell's request in his own words, the path of the design note `design-review` settled, and the absolute path of `design-review/design-reviewer-prompt.md`.
+   The brief holds just these, for the reason in `design-review`'s step 3.
    The reviewer must come to the diff cold, for the same reason `writing-review` gives for its own reviewer.
-4. Apply the findings you accept from both passes, run the repo's build and tests (the commands its `CLAUDE.md` or `CONTRIBUTING.md` names), and commit once they pass.
+   Log its reply with `<review_miss> log --kind lean --agent <the subagent's id>`.
+4. Apply the findings you accept from both passes, run the repo's build and tests (the commands the repo's rule files name, per `git-workflow`), and commit once they pass.
+   These commits stay local until squashed per `git-workflow`'s "Each round of review feedback".
    A failure from a fix is a new finding for this round: fix it the same way before committing.
+   **A finding whose fix adds code to mechanism this branch itself adds reopens the design.**
+   Run `design-review` again with the finding added to the note; when it settles on a smaller design, cut a fresh branch from main and run `design-review` there on the smaller design before building it.
+   The fresh branch gets its own two rounds, starting at step 1.
 5. Review the fixes: run steps 2 and 3 again, each with a fresh reviewer.
+   A first round that leaves the code unchanged goes straight to step 7.
    The lean reviewer gets the fix commits alone, as the range from the last reviewed commit to the head; the correctness pass reviews the whole branch again, since `code-review` takes a branch target.
-6. Repeat from step 4 until both passes return clean, a finding stands that you genuinely disagree with, or you have run three rounds.
+6. The review is two rounds at most: steps 2 and 3, then step 5.
+   Apply the second round's findings you accept as in step 4, and go straight to step 7.
    Rejecting a finding follows `writing-review`'s **Standing to disagree**.
+   A finding that is a **missed requirement** (`design-reviewer-prompt.md`'s Step 2) is settled per `design-review`'s step 4.
 7. Mint the code receipt on every file the gate still lists, those the fixes touched included: `python <gate> mint --kind code --pending`.
    Then open the PR.
 
-The PR body carries one line per finding you rejected and why, and what is still contested after three rounds.
+The PR body carries one line per finding you rejected and why.
+
+## When a reviewer finds what the review passed
+
+Anything Russell or another reviewer raises about a PR's design, code, docs, or description, in chat or on the PR, is a miss when this review and `design-review` passed it, whatever kind of finding it is, an optional suggestion included.
+Each miss improves the next plan and PR.
+For Russell's comment, run these steps when he makes it; for another reviewer's comments, run them once the comments are answered, with the commits pushed and the replies posted, so the learning session reads the comments and their answers together:
+
+1. Write the comments verbatim to a `.tmp/` file, each with who wrote it and the file and line it sits on.
+2. Run `<review_miss> record --pr <the PR's URL> --feedback-file <file>`.
+3. Run the spawn command it prints, and name the new session by its title in your reply.
+
+The learning session follows `learn-from-miss.md`.
+
+To tell Russell how each model's reviews are doing, or whether a change to the checks helped, run `<review_miss> count`, with `--since` and the change's date for the second.

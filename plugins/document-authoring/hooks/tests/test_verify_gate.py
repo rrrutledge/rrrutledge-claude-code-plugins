@@ -23,6 +23,7 @@ def _isolated_send_confidence(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
     monkeypatch.delenv("SEND_CONFIDENCE_AUTO", raising=False)
     monkeypatch.delenv("SEND_CONFIDENCE_AUTO_DELAY", raising=False)
+    monkeypatch.setenv("SEND_CONFIDENCE_SPAWN", "off")
 
 
 def run(args, stdin=None, cwd=None, receipt_dir=None):
@@ -108,10 +109,20 @@ def test_ms_graph_body_file_gated(tmp_path):
     assert decision(r.stdout) == "DENY"
 
 
-def test_ms_rest_json_space_form_gated(tmp_path):
+@pytest.mark.parametrize("script", ["gmail.js", "mail.js"])
+def test_reply_all_gated(tmp_path, script):
+    receipts = str(tmp_path / "receipts")
+    write_body(tmp_path, "r.md", "Some real prose here.")
+    r = run([], stdin=bash_payload(f"node {script} --reply-all --message-id=X --body-file=r.md"),
+            cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+
+
+@pytest.mark.parametrize("verb", ["create-reply-all", "create-reply"])
+def test_ms_rest_json_space_form_gated(tmp_path, verb):
     receipts = str(tmp_path / "receipts")
     write_body(tmp_path, "d.json", '{"comment": "<p>reply prose</p>"}')
-    r = run([], stdin=bash_payload("node outlook-mail.js create-reply MSGID --json d.json"),
+    r = run([], stdin=bash_payload(f"node outlook-mail.js {verb} MSGID --json d.json"),
             cwd=str(tmp_path), receipt_dir=receipts)
     assert decision(r.stdout) == "DENY"
 
@@ -153,6 +164,14 @@ def test_slack_create_draft_without_receipt_is_blocked(tmp_path):
 def test_slack_list_drafts_not_gated(tmp_path):
     receipts = str(tmp_path / "receipts")
     r = run([], stdin=bash_payload("node slack.js --list-drafts --channel=DAQPLK5PD"),
+            cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) != "DENY"
+
+
+def test_slack_send_draft_not_gated(tmp_path):
+    """--send-draft sends a draft --create-draft already gated, like gmail.js --send-draft."""
+    receipts = str(tmp_path / "receipts")
+    r = run([], stdin=bash_payload("node slack.js --send-draft=Dr0CRA0BP71C --keep-unread --json"),
             cwd=str(tmp_path), receipt_dir=receipts)
     assert decision(r.stdout) != "DENY"
 
@@ -360,6 +379,41 @@ def test_pr_create_after_mint_passes(tmp_path):
     r = run([], stdin=bash_payload("gh pr create --base main --title T --body B"),
             cwd=str(repo), receipt_dir=receipts)
     assert decision(r.stdout) == "DEFER"
+
+
+def post_payload(command, stdout):
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                       "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False},
+                       "session_id": "sess-1"})
+
+
+def test_post_hook_stages_an_opened_pr_as_a_code_draft(tmp_path):
+    url = "https://github.com/Owner/Repo/pull/7"
+    r = run(["post"], stdin=post_payload("gh pr create --base main --title T --body B", url + "\n"))
+    assert r.returncode == 0 and r.stdout == ""
+    data = tmp_path / "sc-data"
+    (log,) = list(data.glob("code-log-*.jsonl"))
+    staged = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+    assert staged["event"] == "staged" and staged["message_type"] == "code"
+    assert (staged["url"], staged["session_id"]) == (url, "sess-1")
+    assert not list(data.glob("log-*.jsonl"))
+
+
+@pytest.mark.parametrize("command,stdout", [
+    ("gh pr create --base main", "pull request create failed: no commits\n"),
+    ("gh pr view 7", "https://github.com/o/r/pull/7\n"),
+    ("echo 'gh pr create' https://github.com/o/r/pull/7", "https://github.com/o/r/pull/7\n"),
+    ("gh pr create --base main && gh pr list", "https://github.com/o/r/pull/7\nhttps://github.com/o/r/pull/5\n"),
+])
+def test_post_hook_records_only_a_pr_that_opened(tmp_path, command, stdout):
+    r = run(["post"], stdin=post_payload(command, stdout))
+    assert r.returncode == 0 and r.stdout == ""
+    assert not list((tmp_path / "sc-data").glob("code-log-*.jsonl"))
+
+
+def test_post_hook_survives_a_malformed_payload():
+    r = run(["post"], stdin="not json")
+    assert r.returncode == 0 and r.stdout == ""
 
 
 def test_pr_create_reblocks_after_edit(tmp_path):
@@ -938,33 +992,6 @@ def test_stage_scores_with_receipt_coverage_and_transcript(tmp_path):
     assert scored["turns_before_draft"] == 0
 
 
-def test_stage_mode_scores_before_returning(tmp_path):
-    receipts = str(tmp_path / "receipts")
-    body = write_body(tmp_path, "ack.md", "Thanks for sending this - I'll take a look.")
-    run(["mint", str(body), "--rule-coverage", "3"], receipt_dir=receipts)
-    meta = tmp_path / "meta.json"
-    meta.write_text(json.dumps({"channel": "slack", "recipient": "C1", "thread_ref": "i1",
-                                "stage_kind": "draft", "script": "ack_sweep.py", "verb": "send",
-                                "ask": "Acknowledge it.", "inputs": "Here is the deck."}), encoding="utf-8")
-    r = run(["stage", str(body), "--meta", str(meta)], receipt_dir=receipts)
-    assert r.returncode == 0
-    assert "send-confidence: staged" in r.stdout
-    staged = sc_events(tmp_path, "staged")
-    assert [(s["channel"], s["script"]) for s in staged] == [("slack", "ack_sweep.py")]
-    scored = sc_events(tmp_path, "scored")
-    assert len(scored) == 1 and scored[0]["factors"]["rule_coverage"] == 50
-
-
-def test_stage_mode_never_fails_the_caller(tmp_path):
-    r = run(["stage", str(tmp_path / "missing.md"), "--meta", str(tmp_path / "nope.json")],
-            receipt_dir=str(tmp_path / "receipts"))
-    assert r.returncode == 0
-    body = write_body(tmp_path, "ack.md", "Thanks - on it.")
-    r = run(["stage", str(body), "--meta", str(tmp_path / "nope.json")], receipt_dir=str(tmp_path / "receipts"))
-    assert r.returncode == 0
-    assert "not staged" in r.stderr
-
-
 def test_denied_stage_logs_nothing(tmp_path):
     write_body(tmp_path, "reply.md", "Unreviewed text.")
     r = run([], stdin=stage_payload("node gmail.js --reply --message-id=X --body-file=reply.md"),
@@ -997,7 +1024,7 @@ def test_teams_send_is_a_direct_send_stage(tmp_path):
 def test_outlook_work_reply_reads_recipient_and_scores_the_body(tmp_path):
     payload = {"comment": "<p>Happy to join on Thursday.</p>", "to": ["pat@corp.com"]}
     minted_body(tmp_path, "reply.json", json.dumps(payload))
-    r = run([], stdin=stage_payload("node outlook-mail.js create-reply AAMk123 --json reply.json"),
+    r = run([], stdin=stage_payload("node outlook-mail.js create-reply-all AAMk123 --json reply.json"),
             cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
     assert decision(r.stdout) == "DEFER"
     s = sc_events(tmp_path, "staged")[0]

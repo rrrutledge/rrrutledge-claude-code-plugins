@@ -20,7 +20,7 @@ import os, sys
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, run_node, slug
+from provider_base import ProviderBase, run_node, slug, tagged_id
 
 class Provider(ProviderBase):
     name = "<source>"                       # matches the drainer.local.md providers key
@@ -29,8 +29,8 @@ class Provider(ProviderBase):
         ...                                 # surface auth failures here; poller skips on error
         return items
 
-    def stable_id(self, item):              # deterministic, stable across cycles (seen-state dedups on it)
-        return f"{self.name}-..."
+    def stable_id(self, item):              # deterministic, stable across cycles (seen-state dedups on it),
+        return tagged_id(f"{self.name}-...", item["id"])  # and unique per object: tag it with the source's own id
 
     def capture(self, item, iid, runtime_dir):  # write items/<iid>.json (+ body file); return the json path
         ...
@@ -48,7 +48,7 @@ Each is a complete implementation to copy from:
   Copy this when the sibling skill needs a one-time browser sniff but reads run REST.
 - **`outlook-graph-provider.md`** + **`outlook-graph-adapter.py`** - the **API two-file example** (personal Outlook.com via the Microsoft Graph API through the `ms-graph` skill).
   Adapter: `mail.js --list-inbox --json` enumerate, the Graph id scheme, `--show` capture.
-  Prose: `--delete` clear, `--reply` draft, unsubscribe/rule junk-learning.
+  Prose: `--delete` clear, `--reply-all` draft, unsubscribe/rule junk-learning.
   Copy this when wrapping any pure-API/MCP source.
 - **`teams-provider.md`** + **`teams-adapter.py`** - a **REST-read / browser-clear two-file example** via the `teams` skill's `teams-chat.js`: REST `enumerate`/`messages` reads, but mark-read CLEAR and reply DRAFT stay browser-driven (Teams' `isRead` flips only on a real open; no draft API).
   Includes the Teams footguns and the meeting-recording container case.

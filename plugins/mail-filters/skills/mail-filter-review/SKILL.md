@@ -1,6 +1,6 @@
 ---
 name: mail-filter-review
-description: Review a proposed mail-filter phrase against the deterministic rules in the mail-filters skill - no company/brand/product/person token, phrase scoped to the field it lives in, master domain-exclusion fence on every broad bucket. Use before showing Russell any filter phrase to approve, and whenever the drainer's junk-learning or digest step proposes one.
+description: "Check a proposed mail-filter phrase. Use before showing Russell any filter phrase to approve."
 ---
 
 # Mail-filter review

@@ -58,7 +58,7 @@
     {
       "name": "google-docs",
       "source": "./plugins/google-docs",
-      "description": "Read/write Google Docs content (table rows, paragraphs, hyperlinks) via the Docs API — no browser. Append or delete table rows, and set a cell to plain text, a bulleted list, or a short clickable hyperlink. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API."
+      "description": "Read/write Google Docs content (table rows, paragraphs, hyperlinks, tabs) via the Docs API - no browser. Read any tab, insert, replace, or delete paragraphs, append or delete table rows, set a cell to plain text, a bulleted list, or a short clickable hyperlink, and print text style to check a write. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API."
     },
     {
       "name": "google-sheets",

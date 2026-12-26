@@ -1,28 +1,29 @@
-"""Drainer 48-hour acknowledgement sweep - every deterministic step of it.
+"""Drainer 48-hour acknowledgement sweep - its sweep, re-check, send, and ledger steps.
 
-What the sweep is for is in engine/ack-review.md. This module holds everything about it that can be
-written down in advance:
+What the sweep is for is in engine/ack-review.md. This module holds:
 
-- the eligibility test (still waiting, needs-you, a real person, 48 business hours since the
-  conversation's newest message that isn't Russell's and isn't a chaser, no reply from Russell since, not
-  already acked, not screen-flagged, not a self-email), with the deterministic vetoes that sit on top of
-  triage's `sender` and `chaser` calls;
-- the business-hours clock, which skips weekends and the days `us_holidays` returns;
+- the eligibility test (needs-you, a real person, 48 business hours since the conversation's newest
+  message that isn't Russell's and isn't a chaser, no reply or reaction from Russell since, not already acked, not
+  screen-flagged, not a self-email), with the deterministic vetoes that sit on top of triage's `sender`
+  and `chaser` calls;
 - the once-a-day sweep the digest launcher runs before it starts the review, which writes the due list
-  and nothing else;
+  and nothing else. It covers a conversation whether its newest message is still held for a worker or a
+  worker already took it, since a worker can close, or hand its work to another session, without Russell
+  ever replying. A conversation a live or paused session still holds waits until that session ends;
 - the ack ledger reads (writes go through seen-state.js, the one writer of seen.json);
-- the review session's script steps: re-checking each due item, sending an approved ack through the
-  source's own send path (or, for a copy another mailbox auto-forwarded, that mailbox's), writing the ledger, clearing a reply that fully handles its item, and recording
-  the send-confidence outcome.
+- the review session's script steps: re-checking each due item, sending an approved ack's staged draft
+  as it stands through the source's own `--send-draft` (or, for a copy another mailbox auto-forwarded,
+  that mailbox's), writing the ledger with the text that went out, clearing a reply that fully handles
+  its item, and recording the send-confidence outcome.
 
-Drafting the ack, the "deeply personal" call, the "does a short reply fully handle this" call, and
-presenting the batch stay with the review session (engine/ack-review.md).
+Drafting the ack, the "deeply personal" call, the "does a short reply fully handle this" call, staging
+the drafts, and presenting the batch stay with the review session (engine/ack-review.md).
 
 CLI (the review session and workers run these):
     python ack_sweep.py prepare   --repo <repo>                                  # re-check the due list, print the batch
-    python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles] [--scored-body <f0>]
+    python ack_sweep.py send      --repo <repo> --key <k> --draft-id <id> --body-file <the staged body> [--handles]
     python ack_sweep.py skip      --repo <repo> --key <k> [--body-file <f>]
-    python ack_sweep.py hand-done --repo <repo> --key <k>
+    python ack_sweep.py hand-done --repo <repo> --key <k> [--body-file <the text Russell sent>]
     python ack_sweep.py lookup    --repo <repo> --item <captured item json>     # the ledger entry a worker checks
 """
 import argparse
@@ -32,7 +33,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPT_DIR)
@@ -42,10 +43,22 @@ if SCRIPT_DIR not in sys.path:
 from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, self_directed,  # noqa: E402
                            ProviderError, NO_WINDOW, _plugins_root)
 import pending  # noqa: E402
+from business_days import business_hours_between  # noqa: E402
 
 SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 DUE_FILE = "ack-due.json"
+# Conversations the sweep already found Russell answered, keyed to the wait he answered, so a dispatched
+# conversation's thread is read once per wait rather than once a day for the whole lookback.
+ANSWERED_FILE = "ack-answered.json"
 ACK_THRESHOLD_HOURS = 48
+# How far back the sweep looks for items a worker already took (by when the item was captured).
+# Long enough for 48 business hours to pass across the two holiday weeks around New Year's.
+DISPATCH_LOOKBACK = timedelta(days=30)
+# The triage kinds whose handling is a reply. A dispatched `work` item can be finished with no reply at
+# all, so only these are watched after dispatch.
+REPLY_KINDS = {"reply", "work-then-reply"}
+# thread_verdict's reason when Russell replied or reacted during the wait; the sweep remembers it per wait.
+ANSWERED = "Russell already answered"
 # A message from Russell this long after a ledger entry is a real reply, not the ack itself.
 SUPERSEDE_GRACE = timedelta(minutes=5)
 # A thread message this close before a chaser's arrival is the chaser itself: an email's sent time runs a
@@ -60,51 +73,7 @@ _NO_REPLY_RX = re.compile(
 _LINKEDIN_THREAD_RX = re.compile(r"https?://(?:www\.)?linkedin\.com/comm/messaging/thread/[^\s\"'<>)\]]+", re.I)
 
 
-# ---------------------------------------------------------------------------- the clock
-
-def us_holidays(year):
-    """The days around `year`'s US holidays when nobody is expected to answer email: the holidays most US
-    offices close for, plus the whole week of Christmas and the whole week after it, which holds New Year's
-    Day of `year + 1`. Weeks start on Monday. A fixed-date holiday on a Saturday is observed the Friday
-    before and one on a Sunday the Monday after."""
-    def nth(month, weekday, n):
-        first = date(year, month, 1)
-        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
-
-    def observed(month, day):
-        actual = date(year, month, day)
-        return actual + timedelta(days={5: -1, 6: 1}.get(actual.weekday(), 0))
-
-    may_31 = date(year, 5, 31)
-    thanksgiving = nth(11, 3, 4)
-    christmas = date(year, 12, 25)
-    christmas_monday = christmas - timedelta(days=christmas.weekday())
-    return {
-        observed(1, 1),                            # New Year's Day
-        may_31 - timedelta(days=may_31.weekday()),  # Memorial Day
-        observed(7, 4),                            # Independence Day
-        nth(9, 0, 1),                              # Labor Day
-        thanksgiving,
-        thanksgiving + timedelta(days=1),
-        *(christmas_monday + timedelta(days=n) for n in range(14)),  # the weeks of Christmas and New Year's
-    }
-
-
-def business_hours_between(start, end):
-    """Hours between two moments counting business days only (weekdays outside `us_holidays`), in the
-    machine's local time zone."""
-    if not start or not end or end <= start:
-        return 0.0
-    cur = start.astimezone().replace(tzinfo=None)
-    stop = end.astimezone().replace(tzinfo=None)
-    total = 0.0
-    while cur < stop:
-        seg_end = min(stop, datetime.combine(cur.date() + timedelta(days=1), time()))
-        if cur.weekday() < 5 and cur.date() not in us_holidays(cur.year - 1) | us_holidays(cur.year):
-            total += (seg_end - cur).total_seconds() / 3600
-        cur = seg_end
-    return total
-
+# ---------------------------------------------------------------------------- times
 
 def _parse(ts):
     return received_dt({"received": ts}) if isinstance(ts, str) else None
@@ -146,8 +115,20 @@ def wait_started(item):
     Email follows the same rule without a special case: every message in a multi-recipient thread that
     reaches Russell's inbox is its own waiting item, and the sweep clocks a conversation from its newest
     waiting item."""
-    span = [_parse(m.get("received")) for m in item.get("unread") or []]
-    return max(filter(None, span + [received_dt(item)]), default=None)
+    return max(_span_times(item), default=None)
+
+
+def _span_times(item):
+    """The arrival time of each message in the item's unread span (a Slack span), and of the item."""
+    return [t for t in [_parse(m.get("received")) for m in item.get("unread") or []] + [received_dt(item)] if t]
+
+
+def waited_on(item):
+    """The arrival times of the person's own messages in the item's span: a channel's span holds
+    everyone's unread messages, and only a reaction on the person's own message answers them."""
+    sender = item.get("fromId")
+    return [t for t in [_parse(m.get("received")) for m in item.get("unread") or []
+                        if not sender or m.get("fromId") == sender] + [received_dt(item)] if t]
 
 
 def wait_clock(item, info):
@@ -194,18 +175,24 @@ def veto(provider, item):
     return None
 
 
-def thread_verdict(info, clock_start, ledger_entry, relay=False):
+def thread_verdict(info, clock_start, ledger_entry, relay=False, waiting=()):
     """The reason the live thread rules the item out, or None when it is still eligible.
 
     Any message from Russell after the clock started means he already answered, and an ack already sent
-    is such a message, so a lost ledger still can't produce a second ack. A ledger entry suppresses the
-    conversation until Russell has since sent a real reply on it."""
+    is such a message, so a lost ledger still can't produce a second ack. So does a reaction of his on
+    one of the person's own messages (`waiting`, from `waited_on`) sent at or after the clock started:
+    a reaction on someone else's message answers nobody's wait, and one on an earlier message leaves a
+    newer ask unanswered. A ledger entry suppresses the conversation until Russell has since sent a
+    real reply on it."""
     if info.get("listUnsubscribe") and not relay:
         return "bulk mail (List-Unsubscribe)"
     mine = [t for t in (_parse(m.get("sent")) for m in info.get("messages") or []
                         if m.get("fromMe") and not m.get("isDraft")) if t]
     if any(t > clock_start for t in mine):
-        return "Russell already replied"
+        return ANSWERED
+    reacted = [_parse(m.get("sent")) for m in info.get("messages") or [] if m.get("reactedByMe") and not m.get("fromMe")]
+    if any(t in waiting and t >= clock_start for t in reacted):
+        return ANSWERED
     if ledger_entry:
         at = _parse(ledger_entry.get("at"))
         if not at or not any(t > at + SUPERSEDE_GRACE for t in mine):
@@ -298,32 +285,87 @@ def apply_held_verdict(runtime_dir, item):
     return True
 
 
-def sweep(waiting, providers_by_name, runtime_dir, active_correspondents, now=None, dry_run=False):
-    """Compute and write the due list from the needs-you items still waiting (enumerated, not yet
-    dispatched). Sends nothing, drafts nothing. Returns the due list.
+def dispatched_items(runtime_dir, sources, now=None):
+    """The needs-you items a worker already took within DISPATCH_LOOKBACK, for the in-scope `sources`, as
+    the sweep reads them: each captured record's `ackItem` (the poller's `_ack_item`, stamped at dispatch
+    with the item as enumerated and its triage verdicts), marked `_dispatched`.
+
+    Once a worker takes an item it is recorded seen, archived, and off the pending list, so neither the
+    source's listing nor the pending list holds it any more; the captured record is the one place it
+    lasts. Only a reply-shaped item (REPLY_KINDS) whose record still says needs-you is returned, since a
+    `work` item can be finished with no reply, and a worker that re-triaged it re-files its record. A
+    worker that closed for any other reason with no reply leaves the record as it was; the review's
+    "Already resolved" search (engine/ack-review.md) is what catches that one.
+    A record captured before the poller stamped `ackItem` has no verdicts to judge it by and is skipped.
+    The scan opens only files modified within the lookback, never the whole history, then holds each to
+    its capture time (`ts`)."""
+    cutoff = ((now or _now()) - DISPATCH_LOOKBACK).timestamp()
+    out = []
+    try:
+        entries = os.scandir(os.path.join(runtime_dir, "items"))
+    except OSError:
+        return out
+    with entries:
+        for e in entries:
+            if not e.name.endswith(".json"):
+                continue
+            try:
+                if e.stat().st_mtime < cutoff:
+                    continue
+            except OSError:
+                continue
+            rec = _read_json(e.path, {})
+            it = rec.get("ackItem")
+            if (isinstance(it, dict) and it.get("_id") and it.get("_source") in sources
+                    and it.get("_kind") in REPLY_KINDS and rec.get("triage") == "needs-you"
+                    and (_parse(rec.get("ts_captured") or rec.get("ts"))  # Slack's `ts` is the message's own
+                         or datetime.min.replace(tzinfo=timezone.utc)).timestamp() >= cutoff):
+                out.append(dict(it, _dispatched=True))
+    return out
+
+
+def _holder(holders, key, corr):
+    """The title of the session holding this conversation or person, or None."""
+    return (holders or {}).get(key) or (holders or {}).get(corr) or None
+
+
+def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=False):
+    """Compute and write the due list from needs-you items: those still held for a worker and those a
+    worker already took (`dispatched_items`). Sends nothing, drafts nothing. Returns the due list.
 
     Only cheap work runs for an item under the threshold: comparing its wait start to now. The live-thread
     read runs only for a conversation already past 48 business hours that passes every other test, or one
-    whose newest message is a chaser, since that clock needs the thread (see `wait_clock`). An item whose correspondent has a worker open is skipped: that person's real reply is already in
-    progress."""
+    whose newest message is a chaser, since that clock needs the thread (see `wait_clock`). The thread read
+    is what proves Russell hasn't answered, so a worker that finished with a reply drops out on its own;
+    a conversation found answered is remembered against that wait (ANSWERED_FILE), so its thread isn't
+    read again until a newer message restarts the wait.
+
+    `holders` maps a conversation key or correspondent to the title of a worker, or a session it handed
+    off to, that holds it. A held conversation is left out: Russell works through his open sessions, so
+    the one holding it is already in front of him. Once that session ends with no reply, the conversation
+    comes due like any other."""
     now = now or datetime.now(timezone.utc)
     ledger = load_ack_ledger(runtime_dir)
+    answered_path = os.path.join(runtime_dir, ANSWERED_FILE)
+    answered = _read_json(answered_path, {})
     convs = {}
     for it in waiting:
         p = providers_by_name.get(it.get("_source"))
         key = conversation_key(p, it)
         if not key or veto(p, it):
             continue
-        corr = p.correspondent(it)
-        if corr and corr in (active_correspondents or ()):
-            continue
         start = wait_started(it)
         if start:
-            convs.setdefault(key, []).append((it, start, corr))
+            convs.setdefault(key, []).append((it, start, p.correspondent(it)))
 
     candidates = []
     for key, members in convs.items():
         target, clock, corr = max(members, key=lambda m: m[1])  # the newest waiting message, per wait_started
+        if _holder(holders, key, corr):
+            continue  # a session Russell works through holds it
+        waited_from = _iso(clock)  # the memo's key: the newest waiting message, before any thread read
+        if answered.get(key) == waited_from:
+            continue  # Russell answered this wait; a newer waiting message would move the clock
         p = providers_by_name[target["_source"]]
         info = None
         if target.get("_chaser"):
@@ -335,11 +377,17 @@ def sweep(waiting, providers_by_name, runtime_dir, active_correspondents, now=No
         hours = business_hours_between(clock, now)
         if hours < ACK_THRESHOLD_HOURS:
             continue
+        entry_at = _parse((ledger.get(key) or {}).get("at"))
+        if entry_at and entry_at >= clock:
+            continue  # acked or skipped during this wait, so thread_verdict can only rule it out
         info = info or read_thread(providers_by_name, p, target)
         if info is None:
             continue  # couldn't read the thread: no ack on a guess
         relay = is_relay(p, target)
-        if thread_verdict(info, clock, ledger.get(key), relay=relay):
+        reason = thread_verdict(info, clock, ledger.get(key), relay=relay, waiting=waited_on(target))
+        if reason == ANSWERED:
+            answered[key] = waited_from
+        if reason:
             continue
         candidates.append({
             "key": key, "source": target["_source"], "itemId": target["_id"],
@@ -368,18 +416,25 @@ def sweep(waiting, providers_by_name, runtime_dir, active_correspondents, now=No
                   f"business hours ({c['sendPath']})")
     else:
         _write_json(os.path.join(runtime_dir, DUE_FILE), {"updated": _iso(now), "due": due})
+        # A conversation this sweep still covers keeps its entry, and so does every conversation of a source
+        # this run saw nothing from (its listing failed, or the session scan did), so the file stays as small
+        # as the window without losing a dark source's memo.
+        covered = {it["_source"] for it in waiting}
+        _write_json(answered_path, {k: v for k, v in answered.items()
+                                    if k in convs or k.split("|", 1)[0] not in covered})
     return due
 
 
 def daily_sweep(review, now=None, dry_run=False):
     """The once-a-day sweep the digest launcher runs before it starts the review: every in-scope source's
-    live listing, minus what the poller already dispatched, judged by the verdicts on each held item's
-    pending entry. Returns the due list, or [] (written as empty) when the open-worker scan fails, since
-    that scan is what proves no real reply is already in progress."""
-    opened = review.open_correspondents()
-    if opened is None:
-        return sweep([], review.providers, review.runtime_dir, set(), now=now, dry_run=dry_run)
-    waiting = []
+    live listing, minus what the poller already recorded seen, judged by the verdicts on each held item's
+    pending entry, plus the items a worker already took (`dispatched_items`). Returns the due list, or []
+    (written as empty) when the open-session scan fails, since that scan is what tells the review a
+    conversation is already in a session's hands."""
+    holders = review.open_holders()
+    if holders is None:
+        return sweep([], review.providers, review.runtime_dir, {}, now=now, dry_run=dry_run)
+    waiting, listed = [], set()
     for name, p in review.providers.items():
         if name not in SOURCES:
             continue  # out of the sweep's scope; skip its listing entirely
@@ -389,10 +444,16 @@ def daily_sweep(review, now=None, dry_run=False):
         except Exception as e:  # one dark source never stops the others' acks
             print(f"ack sweep: could not list {name} - {e}")
             continue
+        listed.add(name)
         for it in listing:
-            if it["_id"] not in seen and apply_held_verdict(review.runtime_dir, it):
+            if not p.recorded(it, seen) and apply_held_verdict(review.runtime_dir, it):
                 waiting.append(it)
-    return sweep(waiting, review.providers, review.runtime_dir, opened, now=now, dry_run=dry_run)
+    held = {(it["_source"], it["_id"]) for it in waiting}
+    # A source whose listing failed contributes nothing: its newer held messages would be missing, and an
+    # older dispatched one alone would start the clock too early.
+    waiting += [it for it in review.dispatched(now) if it["_source"] in listed
+                and (it["_source"], it["_id"]) not in held]
+    return sweep(waiting, review.providers, review.runtime_dir, holders, now=now, dry_run=dry_run)
 
 
 # ---------------------------------------------------------------------------- the review (script steps)
@@ -420,45 +481,31 @@ def _python(script, *args):
                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
 
 
-def has_receipt(body_file):
-    """True when the body file carries a fresh writing-review receipt. The send runs inside this script,
-    out of sight of the PreToolUse gate on a direct send command, so the script asks the gate itself and
-    refuses when it can't."""
-    gate = _doc_authoring_script(os.path.join("hooks", "verify_gate.py"))
-    return bool(gate) and _python(gate, "check", body_file).returncode == 0
+def send_confidence():
+    """The send_confidence module, or None when document-authoring isn't installed."""
+    import importlib.util
+    path = _doc_authoring_script(os.path.join("send-confidence", "send_confidence.py"))
+    if not path:
+        return None
+    sys.path.insert(0, os.path.dirname(path))
+    spec = importlib.util.spec_from_file_location("send_confidence", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-# The send-confidence channel each source's ack is scored under.
-_SCORE_CHANNELS = {"outlook-graph": "outlook-personal", "gmail": "gmail", "slack": "slack"}
-
-ACK_ASK = ("Acknowledge this message in Russell's voice: one short positive line that responds to the "
-           "substance of what the person said, then one light line saying Russell will take a look. "
-           "No date, no commitment, and no answer to their asks.")
-
-
-def stage_for_scoring(runtime_dir, source, current, body_file, inputs, verb):
-    """Record and score the ack draft Russell reviewed, the way the stage gate does for a staged
-    draft, under the channel of the source it goes out through. The send runs inside this script,
-    out of the gate's sight, so the script hands the gate its stage itself - with the ack's ask and
-    the message it answers as the scoring context. Fail-open."""
-    gate = _doc_authoring_script(os.path.join("hooks", "verify_gate.py"))
-    if not gate:
-        return "send-confidence: not installed; stage not recorded."
-    meta = {"channel": _SCORE_CHANNELS.get(source, "other"),
-            "recipient": current.get("fromAddress") or current.get("channel"),
-            "thread_ref": current.get("_id"), "stage_kind": "draft",
-            "script": "ack_sweep.py", "verb": verb,
-            "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
-            "ask": ACK_ASK, "inputs": inputs}
-    meta_path = os.path.join(runtime_dir, "ack-stage-meta.tmp.json")
-    _write_json(meta_path, meta)
-    res = _python(gate, "stage", body_file, "--meta", meta_path)
-    return (res.stdout + res.stderr).strip()
+def sent_words(text):
+    """The words Russell wrote in a sent message, for the ledger: send-confidence's own reduction, which
+    drops markup and cuts an email's quoted original, so a worker compares his later messages against
+    the ack alone. The text as sent when send-confidence isn't installed."""
+    sc = send_confidence()
+    return sc.comparable_text(text) if sc else (text or "").strip()
 
 
 def record_outcome(*args):
-    """Record a send-confidence outcome; returns the command's output (it may print a learning-session
-    spawn command for the session to run). Fail-open, like every send-confidence step."""
+    """Record a send-confidence outcome for a staged ack, as `learn-from-send.md` does for any staged
+    draft (the stage command's gate scored it); returns the command's output (it may print a
+    learning-session spawn command for the session to run). Fail-open, like every send-confidence step."""
     sc = _doc_authoring_script(os.path.join("send-confidence", "send_confidence.py"))
     if not sc:
         return "send-confidence: not installed; outcome not recorded."
@@ -472,6 +519,9 @@ def ledger_set(runtime_dir, key, entry):
     res = run_node([SEEN_STATE, "ack-set", runtime_dir, key, tmp])
     if res.returncode != 0:
         raise ProviderError(f"ledger write failed for {key}: {res.stderr.strip()[:300]}", kind="config")
+
+
+_SCAN_FAILED = object()  # Review._open after a failed session scan, so one run scans once
 
 
 class Review:
@@ -488,6 +538,7 @@ class Review:
             self.cfg["providers"], provider_search_dirs(PROVIDERS_DIR, self.cfg["local_dir"]), cfg=self.cfg)}
         self._listings = {}
         self._open = None
+        self._dispatched = None
 
     def listing(self, source):
         if source not in self._listings:
@@ -498,50 +549,80 @@ class Review:
             self._listings[source] = items
         return self._listings[source]
 
-    def open_correspondents(self):
-        """Correspondents with a live worker session, read the way the poller reads them."""
+    def dispatched(self, now=None):
+        """`dispatched_items` for the loaded in-scope sources, read once per run."""
+        if self._dispatched is None:
+            self._dispatched = dispatched_items(self.runtime_dir, SOURCES & set(self.providers), now=now)
+        return self._dispatched
+
+    def open_holders(self):
+        """`{conversation key or correspondent: session title}` for every conversation something holds
+        (`open_conversations` in run-poller.py, from session-mgr's work record), and every correspondent
+        whose item a live worker, or a live session it handed its work off to, carries; None when the
+        session scan fails. A named batch's correspondents are held by its own worker alone."""
+        if self._open is _SCAN_FAILED:
+            return None
         if self._open is None:
             import importlib.util
             spec = importlib.util.spec_from_file_location("drainer_run_poller", os.path.join(SCRIPT_DIR, "run-poller.py"))
             poller = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(poller)
-            live = poller.live_session_ids()
-            # A failed session scan can't prove no worker is open, so it rules every item out.
-            self._open = None if live is None else poller.open_correspondents(self.runtime_dir, live)
+            agents = poller._claude_agents()
+            live = poller.live_session_ids(agents)
+            if live is None:
+                self._open = _SCAN_FAILED
+                return None
+            paused = poller.paused_sessions(agents)
+            paused_names = {i: (e or {}).get("name") for g, e in paused.items() for i in (g, g.split("-", 1)[0])}
+
+            def title(sid):
+                return ((poller.live_agent(sid, agents) or {}).get("name") or paused_names.get(sid) or sid).strip()
+
+            holders = {key: title(holder) for key, (holder, _) in poller.open_conversations(agents).items()}
+            # A paused session holds its own conversation; only a live one holds the person's others too.
+            for hits, rec in poller._worker_items(self.runtime_dir, live):
+                if rec.get("batch"):
+                    hits = [h for h in hits if not h[1]]
+                if hits and rec.get("correspondent"):
+                    holders.setdefault(rec["correspondent"], title(hits[-1][0]))
+            self._open = holders
         return self._open
 
     def recheck(self, entry):
         """Re-run eligibility for one due entry against the live source. Returns (current_item, reason,
-        info): the conversation's newest still-waiting item and its fresh thread read, or None and why it
-        stopped qualifying."""
+        info): the conversation's newest waiting item (still held for a worker, or one a worker took) and
+        its fresh thread read, or None and why it stopped qualifying."""
         p = self.providers.get(entry["source"])
         if not p:
             return None, f"provider {entry['source']} not loaded", None
         seen = load_seen(self.runtime_dir, p.name)
         try:
             waiting = [it for it in self.listing(p.name)
-                       if conversation_key(p, it) == entry["key"] and it["_id"] not in seen]
+                       if conversation_key(p, it) == entry["key"] and not p.recorded(it, seen)]
         except ProviderError as e:
             return None, f"could not list {p.name}: {e}", None
+        held = {it["_id"] for it in waiting}
+        waiting += [it for it in self.dispatched() if it["_source"] == p.name and it["_id"] not in held
+                    and conversation_key(p, it) == entry["key"]]
         if not waiting:
-            return None, "no longer waiting (dispatched, handled, or read)", None
+            return None, "no longer waiting (handled, or read)", None
         current = max(waiting, key=lambda it: it.get("received") or "")
         prior = entry.get("item") or {}
-        if current["_id"] == prior.get("_id"):
+        if current["_id"] == p.stable_id(prior):  # recomputed, so an entry stored under an old id still matches
             for k in ("_bucket", "_kind", "_sender", "_chaser", "_screen", "_complexity"):
                 if k in prior:
                     current[k] = prior[k]
-        elif not apply_held_verdict(self.runtime_dir, current):
+        elif not current.get("_dispatched") and not apply_held_verdict(self.runtime_dir, current):
             return None, "a newer message isn't on the pending list (not judged yet, or held out this cycle)", None
         reason = veto(p, current)
         if reason:
             return None, reason, None
-        opened = self.open_correspondents()
-        if opened is None:
-            return None, "couldn't scan for open worker sessions", None
-        corr = p.correspondent(current)
-        if corr and corr in opened:
-            return None, "a worker is already open for this person", None
+        holders = self.open_holders()
+        if holders is None:
+            return None, "couldn't scan for open sessions", None
+        holder = _holder(holders, entry["key"], p.correspondent(current))
+        if holder:
+            return None, f"a session holds it now ('{holder}')", None
         info = read_thread(self.providers, p, current)
         if info is None:
             return None, "could not read the thread, or find a forwarded copy's original", None
@@ -554,7 +635,7 @@ class Review:
         if business_hours_between(clock, _now()) < ACK_THRESHOLD_HOURS:
             return None, f"a newer message restarted the wait ({_local(clock)})", None
         reason = thread_verdict(info, clock, load_ack_ledger(self.runtime_dir).get(entry["key"]),
-                                relay=is_relay(p, current))
+                                relay=is_relay(p, current), waiting=waited_on(current))
         if reason:
             return None, reason, None
         return current, None, info
@@ -588,8 +669,10 @@ def cmd_prepare(review):
                 m = _LINKEDIN_THREAD_RX.search(text or "")
                 link = m.group(0) if m else link
             linkedin = "linkedin.com" in (current.get("fromAddress") or "").lower()
+            via = info.get("replyVia") or {"source": entry["source"], "item": current}
             row.update(status="ready", link=link, hasDraft=bool(info.get("hasDraft")), message=text,
-                       linkedin=linkedin, repliesFrom=(info.get("replyVia") or {}).get("source", entry["source"]))
+                       linkedin=linkedin, repliesFrom=via["source"],
+                       replyTo=review.providers[via["source"]].reply_target(via["item"]))
         out.append(row)
     print(json.dumps(out, indent=2))
 
@@ -604,12 +687,28 @@ def _cover_entries(review, entry, at):
                                                   "coveredBy": entry["key"]})
 
 
-def cmd_send(review, key, body_file, handles=False, scored_body=None):
+def _record_sent(review, entry, item_id, via, ref, text=None):
+    """Write the ledger for an ack that went out: the entry's conversation, the person's covered ones,
+    and, when it answered a forwarded copy (`via`, the thread read's `replyVia`), the original's too."""
+    at = _iso(_now())
+    text = sent_words(text) if text else None
+    sent = {"status": "sent", "at": at, "ref": ref, **({"text": text} if text else {})}
+    _cover_entries(review, entry, at)  # first, so a cover never overwrites a copy's sent entry
+    ledger_set(review.runtime_dir, entry["key"], {**sent, "itemId": item_id})
+    if via:
+        src = review.providers[via["source"]]
+        key = conversation_key(src, via["item"])
+        if key:
+            ledger_set(review.runtime_dir, key,
+                       {**sent, "itemId": via["item"].get("_id") or src.stable_id(via["item"])})
+
+
+def cmd_send(review, key, draft_id, body_file, handles=False):
+    """Send the staged draft `draft_id` as it stands; `body_file` is the body it was staged from, which
+    finds the draft's scored row for the outcome."""
     entry = review.entry(key)
     if entry["sendPath"] != "api":
         raise SystemExit(f"{key} has no programmatic send path; Russell sends it by hand (hand-done)")
-    if not has_receipt(body_file):
-        raise SystemExit(f"{body_file} has no fresh writing-review receipt; review and mint it first")
     current, reason, info = review.recheck(entry)
     if not current:
         print(json.dumps({"key": key, "sent": False, "reason": reason}))
@@ -617,14 +716,18 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
     p = review.providers[entry["source"]]
     via = info.get("replyVia")
     sender = review.providers[via["source"]] if via else p
-    ref = sender.send_reply(via["item"] if via else current, body_file)
-    at = _iso(_now())
-    with open(body_file, encoding="utf-8") as f:
-        text = f.read().strip()
-    result = {"key": key, "sent": True, "ref": ref}
+    try:
+        ref = sender.send_reply(via["item"] if via else current, draft_id)
+    except ProviderError as e:
+        print(json.dumps({"key": key, "sent": False, "reason": str(e)}))
+        sys.exit(3)
+    sent_text = ref.pop("text", "")
+    result = {"key": key, "sent": True, "ref": ref, **({"warning": ref.pop("warning")} if "warning" in ref else {})}
     # A forwarded copy and the original it was answered on are one message: each gets the same handling.
     copies = [(p, current)] + ([(sender, via["item"])] if via else [])
-    if handles:
+    if handles and current.get("_dispatched"):
+        result["cleared"] = result["recordedSeen"] = "left to the worker that took it"
+    elif handles:
         # The short reply IS the item's handling: clear it the way a worker completes one, and record it
         # seen so it never dispatches. It never reaches the ledger.
         result["cleared"] = all([bool(src.clear(it)) for src, it in copies])
@@ -632,38 +735,39 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
                                                 it.get("_id") or src.stable_id(it), "ack-handled"]).returncode == 0
                                       for src, it in copies])
     else:
-        _cover_entries(review, entry, at)  # first, so a cover never overwrites a copy's sent entry
-        for src, it in copies:
-            ckey = key if src is p else conversation_key(src, it)
-            if ckey:
-                ledger_set(review.runtime_dir, ckey, {"status": "sent", "itemId": it.get("_id") or src.stable_id(it),
-                                                      "at": at, "ref": ref, "text": text})
-    staged = stage_for_scoring(review.runtime_dir, sender.name, current, scored_body or body_file,
-                               p.triage_text(current), "send")
-    result["sendConfidence"] = "\n".join(filter(None, [
-        staged, record_outcome("--body-file", scored_body or body_file, "--sent-file", body_file)]))
+        _record_sent(review, entry, current["_id"], via, ref, sent_text)
+    sent_file = os.path.join(review.runtime_dir, "ack-sent.tmp.txt")
+    with open(sent_file, "w", encoding="utf-8") as f:
+        f.write(sent_text)
+    result["sendConfidence"] = record_outcome("--body-file", body_file, "--sent-file", sent_file)
     print(json.dumps(result, indent=2))
 
 
 def cmd_skip(review, key, body_file=None):
+    """Record a declined ack. Its staged draft, if any, stays where it is, like any declined draft."""
     entry = review.entry(key)
     ledger_set(review.runtime_dir, key, {"status": "skipped", "itemId": entry["itemId"], "at": _iso(_now())})
     result = {"key": key, "skipped": True}
     if body_file:
-        staged = stage_for_scoring(review.runtime_dir, entry["source"], {"_id": entry["itemId"]}, body_file,
-                                   None, "skip")
-        result["sendConfidence"] = "\n".join(filter(None, [staged, record_outcome(
+        result["sendConfidence"] = record_outcome(
             "--body-file", body_file, "--discarded", "--moot",
-            "--reason", "ack skipped in review (about the recipient, not the text)")]))
+            "--reason", "ack skipped in review (about the recipient, not the text)")
     print(json.dumps(result, indent=2))
 
 
-def cmd_hand_done(review, key):
+def cmd_hand_done(review, key, body_file=None):
+    """Record an ack Russell sent himself; `body_file` holds the text he sent, which is how a worker
+    tells that message from a real reply. Finding a forwarded copy's original is best effort, since the
+    message may have left the inbox by now."""
     entry = review.entry(key)
-    at = _iso(_now())
-    ledger_set(review.runtime_dir, key, {"status": "sent", "itemId": entry["itemId"], "at": at,
-                                         "ref": {"byHand": True}})
-    _cover_entries(review, entry, at)
+    info = None
+    if entry["sendPath"] == "api":  # a by-hand row is a relayed message, never a forwarded copy
+        info = read_thread(review.providers, review.providers[entry["source"]], entry["item"])
+    text = None
+    if body_file:
+        with open(body_file, encoding="utf-8") as f:
+            text = f.read()
+    _record_sent(review, entry, entry["itemId"], (info or {}).get("replyVia"), {"byHand": True}, text)
     print(json.dumps({"key": key, "recorded": "sent by hand"}))
 
 
@@ -692,7 +796,7 @@ def main():
     ap.add_argument("--repo", required=True)
     ap.add_argument("--key")
     ap.add_argument("--body-file")
-    ap.add_argument("--scored-body")
+    ap.add_argument("--draft-id")
     ap.add_argument("--handles", action="store_true")
     ap.add_argument("--item")
     args = ap.parse_args()
@@ -704,12 +808,12 @@ def main():
     if not args.key:
         raise SystemExit(f"{args.command} needs --key")
     if args.command == "send":
-        if not args.body_file:
-            raise SystemExit("send needs --body-file")
-        return cmd_send(review, args.key, args.body_file, args.handles, args.scored_body)
+        if not args.body_file or not args.draft_id:
+            raise SystemExit("send needs --draft-id and --body-file")
+        return cmd_send(review, args.key, args.draft_id, args.body_file, args.handles)
     if args.command == "skip":
         return cmd_skip(review, args.key, args.body_file)
-    return cmd_hand_done(review, args.key)
+    return cmd_hand_done(review, args.key, args.body_file)
 
 
 if __name__ == "__main__":

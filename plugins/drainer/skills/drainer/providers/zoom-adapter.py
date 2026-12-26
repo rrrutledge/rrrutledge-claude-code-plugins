@@ -29,12 +29,12 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, ProviderError, slug  # noqa: E402
+from provider_base import ProviderBase, ProviderError, load_seen, slug  # noqa: E402
 from zoom_client import ZoomClient  # noqa: E402
 
 _STEP_LINK = re.compile(
@@ -56,11 +56,13 @@ class Provider(ProviderBase):
         self.cooldown_minutes = 30       # a summary is "final" only once unmodified this long
         self.poll_interval_minutes = 20  # self-throttle: skip the heavy template walk between cycles
         self._me_names = None            # /users/me-derived owner names, resolved lazily
+        self._hold_anchor = False        # this walk's transient errors (see _note_transient)
+        self._retry_from = None
 
     # --------------------------------------------------------------- config
     def configure(self, cfg):
         self.runtime_dir = cfg.get("runtime_dir")
-        block = self._zoom_block(cfg.get("repo"))
+        block = self._config_block(cfg.get("repo"))
         client_id = self._str_knob(block, "client_id") or os.environ.get("ZOOM_CLIENT_ID")
         self.owner_names = self._list_knob(block, "owner_names")
         self.lookback_hours = self._int_knob(block, "lookback_hours", self.lookback_hours)
@@ -76,46 +78,6 @@ class Provider(ProviderBase):
         self._zoom = ZoomClient(client_id=client_id, token_cache=token_cache, error_prefix=self.name)
 
     @staticmethod
-    def _zoom_block(repo):
-        if not repo:
-            return ""
-        try:
-            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            return ""
-        out, in_block = [], False
-        for line in text.splitlines():
-            if re.match(r"^  zoom\s*:\s*$", line):
-                in_block = True
-                continue
-            if in_block:
-                if re.match(r"^  \S", line) or re.match(r"^\S", line):
-                    break
-                out.append(line)
-        return "\n".join(out)
-
-    @staticmethod
-    def _int_knob(block, key, default):
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(\d+)\s*(?:#.*)?$", block, re.MULTILINE)
-        return int(m.group(1)) if m else default
-
-    @staticmethod
-    def _str_knob(block, key):
-        # The lazy `.+?` stops at the first point that lets the rest of the pattern match, which is
-        # right before a trailing ` # comment` - so an inline comment on a config line (every knob line
-        # in drainer.local.md's zoom block carries one) is never captured as part of the value.
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(.+?)\s*(?:#.*)?$", block, re.MULTILINE)
-        return m.group(1).strip().strip('"\'') if m else None
-
-    @staticmethod
-    def _list_knob(block, key):
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*\[(.*?)\]\s*$", block, re.MULTILINE)
-        if not m or not m.group(1).strip():
-            return []
-        return [x.strip().strip('"\'') for x in m.group(1).split(",") if x.strip()]
-
-    @staticmethod
     def _age_seconds(obtained_at):
         try:
             t = datetime.fromisoformat((obtained_at or "").replace("Z", "+00:00"))
@@ -128,15 +90,26 @@ class Provider(ProviderBase):
         own name from /users/me (first name + display name), so a fresh install works with no name config."""
         if self.owner_names:
             return self.owner_names
-        if self._me_names is None:
-            self._me_names = []
+        if not self._me_names:  # the next cycle retries a failed lookup
+            names = []
             status, me = self._zoom.get("/v2/users/me")
             if status == 200 and isinstance(me, dict):
                 for key in ("first_name", "display_name"):
                     v = (me.get(key) or "").strip()
                     if v:
-                        self._me_names.append(v.split()[0] if key == "display_name" else v)
+                        names.append(v.split()[0] if key == "display_name" else v)
+            self._me_names = names
         return self._me_names
+
+    def _note_transient(self, status, start=None):
+        """Remember a rate-limit or server error, so the next walk reaches back to it: to the earliest
+        meeting `start` whose summary fetch met one, or, for a call with no meeting start (an instances
+        listing), to where this walk itself began."""
+        if status == 429 or status >= 500:
+            if start is None:
+                self._hold_anchor = True
+            elif self._retry_from is None or start < self._retry_from:
+                self._retry_from = start
 
     def _collect_instances(self, from_ts, to_ts):
         """Every previousMeetings template + its past instances whose start_time is in [from_ts, to_ts]
@@ -161,6 +134,7 @@ class Provider(ProviderBase):
             # type, and only fall back to the listed uuid if that call finds nothing in-window.
             found = False
             status, body = self._zoom.get(f"/v2/past_meetings/{m.get('id')}/instances")
+            self._note_transient(status)
             if status == 200:
                 for inst in body.get("meetings", []) or []:
                     ist = inst.get("start_time")
@@ -171,6 +145,18 @@ class Provider(ProviderBase):
             if not found and st and from_ts <= st <= to_ts and m.get("uuid") not in out:
                 out[m["uuid"]] = {"topic": m.get("topic"), "uuid": m["uuid"], "id": m.get("id"), "start_time": st}
         return sorted(out.values(), key=lambda x: x["start_time"])
+
+    def _fetch_summary(self, inst):
+        """`(status, summary)` for one instance from `_collect_instances`.
+
+        A subclass reaching Zoom summaries through another API overrides `_collect_instances` and
+        `_fetch_summary` to reuse `enumerate`, and needs `providers.<name>.owner_names` configured or its
+        own `_owner_tokens`. Instances are oldest first, each with `uuid`, `id`, `topic`, and `start_time`
+        (`YYYY-MM-DDTHH:MM:SSZ`); a failed listing raises `ProviderError`. `status` is an HTTP status int,
+        and `summary` has Zoom's shape as `_meeting_items` reads it; a generated one carries `next_steps`,
+        `[]` when there are none."""
+        enc = self._zoom.double_encode(inst["uuid"])
+        return self._zoom.get(f"/v2/meetings/{enc}/meeting_summary")
 
     @staticmethod
     def _step_ids(summary_content):
@@ -196,30 +182,29 @@ class Provider(ProviderBase):
         which is present and so counts as done (recap only)."""
         return summary.get("next_steps") is not None
 
-    # --------------------------------------------------------------- self-throttle
-    def _throttle_path(self):
-        return os.path.join(self.runtime_dir, "zoom-poll-state.json") if self.runtime_dir else None
+    # --------------------------------------------------------------- walk anchor
+    # `<runtime_dir>/<name>-walk-state.json` holds `walked_to`: when the last walk that finished without a rate
+    # limit or server error started. Each walk reaches lookback_hours behind it, so a stretch with no finished
+    # walk is covered once walks finish again. Kept apart from the throttle's state, which counts every attempt.
+    def _walk_state_path(self):
+        return os.path.join(self.runtime_dir, f"{self.name}-walk-state.json") if self.runtime_dir else None
 
-    def _throttled(self):
-        p = self._throttle_path()
-        if not p:
-            return False
+    def _walked_to(self):
+        p = self._walk_state_path()
         try:
             with open(p, encoding="utf-8") as f:
-                last = datetime.fromisoformat(json.load(f)["last_run"])
-        except (OSError, ValueError, KeyError):
-            return False
-        return (datetime.now(timezone.utc) - last).total_seconds() / 60 < self.poll_interval_minutes
+                return datetime.fromisoformat(json.load(f)["walked_to"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
-    def _mark_run(self):
-        p = self._throttle_path()
+    def _save_walked_to(self, when):
+        p = self._walk_state_path()
         if not p:
             return
         os.makedirs(self.runtime_dir, exist_ok=True)
-        tmp = f"{p}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"last_run": datetime.now(timezone.utc).isoformat()}, f)
-        os.replace(tmp, p)
+        with open(f"{p}.tmp", "w", encoding="utf-8") as f:
+            json.dump({"walked_to": when.isoformat()}, f)
+        os.replace(f"{p}.tmp", p)
 
     # --------------------------------------------------------------- finalized-summary cache
     # A once-a-meeting summary is FINAL after the cooldown (Zoom stops refining it), so there's no reason to
@@ -228,9 +213,10 @@ class Provider(ProviderBase):
     # counterpart to the teams provider's per-conversation message horizons. Candidates are still rebuilt
     # from the cached summary every cycle, so the poller's seen-state stays the single authority on what
     # gets dispatched (an item held at the concurrency cap still resurfaces) - the cache only skips the
-    # network fetch, never the dedup.
+    # network fetch, never the dedup. Each entry also keeps the meeting's instance (topic, ids, start), so a
+    # meeting that has aged out of the lookback window can still offer its unrecorded items (see enumerate).
     def _summary_cache_path(self):
-        return os.path.join(self.runtime_dir, "zoom-summary-cache.json") if self.runtime_dir else None
+        return os.path.join(self.runtime_dir, f"{self.name}-summary-cache.json") if self.runtime_dir else None
 
     def _load_summary_cache(self):
         p = self._summary_cache_path()
@@ -277,11 +263,17 @@ class Provider(ProviderBase):
 
     # --------------------------------------------------------------- the ProviderBase contract
     def enumerate(self, limit):
-        if self._throttled():
-            return []
+        self.skip_if_polled_within(self.poll_interval_minutes)  # the meeting walk is heavy
         owner_tokens = self._owner_tokens()
+        if not owner_tokens:
+            # Without owner names no action item is anyone's, so a listing would offer recaps only and the
+            # poller would prune every waiting action item; fail the listing so its pending entries stay.
+            raise ProviderError(f"{self.name}: no owner names - /v2/users/me failed or carries no name; "
+                                f"set providers.{self.name}.owner_names if this persists", kind="auth")
         now = datetime.now(timezone.utc)
-        from_ts = (now.timestamp() - self.lookback_hours * 3600)
+        # The walk reaches lookback_hours behind the last finished walk (see the walk-anchor block).
+        self._hold_anchor, self._retry_from = False, None
+        from_ts = (self._walked_to() or now).timestamp() - self.lookback_hours * 3600
         from_iso = datetime.fromtimestamp(from_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         to_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -297,8 +289,8 @@ class Provider(ProviderBase):
             if s is not None and not self._summary_generated(s):
                 s = None
             if s is None:  # not cached (or cached-shell) - fetch it
-                enc = self._zoom.double_encode(uuid)
-                status, fetched = self._zoom.get(f"/v2/meetings/{enc}/meeting_summary")
+                status, fetched = self._fetch_summary(inst)
+                self._note_transient(status, inst["start_time"])
                 if status != 200 or not isinstance(fetched, dict):
                     continue  # 404 = no AI summary; other non-200 = transient, retry next cycle
                 # Content gate: for the first tens of minutes after a meeting ends, this endpoint returns a
@@ -308,7 +300,7 @@ class Provider(ProviderBase):
                 # _summary_generated). Caching a shell would freeze an empty summary as "final", and the real
                 # one, generated later, would never be fetched (the uuid is already cached) - so a summary
                 # whose next_steps have not landed is skipped and re-fetched next cycle, exactly like a 404,
-                # until they arrive or the meeting ages out of the lookback window. This is what keeps a
+                # until they arrive or the meeting falls out of the walk. This is what keeps a
                 # meeting's recap from being captured ahead of the action items that belong with it.
                 if not self._summary_generated(fetched):
                     continue
@@ -318,14 +310,39 @@ class Provider(ProviderBase):
                 if modified and self._age_seconds(modified) < self.cooldown_minutes * 60:
                     continue
                 s = fetched
-                cache[uuid] = {"cached_at": to_iso, "summary": s}  # finalized -> never re-fetched
+            # finalized -> never re-fetched; the entry stores the instance so items can be rebuilt after the
+            # meeting leaves the walk
+            cache[uuid] = {"inst": inst, "summary": s}
             items.extend(self._meeting_items(inst, s, owner_tokens))
 
-        # Bound the cache to the current window - finalized summaries never change, and a meeting that has
-        # aged out of the lookback window is done, so drop it rather than let the cache grow forever.
-        self._save_summary_cache({u: e for u, e in cache.items() if u in in_window})
+        # The lookback window bounds only the discovery of new meetings. A cached meeting that has aged out
+        # of it keeps offering every item of its own the poller has not yet recorded (dispatched, or queued
+        # for the digest), however old; it leaves the cache
+        # once all of its items are recorded. Without this, an item still waiting for a worker slot when its
+        # meeting aged out would stop being offered, and the poller would prune it from the pending list.
+        seen = load_seen(self.runtime_dir, self.name) if self.runtime_dir else {}
+        kept = {}
+        for uuid, entry in cache.items():
+            if uuid in in_window:
+                kept[uuid] = entry
+                continue
+            inst, s = entry.get("inst"), entry.get("summary")
+            if not inst:
+                continue  # an entry cached by an older build carries nothing to rebuild its items from
+            waiting = [it for it in self._meeting_items(inst, s, owner_tokens) if not self.recorded(it, seen)]
+            if waiting:
+                kept[uuid] = entry
+                items.extend(waiting)
+        self._save_summary_cache(kept)
         items.sort(key=lambda it: it.get("received") or "", reverse=True)
-        self._mark_run()
+        if self._retry_from and not self._hold_anchor:
+            # Meetings are walked oldest first, so those before the earliest failure are done; the next walk
+            # reaches back just far enough to retry it.
+            retry = datetime.fromisoformat(self._retry_from.replace("Z", "+00:00"))
+            self._save_walked_to(min(now, retry + timedelta(hours=self.lookback_hours)))
+        elif not self._hold_anchor:
+            self._save_walked_to(now)
+        self.mark_polled()
         return items[:limit]
 
     @staticmethod
@@ -346,18 +363,6 @@ class Provider(ProviderBase):
         item = dict(c)
         item.update({"from": topic, "subject": subject, "received": c.get("meetingStart"), "preview": preview})
         return item
-
-    def correspondent(self, item):
-        """No zoom item ever holds another out of dispatch: every candidate returns None.
-
-        The correspondent hold exists so a second message from one PERSON waits while an earlier one of
-        theirs is being worked, letting a single worker session read both with full context. A meeting fans out into
-        one independent item per owner-assigned next step, each worked in whatever channel that step
-        implies (a different email, a different draft, a different board) - so there is no shared context
-        for one worker session to gather across them, and each should dispatch on its own as worker slots allow rather
-        than one per cycle. The default identity keys on the item's `from`, which every candidate from a
-        meeting sets to the same meeting topic; returning None instead keeps the fan-out fanned out."""
-        return None
 
     def stable_id(self, item):
         topic = slug(item.get("topic"), 20)

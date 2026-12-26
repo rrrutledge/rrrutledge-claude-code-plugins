@@ -8,12 +8,16 @@ Every step checks the PR's current state first, so rerunning after any stop resu
   1. Resolve the PR (`--pr`, else the open PR for the current branch) and print its title and, in the
      plugins repo, the plugins it touches.
   2. If the session sits in a worktree on the PR's branch, require it clean and pushed, since the
-     worktree is discarded after the merge.
-  3. Mark a draft ready, merge the base branch into the PR branch on GitHub if it's behind, and wait
-     for checks.
+     worktree is discarded after the merge. From anywhere, stop when the local branch holds commits
+     the PR lacks.
+  3. Mark a draft ready, stop if workflows on the head commit are waiting for approval (a fork PR's
+     can be), merge the base branch into the PR branch on GitHub if it's behind, and wait for checks.
   4. Merge by the repo's default method for the viewer, else the first it allows of squash, merge
      commit, and rebase (falling back to `--auto` when branch protection holds it), wait for the merge,
-     and delete the remote branch.
+     record the PR's ship-confidence outcome - whether Russell asked for any change before it merged -
+     with document-authoring's `code_confidence.py outcome` from the plugin cache (printing its
+     `outcome:` line, or a `note:` when it isn't cached, gives no such line, or times out; recording the outcome
+     never stops the ship), and delete the remote branch.
   5. From inside a worktree of the PR's repo, stop with exit code 3 and an `EXIT_WORKTREE` line: the
      sync writes to the main checkout, which a worktree-isolated session leaves to be rerun from there.
      The line is always `keep`: the session leaves without deleting anything, and step 8 removes the
@@ -24,11 +28,15 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      checkout that has the base branch checked out (git refuses, and this stops, if the pull would
      touch a file with local changes), or move the branch ref alone when no checkout has it. A clean
      main checkout still on the merged branch switches to the base branch first.
-  8. Remove each clean worktree on the merged branch and the local branch itself. Steps 4 and 8 delete
+  8. Remove each clean worktree on the merged branch and the local branch itself, keeping a branch that
+     holds commits the merged PR lacks. Steps 4 and 8 delete
      branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
      match an unrelated branch here.
-  9. In the plugins repo, refresh the marketplace and `claude plugin update` every installed plugin at
-     its recorded scope, then run the plugin-specific post-steps (Node deps, browser-chauffeur shim,
+  9. In the plugins repo, for every Claude account on this machine (the main one and each
+     CLAUDE_CONFIG_DIR one session-mgr knows), refresh the marketplace and `claude plugin update` each
+     plugin that account has installed, at its recorded scope whose installed version differs from the marketplace's (a scope whose records
+     all hold the current version is skipped, since each update costs a CLI start; an update refused
+     because the install record belongs to another directory is skipped), then run the plugin-specific post-steps (Node deps, browser-chauffeur shim,
      drainer launcher) and install Node dependencies in the local clone, where the drainer hands
      workers their skill paths. Print each touched plugin's new version and how the change goes live.
      A main checkout on another branch is an `ERR` that skips the clone's Node install, since its files
@@ -46,6 +54,7 @@ directory's repo.
 Exit codes: 0 shipped, 1 a line starting `ERR` needs attention, 3 `EXIT_WORKTREE` (see step 5).
 """
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -67,17 +76,19 @@ POLL_SECONDS = 10
 CHECKS_TIMEOUT = 30 * 60
 MERGE_TIMEOUT = 30 * 60
 BUMP_TIMEOUT = 10 * 60
+OUTCOME_TIMEOUT = 3 * 60
 EXIT_WORKTREE = 3
-PR_FIELDS = 'number,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
+PR_FIELDS = 'number,url,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
 
 
 class ShipError(Exception):
     """A stop that needs attention; its message is printed after `ERR: `."""
 
 
-def run(cmd, cwd=None):
+def run(cmd, cwd=None, timeout=None, env=None):
     # gh and git emit UTF-8 (PR bodies carry emoji); the Windows default code page would fail to decode it.
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                          timeout=timeout, env=env)
 
 
 def last_line(r):
@@ -108,11 +119,12 @@ def newest_version_dir(base):
     return max(versions, key=lambda p: version_key(p.name)) if versions else None
 
 
-def newest_cached_file(plugin, relative):
-    """The copy of `relative` inside the newest cached version of `plugin` that has one, or None."""
-    base = CACHE / plugin
-    hits = [p for p in base.glob('*/' + relative)] if base.exists() else []
-    return max(hits, key=lambda p: version_key(p.relative_to(base).parts[0])) if hits else None
+def newest_cached_file(plugin, relative, caches=()):
+    """The copy of `relative` inside the newest cached version of `plugin` that has one, or None. Looks
+    in `caches`, else in the main account's cache."""
+    hits = [(version_key(p.relative_to(cache / plugin).parts[0]), p)
+            for cache in caches or [CACHE] for p in (cache / plugin).glob('*/' + relative)]
+    return max(hits, key=lambda hit: hit[0])[1] if hits else None
 
 
 def wait_for(probe, timeout, what):
@@ -207,7 +219,8 @@ def plugins_touched(files):
 
 
 def behind_by(pr):
-    r = run(['gh', 'api', f'repos/{GH_REPO}/compare/{pr["baseRefName"]}...{pr["headRefName"]}'])
+    # The head commit resolves in the PR's repo even when its branch lives on a fork; the branch name doesn't.
+    r = run(['gh', 'api', f'repos/{GH_REPO}/compare/{pr["baseRefName"]}...{pr["headRefOid"]}'])
     if r.returncode != 0:
         raise ShipError(f'comparing the branch with {pr["baseRefName"]}: {last_line(r)}')
     return json.loads(r.stdout).get('behind_by', 0)
@@ -235,12 +248,16 @@ def make_mergeable(pr):
         if r.returncode != 0:
             raise ShipError(f'marking ready: {last_line(r)}')
         print('ready: marked the draft ready for review')
+    # A fork PR's workflows can be held for a maintainer's approval, and `gh pr checks` reports none of them.
+    if gh_json('run', 'list', '--commit', pr['headRefOid'], '--status', 'action_required', '--json', 'workflowName'):
+        raise ShipError('workflows are waiting for approval on the PR page, so checks have not run - '
+                        'approve them there, then rerun')
     behind = behind_by(pr)
     if behind:
         r = run(['gh', 'pr', 'update-branch', n, '--repo', GH_REPO])
         if r.returncode != 0:
             raise ShipError(f'merging {pr["baseRefName"]} into the branch failed ({last_line(r)}) - '
-                            'resolve the conflicts in the branch, push, and rerun')
+                            'update the branch, resolving any conflicts, then rerun')
         print(f'updated: merged {behind} new {pr["baseRefName"]} commit(s) into the branch')
         time.sleep(POLL_SECONDS)
     failed = wait_for(lambda: checks_settled(pr), CHECKS_TIMEOUT, 'checks')
@@ -288,13 +305,40 @@ def merged_pr(number):
     return data if data.get('state') == 'MERGED' and data.get('mergeCommit') else None
 
 
+def record_outcome(url):
+    """Record the merged PR's ship-confidence outcome (docstring step 4)."""
+    script = newest_cached_file('document-authoring', 'send-confidence/code_confidence.py')
+    if not script:
+        print('note: outcome not recorded (document-authoring is not in the plugin cache)')
+        return
+    try:
+        r = run([sys.executable, str(script), 'outcome', '--url', url], timeout=OUTCOME_TIMEOUT)
+        line = next((l for l in (r.stdout or '').splitlines() if l.startswith('outcome:')), None) or last_line(r)
+    except subprocess.TimeoutExpired:
+        line = f'timed out after {OUTCOME_TIMEOUT}s'
+    print(line if line.startswith('outcome:') else f'note: outcome not recorded ({line})')
+
+
 def delete_remote_branch(branch):
     run(['gh', 'api', '-X', 'DELETE', f'repos/{GH_REPO}/git/refs/heads/{branch}'])
 
 
-def clean_up_local(repo, branch):
+def unmerged_commits(repo, remote, branch, number, head, base):
+    """How many non-merge commits local `branch` holds that neither the PR's `head` nor its `base` has,
+    such as one held back for Russell's next turn; None when it can't be told."""
+    if git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)) is None:
+        return 0
+    if git('cat-file', '-e', f'{head}^{{commit}}', cwd=str(repo)) is None:
+        git('fetch', remote, f'pull/{number}/head', cwd=str(repo))
+    count = git('rev-list', '--count', '--no-merges', f'refs/heads/{branch}', f'^{head}',
+                f'^refs/remotes/{remote}/{base}', cwd=str(repo))
+    return None if count is None else int(count or 0)
+
+
+def clean_up_local(repo, remote, branch, number, head, base):
     """Remove each clean worktree still on the merged branch, then the local branch. A worktree with
-    changes in it stays, and is reported."""
+    changes in it stays, and is reported, as does a branch with commits the PR didn't merge."""
+    ahead = unmerged_commits(repo, remote, branch, number, head, base)
     kept = False
     for entry in worktree_entries(git('worktree', 'list', '--porcelain', cwd=str(repo)) or '')[1:]:
         if entry['branch'] != branch:
@@ -307,7 +351,10 @@ def clean_up_local(repo, branch):
         else:
             print(f'kept: worktree {entry["path"]} could not be removed')
             kept = True
-    if not kept and git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)):
+    if ahead != 0:
+        why = 'could not be compared with the PR' if ahead is None else f'has {ahead} commit(s) that did not merge'
+        print(f'kept: local branch {branch} {why}')
+    elif not kept and git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)):
         if git('branch', '-D', branch, cwd=str(repo)) is None:
             print(f'kept: local branch {branch} could not be deleted')
 
@@ -363,6 +410,30 @@ def installed_targets(data):
     return out
 
 
+def marketplace_version(name, plugins_home):
+    """The version of `name` in the refreshed local marketplace clone, or None when it can't be read."""
+    manifest = plugins_home / 'marketplaces' / MARKETPLACE / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+    try:
+        return json.loads(manifest.read_text(encoding='utf-8')).get('version')
+    except (OSError, ValueError):
+        return None
+
+
+def current_scopes(data, plugins_home):
+    """{(qualified key, scope)} whose every install record already holds the marketplace's version, so
+    updating that scope would change nothing. A record without a version, or a plugin whose marketplace
+    version can't be read, is never current."""
+    out = set()
+    for key, records in data.get('plugins', {}).items():
+        if not key.endswith('@' + MARKETPLACE):
+            continue
+        wanted = marketplace_version(key.split('@', 1)[0], plugins_home)
+        for scope in {rec.get('scope', 'user') for rec in records}:
+            if wanted and all(rec.get('version') == wanted for rec in records if rec.get('scope', 'user') == scope):
+                out.add((key, scope))
+    return out
+
+
 def pkg_dirs_with_deps(root):
     """Every directory under `root` holding a package.json that declares dependencies, skipping any
     node_modules tree (a dependency's own manifest is never ours to install)."""
@@ -392,7 +463,7 @@ def npm_install(cwd):
     return r.returncode == 0, last_line(r)
 
 
-def ensure_node_deps(name):
+def ensure_node_deps(name, cache):
     """Install the Node dependencies of a freshly updated plugin, since the cache update lays down new
     source but never runs the skill's install step - without this, a bump that touched a dependency
     leaves the tool dying with `Cannot find module`.
@@ -400,7 +471,7 @@ def ensure_node_deps(name):
     A package.json with a setup.js beside it bootstraps its own per-user store, so setup.js runs; one
     without resolves deps by Node's upward node_modules walk, so npm install runs there.
     Both are idempotent. Returns a short status, or None when the plugin declares no Node deps."""
-    cache_dir = newest_version_dir(CACHE / name)
+    cache_dir = newest_version_dir(cache / name)
     if not cache_dir:
         return None
     statuses = []
@@ -433,22 +504,22 @@ def ensure_checkout_node_deps(repo):
     return rows
 
 
-def browser_chauffeur_reshim():
+def browser_chauffeur_reshim(caches):
     """browser-chauffeur's scripts resolve helpers through a shim that hardcodes a version path, so re-run
     the newest cached setup.js to re-point it at the new version."""
-    setup = newest_cached_file('browser-chauffeur', 'skills/browser-chauffeur/templates/setup.js')
+    setup = newest_cached_file('browser-chauffeur', 'skills/browser-chauffeur/templates/setup.js', caches)
     if not setup:
         return None
     r = run(['node', str(setup)])
     return 'ok' if r.returncode == 0 else 'ERR (re-run browser-chauffeur setup.js manually)'
 
 
-def drainer_redeploy_launcher():
+def drainer_redeploy_launcher(caches):
     """The drainer's scheduled task runs a version-independent copy of launch-drainer.py in
     ~/.claude/drainer/, so re-copy the newest cached launcher there. Skipped when the drainer isn't set
     up on this machine."""
     stable_dir = HOME / '.claude' / 'drainer'
-    launcher = newest_cached_file('drainer', 'skills/drainer/scripts/launch-drainer.py')
+    launcher = newest_cached_file('drainer', 'skills/drainer/scripts/launch-drainer.py', caches)
     if not stable_dir.exists() or not launcher:
         return None
     try:
@@ -464,30 +535,91 @@ POST_STEPS = {
 }
 
 
-def sync():
-    """Refresh the marketplace and update every installed plugin from it at its recorded scope. Returns
-    (plugin, scope-or-step, status) rows."""
-    if not INSTALLED.exists():
-        return [('-', '-', f'ERR: no installed_plugins.json at {INSTALLED}')]
-    r = run(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE])
-    rows = [] if r.returncode == 0 else [('marketplace', '-', f'ERR: {last_line(r)}')]
+def account_dirs():
+    """Every Claude account's config dir, None for the main one first, from session-mgr's list of
+    accounts. Without session-mgr, the main account and the one this process runs under."""
+    script = newest_cached_file('session-mgr', 'skills/resume-sessions/scripts/bg_session.py')
+    if script:
+        spec = importlib.util.spec_from_file_location('bg_session', script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.account_config_dirs()
+    current = os.environ.get('CLAUDE_CONFIG_DIR')
+    return [None, current] if current and Path(current).resolve() != (HOME / '.claude').resolve() else [None]
+
+
+def account_env(config_dir):
+    env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CONFIG_DIR'}
+    if config_dir:
+        env['CLAUDE_CONFIG_DIR'] = config_dir
+    return env
+
+
+def has_marketplace(plugins_home):
+    try:
+        known = json.loads((plugins_home / 'known_marketplaces.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    return MARKETPLACE in known
+
+
+def sync_account(config_dir):
+    """Refresh the marketplace and update every plugin one account has installed from it, at its recorded
+    scope. Returns (rows, names updated, that account's cache of the marketplace)."""
+    plugins_home = Path(config_dir) / 'plugins' if config_dir else PLUGINS_HOME
+    installed = plugins_home / 'installed_plugins.json' if config_dir else INSTALLED
+    cache = plugins_home / 'cache' / MARKETPLACE if config_dir else CACHE
+    where = f' in {Path(config_dir).name}' if config_dir else ''
+    if not installed.exists():
+        rows = [] if config_dir else [('-', '-', f'ERR: no installed_plugins.json at {installed}')]
+        return rows, set(), cache
+    data = json.loads(installed.read_text(encoding='utf-8'))
+    if config_dir and not installed_targets(data) and not has_marketplace(plugins_home):
+        return [], set(), cache
+    env = account_env(config_dir)
+    r = run(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE], env=env)
+    rows = [] if r.returncode == 0 else [('marketplace', f'-{where}', f'ERR: {last_line(r)}')]
     updated = set()
-    for key, name, scope in installed_targets(json.loads(INSTALLED.read_text(encoding='utf-8'))):
-        r = run(['claude', 'plugin', 'update', key, '--scope', scope])
+    data = json.loads(installed.read_text(encoding='utf-8'))
+    current = current_scopes(data, plugins_home)
+    for key, name, scope in installed_targets(data):
+        if (key, scope) in current:
+            continue
+        r = run(['claude', 'plugin', 'update', key, '--scope', scope], env=env)
         note = last_line(r)
         if r.returncode != 0 and 'not found' in note.lower():
-            rows.append((name, scope, 'skipped (not in marketplace)'))
+            rows.append((name, scope + where, 'skipped (not in marketplace)'))
+            continue
+        if r.returncode != 0 and 'is not installed at scope' in note.lower():
+            rows.append((name, scope + where, 'skipped (no install record for this directory)'))
             continue
         if r.returncode == 0:
             updated.add(name)
-        rows.append((name, scope, 'ok' if r.returncode == 0 else f'ERR: {note}'))
+        rows.append((name, scope + where, 'ok' if r.returncode == 0 else f'ERR: {note}'))
     for name in sorted(updated):
-        deps = ensure_node_deps(name)
+        deps = ensure_node_deps(name, cache)
         if deps:
-            rows.append((name, 'node-deps', deps))
+            rows.append((name, f'node-deps{where}', deps))
+    return rows, updated, cache
+
+
+def sync():
+    """Sync every account's plugins, then run the machine-wide post-steps once for each plugin any of
+    them updated. Returns (plugin, scope-or-step, status) rows."""
+    rows, updated, caches = [], set(), []
+    for config_dir in account_dirs():
+        try:
+            account_rows, names, cache = sync_account(config_dir)
+        except (OSError, ValueError) as e:
+            rows.append(('-', f'in {Path(config_dir or HOME / ".claude").name}', f'ERR: {e}'))
+            continue
+        rows += account_rows
+        updated |= names
+        caches.append(cache)
+    for name in sorted(updated):
         if name in POST_STEPS:
             label, step = POST_STEPS[name]
-            status = step()
+            status = step(caches)
             if status:
                 rows.append((name, label, status))
     return rows
@@ -497,7 +629,7 @@ def print_sync(rows):
     for name, scope, status in rows:
         print(f'{status}: {name} [{scope}]')
     if not rows:
-        print(f'no plugins installed from {MARKETPLACE}')
+        print(f'nothing to update: every plugin installed from {MARKETPLACE} is at its marketplace version')
 
 
 # --- entry point ------------------------------------------------------------------------------------
@@ -521,12 +653,21 @@ def ship(number, repo_arg, admin):
     if pr['state'] == 'OPEN':
         if in_worktree == pr['headRefName']:
             require_pushed(pr)
+        if own_branch:
+            held = unmerged_commits(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'],
+                                    pr['baseRefName'])
+            if held is None:
+                print(f'note: could not check local branch {pr["headRefName"]} for commits the PR lacks')
+            elif held:
+                raise ShipError(f'local branch {pr["headRefName"]} has {held} commit(s) that are not on the '
+                                'PR - push them, then rerun')
         make_mergeable(pr)
         merge(pr, admin)
     elif pr['state'] == 'CLOSED':
         raise ShipError(f'PR #{pr["number"]} was closed without merging')
     pr = wait_for(lambda: merged_pr(pr['number']), MERGE_TIMEOUT, 'the merge')
     print(f'merged: as {pr["mergeCommit"]["oid"][:7]}')
+    record_outcome(pr['url'])
     if own_branch:
         delete_remote_branch(pr['headRefName'])
 
@@ -544,7 +685,7 @@ def ship(number, repo_arg, admin):
             print(f'ERR: version-bump run concluded {conclusion} - the version may not have moved')
     holder = sync_base(repo, base, remote, pr['headRefName'] if own_branch else None)
     if own_branch:
-        clean_up_local(repo, pr['headRefName'])
+        clean_up_local(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'], base)
     if not rollout:
         return 0
     # The drainer hands workers skill paths in the main checkout, so its files must be the merged ones.
@@ -559,8 +700,9 @@ def ship(number, repo_arg, admin):
     print('live: after a restart of Claude Code or /reload-plugins')
     updated = {(name, scope) for name, scope, status in rows if status == 'ok'}
     for name in touched:
-        if (name, 'user') not in updated and updated & {(name, 'local'), (name, 'project')}:
-            print(f'note: {name} updated only for individual projects, so it takes effect only in those')
+        for where in sorted({''.join(scope.partition(' in ')[1:]) for _, scope in updated}):
+            if (name, 'user' + where) not in updated and updated & {(name, 'local' + where), (name, 'project' + where)}:
+                print(f'note: {name} updated only for individual projects{where}, so it takes effect only in those')
     return 1 if conclusion != 'success' or off_base or any(s.startswith('ERR') for _, _, s in rows) else 0
 
 
@@ -585,8 +727,9 @@ def main(argv=None):
             repo, slug, _ = resolve_repo(args.repo)
         except ShipError:
             repo = slug = None
-        print_sync(sync() + (ensure_checkout_node_deps(repo) if slug == PLUGINS_REPO else []))
-        return 0
+        rows = sync() + (ensure_checkout_node_deps(repo) if slug == PLUGINS_REPO else [])
+        print_sync(rows)
+        return 1 if any(s.startswith('ERR') for _, _, s in rows) else 0
     try:
         return ship(args.pr, args.repo, args.admin)
     except ShipError as e:

@@ -1,5 +1,58 @@
 # Changelog
 
+## [1.28.0] - 2026-12-24
+
+### Added
+- **Browser subagents run on Sonnet.**
+  They do so whatever model the calling session uses.
+  The plugin ships a `browser` agent with every tool and the model set in its definition, and the skill launches it for each browser task.
+
+## [1.27.0] - 2026-12-22
+
+### Added
+- **Amazon opens in a browser that says it is an agent.**
+  `chauffeur.py --site amazon.com` launches or reuses a separate persistent browser whose every request carries `Agent/<name>`, as Amazon's terms ask, with the name from `BROWSER_CHAUFFEUR_AGENT`.
+  A script that tries amazon.com in any other browser gets an error naming the right command.
+  The launcher also makes amazon.com, apart from AWS, unreachable in every other browser it starts; the running one picks this up on its next launch.
+- **A human check or a refusal stops the run.**
+  A script that meets Amazon's human check loads nothing more there, and the user finishes the task by hand.
+  A page telling the agent to stay out stops every session until the user lifts it.
+
+### Changed
+- **Amazon page loads are at least 30 s apart, up from 8 s.**
+  The per-site settings live in `templates/sites.json`.
+
+### Fixed
+- **Tabs in a second browser keep their owner.**
+  The sweep, `--close-owned`, and `--hung-tabs` cover every persistent browser, where a sweep of one used to drop the records of tabs open in another.
+
+## [1.26.0] - 2026-12-03
+
+### Changed
+- **Idle tabs stay awake.**
+  The shared browser launches with background timer throttling, renderer backgrounding, occluded-window backgrounding, intensive wake-up throttling, and Edge's tab freezing turned off.
+  Edge's Sleeping Tabs is turned off in the chauffeur profile's own settings, so the user's everyday Edge is unchanged.
+  A page staged for the user's final press no longer freezes while it waits, and a frozen tab no longer stalls every session's connect.
+  The running browser picks this up on its next launch.
+- **A silent tab is woken before it is closed.**
+  When `connectBrowser` times out, it activates each silent tab and probes it again.
+  If every one wakes, it gives the connect another try and lists the woken tabs.
+  Only a tab still silent after waking is named for `--hung-tabs` to close.
+
+## [1.25.0] - 2026-12-01
+
+### Added
+- **Phone-readable screenshots of a long page.**
+  `capturePhoneSections` lays the page out at a phone width at 2x pixels, hides pinned headers, and saves one image per section, cut between fields.
+  A staged form sent to the user's phone now reads at phone size, where one full-page image of it was too small and blurry to read even zoomed.
+  SKILL.md **Screenshots for the User's Phone** says when to use it.
+
+## [1.24.0] - 2026-12-01
+
+### Changed
+- **Staged-form screenshots reach the user's phone.**
+  A staged flow's screenshots show every filled field, one readable image per section of a long form, and the orchestrator sends them with `SendUserFile` in the same turn it reports the flow staged; see **The return contract** in `SKILL.md`.
+
 ## [1.23.0] - 2026-12-01
 
 ### Added

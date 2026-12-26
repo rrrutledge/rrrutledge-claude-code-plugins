@@ -18,6 +18,7 @@ spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS
 poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
 import pending  # noqa: E402
+from provider_base import ProviderBase  # noqa: E402
 
 failures = []
 
@@ -119,7 +120,9 @@ check("a cycle where every source failed to list keeps every entry",
 print("\ndispatch_pass: opens workers up to the free slots and leaves the rest pending")
 
 
-class Provider:
+class Provider(ProviderBase):
+    holds_by_correspondent = True
+
     def __init__(self, name):
         self.name = name
 
@@ -142,7 +145,7 @@ poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source,
 poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
 poller.spawn_worker = lambda iid, *a, **k: launched.append(iid) or True
 poller._stamp_item_fields = lambda *a, **k: None
-poller.paused_ids = lambda agents: set()
+poller.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
 poller._worker_title = lambda iid, jf: iid
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 poller._claude_agents = lambda: agents_scan
@@ -183,6 +186,19 @@ rt, cfg = setup([item("a", who="addie", received="2026-11-11T05:00Z"),
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("one worker per correspondent", launched, ["a", "c"])
 check("Addie's second item stays pending", ids(pending.load_all(rt)), ["b"])
+
+
+class SenderProvider(Provider):
+    """An email or Slack source: it has a correspondent but doesn't hold dispatch on it."""
+    holds_by_correspondent = False
+
+
+print("\ndispatch_pass: an email source gives one sender's two items their own workers")
+rt, cfg = setup([item("a", who="raimund", received="2026-11-11T05:00Z"),
+                 item("b", who="raimund", received="2026-11-11T04:00Z")])
+poller.dispatch_pass(cfg, {"gmail": SenderProvider("gmail")}, rt, rt, pending.load_all(rt))
+check("both launch", launched, ["a", "b"])
+check("and claim no correspondent", poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["corrs"], {})
 
 print("\ndispatch_pass: auto-handle opens even with no needs-you slots")
 rt, cfg = setup([item("x", bucket="auto-handle"), item("y")])

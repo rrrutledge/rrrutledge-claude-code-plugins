@@ -1,6 +1,6 @@
 # Resume-on-completion - pause a blocked session and pick it up when another session finishes
 
-Use this when a session's remaining work is genuinely blocked on **another specific session finishing** - a fresh session this session spawns to do that work now, or a peer session already doing it - rather than on Russell answering in this session.
+Use this when a session's remaining work is genuinely blocked on **another specific session finishing** - a fresh session this session spawns to do that work now, or a session already doing it (a peer, or this session's own side quest) - rather than on Russell answering in this session.
 The default when blocked is to launch a session to do the blocking work right away and set up the resume.
 The blocked session captures how to resume itself, hands the resume instruction to that other session, and closes now.
 When the other session's work is done, it runs the resume command and the blocked session comes back in the background with its full history to finish the rest.
@@ -10,25 +10,27 @@ Closing right away takes the blocked session off Russell's session list and, for
 ## When this pattern applies (and when a tracker card is still right)
 
 **The test: my next step cannot start until a session I launched, or a named peer, finishes - so I hand that session the resume command and close paused, in the same turn.**
-It fires at the launch: a session whose own next step reports or builds on the launched work is blocked on that session from the launch on.
+It fires the moment it becomes true.
+At the launch, a session whose own next step reports or builds on the launched work is blocked on that session from the launch on.
+After the launch, once a running session's work becomes the prerequisite of this session's next step (a `--keep-open` side quest included), this session is blocked from that turn on; hand that session the resume command by the by-hand path (steps 1 and 2 below), record the paper trail (step 3), and close paused (step 4).
+Russell's own steps that queue behind the blocking work come back with the resume, so this session closes paused with them still ahead.
 A Russell-only step inside the launched session is that session's to wait on, so that session stays open for it (or parks it per `/session-mgr:phone-mode`) and this one closes paused.
 A step of his that waits on your own work, or that he puts off to later, comes back to you on its own `Russell still to do:` line in that session's report.
 
 Reach for resume-on-completion only when a **specific, identifiable session** is doing the blocking work, so there is an exact session to resume against:
 
-- **A fresh session this session spawns** to do the blocking work now, launched as a background session through session-mgr's `spawn-session.py` (a drainer worker reaches it through `<skill>/scripts/spawn-handoff.py`, per `worker-core.md` step 3).
-- **An existing peer session** already doing the blocking work is the variant (find it with `ListAgents`): Russell redirects a worker to let that pre-existing session finish first, then it comes back.
+- **A fresh session this session spawns** to do the blocking work now, launched as a background session through session-mgr's `ensure-session.py` (a drainer worker reaches it through `<skill>/scripts/spawn-handoff.py`, per `worker-core.md` step 3).
+- **A session already running the blocking work** is the variant: a peer (find it with `ListAgents`), as when Russell redirects a worker to let that pre-existing session finish first, or this session's own `--keep-open` side quest.
   It gets the same resume instruction.
 
-When the blocker is instead an **external party** replying on their own schedule, or nothing specific can be resumed against, use the existing **tracker-card** pattern (drainer `worker-core.md` §6, "Waiting on someone else → tracker card"): file a follow-up card and let a future poller cycle pick the remainder back up.
+When the blocker is instead a **third party**, use the **tracker-card** pattern in `third-party-wait.md`.
 Resume-on-completion supplements that pattern for the identifiable-session case, and files its own backstop card when no card tracks the work (step 3).
 
 ## The steps
 
-**A fresh spawn does steps 1 and 2 in the launch itself: add `--resume-me` to the `spawn-session.py` call (a drainer worker's `spawn-handoff.py` forwards it).**
+**A fresh spawn does steps 1 and 2 in the launch itself: add `--resume-me` to the `ensure-session.py` call (a drainer worker's `spawn-handoff.py` forwards it).**
 The launcher appends the resume command and the "run it once this is done" instruction to the end of the brief, where the new session reads it with the Read tool (a seed line truncates on the command's quotes), then prints the remaining steps; record the paper trail (step 3) and close paused (step 4) in that same turn.
-It also writes the wake note that step 1 describes, beside the brief (`<brief>.resume-note.md`).
-Steps 1 and 2 below are the by-hand path for an existing peer.
+Steps 1 and 2 below are the by-hand path for a session already running the blocking work, called the peer there.
 
 1. **Capture the resume command.**
    From inside the blocked session, via the Bash tool, run:
@@ -36,7 +38,7 @@ Steps 1 and 2 below are the by-hand path for an existing peer.
    python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/schedule-resume.py" \
        --note-file ".tmp/resume-note-<slug>.md" --done-title "<the peer session's title>"
    ```
-   It reads this session's id from `$CLAUDE_CODE_SESSION_ID` and its working directory from the current directory (override either with `--session-id` / `--cwd`), writes the wake note to `--note-file` (the cue that the peer's work is done), and prints the exact `python "<spawn-session.py>" --resume <guid> --cwd "<cwd>" --prompt-file "<note>"` line that brings this session back as a background session, told why it woke.
+   It reads this session's id from `$CLAUDE_CODE_SESSION_ID` and its working directory from the current directory (override either with `--session-id` / `--cwd`), writes the wake note to `--note-file` (the cue that the peer's work is done), and prints the exact `python "<ensure-session.py>" --resume <guid> --cwd "<cwd>" --prompt-file "<note>"` line that brings this session back as a background session, told why it woke.
    The command carries only paths and a guid, so it drops verbatim into a message or a doc without anything mangling it.
 
 2. **Hand that command to the peer with `SendMessage`.**

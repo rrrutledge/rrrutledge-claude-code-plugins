@@ -1,6 +1,6 @@
 ---
 name: mail-filters
-description: Russell's calibrated strategy for mail filters/rules that auto-archive never-process mail at the mail server, before it ever reaches the drainer or the inbox. Use when deciding whether a piece of junk deserves a filter and, if so, what phrase that filter should match and how to create it - in Gmail (filters) or Outlook (rules). Teaches the phrase-selection craft (broad enough to recur across senders, strict enough to never bury wanted mail) and the per-platform create/delete mechanics.
+description: "Strategy for server-side junk filters. Use when deciding whether junk deserves a filter, what it matches, and how to create it."
 ---
 
 # Mail Filters - auto-archive the never-process mail before it reaches you

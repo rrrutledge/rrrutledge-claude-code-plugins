@@ -1,15 +1,20 @@
 """Test for search_around.py's session search: a loose term match (case, spacing, CamelCase), the
 title and snippets of a hit, and the three things it skips - this session's own transcript, a session
 about the same captured item, and a live-session listing that merely names the item's subject - and
-its provider-records search: only an enabled provider that keeps records is searched.
+its provider-records search: only an enabled provider that keeps records is searched; its time limits:
+a source that stalls or fails is named, with what it found; and the multi-process session scan.
 
 Run directly:
     python plugins/drainer/tests/test_search_around.py
 """
+import contextlib
+import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +49,12 @@ check("term matches whole words only",
       bool(search_around.compile_terms(["Dan"])[0][1].search("Jordan danced")), False)
 check("empty terms dropped", [t for t, _ in search_around.compile_terms(["", "-", "Acme"])], ["Acme"])
 
+def sessions(terms, exclude_id=None):
+    found = {}
+    search_around.search_sessions(search_around.compile_terms(terms), exclude_id, found)
+    return search_around._rank_sessions(found["hits"])
+
+
 with tempfile.TemporaryDirectory() as tmp:
     projects = Path(tmp)
     search_around.transcripts = lambda: projects.glob("*/*.jsonl")
@@ -70,19 +81,18 @@ with tempfile.TemporaryDirectory() as tmp:
     write_session(projects, "dddd4444", "this worker", [("user", "acmecorp")])
     os.environ["CLAUDE_CODE_SESSION_ID"] = "dddd4444"
 
-    hits = search_around.search_sessions(search_around.compile_terms(["AcmeCorp", "Jordan"]),
-                                         "outlook-graph-20261124-mail-acmecorp")
+    hits = sessions(["AcmeCorp", "Jordan"], "outlook-graph-20261124-mail-acmecorp")
     check("the sign-up sessions match", [h["id"] for h in hits], ["aaaa1111", "eeee5555"])
     check("title carried", hits[0]["title"], "Find short-term coverage for the kids")
     check("both terms matched", sorted(hits[0]["matched"]), ["AcmeCorp", "Jordan"])
     check("snippet shows the spaced form", "Acme Corp Basic" in hits[0]["snippets"][0], True)
 
-    hits = search_around.search_sessions(search_around.compile_terms(["AcmeCorp"]), None)
+    hits = sessions(["AcmeCorp"])
     check("without --item the same-item session shows", sorted(h["id"] for h in hits),
           ["aaaa1111", "bbbb2222", "eeee5555"])
 
     write_session(projects, "ffff6666", "Accent case", [("user", "x"), ("assistant", "met with ÉLAN today")])
-    hits = search_around.search_sessions(search_around.compile_terms(["élan"]), None)
+    hits = sessions(["élan"])
     check("non-ASCII term found across case", [h["id"] for h in hits], ["ffff6666"])
 
 ADAPTER = '''from provider_base import ProviderBase, ProviderError
@@ -103,10 +113,69 @@ with tempfile.TemporaryDirectory() as tmp:
     (adapters / "plain-adapter.py").write_text(ADAPTER.format(name="plain", body="    pass"), encoding="utf-8")
     (adapters / "broken-adapter.py").write_text(ADAPTER.format(name="broken", body=(
         "    def __init__(self):\n        raise ProviderError('no token', kind='auth')")), encoding="utf-8")
+    cfg = search_around.provider_config(str(repo))
+    found = {name: {} for name in cfg["providers"]}
+    for name in found:
+        search_around.search_provider(name, cfg, ["Acme", "jo@acme.com"], found[name])
     check("a record-keeping provider is searched; one that keeps none and a missing one are skipped; an unloaded one is named",
-          search_around.search_records(str(repo), ["Acme", "jo@acme.com"]),
-          ([("sheet", [{"title": "Acme row", "url": "u", "lines": ["Acme", "jo@acme.com"]}], None)],
-           [("broken", "no token")]))
+          found,
+          {"sheet": {"hits": [{"title": "Acme row", "url": "u", "lines": ["Acme", "jo@acme.com"]}]},
+           "plain": {}, "broken": {"unloaded": "no token"}, "gone": {}})
+
+release = threading.Event()
+
+
+def quick(found):
+    found["items"] = ["quick result"]
+
+
+def stuck(found):
+    found["items"] = ["found before the stall"]
+    release.wait()
+
+
+def broken(found):
+    raise RuntimeError("boom")
+
+
+def report(found, problem):
+    return found.get("items", []) + ([problem] if problem else [])
+
+
+search_around.SOURCE_LIMIT = 0.5
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    printed = search_around.run_sources([(stuck, report), (quick, report), (broken, report)])
+release.set()
+text = out.getvalue()
+check("every source printed", printed, [True, True, True])
+check("a finished source prints before a stuck one's limit",
+      text.index("quick result") < text.index("found before the stall"), True)
+check("a stuck source prints what it found, then that it timed out",
+      "found before the stall\ntimed out after 0.5s, so the rest is unchecked" in text, True)
+check("a failed source is reported", "failed: boom" in text, True)
+
+PARALLEL_RUN = '''import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import search_around
+
+if __name__ == "__main__":
+    search_around.PARALLEL_FROM = 1
+    search_around.transcripts = lambda: Path(sys.argv[2]).glob("*/*.jsonl")
+    found = {}
+    search_around.search_sessions(search_around.compile_terms(["AcmeCorp"]), None, found)
+    print(sorted(h["id"] for h in found["hits"]), found["done"], found["total"])
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    projects = Path(tmp) / "projects"
+    for i in range(20):
+        write_session(projects, f"s{i:02}", "t", [("user", "AcmeCorp" if i in (3, 17) else "other")])
+    runner = Path(tmp) / "run.py"
+    runner.write_text(PARALLEL_RUN, encoding="utf-8")
+    run = subprocess.run([sys.executable, str(runner), os.path.dirname(search_around.__file__), str(projects)],
+                         capture_output=True, text=True, timeout=60)
+    check("worker processes scan every transcript", (run.stdout.strip(), run.stderr), ("['s03', 's17'] 20 20", ""))
 
 if failures:
     print(f"\n{len(failures)} failure(s)")

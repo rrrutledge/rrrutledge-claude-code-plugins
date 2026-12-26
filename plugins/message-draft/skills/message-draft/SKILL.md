@@ -1,6 +1,6 @@
 ---
 name: message-draft
-description: Draft a message and NEVER send it. Three modes — `teams` (a Teams chat, staged in the web composer via browser-chauffeur), `slack` (a Slack message/reply, saved as a server-side draft through the `slack` skill's `slack.js --create-draft`), and `outlook` (a work-email reply or new email, created as an Outlook draft via the `ms-rest` skill's REST API). Use whenever staging a Teams chat, a Slack message, or a work Outlook email for human review. LinkedIn is never automated — hand the drafted text to the user to paste in himself. (Supersedes teams-message and slack-message.)
+description: "Stage a Teams, Slack, or work Outlook draft for review. NEVER sends."
 ---
 
 # message-draft
@@ -18,13 +18,13 @@ Pick a mode:
 
 **Staging is automatic.**
 In every mode, a message drafted for Russell is staged the moment it passes `writing-review`, before it is shown.
-The reply shows the staged text and where it lives, and the only question left is about sending.
+The reply shows the staged text, per `document-authoring`'s **Draft text in chat**, and where it lives, and the only question left is about sending.
 A draft carrying an attachment or inline image also puts each file in front of Russell in that reply, per `writing-flow`'s **Stage** step.
 
 **LinkedIn is never automated.** LinkedIn suspended Russell's account for automation in July 2026 —
 never drive browser-chauffeur/Playwright against linkedin.com for any reason. For a LinkedIn reply,
-write the message text (through the `document-authoring` voice pass below) and hand it to the user
-to paste into the LinkedIn composer and send himself.
+write the message text (through the `document-authoring` voice pass below) and hand it to the user,
+shown per `document-authoring`'s **Draft text in chat**, to paste into the LinkedIn composer and send himself.
 
 **Voice:** Before composing any message, invoke the **`document-authoring`** skill to write the
 content in Russell's voice. Pass the drafted text to the mode steps below for staging.
@@ -39,7 +39,7 @@ For Teams this read-back runs inside the browser subagent (it holds the composer
 **Review gate (mint a receipt for the reviewed body):** every mode is harness-enforced through
 `writing-review`'s stage gate. Compose the final body into a file, run the Verify loop against that file,
 then mint its receipt (invoke the `writing-review` skill for the mint command, in How to run it, step 6).
-For **Outlook**, that file is the `--json` payload the create-draft / create-reply command already uses.
+For **Outlook**, that file is the `--json` payload the create-draft or reply command already uses.
 For **Slack**, it is the `--body-file` the `--create-draft` command already takes.
 For **Teams**, the orchestrator writes the reviewed body to a `.tmp` file and mints its receipt there, then hands that `--body-file` path to the browser subagent (below).
 The subagent invokes every browser-chauffeur run with `--body-file=<that file>` alongside the usual `--cdp-port`, so the gate sees the body on the command line and blocks a composer run whose body has no receipt.
@@ -181,7 +181,7 @@ Inputs: the address, message body, optional hyperlinks (display text + URL), opt
 ## Mode: `slack`
 
 The orchestrator runs these steps inline with the **`slack`** skill's `slack.js` (its SKILL.md has every flag and the mrkdwn the body uses).
-Its `--create-draft` saves the draft where Russell reviews and sends it.
+Its `--create-draft` saves the draft where Russell reviews it; `slack.js --send-draft` sends it as `document-authoring`'s **When a message sends** allows.
 
 Inputs: the target (a person's name for a DM, or a channel/conversation, or — when replying to a captured
 drainer item — its `channel` + `ts` + optional `threadTs` + permalink), the message body, optional links, mentions, and files.
@@ -191,7 +191,7 @@ drainer item — its `channel` + `ts` + optional `threadTs` + permalink), the me
    A person by name resolves through `slack.js --find-dm=<full name>`, a known user ID through `--open-dm=<user ID>`, and a channel by name through `--find-channel=<name fragment>`.
    A person `--find-dm` can't find (a Slack Connect or external contact) is reached through a link Russell gives to the conversation, whose path carries the channel id.
    Confirm the conversation is the intended one with `slack.js --resolve-name=<channel>` before staging; a person's Slack handle can differ from their real name, so check it is them.
-   For a message that starts something new in a DM or group DM, run the **`slack`** skill's **Answer before a new message** on that conversation before writing the body.
+   For a new Slack message, run the **`slack`** skill's **Answer before a new message** before writing the body; that section says which messages it covers and which conversation to read.
 2. **Check for an existing draft.** `slack.js --list-drafts --channel=<C> [--thread-ts=<tts>]`.
    A listed draft whose destination is this exact target is one the user left: for a top-level message, that is a destination line with no `thread:`.
    Preserve it: surface it verbatim for review, and stage over it with `--replace` only on an explicit OK.
@@ -230,9 +230,9 @@ through the cache glob (run the newest if several are cached) from the repo root
    - Reply: `{ "comment": "<p>…new reply text…</p>" }`
    - New email: `{ "subject": "…", "body": "<p>…</p>", "to": ["a@b.com"], "cc": [] }`
 4. **Create the draft.**
-   - Reply: `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js create-reply <messageId> --json .tmp/outlook-draft.json`
+   - Reply: `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js create-reply-all <messageId> --json .tmp/outlook-draft.json`, or `create-reply` when the message is meant for the sender alone.
    - New: `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js create-draft --json .tmp/outlook-draft.json`
-   It prints `{ draftId, webLink, folder:"Drafts", sent:false }`.
+   It prints `{ draftId, webLink, folder:"Drafts", sent:false }`, and for a reply the draft's `to` and `cc` too.
 5. **Voice gate + read-back.** `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js get <draftId>` and confirm
    the body reads back correctly (greeting + body + clickable links; for a reply, the quoted original
    below the new text). Re-apply the `message-rules` Conversational rules; if anything was
@@ -250,4 +250,4 @@ draft is staged in). If identity-gate failed or sign-in was needed, say so and t
 For **Teams**, this line is what the browser subagent returns in its `DONE` result.
 The orchestrator relays it.
 For a LinkedIn reply, report `mode=linkedin drafted=true staged_for_manual_send=true` and give the user
-the composed text to paste in himself.
+the composed text to paste in himself, shown per `document-authoring`'s **Draft text in chat**.

@@ -19,7 +19,8 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, ProviderError, run_node, slug, find_skill_script  # noqa: E402
+from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id,  # noqa: E402
+                           find_skill_script)
 
 # Stable per-machine home (teams-chat.js caches its sniffed tokens here, absolutely). We also run node
 # from here for a consistent cwd.
@@ -152,13 +153,19 @@ class Provider(ProviderBase):
         conv_id = item.get("id")  # the IC3 conversation id: one chat is one conversation
         return f"{self.name}|{conv_id}" if conv_id else None
 
-    def stable_id(self, item):
+    def _readable_id(self, item):
         lm = item.get("lastMessage") or {}
         digits = "".join(c for c in (lm.get("time") or "") if c.isdigit())
         when = f"{digits[:8]}-{digits[8:12]}"  # YYYYMMDD-HHMM
-        who = slug(item.get("label") or lm.get("from") or "")
-        words3 = slug("-".join((lm.get("preview") or "").split()[:3]))
-        return f"{self.name}-{when}-{who}-{words3}".strip("-")[:72]
+        return readable_id(self.name, when, item.get("label") or lm.get("from") or "",
+                           "-".join((lm.get("preview") or "").split()[:3]))
+
+    def stable_id(self, item):
+        # Tagged with the conversation id: two chats can share a label, a minute and an opening line.
+        return tagged_id(self._readable_id(item), item.get("id"))
+
+    def legacy_ids(self, item):
+        return (self._readable_id(item),)
 
     def capture(self, item, iid, runtime_dir):
         items_dir = os.path.join(runtime_dir, "items")

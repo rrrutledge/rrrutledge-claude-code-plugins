@@ -1,0 +1,14 @@
+{
+  "amazon.com": {
+    "gapMs": 30000,
+    "requiresAgentLabel": true,
+    "except": ["aws.amazon.com"],
+    "checks": {
+      "paths": ["/checkpoint", "/errors/validateCaptcha"],
+      "text": ["Check the box to continue", "Enter the characters you see below"]
+    },
+    "refusals": {
+      "text": ["unauthorized AI agent", "AI agent violates"]
+    }
+  }
+}

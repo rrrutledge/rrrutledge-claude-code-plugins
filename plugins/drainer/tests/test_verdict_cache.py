@@ -42,7 +42,7 @@ class Provider:
 
 
 PROVIDERS = {"demo": Provider()}
-CFG = {"background_config_dir": "", "local_dir": "L", "triage_model": "M"}
+CFG = {"background_config_dir": "", "local_dir": "L", "triage_model": "M", "runtime_dir": tempfile.mkdtemp()}
 
 triage_calls, screen_calls = [], []
 triage_verdict = {}   # item id -> what the fake model answers (default: needs-you)

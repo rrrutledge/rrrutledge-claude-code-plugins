@@ -23,7 +23,7 @@ It resolves the helpers, connects, opens and closes its tab, and exits, the way 
 
 ### `connectBrowser(cdpPort)`
 
-Connects to the persistent browser with Playwright's `connectOverCDP`, giving up after 30 seconds and then listing and probing the tabs, each step bounded, before it throws.
+Connects to the persistent browser with Playwright's `connectOverCDP`, bounded: on a stall it wakes silent tabs and, when every one wakes, retries once, and it throws instead of hanging when that fails.
 What to do with the error: SKILL.md **Resilient Connection**.
 
 - **Parameters**: `cdpPort` - the port Phase 0 printed
@@ -39,13 +39,16 @@ Dismisses common overlay dialogs (cookie banners, "What's new" modals, etc.) tha
 
 ### `screenshotOnFailure(context, label)`
 
-Takes a diagnostic screenshot when automation fails. Useful in catch blocks.
+Takes diagnostic screenshots when automation fails.
+Useful in catch blocks.
+It captures the tabs this script took with `openTab` or `findTab`, and their popups.
+With no such tab open it saves nothing and logs that.
 
 - **Parameters**: 
-  - `context` - Playwright browser context
+  - `context` - Playwright browser context, or `{ pages: () => [page] }` to capture just `page`
   - `label` - String label for the screenshot file
 - **Returns**: Promise<void>
-- **Saves to**: `.tmp/diag-{label}-{timestamp}.png`
+- **Saves to**: `.tmp/diag-{label}-{timestamp}.png`, adding `-2`, `-3` for further tabs
 
 ### `openTab(context, url)`
 
@@ -83,8 +86,9 @@ Marks a tab **you own** active (the lower-level primitive `findTab` uses). Call 
 
 ### `waitForSiteSlot(url)`
 
-Waits for the next shared page-load slot on `url`'s site when that site is paced (`templates/site-pacing.js` lists the sites and their gaps).
+Waits for the next shared page-load slot on `url`'s site when that site is paced (`templates/sites.json` lists the sites; the header of `templates/site-pacing.js` describes its fields).
 `goto`, `reload`, `goBack`, and `goForward` on a tab from `openTab` or `findTab` already call it; await it yourself before a click that loads a new page on a paced site.
+It throws once the site has put up a human check in this script, or has refused agents (SKILL.md **A human check on a site that asks agents to identify themselves**).
 
 - **Parameters**: `url` - the page the next load lands on
 - **Returns**: Promise<void>
@@ -96,6 +100,14 @@ When to use it: SKILL.md Common Patterns, **Evidence Screenshots**.
 
 - **Parameters**: `page` - a Playwright page; `target` - `{ text }` for the first visible occurrence of a string that sits whole in one text node of the main document, or `{ selector }` for the first visible element that matches; `outPath` - the PNG path
 - **Returns**: Promise<void>; it throws when the target isn't found or can't be brought into view
+
+### `capturePhoneSections(page, outPrefix, opts)`
+
+Screenshots a long page for reading on a phone, one image per section.
+When to use it: SKILL.md Common Patterns, **Screenshots for the User's Phone**.
+
+- **Parameters**: `page` - a Playwright page; `outPrefix` - the path each image's `-N.png` suffix is appended to; `opts.selector` - optional; capture only the vertical span of the matching element that holds the most form controls, such as `'form'`
+- **Returns**: Promise<string[]> - the saved image paths, top to bottom
 
 ### `cancelScriptWatchdog()`
 

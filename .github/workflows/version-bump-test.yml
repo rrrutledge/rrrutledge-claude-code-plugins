@@ -1,0 +1,23 @@
+name: version-bump-test
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/auto_bump_version.py'
+      - 'scripts/test_auto_bump_version.py'
+      - '.github/workflows/version-bump-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pytest
+      - run: python -m pytest scripts/test_auto_bump_version.py -q

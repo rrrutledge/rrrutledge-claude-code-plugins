@@ -1,12 +1,17 @@
 import pytest
 
-from safe_compounds import ai
+from safe_compounds import ai, paths
 from safe_compounds.approve import is_segment_trusted
 from safe_compounds.cloud import CLOUD_SPECS
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
 
 # Config or settings.json on a real machine can trust these names; the rules must win.
 TRUSTED = SHELL_BUILTINS | TRUSTED_COMMANDS | set(CLOUD_SPECS) | {'time'}
+
+# Enough `..` to climb to the drive root from any checkout. A shorter climb can
+# land inside an enclosing repo, as from a worktree nested in one, which is a
+# trusted location.
+ABOVE_ANY_REPO = '../' * 20
 
 APPROVED = [
     'gcloud',
@@ -19,6 +24,8 @@ APPROVED = [
     'gcloud beta run services list --format=json',
     'gcloud config get-value project',
     'gcloud projects get-iam-policy demo',
+    'gcloud essential-contacts list --project=demo',
+    'gcloud essential-contacts describe c1 --project=demo',
     'gcloud logging read "severity>=ERROR" --limit 5',
     'gcloud projects delete --help',
     '/usr/bin/gcloud projects list',
@@ -63,11 +70,28 @@ APPROVED = [
     'tofu state list',
     'tofu providers',
     'tofu workspace list',
+    'tofu init -backend=false',
+    'tofu init',
+    'tofu init -input=false',
+    'tofu -chdir=.tmp/schema init -no-color',
+    'tofu -chdir=infra init -backend=false -input=false',
+    'terraform init -backend=false -no-color -json -compact-warnings -get=false -lockfile=readonly',
+    'tofu init -help',
+    'tofu apply -help',
+    'tofu output -help',
+    'tofu test -help',
+    'tofu state rm -help',
+    'terraform destroy -help',
     'timeout 60 tofu plan',
     'env -u FOO docker ps',
     'timeout .5 kubectl get pods',
     'terraform -chdir=infra plan -out=tfplan',
     'tofu fmt -write=false',
+    'tofu fmt',
+    'tofu fmt -no-color infra',
+    'tofu -chdir=infra fmt -no-color infra',
+    'tofu -chdir=infra fmt',
+    'tofu fmt -recursive .',
     'gcloud auth list',
     'env timeout 5 docker ps',
     'command -v gcloud',
@@ -79,6 +103,9 @@ APPROVED = [
 
 PROMPTED = [
     'gcloud projects delete example',
+    'gcloud essential-contacts delete c1 --project=demo',
+    'gcloud essential-contacts create --email=a@example.com --project=demo',
+    'gcloud essential-contacts send-test-message c1 --project=demo',
     'gcloud projects delete list',
     'gcloud compute instances delete web-1 --quiet',
     'gcloud compute ssh list',
@@ -120,14 +147,41 @@ PROMPTED = [
     'psql -c "DROP DATABASE app"',
     'terraform destroy -auto-approve',
     'terraform apply',
+    'tofu apply -auto-approve -help',
+    'tofu apply -- -help',
+    'tofu apply -help -auto-approve',
+    'tofu apply {--,} -help',
+    'tofu apply $X -help',
+    'tofu init {--,} -help',
+    'tofu init $X -help',
+    'gcloud compute {--,} --help',
     'tofu destroy -auto-approve',
-    'tofu init',
-    'tofu fmt',
+    'tofu init -backend=false -backend=true',
+    'tofu init -backend=false -upgrade',
+    'tofu init -backend=false -migrate-state',
+    'tofu init -backend=false -reconfigure',
+    'tofu init -backend=false -force-copy',
+    'tofu init -backend=false -backend-config=prod.hcl',
+    'tofu init -backend=false -from-module=git::https://example.com/m.git',
+    'tofu init -backend=false -plugin-dir=plugins',
+    'tofu init -backend=false -var source=x',
+    'tofu init -backend=false -var-file=x.tfvars',
+    'tofu init -backend=false -json-into=out.json',
+    'tofu init -backend=false other-dir',
+    'tofu -chdir=/etc/infra init -backend=false',
+    f'tofu -chdir={ABOVE_ANY_REPO}sibling init -backend=false',
+    'tofu fmt /etc/infra',
+    'tofu -chdir=/etc/infra fmt',
+    'tofu fmt ../../../../../../../etc',
+    'tofu fmt $DIR',
+    'tofu fmt infra/*',
+    'tofu fmt infra -recursive',
     'tofu output -raw password',
     'tofu show -json tfplan',
     'tofu plan -show-sensitive',
     'tofu plan -out=/etc/tfplan',
-    'tofu providers lock',
+    'tofu providers lock -fs-mirror=some/dir',
+    'tofu providers mirror some/dir',
     'tofu state pull',
     'tofu state rm aws_s3_bucket.b',
     'timeout 600 tofu destroy -auto-approve',
@@ -160,11 +214,10 @@ PROMPTED = [
     'kubectl get pods -shttps://other.example',
     'kubectl get pods --kubeconfig other.yaml',
     'docker -H tcp://other.example ps',
-    'tofu fmt check',
     'tofu fmt -write=false -write=true',
     'terraform -chdir=/c/Users/me/other plan -out=main.tf',
     'tofu plan -json-into=/etc/x',
-    'tofu plan -out=.tmp/../../../somewhere/file',
+    f'tofu plan -out=.tmp/{ABOVE_ANY_REPO}somewhere/file',
     'env AWS_ENDPOINT_URL=https://other.example aws sts get-caller-identity',
     'env DOCKER_HOST=tcp://other:2375 docker ps',
     'KUBECONFIG=x.yaml kubectl get pods',
@@ -182,7 +235,6 @@ PROMPTED = [
     'aws cognito-idp describe-identity-provider --user-pool-id p',
     'aws lambda list-functions',
     'kubectl config view --flatten',
-    'tofu fmt main.tf -check',
     'kubectl logs -fs https://other.example web',
     'kubectl logs -f -s https://other.example web',
     'kubectl get pods --profile=cpu --profile-output=/c/Users/me/.bashrc',
@@ -212,6 +264,18 @@ PROMPTED = [
 @pytest.fixture(autouse=True)
 def no_ai(monkeypatch):
     monkeypatch.setattr(ai, 'call_ai', lambda *a, **k: pytest.fail('cloud rules must not ask the AI'))
+
+
+@pytest.fixture(autouse=True)
+def project_outside_trusted_locations(tmp_path, monkeypatch):
+    """Any Git work tree is a trusted location, so from a checkout under
+    .claude/worktrees/ a path that climbs out with `..` lands in the main
+    checkout and is approved. Working from tmp_path keeps `..` untrusted: conftest moves the
+    OS temp dir into its own folder inside tmp_path, and /tmp, where tmp_path
+    sits on Linux, stops counting as a trusted temp root."""
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    roots = paths.system_temp_roots
+    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [r for r in roots() if r[0] != '/tmp'])
 
 
 @pytest.mark.parametrize('command', APPROVED)

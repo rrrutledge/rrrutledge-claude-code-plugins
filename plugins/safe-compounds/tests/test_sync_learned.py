@@ -1,4 +1,4 @@
-"""Unit tests for the session-end rule proposer and the per-program rules (no gh/network)."""
+"""Unit tests for the rule proposer and the per-program rules (no gh/network)."""
 import json
 import os
 import sys
@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(PLUGIN_DIR, "tools"))
 sys.path.insert(0, PLUGIN_DIR)
 
 import sync_learned as sl  # noqa: E402
-from safe_compounds import commands, journal, rules  # noqa: E402
+from safe_compounds import commands, journal, rules, session_mgr  # noqa: E402
 
 TRUST = "TRUSTED_COMMANDS = {\n    'awk',\n    'cat', 'cd',\n    'ls',\n}\n"
 CMDS = "NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci'}\nGH_AI_TRUSTED_PAIRS_BASE = {\n    'label:*',\n}\n"
@@ -31,25 +31,36 @@ def env(tmp_path, monkeypatch):
     return tmp_path
 
 
-# ----------------------------------------------------------------- detach ---
-def test_detach_starts_the_run_through_session_mgr(env, monkeypatch):
-    launcher = sl.background_process()
+# ----------------------------------------------------------------- launch ---
+@pytest.mark.parametrize("verdicts,no_launch,runs", [
+    ([True, False, True], False, 1),
+    ([False], False, 0),
+    ([None], False, 0),
+    ([True], True, 0),
+])
+def test_a_safe_verdict_starts_one_proposer_run(env, monkeypatch, verdicts, no_launch, runs):
+    launcher = session_mgr.load_module("background_process")
     started = []
-    monkeypatch.setattr(launcher, "spawn_background", started.append)
-    monkeypatch.setattr(sl, "background_process", lambda: launcher)
-    sl.detach()
-    assert started == [[sys.executable, os.path.abspath(sl.__file__)]]
+    monkeypatch.setattr(launcher, "spawn_background", lambda args, cwd=None: started.append(args))
+    monkeypatch.setattr(session_mgr, "load_module", lambda name: launcher)
+    monkeypatch.setattr(journal, "_recorded_safe", False)
+    if not no_launch:
+        monkeypatch.delenv("SAFE_COMPOUNDS_NO_LAUNCH")
+    for verdict in verdicts:
+        journal.record("foo", "foo a", verdict)
+    journal.start_proposer()
+    assert started == [[sys.executable, os.path.abspath(sl.__file__)]] * runs
 
 
 @pytest.mark.parametrize("versions,newest", [([], None), (["1.9.0", "1.10.1"], "1.10.1")])
-def test_background_process_picks_the_highest_installed_version(tmp_path, monkeypatch, versions, newest):
+def test_session_mgr_picks_the_highest_installed_version(tmp_path, monkeypatch, versions, newest):
     for version in versions:
         scripts = tmp_path / "session-mgr" / version / "skills" / "resume-sessions" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "background_process.py").write_text(f"VERSION = '{version}'\n", encoding="utf-8")
-    monkeypatch.setattr(sl, "PLUGIN_DIR", str(tmp_path / "safe-compounds" / "2.0.0"))
+    monkeypatch.setattr(session_mgr, "PLUGIN_DIR", str(tmp_path / "safe-compounds" / "2.0.0"))
     (tmp_path / "safe-compounds" / "2.0.0").mkdir(parents=True)
-    module = sl.background_process()
+    module = session_mgr.load_module("background_process")
     assert (module and module.VERSION) == newest
 
 
@@ -115,6 +126,21 @@ def test_branch_that_moves_while_set_aside_is_left_alone(env, monkeypatch):
     with pytest.raises(RuntimeError, match="moved"):
         sl.prepare_branch()
     assert repo.refs[sl.BRANCH] == "other-machine-sha"
+
+
+def test_finished_branch_that_moved_is_not_deleted(env, monkeypatch):
+    repo = FakeRepo(OLD, [{"state": "closed", "number": 7, "head": {"sha": OLD}}])
+
+    def gh_api(*args, payload=None):
+        out = repo.gh_api(*args, payload=payload)
+        if "/pulls?" in args[-1]:
+            repo.refs[sl.BRANCH] = "other-run-sha"
+        return out
+
+    monkeypatch.setattr(sl, "gh_api", gh_api)
+    with pytest.raises(RuntimeError, match="moved"):
+        sl.prepare_branch()
+    assert repo.refs[sl.BRANCH] == "other-run-sha"
 
 
 @pytest.mark.parametrize("prs,merge_error,tip,pr", [
@@ -193,7 +219,7 @@ def test_rule_allows_reads_the_rules_file(env, monkeypatch):
 
 # ---------------------------------------------------------------- journal ---
 def test_judge_command_records_and_never_remembers(env, monkeypatch):
-    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt: (True, None))
+    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt, **_: (True, None))
     assert commands.judge_command("npm", "npm exec cowsay hi")
     entries = sl._read_lines(journal.journal_path())
     assert entries[0]["program"] == "npm" and entries[0]["verdict"] == "SAFE"
@@ -201,7 +227,7 @@ def test_judge_command_records_and_never_remembers(env, monkeypatch):
 
 
 def test_undecided_verdict_not_recorded(env, monkeypatch):
-    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt: (None, None))
+    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt, **_: (None, None))
     assert not commands.judge_command("foo", "foo bar")
     assert not os.path.exists(journal.journal_path())
 
@@ -412,6 +438,29 @@ def test_apply_skips_unchanged_rule():
                   "allow": ["rg x"], "prompt": []}]
     _, summary, _ = sl.apply_proposals(proposals, files('{"rg": {"unless_flags": ["--pre"]}}'))
     assert summary == []
+
+
+@pytest.mark.parametrize("proposal,comments", [
+    ({"program": "odd", "scope": "needs_checker", "reason": "r"}, 0),
+    ({"program": "pdfinfo", "scope": "program", "reason": "r", "allow": [], "prompt": []}, 1),
+])
+@pytest.mark.parametrize("lost_the_create", [False, True])
+def test_the_pr_is_commented_only_for_a_written_rule(env, monkeypatch, proposal, comments, lost_the_create):
+    calls = []
+
+    def gh_cli(*args):
+        calls.append(args[1])
+        if args[1] == "create":
+            raise RuntimeError("a pull request already exists")
+        return ""
+
+    monkeypatch.setattr(sl, "gh_cli", gh_cli)
+    monkeypatch.setattr(sl, "commit_files", lambda *a: None)
+    monkeypatch.setattr(sl, "gh_api", lambda *a, **k: {"ahead_by": 1})
+    monkeypatch.setattr(sl, "open_pr", lambda: 7)
+    _, url = sl.publish([proposal], "tip", None if lost_the_create else 7, None, files())
+    assert calls.count("comment") == comments
+    assert url.endswith("/pull/7")
 
 
 def test_run_without_entries_touches_nothing(env, monkeypatch):

@@ -25,11 +25,11 @@ SKILL_DIR = os.path.dirname(SCRIPT_DIR)
 PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 sys.path.insert(0, SCRIPT_DIR)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
-from provider_base import (run_node, spawn_bg, prompt_seed, write_receipt, load_providers,  # noqa: E402
+from provider_base import (run_node, ensure_session, load_providers,  # noqa: E402
                            ProviderError, load_seen)  # shared subprocess + background-session launch + adapter loader + seen-state reader
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
 import auto_sent  # noqa: E402  (the digest's fixed "Sent without you" section)
-import slack_reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
+import reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
 
 SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 # Page-size ceiling for each provider's own list call when the backlog barometer counts pending items -
@@ -37,12 +37,11 @@ SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 ENUMERATE_PAGE_SIZE = 500
 
 
-def measure_auto_sent(runtime_dir, queue):
+def measure_auto_sent(queue):
     """The rendered "Sent without you" block and the draft ids it lists. A failure renders as an
     unavailable line listing nothing, so the next digest lists these sends."""
     try:
-        return auto_sent.section(slack_reaction.send_confidence(), runtime_dir, queue,
-                                 slack_reaction.undo_command)
+        return auto_sent.section(reaction.send_confidence(), queue, reaction.undo_command)
     except Exception as e:
         return f"Sent without you since the last digest: unavailable this run ({e}).", []
 
@@ -67,7 +66,7 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
     reported_fact = ""
     if auto_sent_ids:
         reported_fact = (f"- Sent without you reported command (digest-core step 1c): `python "
-                         f"\"{os.path.join(SCRIPT_DIR, 'auto_sent.py')}\" reported \"{runtime_dir}\" "
+                         f"\"{os.path.join(SCRIPT_DIR, 'auto_sent.py')}\" reported "
                          f"{' '.join(auto_sent_ids)}`\n\n")
     with open(prompt_file, "w", encoding="utf-8") as f:
         f.write(
@@ -226,6 +225,7 @@ def print_brief(runtime_dir, cfg, repo):
         t = (e.get("item") or {}).get("triage")
         counts[t if t in ("fyi", "junk") else "other"] += 1
     print(f"DRY-RUN digest brief for {runtime_dir}")
+    print(f"  Model for the digest and ack review sessions: {cfg['digest_model']}")
     try:
         with open(os.path.join(runtime_dir, "provider-health.json"), encoding="utf-8") as f:
             health = json.load(f) or {}
@@ -248,7 +248,7 @@ def print_brief(runtime_dir, cfg, repo):
         print(f"    [{(it.get('triage') or '?'):4}] {e.get('id')}\n"
               f"        {it.get('from')} | {it.get('subject')}")
     print(measure_backlog(runtime_dir, cfg) or "Backlog depth: turned off (show_backlog_depth: false).")
-    print(measure_auto_sent(runtime_dir, q)[0])
+    print(measure_auto_sent(q)[0])
     try:
         due = ack_sweep.daily_sweep(ack_sweep.Review(repo), dry_run=True)
         print(f"  Acknowledgements due: {len(due)} conversation(s)"
@@ -276,7 +276,7 @@ def main():
         print_brief(runtime_dir, cfg, repo)
         return
 
-    auto_sent_block, auto_sent_ids = measure_auto_sent(runtime_dir, _load_queue(runtime_dir))
+    auto_sent_block, auto_sent_ids = measure_auto_sent(_load_queue(runtime_dir))
     prompt_file = write_seed(runtime_dir, repo, cfg, measure_backlog(runtime_dir, cfg), auto_sent_block,
                              auto_sent_ids)
     # The digest is a background session named "Drainer EOD digest", so it reads recognizably in the
@@ -288,11 +288,11 @@ def main():
         f.write(summary)
     # Like a worker, the digest writes only runtime state under `.tmp/` and hands real work to a fresh
     # session, so it launches scratch_only (no worktree needed).
-    bg_id = spawn_bg(prompt_seed(prompt_file, summary), cfg["digest_model"], repo, summary, scratch_only=True)
+    bg_id, receipt = ensure_session(cwd=repo, model=cfg["digest_model"], name=summary, prompt_file=prompt_file,
+                            lead=summary, scratch_only=True)
     if not bg_id:
         print("run-digest: headless `claude --bg` launch returned no id; the digest did not start.")
         sys.exit(1)
-    receipt = write_receipt(prompt_file, bg_id)
     print(f"Launched the digest as background session {receipt} (model {cfg['digest_model']}) "
           f"for {runtime_dir}.")
     launch_ack_review(runtime_dir, repo, cfg)
@@ -338,11 +338,11 @@ def launch_ack_review(runtime_dir, repo, cfg, sweep=run_ack_sweep):
         return None
     prompt_file = write_ack_review_seed(runtime_dir, repo, due)
     summary = "Drainer ack review"
-    bg_id = spawn_bg(prompt_seed(prompt_file, summary), cfg["digest_model"], repo, summary, scratch_only=True)
+    bg_id, receipt = ensure_session(cwd=repo, model=cfg["digest_model"], name=summary, prompt_file=prompt_file,
+                            lead=summary, scratch_only=True)
     if not bg_id:
         print("run-digest: the ack review launch returned no id; it did not start.")
         return None
-    receipt = write_receipt(prompt_file, bg_id)
     print(f"Launched the ack review ({len(due)} due) as background session {receipt}.")
     return receipt
 

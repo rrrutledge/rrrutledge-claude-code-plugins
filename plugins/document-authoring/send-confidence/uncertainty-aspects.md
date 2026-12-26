@@ -2,7 +2,7 @@
 
 Send-confidence estimates how likely a drafted message is to need a change before Russell sends it.
 This file describes every aspect that makes a message uncertain, each with a rating scale a model rates, and closes with Kind, the reply-type label the judge assigns alongside them.
-The scoring judge reads the whole file for every draft, and the writing reviewer reads its Rule coverage section.
+The scoring judge reads the whole file for every draft it rates, and the writing reviewer reads its Rule coverage section.
 
 Every aspect here describes the situation a draft is in, never whether the draft follows a writing rule.
 Catching a broken rule is the reviewer's job, so a draft that breaks a clear rule is a review finding, not a sign of uncertainty.
@@ -12,7 +12,7 @@ Nothing here names a person, an organization, or quotes a real message.
 ## Rule coverage
 
 How completely and unambiguously the writing rules settle the wording, tone, and structure choices this text makes.
-The writing reviewer rates it from the text alone, after reviewing the text against those rules.
+The writing reviewer rates it after reviewing the text against those rules.
 Rate what the rules settle, not whether the text complies: a choice the rules clearly settle counts as settled even when the text got it wrong, because that is a finding.
 
 - 5 - every choice the text makes is settled by a clear rule.
@@ -46,7 +46,7 @@ Whether every factual claim in the draft is backed by the ask or the inputs.
 A claim is a name, date, number, link, commitment, or statement of fact, and it is supported only when the ask or the inputs state it; a claim the draft inferred or invented is unsupported.
 Check each claim's tense or status separately from the fact itself: stating a completed thing as upcoming, or a pending thing as done, is unsupported even when the underlying fact is backed.
 
-The judge lists every claim and marks each supported or unsupported; code counts the claims and the unsupported claims as two separate attributes.
+The judge lists every claim and marks each supported or unsupported; code counts the claims and the unsupported claims, and the model reads the unsupported count.
 An unsupported commitment the recipient would act on counts as three claims, since acting on it costs more than a wrong plain statement.
 
 ## Stakes
@@ -74,9 +74,15 @@ The signals of stakes:
 
 How established Russell's voice already is with this recipient.
 Code measures it from the number of other sessions that staged a draft to the same recipient, on a log curve that saturates at 20.
+A Slack reaction's recipients are set by `familiar_by` in the drainer's `reaction.py`, and the highest count among them is used.
 A stage that names no recipient (a reply carries its thread, not its addressee) leaves familiarity unmeasured.
 
 A high count assumes an established register, so it misses warmth risk: one especially warm or appreciative reply to a familiar recipient can still need a heavier rewrite than the count predicts.
+
+## Voice
+
+Whose voice the message speaks in, personal or the organization's.
+Code reads it from the mailbox or workspace the draft is staged in (`voice` in `send_confidence.py`).
 
 ## Kind
 

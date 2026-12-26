@@ -1,6 +1,7 @@
-"""Tests for the dispatch hold-by-correspondent throttle: the correspondent identity each provider
-resolves (direct sender vs relay), the live-session set that holds a second item open, and the same-pass
-dedup discipline that keeps two duplicates arriving in one pass from both spawning.
+"""Tests for the correspondent identity and the dispatch hold on it: the identity each provider resolves
+(direct sender vs relay), the live-session set that holds a second item open, which sources hold dispatch
+by correspondent (email does not; a source that opts in does), and the same-pass dedup discipline that
+keeps two items sharing a hold identity in one pass from both spawning.
 
 Run directly:
     python plugins/drainer/tests/test_correspondent_hold.py
@@ -83,7 +84,7 @@ blank = {"from": "Securus eMessaging <donotreply@jpay.com>", "fromAddress": "don
 check("no name anywhere -> None (falls through to no hold, never to the shared address)",
       ProviderStub().correspondent(blank), None)
 
-print("\nself-note: fromMe+toMe never holds, even against another self-note from the same address")
+print("\nself-note: fromMe+toMe has no identity, even against another self-note from the same address")
 selfnote_a = ProviderStub().correspondent({"from": "Russell Rutledge <russell.rutledge@outlook.com>",
                                             "fromAddress": "russell.rutledge@outlook.com",
                                             "fromMe": True, "toMe": True})
@@ -149,25 +150,46 @@ finally:
 check("full-guid and short-id receipts both held; the pid-less session released",
       poller.open_correspondents(rt2, live), {"jane@example.com", "relay|securus|sam rivera"})
 
-print("\nsame-pass dedup: two duplicates in ONE pass -> first dispatches, the rest wait")
-# Replays the needs-loop discipline from main: check held_for_correspondent, and register the
-# correspondent only on dispatch. Two items sharing a key must not both spawn.
-active = set()  # nothing open from a prior pass
-decisions = []
-for corr in ["relay|securus|sam rivera", "relay|securus|sam rivera", "jane@example.com"]:
-    if poller.held_for_correspondent(corr, active):
-        decisions.append("hold")
-        continue
-    decisions.append("dispatch")
-    if corr:
-        active.add(corr)
-check("first of a pair dispatches, the duplicate waits, an unrelated sender dispatches",
-      decisions, ["dispatch", "hold", "dispatch"])
+class LockStub(provider_base.ProviderBase):
+    """A source that holds dispatch by correspondent, keying each item on its `lock` field."""
+    name = "lock-stub"
+    holds_by_correspondent = True
 
-print("\nsame-pass dedup: a needs-you item waits behind an already-open correspondent from a prior pass")
-active = {"relay|securus|sam rivera"}  # a worker from an earlier pass still open
-check("its duplicate is held", poller.held_for_correspondent("relay|securus|sam rivera", active), True)
-check("a None identity is never held", poller.held_for_correspondent(None, active), False)
+    def correspondent(self, item):
+        return item.get("lock")
+
+
+def replay(provider, items, active):
+    """Replays the needs-loop discipline from dispatch_pass: check held_for_correspondent on the item's
+    hold identity, and register that identity only on dispatch."""
+    decisions = []
+    for it in items:
+        corr = poller.hold_identity(provider, it)
+        if poller.held_for_correspondent(corr, active):
+            decisions.append("hold")
+            continue
+        decisions.append("dispatch")
+        if corr:
+            active.add(corr)
+    return decisions
+
+
+print("\nemail: the same sender in two conversations is never held - each gets its own worker")
+jane_item = {"from": "Jane Q <jane@example.com>", "fromAddress": "jane@example.com"}
+check("an email source has no hold identity", poller.hold_identity(ProviderStub(), jane_item), None)
+check("two items from one sender both dispatch in one pass",
+      replay(ProviderStub(), [jane_item, dict(jane_item)], set()), ["dispatch", "dispatch"])
+check("and with that sender's worker already open from a prior pass",
+      replay(ProviderStub(), [jane_item], {"jane@example.com"}), ["dispatch"])
+
+print("\nsame-pass dedup on a holding source: first dispatches, the one sharing its identity waits")
+check("first of a pair dispatches, the duplicate waits, an unrelated identity dispatches",
+      replay(LockStub(), [{"lock": "a"}, {"lock": "a"}, {"lock": "b"}], set()),
+      ["dispatch", "hold", "dispatch"])
+
+print("\nholding source: an item waits behind its identity's worker from a prior pass")
+check("its duplicate is held", replay(LockStub(), [{"lock": "a"}], {"a"}), ["hold"])
+check("a None identity is never held", poller.held_for_correspondent(None, {"a"}), False)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

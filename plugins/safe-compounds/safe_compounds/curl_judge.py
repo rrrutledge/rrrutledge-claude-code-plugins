@@ -1,5 +1,5 @@
-"""AI judgment of a curl that carries a write flag (-d, -X, ...) to a host that is
-neither localhost nor in `curl_domains`.
+"""AI judgment of a curl that carries a write flag (-d, -X, ...) and that
+`is_curl_safe` did not approve by its targets.
 
 A POST is not always a write: a search or lookup API often takes its query as a
 POST body. The method alone can't tell the two apart, so the request is judged by
@@ -81,9 +81,11 @@ def _split_option(token):
     return token, None
 
 
-def parse_request(tokens):
+def parse_request(tokens, extra_short='', methods=('POST',)):
     """Return (url, body_values) for a command in the narrow shape this module
-    will judge, or None for anything else."""
+    will judge, or None for anything else. `extra_short` names further
+    valueless short flags a caller accepts, and `methods` the request methods
+    it reads."""
     url = None
     bodies = []
     method = None
@@ -91,7 +93,7 @@ def parse_request(tokens):
     while i < len(tokens):
         name, value = _split_option(tokens[i])
         i += 1
-        if len(name) > 1 and set(name[1:]) <= _SHORT_FLAGS and name[0] == '-':
+        if len(name) > 1 and set(name[1:]) <= _SHORT_FLAGS | set(extra_short) and name[0] == '-':
             continue
         if name in _LONG_FLAGS and value is None:
             continue
@@ -118,7 +120,7 @@ def parse_request(tokens):
             url = tokens[i - 1]
             continue
         return None
-    if url is None or (method or ('POST' if bodies else 'GET')) != 'POST':
+    if url is None or (method or ('POST' if bodies else 'GET')) not in methods:
         return None
     parts = urllib.parse.urlsplit(url)
     if not parts.hostname or parts.username or parts.password or _URL_UNSAFE.search(url):

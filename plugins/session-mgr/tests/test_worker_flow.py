@@ -1,4 +1,4 @@
-"""Tests for the coordinator/worker flow: worker_job.py, spawn-session.py --worker-of, worker-done.py.
+"""Tests for the coordinator/worker flow: worker_job.py, ensure-session.py --worker-of, worker-done.py.
 
 Everything runs in-process against a temp job folder, with the `claude --bg` launch, the Trello
 comment, the coordinator resume and the session close stubbed, so nothing is launched or closed.
@@ -18,6 +18,7 @@ import bg_session  # noqa: E402
 import worker_job  # noqa: E402
 
 bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # handoff links stay off the machine's record
+bg_session.claude_agents = lambda: None  # the launch's duplicate check never scans the machine
 COORDINATOR = "cccccccc-1111-2222-3333-444444444444"
 
 
@@ -28,7 +29,7 @@ def load(name, filename):
     return mod
 
 
-spawn_session = load("spawn_session", "spawn-session.py")
+ensure_session_cli = load("ensure_session_cli", "ensure-session.py")
 worker_done = load("worker_done", "worker-done.py")
 
 failures = []
@@ -46,7 +47,8 @@ def make_job(tmp, **extra):
     job = {"job": "demo", "card_id": "card1", "resume_command": "echo resume", "sealed": False,
            "workers": []}
     job.update(extra)
-    worker_job.write_job(folder, job)
+    with open(os.path.join(folder, worker_job.JOB_FILE), "w", encoding="utf-8") as f:
+        json.dump(job, f)
     return folder
 
 
@@ -82,7 +84,7 @@ def test_result_status():
 
 
 def test_spawn_worker_registers_and_appends_contract():
-    print("test: spawn-session --worker-of registers the worker and seeds a contract copy")
+    print("test: ensure-session --worker-of registers the worker and seeds a contract copy")
     with tempfile.TemporaryDirectory() as tmp:
         folder = make_job(tmp)
         brief = os.path.join(tmp, "brief.md")
@@ -94,16 +96,16 @@ def test_spawn_worker_registers_and_appends_contract():
             seen.setdefault("brief", kw["brief"])
             return "deadbeef", "receipt"
 
-        real, saved = spawn_session.launch, os.environ.get("CLAUDE_CODE_SESSION_ID")
-        spawn_session.launch = fake_launch
+        real, saved = ensure_session_cli.ensure_session, os.environ.get("CLAUDE_CODE_SESSION_ID")
+        ensure_session_cli.ensure_session = fake_launch
         os.environ["CLAUDE_CODE_SESSION_ID"] = COORDINATOR
         try:
-            rc = spawn_session.main(["--title", "Invite members", "--cwd", tmp, "--brief", brief,
+            rc = ensure_session_cli.main(["--title", "Invite members", "--cwd", tmp, "--brief", brief,
                                      "--model", "m", "--worker-of", folder])
-            rc2 = spawn_session.main(["--title", "Invite members", "--cwd", tmp, "--brief", brief,
+            rc2 = ensure_session_cli.main(["--title", "Invite members", "--cwd", tmp, "--brief", brief,
                                       "--model", "m", "--worker-of", folder])
         finally:
-            spawn_session.launch = real
+            ensure_session_cli.ensure_session = real
             if saved is None:
                 os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
             else:
@@ -133,11 +135,11 @@ def test_spawn_worker_needs_job_and_fresh_launch():
         open(brief, "w").close()
         empty = os.path.join(tmp, "nojob")
         os.makedirs(empty)
-        rc = spawn_session.main(["--title", "t", "--cwd", tmp, "--brief", brief, "--model", "m",
+        rc = ensure_session_cli.main(["--title", "t", "--cwd", tmp, "--brief", brief, "--model", "m",
                                  "--worker-of", empty])
         check("no job.json -> 1", rc == 1, rc)
         folder = make_job(tmp)
-        rc = spawn_session.main(["--cwd", tmp, "--resume", "guid", "--worker-of", folder])
+        rc = ensure_session_cli.main(["--cwd", tmp, "--resume", "guid", "--worker-of", folder])
         check("resume -> 1", rc == 1, rc)
 
 

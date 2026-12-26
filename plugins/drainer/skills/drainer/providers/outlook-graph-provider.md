@@ -54,8 +54,8 @@ Never a permanent purge.
 The poller also runs this through the adapter's `clear`, at triage for fyi/junk and right after launch for needs-you (`../engine/poller-core.md` steps 5-6).
 
 **The captured `messageId` stays valid after CLEAR moves the message.**
-ms-graph requests immutable message ids, so the `messageId` captured at triage time (or in `items/<id>.json`) keeps resolving after the message is archived or moved - `--show`, `--get-attachments`, and `--reply` all work against that same captured id.
-Since email items CLEAR before step 3's work per `worker-core.md` §2d, this matters on the normal path: draft the reply with `node mail.js --reply --message-id=<captured messageId>` directly, no re-lookup.
+ms-graph requests immutable message ids, so the `messageId` captured at triage time (or in `items/<id>.json`) keeps resolving after the message is archived or moved - `--show`, `--get-attachments`, `--reply`, and `--reply-all` all work against that same captured id.
+Since email items CLEAR before step 3's work per `worker-core.md` §2d, this matters on the normal path: draft the reply with `node mail.js --reply-all --message-id=<captured messageId>` directly, no re-lookup.
 `node mail.js --search="<subject>"` (which covers Archive, per SITUATIONAL-CHECK above) is the fallback for a message you can't resolve by its captured id.
 
 ## JUNK-LEARNING (the first-reach rule - Outlook.com-specific)
@@ -71,6 +71,8 @@ The daily digest runs this on Russell's approval in place of the ordinary CLEAR 
 ## DRAFT-MODE CLI commands
 Follow all voice and reply-vs-fresh rules in `email-base.md`, then use these Graph commands:
 
-- **Reply-all on the thread:** `node mail.js --reply --message-id=<messageId> --body-file=<file>` - Graph's reply-all keeps the thread quote below your text automatically and preserves all To+CC recipients.
+- **Reply-all on the thread:** `node mail.js --reply-all --message-id=<messageId> --body-file=<file>` - Graph's reply-all keeps the thread quote below your text automatically and preserves all To+CC recipients.
   Thread off the message `email-base.md` names.
+  `--exclude=<addr[,addr]>` drops those addresses from the reply-all draft's To and Cc.
+  `--reply` is the plain reply, to the message's sender alone.
 - **Fresh note:** `node mail.js --draft-new --to="<addr>" --subject="<subj>" --body-file=<file> [--cc="<addrs>"]`

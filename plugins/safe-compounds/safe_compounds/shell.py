@@ -8,6 +8,8 @@ import os
 import re
 import shlex
 
+from .paths import is_null_device
+
 # Sentinel returned by first_word for a pure variable assignment (no command).
 ASSIGNMENT_ONLY = '__assignment__'
 
@@ -149,8 +151,28 @@ def split_options(args, valued):
 
 _BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
 _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
+# Inside double quotes, a `$` right before one of these starts no expansion, so
+# bash keeps it as written. Backslash is left out: a line continuation after the
+# `$` would join it to the next line's name.
+_LITERAL_AFTER_DOLLAR = frozenset('"\'/).|,:;^]}=+%&<>~ \t\n')
+# The same outside quotes, where `$'` and `$"` open a quoted string of their own
+# and '' is the end of the segment.
+_LITERAL_AFTER_UNQUOTED_DOLLAR = _LITERAL_AFTER_DOLLAR - set('"\'') | {''}
 # Unquoted, these make bash run something else or expand to other words (globs).
 _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
+# What bash_words(wildcards=True) puts where an unquoted `*` or `?` stood, so a
+# caller can tell it from a quoted one.
+WILDCARDS = {'*': '', '?': ''}
+# What bash_words(expansions=True) puts where an unquoted wildcard, `[` or
+# brace stood, so a caller can tell a word bash may rewrite from a quoted one.
+EXPANSIONS = {**WILDCARDS, '[': '', '{': '', '}': ''}
+
+def unmark_wildcards(word):
+    """`word` with each WILDCARDS mark turned back into its `*` or `?`."""
+    for char, mark in WILDCARDS.items():
+        word = word.replace(mark, char)
+    return word
+
 
 # Commands that change the working directory.
 CD_WORDS = frozenset({'cd', 'pushd', 'popd'})
@@ -184,11 +206,47 @@ def strip_command_prefixes(words):
     return words
 
 
+def _is_checked_node_path_export(words):
+    """True for `export NODE_PATH=<one folder>`, full or relative to the
+    folder the command runs in, where paths.is_node_path_folder passes it."""
+    if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
+        return False
+    value = bash_words(words[1].partition('=')[2])
+    if value is None or len(value) != 1:
+        return False
+    from .paths import is_node_path_folder
+    return is_node_path_folder(value[0])
+
+
+def _is_cd_to_cwd(segment):
+    """True for `cd <folder>`, with no flag or redirection, where the folder, as
+    bash passes it, is the one the command already runs in. After expansion it must be an absolute path or
+    start with `.`, since bash searches CDPATH for any other relative name, and
+    hold no `..`, which bash resolves differently from the OS through a link."""
+    words = strip_command_prefixes(bash_words(segment) or [])
+    if len(words) != 2 or words[0] != 'cd':
+        return False
+    from .paths import convert_msys_path_to_windows, is_same_folder
+    target = convert_msys_path_to_windows(words[1]) if os.name == 'nt' else words[1]
+    parts = re.split(r'[/\\]', target)
+    if '..' in parts or not (parts[0] == '.' or os.path.isabs(target)):
+        return False
+    return is_same_folder(target, os.environ.get('CLAUDE_CWD', os.getcwd()))
+
+
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
-    for the segments after it."""
+    for the segments after it. `export NODE_PATH=<folder whose scripts run
+    unread>` doesn't count (_is_checked_node_path_export), and neither
+    does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
+    no variable that loads code (OLDPWD is already treated as unknown), so a
+    later python or node segment can still be read."""
     words = strip_command_prefixes(segment.split())
     if not words:
+        return False
+    if _is_cd_to_cwd(segment):
+        return False
+    if _is_checked_node_path_export(words):
         return False
     word = first_word(' '.join(words))
     if word == 'printf':
@@ -211,9 +269,26 @@ def variables_may_change():
     return _variables_may_change
 
 
+# Set per hook run: True when every segment that sets a variable is an `export`
+# of names that load no code (approve.only_harmless_exports). Such a command
+# can't change which code an interpreter loads, so command_words (scripts.py)
+# reads past it for a python or node command; a `$` word still can't be read,
+# since the value is unknown.
+_exports_are_harmless = False
+
+
+def set_exports_are_harmless(value):
+    global _exports_are_harmless
+    _exports_are_harmless = value
+
+
+def exports_are_harmless():
+    return _exports_are_harmless
+
+
 def _variable_value(name):
-    from .paths import HOOK_ONLY_VARS
-    if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS:
+    from .paths import HOOK_ONLY_VARS, assigned_vars
+    if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS or name in assigned_vars():
         return None
     if name == 'PWD':
         return os.environ.get('CLAUDE_CWD', os.getcwd())
@@ -223,20 +298,77 @@ def _variable_value(name):
     return value
 
 
-def bash_words(segment):
+# The backslash escapes of a `$'...'` string that bash_words decodes, along with
+# the _ANSI_C_NUMERIC forms that name a control character (1-31 or 127). A
+# control character can't spell a flag, a subcommand or an ordinary file name.
+# Any other escape can build a visible character or a space that the hook can't
+# see in the text, so it leaves the word unsure, as does NUL, where bash cuts the
+# string short.
+_ANSI_C_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '\\': '\\', "'": "'", '"': '"',
+                   'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'v': '\v'}
+_ANSI_C_NUMERIC = re.compile(r'\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3}))')
+_CONTROL_CODES = frozenset(range(1, 32)) | {127}
+
+
+def _ansi_c_string(segment, start):
+    """Decode the body of a `$'...'` string that opens just before `start`.
+
+    Returns (text, index just past the closing quote), or (None, None) when the
+    quote never closes or the body holds an escape the `_ANSI_C_ESCAPES` comment
+    leaves unread.
+    Inside `$'...'` bash reads only backslash escapes; a `$`, backtick or
+    wildcard is literal text, so a commit message with newlines can be written
+    on one line this way.
+    """
+    out, i, n = [], start, len(segment)
+    while i < n:
+        c = segment[i]
+        if c == "'":
+            return ''.join(out), i + 1
+        if c == '\\':
+            numeric = _ANSI_C_NUMERIC.match(segment, i)
+            if numeric:
+                hex_digits, octal_digits = numeric.groups()
+                code = int(hex_digits, 16) if hex_digits else int(octal_digits, 8)
+                if code not in _CONTROL_CODES:
+                    return None, None
+                out.append(chr(code))
+                i = numeric.end()
+                continue
+            if i + 1 >= n or segment[i + 1] not in _ANSI_C_ESCAPES:
+                return None, None
+            out.append(_ANSI_C_ESCAPES[segment[i + 1]])
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return None, None
+
+
+def bash_words(segment, wildcards=False, expansions=False):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
     Applies what bash does before the program sees its arguments: quote removal,
     backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
     environment.
     Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
-    does a `$` right before a closing double quote.
+    does a `$` that starts no expansion: in double quotes, one before a
+    _LITERAL_AFTER_DOLLAR character, and unquoted, one before a
+    _LITERAL_AFTER_UNQUOTED_DOLLAR character or at the end of the segment.
+    A `$'...'` string is decoded for the escapes the `_ANSI_C_ESCAPES` comment
+    names, and leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
-    variable or `~` after set_variables_may_change(True), a value that word
-    splitting would break up, any other `$` form, `~+` / `~-` / `~user`, a
+    variable or `~` after set_variables_may_change(True), an unquoted value that
+    word splitting would break up or filename matching would rewrite, any other
+    `$` form, `~+` / `~-` / `~user`, a
     backtick, an unquoted operator, brace or glob, or an unclosed quote.
+    With `wildcards`, an unquoted `*` or `?` is kept as its WILDCARDS mark
+    instead, for a caller that judges every name it could match.
+    With `expansions`, an unquoted `*`, `?`, `[`, `{` or `}` is kept as its
+    EXPANSIONS mark, for a caller that judges where bash could rewrite a word.
     """
+    marks = EXPANSIONS if expansions else WILDCARDS if wildcards else {}
     words, current, in_word, quote = [], [], False, None
     i, n = 0, len(segment)
     while i < n:
@@ -263,12 +395,21 @@ def bash_words(segment):
             in_word = True
             i += 2
             continue
-        if c == '$' and not (quote == '"' and segment.startswith('"', i + 1)):
+        if c == '$' and quote is None and segment.startswith("'", i + 1):
+            decoded, end = _ansi_c_string(segment, i + 2)
+            if decoded is None:
+                return None
+            current.append(decoded)
+            in_word = True
+            i = end
+            continue
+        if c == '$' and segment[i + 1:i + 2] not in (
+                _LITERAL_AFTER_DOLLAR if quote else _LITERAL_AFTER_UNQUOTED_DOLLAR):
             match = _BASH_VARIABLE.match(segment, i)
             if not match:
                 return None
             value = _variable_value(match.group(1) or match.group(2))
-            if value is None or (quote is None and (not value or re.search(r'\s', value))):
+            if value is None or (quote is None and (not value or re.search(r'[\s*?\[]', value))):
                 return None
             current.append(value)
             in_word = True
@@ -290,6 +431,9 @@ def bash_words(segment):
             if in_word:
                 words.append(''.join(current))
                 current, in_word = [], False
+        elif c in marks:
+            current.append(marks[c])
+            in_word = True
         elif c in _UNSURE_UNQUOTED:
             return None
         elif c == '~' and not in_word:
@@ -312,6 +456,27 @@ def bash_words(segment):
 
 # A bare (unquoted) Windows drive-letter path, e.g. C:\Users\...
 _WINDOWS_DRIVE_PATH = re.compile(r'^[A-Za-z]:\\(?!\\)')
+
+
+def literal_words(segment):
+    """The words bash passes for `segment`, or None when it could rewrite one:
+    an unquoted wildcard or `[`, a brace list, or anything `bash_words` is
+    unsure of. A brace pair holding no `,` or `..` stays literal in bash, so it
+    passes."""
+    words = bash_words(segment, expansions=True)
+    if not words:
+        return None
+    marks = {mark: char for char, mark in EXPANSIONS.items()}
+    out = []
+    for word in words:
+        if any(marks.get(c) in ('*', '?', '[') for c in word):
+            return None
+        literal = ''.join(marks.get(c, c) for c in word)
+        if literal != word and (',' in literal or '..' in literal):
+            return None
+        out.append(literal)
+    return out
+
 
 
 def has_unquoted_windows_drive_path(segment):
@@ -397,20 +562,202 @@ def _is_plain_data_argument(before, opener, inner):
                    for t in tokens[1:])
 
 
-def rewrite_for_judging(cmd):
-    """Return `(text, unsure)`, where `text` is `cmd` with comments removed and
-    each `&` control operator, which backgrounds the command before it, written
-    as `;`. Quoted and escaped text is kept as it is, and so are the other
-    operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects (`2>&1`,
-    `<&0`, `&>file`).
+def raw_words(segment):
+    """(start, end) of each word of `segment` as written."""
+    tok = ShellTokenizer(segment)
+    start = None
+    while not tok.at_end():
+        pos = tok.pos
+        if tok.consume_escape():
+            start = pos if start is None else start
+            continue
+        if not tok.update_quote_state() and not tok.in_quotes() and segment[pos] in ' \t\n':
+            if start is not None:
+                yield start, pos
+                start = None
+        elif start is None:
+            start = pos
+        tok.advance()
+    if start is not None:
+        yield start, len(segment)
+
+
+# One brace expansion: a comma list (`{a,b}`) or a range (`{1..3}`, `{a..c}`).
+_BRACE = re.compile(r'\{(?:([^{}]*,[^{}]*)|(-?\d+)\.\.(-?\d+)|([a-z])\.\.([a-z])|([A-Z])\.\.([A-Z]))\}')
+# Quoting and expansions change how bash reads a brace, so a word holding one
+# stays as written.
+_BRACE_UNREAD = re.compile(r'''['"\\$`]''')
+_OPERATORS = ';|&()<>'
+# A word bash reads as an assignment or a reserved word when it is typed, but as
+# an ordinary word when a brace expansion makes it.
+_ASSIGNMENT_WORD = re.compile(r'[A-Za-z_]\w*\+?=')
+_MAX_BRACE_WORDS = 200
+
+
+def brace_words(word):
+    """The words bash makes from `word` by brace expansion, empty ones dropped
+    as bash drops them, or None when `word` holds a brace in another form (a
+    nested list, a stepped or zero-padded range) or more than _MAX_BRACE_WORDS
+    words would result."""
+    forms = _brace_forms(word)
+    return None if forms is None else [made for made in forms if made]
+
+
+def _brace_forms(word):
+    """brace_words with the empty words kept: a later brace's empty item still
+    joins the text before it."""
+    match = _BRACE.search(word)
+    if not match:
+        return None if re.search(r'[{}]', word) else [word]
+    listed, low, high, *letters = match.groups()
+    if listed is not None:
+        items = listed.split(',')
+    else:
+        if low is None:
+            low, high = (str(ord(c)) for c in letters if c)
+        elif any(re.match(r'-?0\d', n) for n in (low, high)):
+            return None
+        first, last = int(low), int(high)
+        if abs(last - first) >= _MAX_BRACE_WORDS:
+            return None
+        step = 1 if last >= first else -1
+        items = [str(n) for n in range(first, last + step, step)]
+        if match[2] is None:
+            items = [chr(int(n)) for n in items]
+    head, rest = word[:match.start()], _brace_forms(word[match.end():])
+    if rest is None or re.search(r'[{}]', head) or len(items) * len(rest) > _MAX_BRACE_WORDS:
+        return None
+    return [head + item + tail for item in items for tail in rest]
+
+
+def _words_and_operators(cmd):
+    """(start, end) of each word and operator run of `cmd`. A word holding a
+    character in _BRACE_UNREAD isn't split."""
+    for start, end in raw_words(cmd):
+        word = cmd[start:end]
+        if _BRACE_UNREAD.search(word):
+            yield start, end
+            continue
+        for part in re.finditer(f'[{_OPERATORS}]+|[^{_OPERATORS}]+', word):
+            yield start + part.start(), start + part.end()
+
+
+def expand_braces(cmd):
+    """`cmd` with each unquoted brace word replaced by the words bash makes from
+    it, so every check reads what the program will receive. These stay as
+    written: a word _BRACE_UNREAD matches, a redirect's target, a word
+    brace_words can't read, and one whose expansion would read differently typed
+    out (a comment, an assignment, a reserved word)."""
+    pieces, last, previous = [], 0, ''
+    for start, end in _words_and_operators(cmd):
+        word, before, previous = cmd[start:end], previous, cmd[start:end]
+        if '{' not in word or _BRACE_UNREAD.search(word) or re.search(r'[<>][&|]?$', before):
+            continue
+        words = brace_words(word)
+        if words is None or any(
+                w.startswith('#') or _ASSIGNMENT_WORD.match(w) or w in SHELL_RESERVED_WORDS | {'!'} for w in words):
+            continue
+        # The space keeps a last word such as `2` from reading as the descriptor of a redirect glued on.
+        pieces += [cmd[last:start], ' '.join(words), ' ' if cmd[end:end + 1] in ('<', '>') else '']
+        last = end
+    return ''.join(pieces) + cmd[last:]
+
+
+# What may follow a group's `)`: blanks, redirects that only discard or merge
+# output, then the end of the command, an operator or an outer group's `)`.
+_AFTER_GROUP = re.compile(
+    r'(?:[ \t]*(?:2>&1|[12&]?>[ \t]*/dev/null(?![^ \t\r\n;|&)])))*[ \t\r]*(?=$|\n|;|&&|\||\))')
+
+
+def _opens_group(cmd, pos, before, group_openers):
+    """True when the `(` at cmd[pos] opens a subshell group. `before` is the
+    text ahead of it, and `group_openers` holds the positions in `before` of the
+    groups already opened. A group's `(` stands where a command can start: at
+    the start, or after an operator, a shell keyword, or another group's `(`.
+    `((` is arithmetic, and a `(` glued to `!?*+@` is an extended glob
+    (`rm !(keep)`)."""
+    if cmd[pos + 1:pos + 2] == '(' or before.replace('\\\n', '').endswith(('!', '?', '*', '+', '@')):
+        return False
+    # A backslash-newline joins two lines: in `<\<newline>(`, the `(` follows `<`.
+    head = re.sub(r'(?:[ \t\r]|\\\n)+$', '', before)
+    if not head or head.endswith(('\n', ';', '&&', '|', '|&')) or len(head) - 1 in group_openers:
+        return True
+    return head.split()[-1] in SHELL_BODY_KEYWORDS
+
+
+def open_groups(cmd):
+    """`cmd` with the parentheses of its `( ... )` subshell groups blanked, so
+    each command inside is judged as written without them. A group runs its
+    commands with the rights they have alone, and what they change in the shell
+    ends with the group, so judging those changes as if they outlasted it errs
+    toward refusing.
+
+    All or nothing: `cmd` comes back unchanged when its parentheses don't pair,
+    or a group is followed by anything _AFTER_GROUP leaves out, such as an
+    input redirect, which would feed every command inside, while the opened
+    text attaches it to the last command only. `((`, `$(`, `<(`, a function's `()` and an array's `=(` open
+    no group. A command with a here-document or a `$'` string stays unchanged."""
+    if '(' not in cmd or '<<' in cmd or "$'" in cmd:
+        return cmd
+    tok = ShellTokenizer(cmd)
+    stack, group_openers, blank = [], set(), []
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        ch, pos = tok.peek(), tok.pos
+        if not tok.in_quotes() and ch == '(':
+            if _opens_group(cmd, pos, cmd[:pos], group_openers):
+                group_openers.add(pos)
+            stack.append(pos)
+        elif not tok.in_quotes() and ch == ')':
+            if not stack:
+                return cmd
+            opener = stack.pop()
+            if opener in group_openers:
+                if not _AFTER_GROUP.match(cmd, pos + 1):
+                    return cmd
+                blank += [opener, pos]
+        tok.advance()
+    if stack or not blank:
+        return cmd
+    chars = list(cmd)
+    for i in blank:
+        chars[i] = ' '
+    return ''.join(chars).strip()
+
+
+def rewrite_for_judging(cmd, keep_groups=False, group_jobs=False):
+    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with the line
+    continuations bash drops removed (so `$\\<newline>(` reads as `$(`), brace
+    expansions written out (expand_braces) and subshell groups opened
+    (open_groups, unless `keep_groups`), all three unless unsure, comments removed and each `&` control operator, which backgrounds the command before
+    it, written as `;`. Other quoted and escaped text is kept as it is, and so are the
+    other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
+    (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
+    rewritten.
 
     `unsure` is True when this scan can't tell how bash reads the command: a `#`
     right after `)`, `|`, `<`, or `>`; any `#` or `&` that follows a `$`,
-    backtick, `(`, `[`, or `{`, which open syntax with its own rules; or a quote
-    left open. A `#` or `&` in doubt stays as written."""
+    backtick, `[`, `{`, or a `(` that opens no subshell group, each of which
+    opens syntax with its own rules; a `#` inside a subshell group, or a `&`
+    there unless `group_jobs`; or a quote left open. A `#` or `&` in doubt stays as written. A `case` pattern's
+    `)` inside a group reads as the group's end; the call still prompts, since
+    `case` is untrusted.
+
+    `group_jobs` reads a `&` inside a subshell group as the control operator
+    too. The hook uses that reading for a command that waits on its jobs
+    (hook.handle_bash)."""
     rewritten = list(cmd)
     unsure = False
-    nested = False  # past an opener that the `unsure` cases above list
+    backgrounded = False
+    nested = False  # past an opener that leaves the rest of the command unsure
+    # groups: for each open `(`, whether it opens a group.
+    # group_openers: the position of every group's `(` seen so far.
+    groups, group_openers = [], set()
+    joins = []  # where each backslash-newline that bash drops starts
     tok = ShellTokenizer(cmd)
     prev = ' '
     while not tok.at_end():
@@ -419,17 +766,30 @@ def rewrite_for_judging(cmd):
             # A backslash-newline joins two lines, so `prev` keeps the character before it.
             if escaped != '\\\n':
                 prev = escaped
+            elif not tok.in_ansi:
+                joins.append(tok.pos - 2)
             continue
         ch = tok.peek()
         tok.update_quote_state()
         if not tok.in_single and ch in ('$', '`'):
             nested = True
         if not tok.in_quotes():
-            nested = nested or ch in ('(', '[', '{')
+            nested = nested or ch in ('[', '{')
+            if ch == '(':
+                # A removed comment is empty strings here; blanks keep the positions.
+                before = ''.join(c or ' ' for c in rewritten[:tok.pos])
+                groups.append(_opens_group(cmd, tok.pos, before, group_openers))
+                if groups[-1]:
+                    group_openers.add(tok.pos)
+                else:
+                    nested = True
+            elif ch == ')' and groups:
+                groups.pop()
             comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
-            background = (ch == '&' and tok.peek(1) not in ('&', '>')
+            background = (ch == '&' and cmd[tok.pos + 1:].replace('\\\n', '')[:1] not in ('&', '>')
                           and prev not in ('<', '>', '|', ';', '&'))
-            if (comment or background) and (nested or (comment and prev in (')', '|', '<', '>'))):
+            in_group = any(groups) and not (group_jobs and background)
+            if (comment or background) and (nested or in_group or (comment and prev in (')', '|', '<', '>'))):
                 unsure = True
             elif comment:
                 while not tok.at_end() and tok.peek() != '\n':
@@ -438,12 +798,22 @@ def rewrite_for_judging(cmd):
                 continue
             elif background:
                 rewritten[tok.pos] = ';'
+                backgrounded = True
         prev = ch
         tok.advance()
-    return ''.join(rewritten), unsure or tok.in_quotes()
+    unsure = unsure or tok.in_quotes()
+    if not unsure:
+        for start in joins:
+            rewritten[start:start + 2] = '', ''
+    text = ''.join(rewritten)
+    if not unsure:
+        text = expand_braces(text)
+        if not keep_groups:
+            text = open_groups(text)
+    return text, unsure, backgrounded
 
 
-def split_segments(cmd, process_substitution=False):
+def split_segments(cmd, process_substitution=False, boundaries=None):
     """Split a compound command into segments on &&, ||, ;, |, and bare newline
     operators, only when those operators appear outside quotes -- matching real
     bash, where an unquoted newline terminates a statement exactly like `;`.
@@ -457,7 +827,11 @@ def split_segments(cmd, process_substitution=False):
     `<(` or `>(` ends the split at that point with an untrusted segment, so the
     call prompts.  The text detectors in enforce.py keep the default, which
     leaves `<(...)` text in place, so a new caller that decides trust must pass
-    the flag."""
+    the flag.
+
+    A `boundaries` list gets `(start, end, operator)` for each `&&`, `||`, `;`
+    and newline of `cmd` itself, the places one command ends and the next
+    starts; a `|` joins the two sides of one pipeline, so it isn't one."""
     segments = []
     inner_segments = []
     current = []
@@ -497,11 +871,15 @@ def split_segments(cmd, process_substitution=False):
                 tok.advance(2)
                 continue
             if two in ('&&', '||'):
+                if boundaries is not None:
+                    boundaries.append((tok.pos, tok.pos + 2, two))
                 segments.append(''.join(current))
                 current = []
                 tok.advance(2)
                 continue
             if tok.peek() in (';', '|', '\n'):
+                if boundaries is not None and tok.peek() != '|':
+                    boundaries.append((tok.pos, tok.pos + 1, tok.peek()))
                 segments.append(''.join(current))
                 current = []
                 tok.advance()
@@ -638,7 +1016,7 @@ class Redirection:
     def feeds_input(self):
         """True when it hands the program input the hook never reads: a file
         other than /dev/null, a here-string, or a here-document."""
-        if self.word() == '/dev/null':
+        if is_null_device(self.word()):
             return False
         return self.operator in _INPUT_OPERATORS or (self.operator == '<&' and not self._copies_stream())
 

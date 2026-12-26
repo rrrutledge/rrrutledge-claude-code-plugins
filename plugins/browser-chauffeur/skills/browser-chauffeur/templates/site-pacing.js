@@ -1,57 +1,89 @@
-// Site pacing - spaces out page loads on sites that answer a burst of them with
-// a human-verification check.
+// Per-site rules for page loads: how far apart they are, whether the browser
+// must say it is an agent, and which pages mean the site wants the agent to stop.
 //
-// WHY: a paced site answers a burst of back-to-back page loads with a human
-// check, while a single page view passes. The check blocks the session until
-// the user clears it by hand, and the checkpoint tab it leaves tends to hang
-// and stall every session's connect.
+// THE LIST: sites.json, keyed by domain and matched with its subdomains.
+// chauffeur.py reads it too. Every field is optional:
+//   gapMs              - minimum ms between page loads
+//   requiresAgentLabel - the site's terms ask an agent to name itself in the
+//                        user agent, so only the browser chauffeur.py launches
+//                        with --site may load it
+//   except             - subdomains the entry leaves alone
+//   checks, refusals   - {paths, text} that recognize the site's human check,
+//                        and its page telling an agent to stay out; a path
+//                        matches as a prefix, a text as a phrase on the page
+//                        in any letter case
 //
-// HOW: each paced site has one slot file shared by every Claude session. A
-// navigation to that site reserves the next free slot under a short lock and
-// waits until it comes up, so loads from all sessions together stay at least
-// the site's gap apart. Two sessions scraping the same site at once is the case
-// this matters most for: the site sees one combined stream, not two.
+// PACING: a paced site answers a burst of back-to-back page loads with a human
+// check, while a single page view passes. Each paced site has one slot file
+// shared by every Claude session. A load reserves the next free slot under a
+// short lock and waits until it comes up, so loads from all sessions together
+// stay at least the gap apart: the site sees one combined stream.
 //
-// WHAT IS PACED: page.goto, reload, goBack and goForward on every tab openTab
+// STOPPING: a check or refusal ends the run. The goto that met it throws, and
+// so does every later load of that site in the same script. A refusal is also
+// recorded for every session, since the site asked the agent itself to stay
+// out; deleting the file named in the error lifts it.
+//
+// WHAT IS COVERED: page.goto, reload, goBack and goForward on every tab openTab
 // opens, findTab returns, or a popup of either spawns. A load a click starts
 // can't be held back once the click lands, so a script awaits
-// waitForSiteSlot(url) before a click that loads a page on a paced site.
+// waitForSiteSlot(url) before a click that loads a page on a listed site. That
+// load is inspected as it arrives, and the next covered load throws.
 //
 // LAYOUT: ~/.claude/browser-chauffeur/pacing/<site>.json holds {next}, the
-// earliest time (ms) the next load may start.
+// earliest time (ms) the next load may start; <site>.refused.json holds {url},
+// the page that refused.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-
-// Site (matched with its subdomains) -> minimum ms between page loads.
-const PACED_SITES = { 'amazon.com': 8000 };
+const { evalIn, withTimeout } = require('./cdp-session');
+const SITES = require('./sites.json');
 
 const PACING_DIR = path.join(os.homedir(), '.claude', 'browser-chauffeur', 'pacing');
 const LOCK_STALE_MS = 5000;
-const MAX_AHEAD_MS = 15 * 60 * 1000;
+const MAX_AHEAD_MS = 2 * 60 * 60 * 1000;
+const INSPECT_TIMEOUT_MS = 10000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const within = (host, domain) => host === domain || host.endsWith(`.${domain}`);
 
-function pacedSite(url) {
+function listedSite(url) {
   let host;
   try {
     host = new URL(url).hostname;
   } catch {
     return null;
   }
-  return Object.keys(PACED_SITES).find(site => host === site || host.endsWith(`.${site}`)) || null;
+  return Object.keys(SITES).find(site =>
+    within(host, site) && !(SITES[site].except || []).some(d => within(host, d))) || null;
+}
+
+// Sites this script has to stop loading, with the reason.
+const halted = new Map();
+
+function throwIfHalted(site) {
+  if (halted.has(site)) throw new Error(halted.get(site));
+  const file = path.join(PACING_DIR, `${site}.refused.json`);
+  if (fs.existsSync(file)) {
+    const { url } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    throw new Error(`SITE REFUSED AGENTS: ${site} told an agent to stay out, at ${url}, so no session loads it. ` +
+      `Only the user can lift this, by having ${file} deleted.`);
+  }
 }
 
 // Reserve the next load slot for url's site and wait for it; a site that is
 // not paced returns at once. The slot file is read and advanced under a lock
 // directory. A lock older than LOCK_STALE_MS belongs to a process that died
 // inside the few-millisecond critical section, so it is broken; past that same
-// deadline the reservation runs unlocked, since pacing is a courtesy to the
-// site and must never stop a script.
+// deadline the reservation runs unlocked, since a pacing failure must never
+// stop a script. A check or refusal does stop it, and throws.
 async function waitForSiteSlot(url) {
-  const site = pacedSite(url);
+  const site = listedSite(url);
   if (!site) return;
+  throwIfHalted(site);
+  const { gapMs } = SITES[site];
+  if (!gapMs) return;
   const file = path.join(PACING_DIR, `${site}.json`);
   const lock = `${file}.lock`;
   let slot;
@@ -81,7 +113,7 @@ async function waitForSiteSlot(url) {
       // stalling every load on the site.
       if (next > Date.now() + MAX_AHEAD_MS) next = 0;
       slot = Math.max(Date.now(), next);
-      fs.writeFileSync(file, JSON.stringify({ next: slot + PACED_SITES[site] }));
+      fs.writeFileSync(file, JSON.stringify({ next: slot + gapMs }));
     } finally {
       if (locked) try { fs.rmdirSync(lock); } catch { /* already broken as stale */ }
     }
@@ -89,19 +121,82 @@ async function waitForSiteSlot(url) {
     return;
   }
   if (slot > Date.now()) await sleep(slot - Date.now());
+  throwIfHalted(site);
 }
 
-const paced = new WeakSet();
+async function userAgentOf(browser) {
+  const session = await browser.newBrowserCDPSession();
+  try {
+    return (await session.send('Browser.getVersion')).userAgent;
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
 
-// Make page's own navigation methods wait for their site's slot. Idempotent.
+async function requireAgentLabel(page, url) {
+  const site = listedSite(url);
+  if (!site || !SITES[site].requiresAgentLabel) return;
+  if (/\bAgent\/\S/.test(await userAgentOf(page.context().browser()))) return;
+  throw new Error(`UNLABELED BROWSER: ${site} asks agents to identify themselves, and this browser does not. ` +
+    `Get the port of the one that does, and rerun with it:\n` +
+    `  python "${path.join(__dirname, 'chauffeur.py').replace(/\\/g, '/')}" --site ${site}`);
+}
+
+// Page text over the page's own CDP session: after a reconnect, Playwright's
+// page.evaluate can run inside an ad frame instead of the page.
+async function pageText(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    return await evalIn(session, undefined, 'document.body ? document.body.innerText : ""');
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
+// Halt the page's site when the page is its human check or its refusal.
+async function inspectPage(page) {
+  const url = page.url();
+  const site = listedSite(url);
+  if (!site) return;
+  const { checks, refusals } = SITES[site];
+  const { pathname } = new URL(url);
+  // An unreadable page leaves the path to decide.
+  const text = await withTimeout(pageText(page), INSPECT_TIMEOUT_MS, 'page text timed out').catch(() => '');
+  const shows = signs => !!signs && ((signs.paths || []).some(p => pathname.startsWith(p)) ||
+    (signs.text || []).some(t => text.toLowerCase().includes(t.toLowerCase())));
+  if (shows(refusals)) {
+    halted.set(site, `SITE REFUSED AGENTS: ${site} told the agent to stay out, at ${url}`);
+    fs.mkdirSync(PACING_DIR, { recursive: true });
+    fs.writeFileSync(path.join(PACING_DIR, `${site}.refused.json`), JSON.stringify({ url }));
+  } else if (shows(checks)) {
+    halted.set(site, `HUMAN CHECK: ${site} asked for a human, so this run loads nothing more there. ` +
+      `Follow SKILL.md "A human check on a site that asks agents to identify themselves".`);
+  } else {
+    return;
+  }
+  // Printed here because a script whose last step is a click makes no later
+  // load to throw from.
+  console.error(halted.get(site));
+}
+
+const covered = new WeakSet();
+
+// Make page's own navigation methods follow their site's rules. Idempotent.
 function pacePage(page) {
-  if (paced.has(page)) return page;
-  paced.add(page);
+  if (covered.has(page)) return page;
+  covered.add(page);
+  page.on('domcontentloaded', () => { inspectPage(page).catch(() => {}); });
   const wrap = (name, urlOf) => {
     const original = page[name].bind(page);
     page[name] = async (...args) => {
-      await waitForSiteSlot(urlOf(args));
-      return original(...args);
+      const url = urlOf(args);
+      await requireAgentLabel(page, url);
+      await waitForSiteSlot(url);
+      const response = await original(...args);
+      await inspectPage(page);
+      const site = listedSite(page.url());
+      if (site) throwIfHalted(site);
+      return response;
     };
   };
   wrap('goto', args => {

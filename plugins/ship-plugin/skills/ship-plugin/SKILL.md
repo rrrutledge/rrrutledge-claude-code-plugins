@@ -1,6 +1,6 @@
 ---
 name: ship-plugin
-description: Ship a PR in any GitHub repo in one command - merge it and fast-forward that repo's main checkout, leaving uncommitted work there in place. For a rrrutledge-claude-code-plugins PR it also waits for the auto-bump on merge and updates the marketplace and plugin cache at the right scope, with plugin-specific post-steps. Use when Russell says "ship it", "ship PR <n>", "/ship-plugin", "merge and pull this", or otherwise wants a PR merged and his local checkout current without spelling out every step.
+description: "Merge a PR in any repo and sync the checkout. Use on \"ship it\", \"ship PR <n>\", or \"merge and pull\"."
 ---
 
 # ship-plugin
@@ -27,6 +27,8 @@ The session handles the two calls a script can't make: leaving a worktree throug
    `python "<base directory>/scripts/ship.py" --pr <n>`, or with no `--pr` for the open PR on the current branch.
    Add `--repo <path to a local checkout>` when the PR lives in a repo other than the one holding the session's working directory.
    Add `--admin` only when Russell explicitly says to override branch protection.
+   Run it as a background command (`run_in_background`): the merge waits on checks and the version bump, and the cache sync can outlast the shell's foreground timeout, so a foreground run gets moved to the background mid-way.
+   The harness notifies you when it exits.
 2. **On exit code 3, leave the worktree and rerun.**
    The script has printed `EXIT_WORKTREE` (docstring step 5 says why).
    Call `ExitWorktree` with `action: keep`.
@@ -35,7 +37,7 @@ The session handles the two calls a script can't make: leaving a worktree throug
    A merge conflict is resolved by merging `origin/main` into the branch, fixing the conflicts, and pushing; then rerun.
    Any other `ERR` goes to Russell as printed.
 4. **Relay the result.**
-   Pass on the script's `PR`, `pulled`, `version`, `live`, and `note` lines.
+   Pass on the script's `PR`, `outcome`, `pulled`, `version`, `live`, and `note` lines.
 
 A PR Russell merged himself still gets its main checkout synced, and for a plugin PR its cache refreshed, by running step 1 on it.
 `python "<base directory>/scripts/ship.py" --sync-only` refreshes the plugin cache alone.

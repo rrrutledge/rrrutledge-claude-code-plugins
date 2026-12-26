@@ -77,50 +77,13 @@ class Provider(ProviderBase):
         every task that has no `Window:` body marker of its own; unset leaves such a task
         unrestricted).
         Called by the poller after construction; harmless with no block at all."""
-        block = self._block(cfg.get("repo"))
+        block = self._config_block(cfg.get("repo"))
         self.calendar = self._str_knob(block, "calendar") or self.calendar
         self.lookahead_hours = self._int_knob(block, "lookahead_hours", self.lookahead_hours)
         self.buffer_minutes = self._int_knob(block, "buffer_minutes", self.buffer_minutes)
         self.lookback_days = self._int_knob(block, "lookback_days", self.lookback_days)
         self.exclude = self._list_knob(block, "exclude")
         self.default_window = self._str_knob(block, "default_window") or None
-
-    @staticmethod
-    def _block(repo):
-        if not repo:
-            return ""
-        try:
-            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            return ""
-        out, in_block = [], False
-        for line in text.splitlines():
-            if re.match(r"^  physical-task\s*:\s*$", line):
-                in_block = True
-                continue
-            if in_block:
-                if re.match(r"^  \S", line) or re.match(r"^\S", line):
-                    break
-                out.append(line)
-        return "\n".join(out)
-
-    @staticmethod
-    def _int_knob(block, key, default):
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(\d+)\s*(?:#.*)?$", block, re.MULTILINE)
-        return int(m.group(1)) if m else default
-
-    @staticmethod
-    def _str_knob(block, key):
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(.+?)\s*(?:#.*)?$", block, re.MULTILINE)
-        return m.group(1).strip().strip('"\'') if m else None
-
-    @staticmethod
-    def _list_knob(block, key):
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*\[(.*?)\]\s*$", block, re.MULTILINE)
-        if not m or not m.group(1).strip():
-            return []
-        return [x.strip().strip('"\'') for x in m.group(1).split(",") if x.strip()]
 
     # --------------------------------------------------------------- reads
     def _due_tasks(self):
@@ -225,14 +188,15 @@ class Provider(ProviderBase):
         safe_tail = re.sub(r"[^A-Za-z0-9]", "", item["id"])[-10:]
         return f"{self.name}-{slug(item['subject'])}-{safe_tail}"
 
+    holds_by_correspondent = True
+
     def correspondent(self, item):
         # Every physical task shares ONE identity, not a per-item one: Russell can only physically do
         # one task at a time, so a second eligible task must wait behind whichever one already has an
-        # open worker session - the same hold the poller uses to keep two messages from the same person out
-        # of dispatch together (see provider_base.ProviderBase.correspondent / run-poller.py's
-        # held_for_correspondent). Returning a constant here reuses that existing mechanism instead of
-        # needing a bespoke single-flight lock: once the open task's worker session closes (started, finished, or
-        # deferred - see CLEAR), the hold releases and the next-longest eligible task dispatches.
+        # open worker session. With holds_by_correspondent on, the poller's dispatch hold (run-poller.py's
+        # hold_identity / held_for_correspondent) is that single-flight lock: once the open task's worker
+        # session closes (started, finished, or deferred - see CLEAR), the hold releases and the
+        # next-longest eligible task dispatches.
         return "physical-task"
 
     def capture(self, item, iid, runtime_dir):

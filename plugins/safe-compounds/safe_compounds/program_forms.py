@@ -7,20 +7,26 @@ every other form prompts. approve.py runs these rules before the trusted-name
 check, so a name trusted in config or settings.json is still judged here.
 
 Where a rule lets a program write a file, the file must sit where cp and mv may
-write (commands._dest_allowed): the working directory, a worktree, a `.tmp`
-folder, the Claude jobs dir, ~/.claude/plugins, or a settings.json allowed-edit
-path. rm gets the narrower set in _deletable.
+write (commands._dest_allowed): the working directory, a trusted location, a
+worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm has its
+own set, in _rm_ok.
 """
+import json
 import os
 import re
 
 from . import procs
-from .commands import _dest_allowed
+from .config import get_config
+from .checks import _git_read
+from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
-    is_path_within_claude_plugins, is_path_within_cwd, is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under,
-    resolve_against_cwd,
+    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
+    is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, local_script_path,
+    path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
 )
-from .shell import bash_words, split_leading_assignments, split_options
+from .process_prompt import _claude_dir
+from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
+from .wildcards import quote_fixed_start_wildcards
 
 
 def _writable(path):
@@ -32,36 +38,146 @@ def _cwd():
 
 
 # ------------------------------------------------------------------ rm --------
+_REPO_SCAN_LIMIT = 5000
+# Temp folders hold big throwaway trees (node_modules, build output); past this
+# the scan would risk the hook's timeout, so the delete prompts instead.
+_TEMP_SCAN_LIMIT = 50000
+
+
+def _is_bare_repo(dirs, files):
+    return 'HEAD' in files and 'objects' in dirs and 'refs' in dirs
+
+
+def _takes_no_repo(path, limit):
+    """True if deleting `path` takes no repo with it: it holds no `.git` and no
+    bare repo (HEAD, objects/ and refs/ together) at any depth, so it is
+    neither a repo's top folder nor a folder holding a nested repo or linked
+    worktree, and it holds no more than `limit` entries. A folder the scan
+    can't read counts as holding a repo, since one could be inside it. The
+    path is read through paths.real_path_keep_last."""
+    real = real_path_keep_last(path)
+    if not real:
+        return False
+
+    def stop(error):
+        raise error
+
+    seen = 0
+    try:
+        for _, dirs, files in os.walk(real, onerror=stop):
+            seen += len(dirs) + len(files)
+            if (seen > limit or _is_bare_repo(dirs, files)
+                    or any(name.lower() == '.git' for name in dirs + files)):
+                return False
+    except OSError:
+        return os.path.isfile(real) or not os.path.lexists(real)
+    return True
+
+
 def _deletable(path):
-    """The write areas less the settings.json allowed-edit paths, which can
-    cover whole trees such as every repo under ~/Dev (an edit there can be
-    undone, a deletion can't), and less a worktree the same command adds,
-    since `git worktree add <dir>; rm -rf <dir>` names any folder."""
-    return (is_path_within_cwd(path) or is_path_within_claude_plugins(path)
-            or is_within_claude_jobs_dir(path) or is_within_any_tmp_dir(path))
+    """The working directory, the plugins folder, a temp folder
+    (paths.is_in_temp_location), and the inside of any git work tree, the last
+    two only when the delete takes no repo with it and is small enough to
+    check (_takes_no_repo). A link is judged as the link, which is what rm
+    removes. The settings.json allowed-edit paths don't count by themselves,
+    since they can cover folders outside any repo, and neither does a worktree
+    the same command adds, since `git worktree add <dir>; rm -rf <dir>` names
+    any folder."""
+    if is_path_within_cwd(path) or is_path_within_claude_plugins(path):
+        return True
+    if is_in_temp_location(path):
+        return _takes_no_repo(path, _TEMP_SCAN_LIMIT)
+    return is_in_git_work_tree(path, keep_last=True) and _takes_no_repo(path, _REPO_SCAN_LIMIT)
 
 
-_RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs')
+_RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs', '~/.claude-backup/jobs')
+
+
+def _holds_protected_root(target):
+    """True if `target` is, or is a folder above, the working directory, the
+    plugins or jobs root, a system temp root, or Claude Code's own folder in
+    system temp."""
+    resolved = resolve_against_cwd(target)
+    roots = [(_cwd(), True)] + [(os.path.expanduser(r), True) for r in _RM_PROTECTED_ROOTS]
+    roots += system_temp_roots() + claude_temp_dirs()
+    return any(path_under(root, resolved if resolve else target, resolve_cwd=False) for root, resolve in roots)
+
+
+_RM_NO_RECURSE_FLAGS = {'-f', '-v', '--force', '--verbose'}
+_WILDCARD_MARKS = ''.join(WILDCARDS.values())
+# The owner file Word keeps beside an open document, named `~$` plus the tail
+# of the document's name.
+_WORD_LOCK_FILE = re.compile(r'(.*[\\/])?~\$[^\\/]*\.(?:doc|docx|docm|dot|dotx|dotm|rtf)', re.IGNORECASE | re.DOTALL)
+
+
+def _one_match(target):
+    """A stand-in for one file a wildcard target could match: a plain name in
+    the same folder, or None when the pattern could match more than files in
+    that one folder picked out by literal text. The wildcard must sit in the
+    last part, beside literal text that has a letter or digit, since text such
+    as a lone `.` picks out nearly every file. That part can't start with `.`,
+    which would match dot files and folders. With no folder in front it must
+    start with literal text other than `-`, so no matched file name is read as
+    an option."""
+    folder, name = re.match(r'(.*[\\/])?(.*)\Z', target, re.DOTALL).groups(default='')
+    if any(mark in folder for mark in _WILDCARD_MARKS):
+        return None
+    if not any(c.isalnum() for c in name if c not in _WILDCARD_MARKS) or name.startswith('.'):
+        return None
+    if not folder and name.startswith(('-', *_WILDCARD_MARKS)):
+        return None
+    return folder + 'wildcard-match'
+
+
+def _is_own_worktree_tmp(target):
+    """True if `target` is the `.tmp` folder at the top of a linked worktree of
+    this session's (paths.is_own_linked_worktree) and holds no repo. Links are
+    followed, so a `.tmp` linking elsewhere is judged where it lands."""
+    local = local_script_path(os.path.expanduser(target))
+    if not local:
+        return False
+    real = os.path.realpath(local)
+    return (os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
+            and _takes_no_repo(target, _TEMP_SCAN_LIMIT))
 
 
 def _rm_ok(args):
-    """Delete only inside _deletable. The working directory, the plugins and
-    jobs roots, any folder above one of them, a `.git` folder, and a `.tmp`
-    folder as a whole always prompt: each removes far more than one task's
-    own files. Folder names are matched without case, as Windows matches
-    them. A glob or brace never reaches here (is_program_form_safe)."""
-    _, targets = split_options(args, set())
-    if not targets:
+    """Delete only inside _deletable, or, with no flag but -f or -v (or
+    --force, --verbose; without -r rm removes no folder), inside a folder whose
+    deletes can be undone (paths.is_in_recoverable_delete_dir). A protected
+    root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
+    always prompt: each removes far more than one task's own files. The exception is
+    the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
+    Folder names are matched without case, as Windows matches them.
+    A wildcard over trusted files arrives written out (wildcards.py). Any other
+    `*` or `?` passes only with those flags, and in the pattern _one_match reads;
+    the folder is then judged as for one file in it. A brace or `[...]` never reaches here
+    (is_program_form_safe).
+
+    A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
+    --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
+    variable bash would expand has already been expanded or has prompted."""
+    opts, targets = split_options(args, set())
+    # A wildcard in an option word could match a file named like any option.
+    if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
         return False
+    no_recurse = all(name in _RM_NO_RECURSE_FLAGS for name, _ in opts)
     for target in targets:
-        if not _deletable(target):
+        if any(mark in target for mark in _WILDCARD_MARKS):
+            if not no_recurse:
+                return False
+            target = _one_match(target)
+            if target is None:
+                return False
+        lock = _WORD_LOCK_FILE.fullmatch(target)
+        if lock and no_recurse:
+            target = (lock.group(1) or '') + 'word-lock-file'
+        if _holds_protected_root(target):
             return False
-        resolved = resolve_against_cwd(target)
+        if not (_deletable(target) or (no_recurse and is_in_recoverable_delete_dir(target))):
+            return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
-        roots = [_cwd()] + [os.path.expanduser(r) for r in _RM_PROTECTED_ROOTS]
-        if any(path_under(root, resolved, resolve_cwd=False) for root in roots):
-            return False
-        if '.git' in parts or parts[-1] == '.tmp':
+        if '.git' in parts or (parts[-1] == '.tmp' and not _is_own_worktree_tmp(target)):
             return False
         # Windows also opens a folder by its 8.3 short name (GIT~1) or with a
         # trailing dot or space, which would slip past the name checks above.
@@ -96,15 +212,22 @@ WRITER_SPECS = {
 }
 
 
-def _writer_ok(command, args):
+def writer_outputs(command, args):
+    """(options, output files) of a WRITER_SPECS program's args."""
     spec = WRITER_SPECS[command]
     opts, positionals = split_options(args, spec.get('valued', set()))
-    if any(name in spec.get('refuse', ()) for name, _ in opts):
-        return False
-    if not all(_writable(value) for name, value in opts if name in spec.get('outputs', ())):
-        return False
+    outputs = [value for name, value in opts if name in spec.get('outputs', ())]
     first = spec.get('positional_outputs')
-    return first is None or all(_writable(p) for p in positionals[first:])
+    if first is not None:
+        outputs += positionals[first:]
+    return opts, outputs
+
+
+def _writer_ok(command, args):
+    opts, outputs = writer_outputs(command, args)
+    if any(name in WRITER_SPECS[command].get('refuse', ()) for name, _ in opts):
+        return False
+    return all(_writable(path) for path in outputs)
 
 
 # --------------------------------------------------------------- pandoc -------
@@ -160,48 +283,133 @@ def _decktape_ok(args):
 
 
 # --------------------------------------------------------------- yt-dlp -------
-# Each runs another program, loads code or options from elsewhere, reads the
-# browser's cookies, writes to a path given apart from its option
-# (--print-to-file TEMPLATE FILE), or replaces yt-dlp itself.
+# Of the options on `yt-dlp --help`, these prompt:
+#   --exec*, --netrc-cmd, --downloader*, --external-downloader*, --postprocessor-args, --ppa,
+#     --ffmpeg-location, --js-runtimes               run a program or hand it arguments
+#   --config-location(s), --plugin-dirs, --use-postprocessor, --alias
+#                                                    load options or code from elsewhere
+#   --remote-components                              downloads code and runs it
+#   --cookies-from-browser                           reads the browser's cookies
+#   --enable-file-urls                               copies any local file, credentials included
+#   --rm-cache-dir                                   deletes a folder tree
+#   --mark-watched                                   changes the account's watch history
+#   -U, --update, --update-to                        replace yt-dlp itself
+#   --compat-options with allow-unsafe-ext or all    lets the server pick an executable extension
 _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
                  '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
                  '--config-locations', '--plugin-dirs', '--cookies-from-browser',
-                 '--use-postprocessor', '--ffmpeg-location', '--print-to-file', '--alias',
-                 '--downloader-args', '--external-downloader-args',
+                 '--use-postprocessor', '--ffmpeg-location', '--alias',
+                 '--downloader-args', '--external-downloader-args', '--js-runtimes',
+                 '--remote-components', '--enable-file-urls', '--rm-cache-dir', '--mark-watched',
                  '-U', '--update', '--update-to'}
-_YTDLP_WRITES = {'-o', '--output', '-P', '--paths', '--cookies', '--download-archive', '--cache-dir'}
+# yt-dlp places these and each `--print-to-file` FILE under the `-P` folders, and
+# each typed `-P` folder under the home one. The home folder and the other
+# _YTDLP_WRITES paths are relative to the working directory.
+_YTDLP_TEMPLATES = {'-o', '--output'}
+_YTDLP_WRITES = {'-P', '--paths', '--cookies', '--download-archive', '--cache-dir'} | _YTDLP_TEMPLATES
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
 # refused names sit in the valued set too: split_options maps a prefix only onto
-# a valued name.
-_YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
+# a valued name. `--print` sits there so it isn't read as short for `--print-to-file`.
+_YTDLP_VALUED = ({'-f', '-a', '--format', '--batch-file', '--print', '--print-to-file', '--compat-options'}
+                 | _YTDLP_REFUSE | _YTDLP_WRITES)
+# The `TYPES:` prefix of -o and -P, which yt-dlp reads in any case. Two characters
+# at least, so a drive letter stays in the path.
+_YTDLP_TYPES = re.compile(r'^([a-z_+,]{2,}):', re.IGNORECASE)
+
+
+def _ytdlp_print_files(args):
+    """The FILE of each `--print-to-file TEMPLATE FILE`, None for one that is
+    missing. The words stay in `args`, so split_options still judges each."""
+    files = []
+    for i, arg in enumerate(args):
+        name, joined, _ = arg.partition('=')
+        if len(name) > len('--print') and '--print-to-file'.startswith(name):
+            at = i + (1 if joined else 2)
+            files.append(args[at] if at < len(args) else None)
+    return files
+
+
+def _ytdlp_under(folder, path):
+    """Where yt-dlp puts `path` when `folder` is a `-P` folder."""
+    path = os.path.expanduser(path)
+    if not folder or path.startswith(('/', '\\')) or os.path.isabs(path):
+        return path
+    return os.path.join(os.path.expanduser(folder), path)
+
+
+def _ytdlp_literal(path):
+    """True when yt-dlp uses `path` as written: it expands `$NAME` and `%NAME%`
+    itself, even from a quoted word. A template field, `%(title)s`, passes."""
+    return '$' not in path and not re.search(r'%[A-Za-z_][^%]*%', path)
 
 
 def _ytdlp_ok(args):
-    """Download into the write areas. The options in _YTDLP_REFUSE prompt."""
+    """Download into the write areas. An output template and a
+    `--print-to-file` FILE are judged under each `-P` folder, where yt-dlp puts
+    them. The options in _YTDLP_REFUSE prompt."""
     opts, _ = split_options(args, _YTDLP_VALUED)
+    home, typed, templates, written = '', [], [], []
     for name, value in opts:
         if name in _YTDLP_REFUSE:
             return False
-        if name in _YTDLP_WRITES:
-            path = value.split(':', 1)[1] if re.match(r'^[a-z+]+:', value) else value
-            if path != '-' and not _writable(path):
-                return False
-    return True
+        if name == '--compat-options' and {'all', 'allow-unsafe-ext'} & {v.strip() for v in value.lower().split(',')}:
+            return False
+        if name not in _YTDLP_WRITES:
+            continue
+        kind = None
+        if name in _YTDLP_TEMPLATES or name in ('-P', '--paths'):
+            match = _YTDLP_TYPES.match(value)
+            if match:
+                kind, value = match[1].lower(), value[match.end():]
+        if name in _YTDLP_TEMPLATES:
+            templates.append(value)
+        elif name not in ('-P', '--paths'):
+            written.append(value)
+        elif kind in (None, 'home'):
+            home = value
+        else:
+            typed.append(value)
+    files = _ytdlp_print_files(args)
+    if None in files or not all(map(_ytdlp_literal, [home, *typed, *templates, *written, *files])):
+        return False
+    folders = [home] + [_ytdlp_under(home, folder) for folder in typed]
+    written += [folder for folder in folders if folder]
+    written += [_ytdlp_under(folder, path) for folder in folders for path in templates + files if path != '-']
+    return all(path == '-' or _writable(path) for path in written)
 
 
 # --------------------------------------------------------------- awk ----------
 _AWK_OPTIONS = {'-F', '-v', '--field-separator', '--assign'}
-_REGEX_OPENERS = set('(,~!{};&|\n')
+_REGEX_OPENERS = set('(,~!{};&|=?:\n')
+# The regex pattern fails on an unescaped `/` inside brackets, since awks differ on whether it ends the regex.
+_AWK_LITERALS = {'"': re.compile(r'"(?:\\.|[^"\\\n])*"'),
+                 '/': re.compile(r'/(?:\\.|\[\^?\]?(?:\\.|\[:[a-z]+:\]|[^]\\/\n])*\]|[^/\\[\n])*/')}
+# The text before a `/` ends in `]`, a whole name, or a whole number.
+_AWK_VALUE_END = re.compile(r'(\]|(?<![\w.])(?:[A-Za-z_]\w*|(?:\d+\.)?\d+))[ \t]*\Z')
+# The words a regex can directly follow, so a `/` after one is no sure division.
+_AWK_KEYWORDS = {'print', 'printf', 'return', 'case', 'else', 'do', 'in', 'exit', 'getline', 'delete'}
 
 
 def _blank_awk_literals(program):
     """Return the awk program with comments and string and regex literal
     contents removed, so a `|` or `>` inside "..." or /.../ isn't read as
-    code, and line continuations joined, so one statement stays on one line."""
+    code, and line continuations joined, so one statement stays on one line.
+    A `/` after one of _REGEX_OPENERS opens a regex, and any other is read as
+    division. None where that reading could hide code: a backslash-newline
+    that splits a word or ends a comment, a literal with no clear end, or an
+    unsure "division" whose span to the next `/` holds `"`, `#`, `;`, `{` or
+    `}`, or ends in one of _REGEX_OPENERS, since as a regex (`print /;/`,
+    `print /,/`) it would hide or split code. A division is sure when it
+    follows a value (`]`, a number, or a name outside _AWK_KEYWORDS) and no
+    unsure one comes before it on its line."""
+    # A backslash joins two halves of a word, but never extends a comment.
+    if re.search(r'\w\\\n\w|#[^\n]*\\\n', program):
+        return None
     program = program.replace('\\\n', ' ')
     out = []
     prev = ''
     i = 0
+    unsure = False  # an unsure division earlier on this line
     while i < len(program):
         char = program[i]
         if char == '#':
@@ -209,14 +417,22 @@ def _blank_awk_literals(program):
             i = len(program) if end < 0 else end
             continue
         if char == '"' or (char == '/' and (prev == '' or prev in _REGEX_OPENERS)):
-            stops = '"' if char == '"' else '/\n'
-            j = i + 1
-            while j < len(program) and program[j] not in stops:
-                j += 2 if program[j] == '\\' else 1
+            literal = _AWK_LITERALS[char].match(program, i)
+            if not literal:
+                return None
             out.append(char * 2)
             prev = char
-            i = j + 1
+            i = literal.end()
             continue
+        if char == '/':
+            value = _AWK_VALUE_END.search(''.join(out))
+            if unsure or not value or value[1] in _AWK_KEYWORDS:
+                unsure = True
+                span = re.match(r'/([^/\n]*)/', program[i:])
+                if span and (re.search(r'["#;{}]', span[1]) or span[1].rstrip()[-1:] in _REGEX_OPENERS):
+                    return None
+        if char == '\n':
+            unsure = False
         out.append(char)
         if char == '\n' or not char.isspace():
             prev = char
@@ -224,17 +440,38 @@ def _blank_awk_literals(program):
     return ''.join(out)
 
 
+def _input_wildcard_ok(operand):
+    """True for an operand a program only reads that holds no wildcard, or
+    holds one after literal text other than `-`, so no file name it matches
+    can be read as an option."""
+    return not any(mark in operand for mark in _WILDCARD_MARKS) or not operand.startswith(('-', *_WILDCARD_MARKS))
+
+
 def _awk_ok(args):
     """Approve an awk program given on the command line that only reads input
     and prints to stdout. `system()`, a pipe to or from a command, `print >`
     to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
-    does every option besides -F and -v (-f program files, -i inplace)."""
+    does every option besides -F and -v (-f program files, -i inplace). gawk
+    opens a network connection for a `/inet/...` file name, so such an input
+    file, every `getline <` (the file name can be built at run time), and ARGV or
+    SYMTAB, which change the files read, prompt too. A
+    wildcard may sit in an input file (_input_wildcard_ok); in an option or
+    the program it prompts, since the matched names would shift what awk runs."""
     opts, positionals = split_options(args, _AWK_OPTIONS)
     if any(name not in _AWK_OPTIONS for name, _ in opts) or not positionals:
         return False
+    if any(mark in word for word in [value for _, value in opts] + positionals[:1] for mark in _WILDCARD_MARKS):
+        return False
+    if not all(map(_input_wildcard_ok, positionals[1:])):
+        return False
     code = _blank_awk_literals(positionals[0])
+    if code is None or any(re.match(r'/inet[46]?/', operand) for operand in positionals[1:]):
+        return False
+    # A line ending in one of these carries its statement on to the next.
+    code = re.sub(r'([,&|?:(])\s*\n', r'\1 ', code)
     return not (re.search(r'\bsystem\s*\(', code) or re.search(r'(?<!\|)\|(?!\|)', code)
-                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or '@' in code)
+                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or re.search(r'\bgetline\b[^;{}\n]*<', code)
+                or re.search(r'\b(ARGV|SYMTAB)\b', code) or '@' in code)
 
 
 # --------------------------------------------------------------- find ---------
@@ -242,8 +479,12 @@ _FIND_WRITES = {'-delete', '-fprint', '-fprint0', '-fprintf', '-fls'}
 
 
 def _find_ok(args):
-    """Search freely; `-delete` and the actions that write a file prompt."""
-    return not any(a in _FIND_WRITES for a in args)
+    """Search freely; `-delete` prompts, as does an action that writes a file
+    other than /dev/null.
+    An unquoted wildcard is read as written where no match of it can be an
+    action (wildcards.quote_fixed_start_wildcards)."""
+    return not any(a in _FIND_WRITES and (a == '-delete' or not is_null_device(''.join(args[i + 1:i + 2])))
+                   for i, a in enumerate(args))
 
 
 # --------------------------------------------------------------- kill ---------
@@ -281,6 +522,72 @@ def _fsutil_ok(args):
     if len(words) < 2 or words[0] == 'fsinfo':
         return True
     return words[1].startswith('query') or words[1] in _FSUTIL_READ_VERBS
+
+
+# ------------------------------------------------------------- powercfg -------
+# Every command `powercfg /?` lists, judged once. These only print:
+_POWERCFG_READ_COMMANDS = {
+    'list', 'l', 'query', 'q', 'queryaltitudes', 'qa', 'getactivescheme', 'aliases', 'availablesleepstates',
+    'a', 'devicequery', 'lastwake', 'waketimers', 'requests', 'getsecuritydescriptor', '?', 'help',
+}
+_POWERCFG_VALUE_COMMANDS = {'setacvalueindex', 'setdcvalueindex'}
+_POWERCFG_OVERLAYS = {f'overlay_scheme_{name}' for name in ('current', 'high', 'max', 'min', 'none')}
+# Prompt for everything else, each for what it does:
+#   setacvalueindex, setdcvalueindex outside the current plan's processor settings   can turn off the
+#                                    password on wake, or change what sleep, the lid and the buttons do
+#   setactive, s to another plan     switches every setting at once, those included
+#   change, x, hibernate, h          change sleep and hibernate behavior
+#   delete, d, deletesetting         delete a plan or a setting
+#   changename, duplicatescheme, import                  edit the set of plans
+#   setsecuritydescriptor            changes who may change power settings
+#   deviceenablewake, devicedisablewake, requestsoverride   change how devices and programs affect
+#                                    sleep
+#   powerthrottling other than list, or disable and reset of one named program   not a documented form
+#   export, energy, batteryreport, sleepstudy, srumutil, systemsleepdiagnostics, systempowerreport,
+#   provisioningxml, pxml            write a file
+
+
+def _powercfg_switch(word):
+    """The lowercase name of a `/x`, `-x`, or `//x` switch, or None."""
+    match = re.match(r'(?://?|-)([a-z]+|\?)$', word.lower())
+    return match[1] if match else None
+
+
+def _powercfg_ok(args):
+    """Approve powercfg's lookups, and tuning the processor settings of the
+    current plan: `/setacvalueindex` or `/setdcvalueindex` with `SCHEME_CURRENT
+    SUB_PROCESSOR <setting> <number>`, and `/setactive SCHEME_CURRENT` to apply
+    it. Those change only speed, heat and battery use on this machine, and
+    setting the old number back undoes them.
+
+    Also approve `/powerthrottling list`, and `/powerthrottling disable` or
+    `reset` naming one program with `/path <file>` or `/pfn <package>`. That
+    changes only that program's speed and battery use, and `reset` undoes
+    `disable`.
+
+    Also approve `/overlaysetactive` with one built-in `OVERLAY_SCHEME_*` name.
+    It moves the Windows power mode slider on this machine, which changes only
+    speed and battery use, and setting the old mode again undoes it. `powercfg /?`
+    leaves this command out.
+
+    A command or option may be spelled `/x`, `-x`, or `//x` (Git Bash's way to
+    pass `/x`)."""
+    if not args:
+        return False
+    command, rest = _powercfg_switch(args[0]), [a.lower() for a in args[1:]]
+    if command in _POWERCFG_READ_COMMANDS:
+        return True
+    if command == 'powerthrottling':
+        if rest == ['list']:
+            return True
+        return (len(rest) == 3 and rest[0] in ('disable', 'reset')
+                and _powercfg_switch(rest[1]) in ('path', 'pfn'))
+    if command == 'overlaysetactive':
+        return len(rest) == 1 and rest[0] in _POWERCFG_OVERLAYS
+    if command in ('setactive', 's'):
+        return rest == ['scheme_current']
+    return (command in _POWERCFG_VALUE_COMMANDS and len(rest) == 4
+            and rest[:2] == ['scheme_current', 'sub_processor'] and rest[3].isdigit())
 
 
 # --------------------------------------------------------------- snyk ---------
@@ -350,40 +657,61 @@ _CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-pe
                   '--allowedTools', '--allowed-tools', '--settings', '--mcp-config', '--plugin-dir',
                   '--permission-prompt-tool'}
 # Every subcommand `claude --help`, `claude <subcommand> --help` and the CLI reference list, judged once.
-# Approved in any form (their --help lists no flag that writes or follows, and `auto-mode critique`
-# calls the model, as `-p` does):
+# Approved in any form (their --help lists no flag that writes or follows; `auto-mode critique`
+# makes one model call and changes nothing):
 _CLAUDE_READ_COMMANDS = {
     ('doctor',), ('logs',), ('auth', 'status'), ('daemon', 'status'),
     ('auto-mode', 'config'), ('auto-mode', 'defaults'), ('auto-mode', 'critique'),
     ('mcp', 'list'), ('mcp', 'get'),
     ('plugin', 'list'), ('plugin', 'details'), ('plugin', 'validate'), ('plugin', 'marketplace', 'list'),
 }
-# Approved only with the flag that turns them into a preview, and no flag but those their --help pages list
-# as selecting what to preview (`--all` for purge, `-m` and `--remote` for tag), so `--yes`, `--push`,
-# `--force` and any flag not seen prompt:
-_CLAUDE_PREVIEW_COMMANDS = {('import',), ('purge',), ('plugin', 'tag')}
-_CLAUDE_PREVIEW_FLAG = '--dry-run'
-_CLAUDE_PREVIEW_FLAGS = {_CLAUDE_PREVIEW_FLAG, '--all', '-m', '--message', '--remote'}
+# Approved only with the flag that makes them safe, given bare, and no flag outside the listed set, so any
+# flag not seen prompts. Each maps to (that flag, the flags allowed).
+# `--dry-run` turns these into a preview; the others are those their --help pages list as selecting what to
+# preview (`--all` for purge, `-m` and `--remote` for tag), so `--yes`, `--push` and `--force` prompt:
+_CLAUDE_PREVIEW_FLAGS = {'--dry-run', '--all', '-m', '--message', '--remote'}
+# `daemon stop --keep-workers` (and `--any`, which adds a transient daemon) leaves the detached sessions
+# running and the supervisor restarts on demand, so the effect is local and recoverable; without
+# `--keep-workers` it terminates every background session:
+_CLAUDE_FLAG_GATED = {
+    ('import',): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('purge',): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('plugin', 'tag'): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('daemon', 'stop'): ('--keep-workers', {'--keep-workers', '--any'}),
+}
 # Approved unless the flag that makes them write is present:
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
+# Approved with one session id and no flag (`rm` also with `--discard-unpushed`, as
+# _discards_only_commits says). The conversation is kept, and a session stopped or restarted
+# mid-task can recover. `rm` keeps the conversation too, and Claude Code refuses to delete a worktree
+# holding unpushed or uncommitted work unless a flag says to.
+# Gitignored files in that worktree go with it, the accepted loss for anything in a Git work tree.
+# Through `xargs`, `stop` and `kill` also take unseen ids (REVERSIBLE_FOR_UNSEEN_ARGS in approve.py).
+# `respawn --all` restarts every running session, so blocks.json blocks it:
+_CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
-#   rm, stop|kill, respawn                  end or restart another live session mid-turn
 #   auth login|logout, setup-token          sign in or out, or mint a credential
 #   auto-mode reset                         writes the user settings file
 #   install, update|upgrade                 replace the Claude binary
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
-#   daemon run|stop|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
+#                                           (an update from a `trusted_marketplaces` marketplace is approved)
+#   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
+#                                           (the exact `daemon stop --help|-h` is approved, below)
 #   import, purge, plugin tag without --dry-run   write or delete
 #   ultrareview                             a billed cloud review the user starts deliberately
 # `--help` is approved only for these pages, besides the read-only subcommands above: several
 # subcommands parse their own arguments, so `claude rm <id> --help` could remove the session, and
-# only `claude <page> --help` was seen to print.
+# only `claude <page> --help`, with nothing between the page and the flag, is trusted to just print.
+# `plugin enable` and the nested aliases are listed as sharing their group's help handling, unrun.
+# `daemon stop --help` is trusted to just print, unrun, by Russell's decision. It is matched as the exact
+# call, flag last: the page match below ignores where the flag sits.
+_CLAUDE_EXACT_HELP = (['daemon', 'stop', '--help'], ['daemon', 'stop', '-h'])
 _CLAUDE_HELP_PAGES = (
     {(name,) for name in (
         'agents', 'attach', 'auth', 'auto-mode', 'daemon', 'gateway', 'import', 'install',
@@ -392,22 +720,146 @@ _CLAUDE_HELP_PAGES = (
     | {(group, sub) for group, subs in {
         'auth': ('login', 'logout'),
         'auto-mode': ('reset',),
-        'mcp': ('serve', 'login'),
-        'plugin': ('marketplace', 'tag', 'test', 'configure', 'prune', 'eval'),
-    }.items() for sub in subs})
+        'mcp': ('serve', 'login', 'logout', 'add', 'add-json', 'add-from-claude-desktop', 'remove',
+                'reset-project-choices'),
+        'plugin': ('marketplace', 'tag', 'test', 'configure', 'prune', 'autoremove', 'eval', 'install',
+                   'i', 'uninstall', 'remove', 'update', 'enable', 'disable', 'init', 'new',
+                   'restore-set-aside'),
+    }.items() for sub in subs}
+    | {('plugin', 'marketplace', sub) for sub in ('add', 'remove', 'rm', 'update')})
 _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--model', '--fallback-model',
                   '--system-prompt', '--append-system-prompt', '--max-turns', '--resume', '-r',
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
 
 
+def plugin_update_target(args):
+    """The marketplace a `claude` call updates from, given its words after the program: `plugin
+    marketplace update <name>`, or `plugin update <plugin>@<name>` with an optional `--scope`/`-s`, each
+    with an optional `--json`. None for any other call, so one with no name, or with a flag such as
+    `--yes` or `--accept-command` that accepts a marketplace's own install command, is not an update
+    this reads."""
+    if args[:1] not in (['plugin'], ['plugins']):
+        return None
+    if args[1:3] == ['marketplace', 'update']:
+        rest, valued = args[3:], ()
+    elif args[1:2] == ['update']:
+        rest, valued = args[2:], ('-s', '--scope')
+    else:
+        return None
+    names = []
+    words = iter(rest)
+    for word in words:
+        if word in valued:
+            next(words, None)
+        elif word.startswith('-'):
+            if word != '--json' and not (valued and word.startswith('--scope=')):
+                return None
+        else:
+            names.append(word)
+    if len(names) != 1:
+        return None
+    if not valued:
+        return names[0]
+    return names[0].partition('@')[2] or None
+
+
+_CLAUDE_JOB_ID = re.compile(r'[0-9a-f]{8}')
+_CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
+
+
+_lead_words = []
+
+
+def note_lead_segment(segments):
+    """Hold the words of the command's first segment, the one call that runs on
+    the files as the hook reads them. A command that discards twice holds none,
+    since the second call would match the first's words."""
+    global _lead_words
+    once = sum('--discard-unpushed' in segment for segment in segments) == 1
+    _lead_words = bash_words((strip_redirections(segments[0]) or '').strip()) or [] if once else []
+
+
+def _leads_command(args):
+    return bool(_lead_words) and checked_program(_lead_words[0]) == 'claude' and _lead_words[1:] == args
+
+
+def _discards_only_commits(job, value):
+    """True when `claude rm <job> --discard-unpushed <commit>@<worktree-id>`
+    can lose nothing but commits that `git branch <name> <commit>` brings back
+    until git prunes them, the loss `git branch -D` is approved with. Read live
+    from the job's record and its worktree:
+
+    - the worktree is a linked one, checked out at the commit the call names
+    - no uncommitted or untracked file, and no file marked assume-unchanged or
+      skip-worktree, whose edits `git status` hides
+    - no submodule, whose unpushed commits are stored inside the worktree's
+      git folder and go with it
+    - the job's branch, if it still exists, holds no commit the named one lacks
+    - no ref private to the worktree (`refs/worktree`, `refs/bisect`,
+      `refs/rewritten`), which goes with it
+    - no rebase, `am`, or autostashed merge under way, whose stashed edits only
+      the git folder points at
+
+    Ignored files go with the worktree, as under a plain `claude rm`, and so
+    does its HEAD reflog, which lists only commits HEAD has already left."""
+    commit = _CLAUDE_DISCARD_VALUE.fullmatch(value)
+    if not commit or not _CLAUDE_JOB_ID.fullmatch(job):
+        return False
+    try:
+        with open(os.path.join(_claude_dir(), 'jobs', job, 'state.json'), encoding='utf-8') as f:
+            record = json.load(f)
+        folder, branch = record['worktreePath'], record['worktreeBranch']
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not (isinstance(folder, str) and isinstance(branch, str) and os.path.isabs(folder) and branch):
+        return False
+    # git runs the programs a repository's own config names while it reads (checks.py).
+    if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
+        return False
+    found = (_git_read(folder, 'rev-parse', '--show-toplevel', '--absolute-git-dir', 'HEAD') or '').splitlines()
+    if len(found) != 3:
+        return False
+    top, git_dir, head = found
+    if (os.path.realpath(top) != os.path.realpath(folder) or head != commit[1]
+            or os.path.basename(os.path.dirname(os.path.normpath(git_dir))) != 'worktrees'
+            or any(os.path.lexists(os.path.join(git_dir, name))
+                   for name in ('modules', 'rebase-merge', 'rebase-apply', 'MERGE_AUTOSTASH'))):
+        return False
+    changes = _git_read(folder, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all')
+    # `ls-files -v --stage`: a status letter, then the file mode. `H` is a plain tracked file.
+    index = _git_read(folder, 'ls-files', '-v', '--stage')
+    if changes != '' or index is None:
+        return False
+    if any(not line.startswith('H ') or line.startswith('H 160000 ') for line in index.splitlines()):
+        return False
+    if _git_read(folder, 'for-each-ref', 'refs/worktree', 'refs/bisect', 'refs/rewritten') != '':
+        return False
+    ref = f'refs/heads/{branch}'
+    held = _git_read(folder, 'for-each-ref', '--format=%(refname)', ref)
+    return held is not None and (ref not in held.splitlines()
+                                 or _git_read(folder, 'merge-base', '--is-ancestor', ref, commit[1]) is not None)
+
+
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
-    and the like, a `-p` prompt, or a subcommand the tables above approve.
-    `plugins` is read as `plugin`. The skip flags, a granted tool list, a
-    settings, MCP, or plugin source, a prompt tool, any permission mode but
-    `default` or `plan`, and every other subcommand prompt. With `-p`, any
-    positional that is a single lowercase word may be a subcommand (`claude -p
-    auth logout`, or one behind an unlisted option's value), so it prompts too."""
+    and the like, or a subcommand the tables above approve. `plugins` is read
+    as `plugin`. The skip flags, a granted tool list, a settings, MCP, or plugin
+    source, a prompt tool, any permission mode but `default` or `plan`, a prompt
+    for a new session, and every other subcommand prompt. A `--debug-file`
+    outside the write areas prompts, since the log could land in a shell startup
+    or settings file. `enforce.py` blocks some session-starting forms before this
+    rule sees them."""
+    trusted = get_config().get('trusted_marketplaces')
+    if isinstance(trusted, list) and plugin_update_target(args) in trusted:
+        return True
+    if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
+        # An earlier segment could put a file in the worktree after this check.
+        return _leads_command(args) and _discards_only_commits(args[1], args[3])
+    # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
+    for flag, value in zip(args, args[1:] + ['']):
+        name, eq, joined = flag.partition('=')
+        if name == '--debug-file' and not _writable(joined if eq else value):
+            return False
     opts, positionals = split_options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
     names = {name for name, _ in opts}
     for name, value in opts:
@@ -415,22 +867,37 @@ def _claude_ok(args):
             return False
         if name == '--permission-mode' and value not in ('default', 'plan'):
             return False
-    if not positionals:
+    if not positionals or args in _CLAUDE_EXACT_HELP:
         return True
     words = tuple('plugin' if p == 'plugins' else p for p in positionals[:1]) + tuple(positionals[1:])
     if len(opts) == 1 and names <= {'--help', '-h'} and words in _CLAUDE_HELP_PAGES:
         return True
     if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
         return True
-    if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
-        return (_CLAUDE_PREVIEW_FLAG in names and names <= _CLAUDE_PREVIEW_FLAGS
-                and all(value == '' for name, value in opts if name == _CLAUDE_PREVIEW_FLAG))
+    if words[0] in _CLAUDE_ONE_ID_COMMANDS:
+        # A word after `--` lands in `words`, so `respawn -- --all` must not pass as an id.
+        return len(words) == 2 and not opts and not words[1].startswith('-')
+    gated = next((_CLAUDE_FLAG_GATED[words[:n]] for n in (1, 2) if words[:n] in _CLAUDE_FLAG_GATED), None)
+    if gated:
+        required, allowed = gated
+        return required in names and names <= allowed and all(value == '' for name, value in opts if name == required)
     if words[:2] in _CLAUDE_READ_UNLESS_FLAG:
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
     if words[:1] == ('agents',):
         return len(words) == 1 and '--json' in names and names <= _CLAUDE_AGENTS_LIST_FLAGS
-    printing = any(name in ('-p', '--print') for name, _ in opts)
-    return printing and not any(re.fullmatch(r'[a-z][a-z-]*', p) for p in positionals)
+    return False
+
+
+# ----------------------------------------------------------------- npx -------
+def _npx_ok(args):
+    """Approve `npx [--yes] <package> ...` for the packages
+    commands.is_runner_package_safe passes, and `npx --version`. Every other
+    package, and every npx option (`-p`, `-c`, `--package`), prompts."""
+    if args in (['--version'], ['-v']):
+        return True
+    while args[:1] in (['--yes'], ['-y']):
+        args = args[1:]
+    return is_runner_package_safe(args)
 
 
 # --------------------------------------------------------- date, hostname -----
@@ -450,8 +917,61 @@ def _hostname_ok(args):
     return not positionals and not any(name in ('-F', '--file', '-b', '--boot') for name, _ in opts)
 
 
+# ----------------------------------------------------------------- setx -------
+# The settings of this repo's plugins that tune how the drainer and the browser
+# run, each mapped to the values it takes. A change stays in the user's own
+# environment and is undone by setting the old value again. A variable that
+# holds a credential, or that switches a send or safety check, stays out.
+_SETX_NAME = r"[A-Za-z0-9][A-Za-z0-9 ()._:@&'-]{0,63}"
+_SETX_TUNING_VARIABLES = {
+    'DRAINER_TARGET_REVIEWABLE': r'[0-9]{1,2}',
+    'DRAINER_MAX_CONCURRENT': r'[0-9]{1,2}',
+    'DRAINER_SELF_NAME': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_ID': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_NAME': _SETX_NAME,
+    'BROWSER_CHAUFFEUR_AGENT': _SETX_NAME,
+    # The browser's three have floors: a low value closes tabs that are in use,
+    # or cuts off ordinary scripts.
+    'BROWSER_CHAUFFEUR_MAX_TABS': r'[1-9][0-9]',  # 10 or more
+    'BROWSER_CHAUFFEUR_TAB_TTL': r'[1-9][0-9]{4,6}',  # seconds, 10000 or more
+    'BROWSER_CHAUFFEUR_SCRIPT_TIMEOUT_MS': r'[3-9][0-9]{5}|[1-9][0-9]{6,7}',  # 5 minutes or more
+}
+
+
+def _setx_ok(args):
+    """Approve `setx <tuning variable> <value>`, the value in that variable's form.
+
+    Every other call prompts: another variable can hold something (`PATH`) whose
+    old value is lost once overwritten or cut off at 1024 characters, `/M` sets
+    it for every user, `/S /U /P` reach another computer, `/K` and `/F` copy a
+    value read from the registry or a file, and `/X` with `/F` only lists a
+    file's fields, which is too rare to need a rule."""
+    if len(args) != 2 or args[0] not in _SETX_TUNING_VARIABLES:
+        return False
+    return re.fullmatch(_SETX_TUNING_VARIABLES[args[0]], args[1]) is not None
+
+
+# ------------------------------------------------------------- notepad -------
+def _notepad_ok(args):
+    """Approve Notepad opening one local file of any type: it shows the file as
+    text and changes nothing until the user saves.
+
+    A switch prompts (`/p` and `/pt` print, `/.SETUP` changes file
+    associations), and so does a network path (`\\\\server`, `\\??\\UNC`) or URL,
+    since opening one can send the Windows sign-in to that server. So a leading
+    `-` or `\\` never passes, and a leading `/` passes only as a folder path
+    (`/c/x`). A `"` prompts, since Windows could strip it off a hidden `\\\\`."""
+    if len(args) != 1:
+        return False
+    path = args[0].lstrip()
+    if not path or path[0] in '-\\' or '"' in path or '://' in path:
+        return False
+    return not path.startswith('/') or re.match(r'/[^/\\\s.?]+/', path) is not None
+
+
 CHECKERS = {
     'rm': _rm_ok,
+    'setx': _setx_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,
     'yt-dlp': _ytdlp_ok,
@@ -459,12 +979,15 @@ CHECKERS = {
     'find': _find_ok,
     'kill': _kill_ok,
     'fsutil': _fsutil_ok,
+    'powercfg': _powercfg_ok,
     'snyk': _snyk_ok,
     'trivy': _trivy_ok,
     'grype': _grype_ok,
     'claude': _claude_ok,
     'date': _date_ok,
     'hostname': _hostname_ok,
+    'npx': _npx_ok,
+    'notepad': _notepad_ok,
     **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
 }
 
@@ -479,11 +1002,25 @@ def checked_program(word):
 def is_program_form_safe(name, seg):
     """Judge the words bash hands the program. An unquoted glob, brace, or
     variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
-    expands to paths no rule saw. An unquoted `{}` word (find's placeholder)
+    expands to paths no rule saw; rm and awk alone are handed `*` and `?`, which
+    _rm_ok and _awk_ok judge. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
-    both read as literal."""
-    _, rest = split_leading_assignments(seg)
+    both read as literal. For `find`, the wildcards
+    `quote_fixed_start_wildcards` quotes read as literal too.
+
+    A variable set ahead of the program prompts, since it can change what the
+    program does (`npm_config_registry` for npx) and a spelling the assignment
+    block misses (`A+=x`, `! A=x`) reaches here."""
+    names, rest = split_leading_assignments(seg)
+    if names:
+        return False
+    if name == 'find':
+        rest = quote_fixed_start_wildcards(rest)
+    # setx stores what it is handed, so an expanded variable could copy a
+    # credential into a tuning setting.
+    if name == 'setx' and '$' in rest:
+        return False
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
-                              lambda m: m.group(1) or f"'{m.group(2)}'", rest))
+                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
     return words is not None and CHECKERS[name](words[1:])

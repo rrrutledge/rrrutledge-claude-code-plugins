@@ -27,6 +27,7 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from credential_env import credential
 from provider_base import ProviderError
 
 API_BASE = "https://api.zoom.us"
@@ -128,7 +129,7 @@ class ZoomClient:
             cache = self._read_cache()
             if self._is_fresh(cache):
                 return cache["access_token"]
-            return self._refresh(cache.get("refresh_token") or os.environ.get(self.refresh_bootstrap_env))
+            return self._refresh(cache.get("refresh_token") or credential(self.refresh_bootstrap_env))
 
     def _is_fresh(self, cache):
         return bool(cache.get("access_token")) and self._age_seconds(cache.get("obtained_at")) < FRESH_SECONDS
@@ -138,7 +139,7 @@ class ZoomClient:
             raise ProviderError(
                 f"{self.error_prefix}: no Zoom refresh token - set {self.refresh_bootstrap_env} (first "
                 f"run) or point token_cache at an existing Zoom token file.", kind="auth")
-        secret = os.environ.get(self.client_secret_env)
+        secret = credential(self.client_secret_env)
         if not self.client_id or not secret:
             raise ProviderError(
                 f"{self.error_prefix}: set client_id in drainer.local.md and {self.client_secret_env} "

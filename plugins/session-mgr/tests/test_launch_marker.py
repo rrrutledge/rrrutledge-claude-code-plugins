@@ -1,4 +1,4 @@
-"""Tests for the launch record: spawn-session.py records what the launching session does next
+"""Tests for the launch record: ensure-session.py records what the launching session does next
 (handoff / resume / keep-open) on its live-session registry entry, and nothing is recorded for
 launches that are not a handoff from a session.
 
@@ -20,10 +20,11 @@ import bg_session  # noqa: E402
 import launch_marker  # noqa: E402
 
 bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # handoff links stay off the machine's record
+bg_session.claude_agents = lambda: None  # the launch's duplicate check never scans the machine
 
-spec = importlib.util.spec_from_file_location("spawn_session", os.path.join(SCRIPTS, "spawn-session.py"))
-spawn_session = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(spawn_session)
+spec = importlib.util.spec_from_file_location("ensure_session_cli", os.path.join(SCRIPTS, "ensure-session.py"))
+ensure_session_cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ensure_session_cli)
 
 GUID = "11111111-2222-3333-4444-555555555555"
 failures = []
@@ -36,12 +37,12 @@ def check(name, condition, detail=""):
 
 
 def spawn(tmp, extra, session_id=GUID):
-    """Run spawn-session with the launch stubbed. Returns (rc, printed output)."""
+    """Run ensure-session with the launch stubbed. Returns (rc, printed output)."""
     brief = os.path.join(tmp, "handoff.md")
     with open(brief, "w", encoding="utf-8") as f:
         f.write("# Brief\n")
-    real_launch = spawn_session.launch
-    spawn_session.launch = lambda **kw: ("deadbeef", "receipt")
+    real_launch = ensure_session_cli.ensure_session
+    ensure_session_cli.ensure_session = lambda **kw: ("deadbeef", "receipt")
     if session_id:
         os.environ["CLAUDE_CODE_SESSION_ID"] = session_id
     else:
@@ -49,9 +50,9 @@ def spawn(tmp, extra, session_id=GUID):
     out = io.StringIO()
     try:
         with contextlib.redirect_stdout(out):
-            rc = spawn_session.main(["--title", "Side job", "--cwd", tmp, "--brief", brief, "--model", "m"] + extra)
+            rc = ensure_session_cli.main(["--title", "Side job", "--cwd", tmp, "--brief", brief, "--model", "m"] + extra)
     finally:
-        spawn_session.launch = real_launch
+        ensure_session_cli.ensure_session = real_launch
         os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     return rc, out.getvalue()
 
@@ -109,6 +110,21 @@ def test_flags_choose_mode():
     with_temp_dir(body)
 
 
+def test_side_quests_accumulate():
+    print("test: every keep-open launch joins side_quests, once each; other modes add nothing")
+
+    def body(tmp):
+        sr = launch_marker.session_registry
+        launch_marker.write(GUID, "keep-open", "A", "aaa")
+        launch_marker.write(GUID, "handoff", "B", "bbb")
+        check("handoff adds no side quest", sr.load_registry()[GUID]["side_quests"] == [{"title": "A", "short_id": "aaa"}])
+        check("declared keep-open joins", launch_marker.declare_keep_open(GUID) is True)
+        launch_marker.write(GUID, "keep-open", "A", "aaa")
+        quests = sr.load_registry()[GUID]["side_quests"]
+        check("both listed once, latest last", quests == [{"title": "B", "short_id": "bbb"}, {"title": "A", "short_id": "aaa"}], str(quests))
+    with_temp_dir(body)
+
+
 def test_nothing_recorded_outside_a_session_handoff():
     print("test: no marker without a launching session")
 
@@ -139,6 +155,7 @@ if __name__ == "__main__":
     test_default_records_handoff_and_says_close()
     test_unregistered_session_gets_a_warning()
     test_flags_choose_mode()
+    test_side_quests_accumulate()
     test_nothing_recorded_outside_a_session_handoff()
     test_declare_and_registry_removal()
     print(f"\n{len(failures)} failure(s)" if failures else "\nall passed")

@@ -40,6 +40,8 @@ def ensure_fixtures(root):
     for d in (git_dir, plain_dir, home_dir):
         os.makedirs(d, exist_ok=True)
     os.makedirs(os.path.join(git_dir, ".git"), exist_ok=True)
+    with open(os.path.join(git_dir, ".git", "HEAD"), "w", encoding="utf-8") as f:
+        f.write("ref: refs/heads/main\n")
     os.makedirs(os.path.join(git_dir, ".tmp"), exist_ok=True)
     os.makedirs(os.path.join(plain_dir, ".tmp"), exist_ok=True)
     return git_dir, plain_dir, home_dir
@@ -73,7 +75,7 @@ def setup_case(root, case):
     def resolve(value):
         return value.replace("{CWD}", cwd_path).replace("{HOME}", home_dir).replace("{SYSTMP}", systmp_dir)
 
-    payload = {"tool_name": case["tool"], "tool_input": {}}
+    payload = {"tool_name": case["tool"], "tool_input": dict(case.get("tool_input") or {})}
     if "command" in case:
         payload["tool_input"]["command"] = resolve(case["command"])
     if "file_path" in case:
@@ -82,4 +84,8 @@ def setup_case(root, case):
         payload["tool_input"]["name"] = case["name"]
     if "script" in case:
         payload["tool_input"]["script"] = case["script"]
+    if "transcript" in case:
+        payload["transcript_path"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
+                                                  case["transcript"])
+        payload["session_id"] = "corpus"
     return cwd_path, payload

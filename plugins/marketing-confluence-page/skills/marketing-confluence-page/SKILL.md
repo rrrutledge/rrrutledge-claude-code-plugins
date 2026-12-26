@@ -1,6 +1,6 @@
 ---
 skill: marketing-confluence-page
-description: Create a marketing-style Confluence page with alternating two-column sections (text + image), a hero intro, and a full-width CTA. Used for broad internal audience pages like feature announcements, onboarding guides, and platform documentation.
+description: "Marketing-style Confluence page. Use for broad internal pages such as announcements and onboarding guides."
 instructions: |-
   ## Marketing-Style Confluence Page
 

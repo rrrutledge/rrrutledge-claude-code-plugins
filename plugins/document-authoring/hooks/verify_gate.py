@@ -21,7 +21,10 @@ Two surfaces reach Russell, and the hook gates both against one receipt store:
     `gh pr merge`, which act on an already-open PR he has already seen - readying and
     merging are the time-to-merge step, not a fresh reaches-Russell moment.
 
-Five modes in one file (single source of truth for the hash + receipt layout, so the
+An open PR also changes what reaches him, so the gate checks each `git push` to one: one commit
+per turn of his (`pr_round.py` holds the rule).
+
+Six modes in one file (single source of truth for the hash + receipt layout, so the
 minting side and the gating side can never drift apart):
 
   * hook mode  - no args, reads a PreToolUse payload on stdin. Vetoes (deny) a stage
@@ -37,9 +40,8 @@ minting side and the gating side can never drift apart):
   * check <f>  - exit 0 if <f> has a fresh receipt (or is a pure reaction), else exit 1.
                  For surfaces the hook can't see (the Teams composer), where the flow
                  asserts the receipt itself rather than a stage command triggering the gate.
-  * stage <f> --meta <m.json>
-               - the hook's stage recording, for a script that sends from inside itself
-                 where the hook can't see it: logs the stage and scores it before returning.
+  * post       - PostToolUse mode, reads the payload on stdin: records a PR that a
+                 `gh pr create` just opened for ship confidence. Never decides anything.
 
 The gate is also the one place send-confidence
 (`plugins/document-authoring/send-confidence/send_confidence.py`) scores a draft. For every
@@ -49,7 +51,10 @@ hash has no `scored` row yet it launches a detached scorer and returns at once. 
 takes the reviewer's rule coverage and uncertain spots off the receipt and the ask and inputs
 from the session transcript the payload names. Both steps are fail-open and add no API call to
 the hook itself; the score never surfaces per draft, only in the weekly trend.
-`SEND_CONFIDENCE_AUTO=off` switches both off.
+A PR is scored the same way, as a code draft, by `send-confidence/code_confidence.py`, once it
+has opened: the `post` mode, a PostToolUse hook, hands it the URL a `gh pr create` printed, and
+a detached scorer reads the PR from GitHub and the ask from the transcript.
+`SEND_CONFIDENCE_AUTO=off` switches all of it off.
 
 Why the binding is exact: the reviewer reviews a file, the flow mints on that file, and the
 gate rehashes that same file - the message body the stage command consumes, or the
@@ -87,17 +92,17 @@ TTL_SECONDS = 24 * 3600
 
 # Known stage commands, keyed by script basename. A command is a stage command when it
 # names one of these scripts, carries one of its compose verbs, and supplies its body flag.
-# Send-of-a-staged-draft (gmail --send-draft, outlook-mail send-draft) carries no body and
-# is intentionally absent - that draft was already gated at stage time, and the send is
-# Russell's explicit act. ms-graph --send-self composes fresh into a body file, so it is
+# Send-of-a-staged-draft (gmail --send-draft, outlook-mail send-draft, slack.js --send-draft) carries no body and
+# is intentionally absent - a draft the session staged was gated at stage time, any edit in it is
+# Russell's own, and the send is his explicit act. ms-graph --send-self composes fresh into a body file, so it is
 # gated like a stage. slack.js --send and teams-chat.js send carry the body they post (like
 # --send-self) rather than referencing an already-gated draft - so they are gated here, and
 # the receipt binds the reviewed bytes each one posts. slack.js --create-draft stages a server-side draft
 # from a body file, so it is gated like any other stage.
 STAGE_SCRIPTS = {
-    "gmail.js": {"verbs": {"--reply", "--draft-new"}, "body_flag": "--body-file"},
-    "mail.js": {"verbs": {"--reply", "--draft-new", "--send-self"}, "body_flag": "--body-file"},
-    "outlook-mail.js": {"verbs": {"create-draft", "create-reply"}, "body_flag": "--json"},
+    "gmail.js": {"verbs": {"--reply", "--reply-all", "--draft-new"}, "body_flag": "--body-file"},
+    "mail.js": {"verbs": {"--reply", "--reply-all", "--draft-new", "--send-self"}, "body_flag": "--body-file"},
+    "outlook-mail.js": {"verbs": {"create-draft", "create-reply-all", "create-reply"}, "body_flag": "--json"},
     "slack.js": {"verbs": {"--send", "--create-draft"}, "body_flag": "--body-file"},
     "teams-chat.js": {"verbs": {"send"}, "body_flag": "--body-file"},
 }
@@ -660,7 +665,7 @@ MCP_REDIRECT_REASON = (
     "the writing-review gate and the gmail skill's signature/threading handling. Stage "
     "through the gmail skill's gmail.js instead: write the body to a file, dispatch "
     "writing-review on it, mint a receipt, then "
-    "`node <gmail.js> --reply --message-id=<id> --body-file=<file>` (or --draft-new). "
+    "`node <gmail.js> --reply-all --message-id=<id> --body-file=<file>` (or --reply, --draft-new). "
     "Read-only Gmail lookups (search/get/list) stay fine through the connector."
 )
 
@@ -789,7 +794,7 @@ def stage_meta(stage, payload):
     elif script == "outlook-mail.js":
         meta["body_format"] = "outlook-json"
         i = next(j for j, a in enumerate(args) if a.split("=", 1)[0] == verb)
-        if verb == "create-reply" and i + 1 < len(args) and not args[i + 1].startswith("-"):
+        if verb in ("create-reply-all", "create-reply") and i + 1 < len(args) and not args[i + 1].startswith("-"):
             meta["thread_ref"] = args[i + 1]
         try:
             to = json.loads(stage["text"]).get("to")
@@ -865,6 +870,36 @@ def pr_review_deny_reason(command):
     return None
 
 
+def run_post_hook():
+    """PostToolUse: hand each PR that a `gh pr create` just opened to ship confidence
+    (`code_confidence.py`), by the PR URL the command printed. A command that failed, was
+    declined, or opened nothing printed no URL, so nothing is recorded. Fail-open and silent."""
+    try:
+        data = json.load(sys.stdin)
+        if os.environ.get("SEND_CONFIDENCE_AUTO") == "off":
+            return 0
+        if not find_gh_pr_action((data.get("tool_input") or {}).get("command") or ""):
+            return 0
+        sys.path.insert(0, os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "send-confidence"))
+        import code_confidence
+        transcript = data.get("transcript_path")
+        size = os.path.getsize(transcript) if transcript and os.path.isfile(transcript) else None
+        urls = code_confidence.prs_from_output((data.get("tool_response") or {}).get("stdout"))
+        # Another command in the same call can print other PRs' URLs, so only a lone URL is
+        # surely the one this create opened.
+        for url in urls if len(urls) == 1 else []:
+            code_confidence.record_pr_open({
+                "url": url,
+                "session_id": data.get("session_id"),
+                "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
+                "transcript_path": transcript, "transcript_bytes": size,
+            })
+    except Exception:
+        pass
+    return 0
+
+
 def run_hook():
     try:
         data = json.load(sys.stdin)
@@ -876,10 +911,13 @@ def run_hook():
         if tool == "Bash":
             command = tool_input.get("command", "") or ""
             cwd = data.get("cwd")
-            reason, stages = stage_decision(
-                command, cwd if cwd and os.path.isdir(cwd) else os.getcwd())
+            cwd = cwd if cwd and os.path.isdir(cwd) else os.getcwd()
+            reason, stages = stage_decision(command, cwd)
             if reason is None:
                 reason = pr_review_deny_reason(command)
+            if reason is None and "push" in command:
+                import pr_round
+                reason = pr_round.push_block_reason(command, cwd, data.get("session_id"))
             if reason:
                 deny(reason)
             for stage in stages:
@@ -958,36 +996,6 @@ def cmd_pending(args):
     return 1 if unreviewed else 0
 
 
-def cmd_stage(path, meta_path):
-    """Record a stage for a script that sends from inside itself, out of the hook's sight, and
-    score it before returning so the script can record the outcome next. `meta_path` is a JSON
-    file of what the script knows: channel, recipient, thread_ref, stage_kind, session_id, and
-    optionally the ask and inputs. Exit 0 always - scoring never blocks the send."""
-    try:
-        if os.environ.get("SEND_CONFIDENCE_AUTO") == "off" or not path or not os.path.isfile(path):
-            return 0
-        text = normalized_text(path)
-        if not has_prose(text):
-            return 0
-        meta = {}
-        if meta_path:
-            with open(meta_path, "r", encoding="utf-8") as fh:
-                meta = json.load(fh)
-        h = content_hash(text)
-        receipt = read_receipt(h)
-        meta.setdefault("body_format", "text")
-        meta["rule_coverage"] = receipt.get("rule_coverage")
-        meta["uncertain_spots"] = receipt.get("uncertain_spots")
-        sys.path.insert(0, os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "send-confidence"))
-        import send_confidence
-        send_confidence.record_stage(text, h, meta, wait=True)
-        print(f"send-confidence: staged {h[:12]}...")
-    except Exception as e:
-        print(f"send-confidence: not staged ({e})", file=sys.stderr)
-    return 0
-
-
 def read_receipt(h):
     """The receipt's JSON, or {} when it is missing or unreadable."""
     try:
@@ -1048,14 +1056,8 @@ def main():
                           values.get("--uncertain-spots-file"), kind))
     if argv and argv[0] == "pending":
         sys.exit(cmd_pending(argv[1:]))
-    if argv and argv[0] == "stage":
-        rest = argv[1:]
-        meta_path = None
-        if "--meta" in rest:
-            i = rest.index("--meta")
-            meta_path = rest[i + 1] if i + 1 < len(rest) else None
-            rest = rest[:i] + rest[i + 2:]
-        sys.exit(cmd_stage(rest[0] if rest else None, meta_path))
+    if argv and argv[0] == "post":
+        sys.exit(run_post_hook())
     if argv and argv[0] == "check":
         sys.exit(cmd_check(argv[1] if len(argv) > 1 else None))
     run_hook()

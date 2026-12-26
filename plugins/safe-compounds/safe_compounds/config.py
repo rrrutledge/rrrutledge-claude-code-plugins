@@ -14,7 +14,8 @@ Example ~/.claude/safe-compounds-config.json:
       "trusted_script_dirs": ["my-plugins/"],
       "learned_sync_exclude": ["my-internal-cli"],
       "workflow_blanket_names": ["code-review"],
-      "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
+      "trusted_destination_dirs": ["~/OneDrive/Deliverables"],
+      "auto_explain_repo": "~/Dev/rrrutledge-claude-code-plugins"
     }
 
 Every value here is a command *name* or path/domain string - a name-level
@@ -45,12 +46,31 @@ run unattended but the server as a whole isn't (e.g. a Gmail label/trash
 tool whose effect is private and reversible, without blanket-trusting
 every other Gmail tool too).
 
-`trusted_destination_dirs` adds *extra* dirs `cp`/`mv`/`ln`, `unzip -n`, and the Write/Edit tools may write to
+`trusted_destination_dirs` adds *extra* dirs `cp`/`mv`/`ln`/`mkdir`, `unzip -n`, and the Write/Edit tools may write to
 outside the repo, on top of the built-in default (`~/Downloads` - see
 `paths.TRUSTED_DESTINATION_DIRS`). Writing outside the repo is otherwise
 treated as elevated risk (an out-of-repo write can silently overwrite an
 existing file), so beyond the built-in default, only paths you list here are
 trusted as destinations.
+
+`recoverable_delete_dirs` names folders where a deleted file can be brought
+back. An `rm` that removes only files is approved there (flags and exceptions:
+`program_forms._rm_ok`). List a folder only when you accept the folder's
+recovery window.
+
+`trusted_marketplaces` names plugin marketplaces whose updates run without a
+prompt (`program_forms.plugin_update_target` gives the forms). An update installs
+whatever the marketplace holds now, hooks included, so list one only when you
+trust everyone who can change it.
+
+`auto_explain_repo` is your local checkout of this repo. Setting it turns on
+investigations of the calls the hook defers to a prompt (prompts.py says how);
+it needs the session-mgr plugin.
+
+`transcript_approval_general` is "off", "shadow", or "on": whether a call
+about to prompt that no `transcript_approvable.json` entry covers may run
+when your words in the current turn asked for it (transcript_approval.py,
+"The general path").
 """
 import json
 import os
@@ -64,6 +84,10 @@ _DEFAULTS = {
     "learned_sync_exclude": [],
     "workflow_blanket_names": [],
     "trusted_destination_dirs": [],
+    "recoverable_delete_dirs": [],
+    "auto_explain_repo": "",
+    "trusted_marketplaces": [],
+    "transcript_approval_general": "off",
 }
 
 _CONFIG = None

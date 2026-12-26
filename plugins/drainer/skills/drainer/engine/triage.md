@@ -51,12 +51,13 @@ Whether a sign-in exists doesn't decide it here.
 - **someone reaches out on a human level** - a personal, individually-written note, not a corporate/automated/mass announcement.
   Replying *is* the thing to do even when it asks nothing explicitly: acknowledging that he got it and appreciates it counts.
   The personal tone is the signal; the warmth of what they shared is the reason to write back.
-  **Treat a 1:1 direct message from a real person as this case by default** - exactly two participants, Russell and the other person; a private one-on-one DM is personal outreach, so it's **needs-you** (hint: "reply") even when it's just a short remark or a closing "sounds good"; the minimum action is a quick acknowledgment or 👍 reaction on their message.
-  **This default does not extend to a group DM** (three or more participants) - a closing remark or agreement there may be aimed at someone else in the thread, not Russell, so treat it as fyi unless it names Russell directly or leaves an actual open ask.
-  A group or meeting message that names Russell directly counts the same as the 1:1 case; only automated, mass, or not-aimed-at-him chatter (including a closing remark addressed to someone else in a group thread) stays fyi.
+  **Treat a 1:1 direct message from a real person as this case by default** - exactly two participants, Russell and the other person; a private one-on-one DM is personal outreach, so it's **needs-you** (hint: "reply") even when it's just a short remark or a closing "sounds good"; the minimum action is an acknowledgment.
+  **This default does not extend to a group DM** (three or more participants) - a closing remark or agreement there may be aimed at someone else in the thread, not Russell, so treat it as fyi unless it says something to Russell; judge any ask in it by "Whose question it is", below.
+  A group or meeting message aimed at Russell counts the same as the 1:1 case, its asks judged by "Whose question it is"; only automated, mass, or not-aimed-at-him chatter (including a closing remark addressed to someone else in a group thread) stays fyi.
   A periodic **mass update from someone he personally supports or follows** - a newsletter written to a whole list rather than one-to-one - is still **needs-you (reply)** when the relationship is personal; the mass-newsletter format is not a reason to demote it to fyi.
-  And even when the mail is **business and the ball is technically in the other person's court** - they said they'd get back to him, they answered his question, a thread has wound down - a real person who addressed him individually gets a short relationship-maintaining acknowledgment ("thanks", "that makes sense", "let me know what you find"): keeping the relationship warm is the reason, so these lean **needs-you (reply)**, kept to a sentence or two with no manufactured new ask.
-  Skip only a thread already closed with a mutual thank-you, pure automation, or mail where he's cc/info and someone else owns the reply.
+  And even when the mail is **business and the ball is technically in the other person's court** - they said they'd get back to him, they answered his question, a thread has wound down - a real person who addressed him individually gets an acknowledgment: keeping the relationship warm is the reason, so these lean **needs-you (reply)**, with no manufactured new ask.
+  The triage reason states what the person said; the drafting worker chooses the acknowledgment's form per `message-rules`.
+  Skip only a thread already closed with a mutual thank-you, pure automation, or a message that is someone else's to answer ("Whose question it is", below).
 - a **dated to-do** becomes startable - a Trello tracker or outreach card, any dated item, the moment its Start date arrives or passes.
   The Start date IS the queue: a started item is the action surfacing on the day it was scheduled for.
 - a **moderation queue he owns has items about to auto-discard** - a "moderator's spam report" or held-message digest for a group he moderates - is **needs-you**: the held messages auto-discard as spam unless he acts, so the task is to skim the held list and approve any that aren't actually spam before the window closes (and once that window has passed there's nothing to do).
@@ -69,9 +70,15 @@ Whether a sign-in exists doesn't decide it here.
   - a **pure memo** - a fact, a link, or a reminder he only wants to keep and re-read, with nothing to act on - is **fyi**.
     When it's genuinely unclear whether the note asks for an action, lean **needs-you** (the standing "unsure → act" tie-breaker below): a false needs-you costs one worker session, a false fyi leaves a directive sitting untouched until the digest.
 
+**Whose question it is.**
+An ask belongs to whoever holds the answer - the person whose own details, decision, or work it concerns - wherever To, Cc, or the greeting puts Russell.
+An ask is his when he holds any part of the answer, or when it asks him to get it.
+When every ask in a message is someone else's and Russell is on it for visibility, he owes no reply, even where the pod could look the answer up.
+Such a message is **needs-you** (hint "work") when the outcome matters enough that he'd make sure they answer, with a reason that names who holds the answer and gives the task as tracking their answer, and **fyi** otherwise.
+
 **When there is something to do, it's one of two buckets:**
 
-- **needs-you** - it gets acted on now, in its own worker session, by Russell or by the pod for him.
+- **needs-you** - it gets acted on now, in a worker session, by Russell or by the pod for him.
   This is the default for anything either would do.
   It's ONE bucket on purpose; don't split reply-vs-work here.
   Record a hint: **"reply"** when a message is the whole response (an answer, an acknowledgment), **"work"** when the action is the whole of it, and **"work-then-reply"** when the sender asks for something the pod can carry out itself (the asks `worker-core.md` step 3 covers) and a reply then reports it done.
@@ -156,4 +163,6 @@ When it's genuinely unclear, use `false`.
   Better to ask once than to auto-act on something that wasn't actually a standing decision.
 - Unsure whether there's something to do → treat it as **needs-you** (prefer acting).
   An item whose text you couldn't read (an empty body, or one that is only HTML markup with no readable text) counts as unsure.
+  An `Inline images:` line, or an image on the `Attachments:` line, names a picture you can't see that is part of the message.
+  When what the sender is saying or asking can't be settled from the text alone, the item counts as unread, so also unsure; when the text carries the whole message, judge by the text.
 - Nothing to do, unsure between **fyi** and **junk** → **fyi** (prefer keeping eyes on it).

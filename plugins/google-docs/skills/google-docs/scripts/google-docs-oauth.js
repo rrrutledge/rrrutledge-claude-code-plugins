@@ -23,6 +23,7 @@ const os = require('os');
 const DEP_HOME = path.join(os.homedir(), '.claude', 'google-docs');
 
 const { OAuth2Client } = require('google-auth-library');
+const { credential } = require('./credential-env');
 
 const TOKEN_PATH = path.join(DEP_HOME, 'oauth-token.json');
 // Distinct port from gmail's 8710 and ms-graph's 8080 so the flows never collide if run back to back.
@@ -39,8 +40,8 @@ function writeTokens(tokens) {
 }
 
 function buildOAuthClient() {
-  const clientId = process.env.GMAIL_OAUTH_CLIENT_ID;
-  const clientSecret = process.env.GMAIL_OAUTH_CLIENT_SECRET;
+  const clientId = credential('GMAIL_OAUTH_CLIENT_ID');
+  const clientSecret = credential('GMAIL_OAUTH_CLIENT_SECRET');
   if (!clientId) throw new Error('GMAIL_OAUTH_CLIENT_ID env var not set');
   if (!clientSecret) throw new Error('GMAIL_OAUTH_CLIENT_SECRET env var not set');
   const client = new OAuth2Client({ clientId, clientSecret, redirectUri: REDIRECT_URI });

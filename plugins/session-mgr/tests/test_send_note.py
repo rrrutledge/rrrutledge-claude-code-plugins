@@ -82,6 +82,7 @@ try:
     args, prompt, env = calls[-1]
     check("only the SendMessage tool", args[args.index("--tools") + 1], "SendMessage")
     check("the prompt carries the address and the note", (TO in prompt, MSG in prompt), (True, True))
+    check("writes the 5-minute prompt cache", args[args.index("--settings") + 1], '{"promptCacheTtl": "5m"}')
     check("runs under the session's account", env["CLAUDE_CONFIG_DIR"], account)
     bg_session.run_bounded = fake_run(1)
     check("a failed call -> not delivered", bg_session.send_note((PIPE, None), MSG, account), False)

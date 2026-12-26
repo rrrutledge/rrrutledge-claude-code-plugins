@@ -153,9 +153,9 @@ def read_config(repo, runtime_root=None):
         # The triage call must also pin a model - under the scheduled task it has no parent session,
         # so it would otherwise inherit whatever the session default happens to be. Sonnet.
         "triage_model": scalar("triage_model", "sonnet"),
-        # The once-a-day digest session. It summarizes fyi and groups junk with source-stop
-        # proposals - judgment-heavy, so a stronger model.
-        "digest_model": scalar("digest_model", "opus"),
+        # The once-a-day sessions run-digest.py launches: the digest (summarizes fyi, groups junk with
+        # source-stop proposals) and the ack review.
+        "digest_model": scalar("digest_model", "sonnet"),
         # A CLAUDE_CONFIG_DIR to run the unattended headless calls under - the triage and screen
         # `claude -p` subprocesses - so they draw from a dedicated background Claude subscription
         # instead of the account Russell types into interactively. Empty (the default) leaves
@@ -163,7 +163,7 @@ def read_config(repo, runtime_root=None):
         # machine-local drainer.local.md once that background account's CLI is authenticated under the
         # given directory. Background sessions - workers, diagnostics, the digest, orphan resumes -
         # deliberately don't read it: session-mgr's launcher starts them on the account Russell last
-        # selected (a resume on the account holding its transcript), since he works in them himself.
+        # selected (`_resume_account` in `bg_session.py` holds the rule for a resume), since he works in them himself.
         "background_config_dir": scalar("background_config_dir", ""),
         # Reconcile grace: a dispatched item with no live worker session is treated as unfinished and
         # re-queued, but only once it's been launched at least this many minutes - so a just-dispatched

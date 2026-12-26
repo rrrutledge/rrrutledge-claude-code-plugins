@@ -1,11 +1,11 @@
 ---
 name: authoring-rules
-description: Russell's medium-independent rules for any text that ships - code comments, docstrings, SKILL.md and other skill prose, READMEs, repo docs, config prose, PR bodies, commit messages, Confluence pages, email, Teams and Slack messages. Load when authoring or editing any of these, and when reviewing authored text against the rules.
+description: "The writing rubric for any shipped text: code comments, skill prose, READMEs, docs, PR bodies, commit messages, messages. Load when authoring or reviewing."
 ---
 
 # Authoring rules (shared rubric)
 
-Every rule here is an **artifact rule**: you can tell whether it was followed by reading the finished text, together with the scripts it runs when the text is skill prose.
+Every rule here is an **artifact rule**: you can tell whether it was followed by reading the finished text, together with the scripts it runs when the text is skill prose, or the exchange it lands in when the text is a message.
 That is what makes this set shared.
 The writer loads it to compose against; a reviewer loads the same file to check against, so the two can never drift.
 These rules are the Draft-step rubric of the three-step flow in `writing-flow` (draft, review, then stage or ship).
@@ -17,7 +17,7 @@ Rules that constrain *how you get there* rather than what lands (draft then revi
 A reviewer holding only the output cannot evaluate them.
 
 Medium-specific rules - register, warmth, asks, links, personas, emoji, sign-offs, nudges - live in `message-rules`, the companion rubric.
-They are reviewable, but only for outward messages, so a reviewer loads `message-rules` alongside this file for a message and this file alone for anything else that ships.
+They are reviewable, but only for outward messages, so a reviewer loads `message-rules` alongside this file for a message (per its **Situation index**) and this file alone for anything else that ships.
 
 ---
 
@@ -47,12 +47,13 @@ A mistake you foresee while writing, or one that recurs after the text ships, ge
 A single standalone negative guardrail is a rare last resort, kept for a mistake that survives repeated rounds of sharpening.
 A single-valued fact forecloses its alternatives the moment it's named - stating which branch a PR targets already rules out every other branch, so state it once and let it stand alone.
 **Check:** a "don't do X, do Y" couplet where "do Y" alone would carry it; a definition that says what something is for and then appends what it is not for ("A is for X; not for Y", "goes on X instead, not here"), where the positive half stands alone; a trailing or parenthetical clause that rules out the alternative after the right thing is named ("by title, never by id", "(the title only; the id stays hidden)"); a prohibition where a recipe would bind better.
-Innocent: a standalone guardrail that meets the last-resort condition above.
+Innocent: a standalone guardrail that meets the last-resort condition above; a quoted reading a piece should give its audience set beside the reading to head off, where the contrast is the point being made.
 
 **Frame in the positive affirmative.**
 Describe a subject by what it is and what it did, not by what it lacked or fell short of - "I had to learn it" carries what "I was behind" only concedes, and "it spread because it worked" says positively what "a thing that doesn't work dies" states as the absence of failure.
 The affirmative names the action taken or the fact established; the deficit framing describes the same reality as a shortfall, which reads smaller and pulls the eye to what was missing.
-**Check:** a sentence built on a lack or a shortfall - "was behind", "didn't know", "never managed to", "failed to", "couldn't", "a thing that doesn't work" - where the same point states as an action taken or a fact established.
+What has to wait on something is told as what will happen once it arrives; in an outward message, `message-rules` decides whether that next step is stated at all.
+**Check:** a sentence built on a lack or a shortfall - "was behind", "didn't know", "never managed to", "failed to", "couldn't", "hard to do X before Y", "can't yet", "a thing that doesn't work" - where the same point states as an action taken, an action to come, or a fact established.
 Innocent: a scar deliberately anchoring a posture, and an honest limitation or gap stated plainly, where recasting it positively would misrepresent it (a cover letter's owned domain-gap, a risk called out to leadership).
 
 **Make the general statement carry it; a wanted example means it's too weak.**
@@ -85,6 +86,12 @@ A sentence stays when the session acts on it - choosing an argument, deciding so
 **Check:** a numbered step whose body is a CLI command with its flags; consecutive steps that each run a command and branch on its output ("if it reports X, run Y"); a wait or poll described in prose; a fixed command sequence the session runs on every invocation; a sentence describing what a script the skill runs does on its own - what it matches, filters, drops, computes, or falls back to, or an output field the session never acts on; in a how-to doc or runbook, a run of numbered steps that are fixed commands, API calls, or template copies, with no script it points to.
 A restatement reads as plain explanation until it sits beside the script, so this check reads the scripts the skill runs alongside the prose.
 Innocent: one invocation of the skill's own script with its arguments; a reference list of a CLI's commands the session picks among by judgment; a command inside a step that otherwise needs judgment; a few words naming what a script produces, enough for the session to know what to run and where its output lands; a doc step that needs judgment or Russell's own action.
+
+**A skill description states its trigger, briefly.**
+All installed skills' descriptions share one budget in the session's skill listing, and an over-budget listing drops whole descriptions, starting with the least-used skills.
+A `description` says what the skill does and when to load it, and the body carries the detail.
+Aim for 130 characters; go up to 200 when a session needs more trigger wording to match a request or to tell neighboring skills apart.
+**Check:** a frontmatter `description` over 200 characters, one over 130 whose extra length is not trigger wording, or one listing steps, mechanisms, or options that don't help decide whether to load the skill.
 
 **One concept, one canonical place; everywhere else points to it.**
 A concept gets a single home that states it in full; other sections of the same document, and closely-linked docs, reference that home rather than restating it.
@@ -123,7 +130,8 @@ A noun that comes in kinds takes the word saying which kind when the point depen
 **Check:** can you point at what each noun refers to without reading around it?
 
 **Say it plainly.**
-**Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.
+**Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms, a correspondent's idiom restated as your own words included; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.
+Innocent: the quoted contrast of readings that **State guidance positively** allows.
 Sentence length and rhythm are drafting judgment rather than a decidable check, so they stay in `document-authoring`.
 
 **State facts without editorializing.**

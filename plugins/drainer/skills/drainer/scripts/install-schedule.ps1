@@ -32,8 +32,11 @@ $action = & (Join-Path $scriptDir 'New-DrainerTaskAction.ps1') -Mode poller -Rep
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
     -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
 
+# Priority 4 is normal priority. A task with no priority set runs at 7 (below normal CPU, low I/O and
+# memory priority), which slowed dispatch passes to a crawl whenever another process held the disk.
+# Every process the keeper starts inherits its priority.
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable -MultipleInstances IgnoreNew
+    -StartWhenAvailable -MultipleInstances IgnoreNew -Priority 4
 
 # Run as Russell's interactive logon. Background worker sessions need no desktop; the interactive
 # logon is what runs the task under his user profile and credentials (his Claude login, plugin

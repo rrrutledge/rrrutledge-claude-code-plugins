@@ -1,6 +1,6 @@
 ---
 skill: resume-sessions
-description: Find and resume Claude Code sessions that ended abruptly (without an "exit" command). Use when the user asks to resume sessions after a computer restart, crash, or unplanned shutdown, or when they want to recover sessions that weren't properly closed.
+description: "Find and resume sessions that ended abruptly, as after a restart or crash."
 instructions: |-
   Find all Claude Code sessions that ended without an explicit "exit" command and resume each one
   as a background session (`claude --bg --remote-control`), reached from claude.ai/code and the
@@ -59,7 +59,7 @@ instructions: |-
   not apply Step 2's `last_user_text` exclusion rules to them (those are for the fallback scan
   only, next section) - the registry or the job record already proved they were still open.
 
-  Registry entries are self-healing: a resume through `spawn-session.py` drops the old session
+  Registry entries are self-healing: a resume through `ensure-session.py` drops the old session
   id from the registry, the resumed session registers its new id at `SessionStart`, and a later
   clean exit fires `SessionEnd` (removing it) - so nothing needs manual pruning beyond what the
   script already does for self-closed sessions.
@@ -185,7 +185,7 @@ instructions: |-
   de-duplicated by session ID. For each session in that list, run:
 
   ```bash
-  python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py" \
+  python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/ensure-session.py" \
     --resume "<session_id>" --cwd "<its cwd>"
   ```
 
@@ -207,14 +207,12 @@ instructions: |-
 
   ## Notes
 
-  - `spawn-session.py` lives inside this plugin at
-    `~/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py`
+  - `ensure-session.py` lives inside this plugin at
+    `~/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/ensure-session.py`
     (the command above points there), backed by `bg_session.py` beside it. It is the one launcher
     for every automated session: a fresh session seeded with `--brief <handoff doc>` or
     `--prompt-file <instructions file>`, or an existing one continued with `--resume <guid>`. Every
-    launch is a `claude --bg --remote-control` background session: a fresh one runs on whichever
-    Claude account `claude-account main|backup` last selected, and a resume on the account that
-    holds its transcript. The drainer plugin ships a thin forwarder of its own
+    launch is a `claude --bg --remote-control` background session. The drainer plugin ships a thin forwarder of its own
     (`spawn-handoff.py`) that finds this launcher, so drainer workers keep one stable path.
   - `--resume <session_id>` continues an existing session by its UUID, carrying the full
     conversation history - under a new session id, or under its own id when a retired background
@@ -227,9 +225,7 @@ instructions: |-
     work until the registry has enough history built up.
   - `scripts/end-session.py` (next to the launcher) is the correct way for a session to close
     itself: it fires this plugin's SessionEnd hooks with the same payload the harness would send,
-    then ends the session. A background session removes itself with `claude rm` (the
-    removal-versus-stop rules are in `commands/close.md`); a session Russell started by hand in a
-    terminal has its hosting tab's process tree killed. Anything that instructs a session to self-close should route through it (the
+    then ends the session (its header says how, for each kind of session). Anything that instructs a session to self-close should route through it (the
     drainer forwards via its own thin resolver, `close-session.py`), since a raw `taskkill` skips
     SessionEnd and strands a registry entry.
   - `/close` runs `scripts/end-session.py` on demand, for a session that's done and wants to close
@@ -239,9 +235,11 @@ instructions: |-
   - **Resume-on-completion** (`resume-on-completion.md`, with `scripts/schedule-resume.py`) is the
     pattern for a session whose remaining work is blocked on another specific session finishing -
     a peer already doing that work, or a fresh session it spawns. The blocked session runs
-    `schedule-resume.py` to capture the `spawn-session.py --resume` command that brings it back,
+    `schedule-resume.py` to capture the `ensure-session.py --resume` command that brings it back,
     hands that to the session doing the blocking work (a `SendMessage` to a peer, or a line in a
     spawned session's handoff doc), and closes now via `end-session.py --pause`; the other session runs the
     captured command when its work is done. Read that doc when a session needs to pause on a
     specific in-flight session rather than on Russell in this session.
+  - **Third-party wait** (`third-party-wait.md`) is the pattern for a session whose next step waits
+    on a third party.
 ---

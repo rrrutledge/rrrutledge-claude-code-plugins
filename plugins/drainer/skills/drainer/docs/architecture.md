@@ -10,7 +10,7 @@ The value is figuring out and *doing* the action, not just replying; the deliver
 What may go out, and when, is `engine/worker-core.md`'s "Sending".
 
 Outlook / Teams / outreach are all the **same loop** with different **sources**.
-"Gone" is per source: an email is deleted/archived; a Teams chat is marked read; an outreach card is advanced or bumped to a later follow-up day.
+"Gone" is per source: an email is deleted/archived; a Teams chat is marked read; an outreach card is advanced, finished, or bumped to a later follow-up day.
 
 ## The poller (the one model)
 
@@ -18,11 +18,11 @@ The drainer runs as one long-running process, the **poller**, that holds each so
 
 - **needs-you →** a headless worker opens at once, so the user starts acting right away, or the item goes to the live worker already on its conversation.
   A dynamic buffer of workers waiting for the user decides how many open at a time (`engine/poller-core.md` step 5).
-- **auto-handle →** a standing-rule item; its worker acts autonomously, clears the source, and reports in the digest without interrupting the user.
+- **auto-handle →** a standing-rule item; its worker acts autonomously per `engine/auto-handle.md`.
 - **fyi / junk →** queued for the daily digest's once-a-day review.
 - **A person waiting 48 business hours →** the daily digest's acknowledgement sweep lists the conversation, and an end-of-day review session sends a short ack on the user's approval while the item keeps its place in the queue (`engine/ack-review.md`).
 
-Who clears an item, and when, is `engine/poller-core.md` steps 5-6 for the poller and `engine/worker-core.md` §2d for the worker.
+Who clears an item, and when, is `engine/poller-core.md` steps 3, 5 and 6 for the poller and `engine/worker-core.md` §2d for the worker.
 
 ## The poller is code; AI is judgment
 
@@ -44,7 +44,7 @@ Without this, config was read from whatever branch a human session left checked 
 
 Two things stay anchored to the **real** repo, on purpose:
 
-- **Runtime state** (`seen.json` with its `_acks` ledger, `ack-due.json`, `provider-health.json`, `judged-verdicts.json`, `background-backoff.json`, `digest-queue.json`, `auto-sent-reported.json`, `seeds/`, `items/`, `pending/`) - `runtime_dir` resolves against `runtime_root` (the real repo), so switching config to the worktree never migrates state or triggers a re-enumeration burst.
+- **Runtime state** (`seen.json` with its `_acks` ledger, `ack-due.json`, `ack-answered.json`, `provider-health.json`, `judged-verdicts.json`, `background-backoff.json`, `digest-queue.json`, `seeds/`, `items/`, `pending/`) - `runtime_dir` resolves against `runtime_root` (the real repo), so switching config to the worktree never migrates state or triggers a re-enumeration burst.
 - **Worker/digest cwd** - worker sessions run in the real repo, keeping its machine-local, gitignored `.claude/settings.local.json` (permission auto-approvals, MCP enablement).
   A worker that must commit branches into its own worktree (per the `git-workflow` skill), so it never disturbs the config worktree.
   Repo-tracked config a worker needs (above all `initiatives/<slug>.md`) is read from the config repo, whose path the worker seed carries.
@@ -71,7 +71,7 @@ Each contract has one home:
 - **Poller contract** - where AI is used, enumerate, dispatch, clear timing, reconcile, seen-state → `engine/poller-core.md`.
 - **Worker procedure** - read brain → situational-check → do → draft → advance, plus "Sending" and "Close silently" → `engine/worker-core.md`.
 - **Daily digest** - the once-a-day interactive readout and reconciliation sweep → `engine/digest-core.md`.
-- **Acknowledgement review** - the end-of-day session that drafts and, on the user's approval, sends the 48-hour acks → `engine/ack-review.md`, with every deterministic step in `scripts/ack_sweep.py`.
+- **Acknowledgement review** - the end-of-day session that drafts, stages, and, on the user's approval, sends the 48-hour acks → `engine/ack-review.md`, with its sweep, send, and ledger steps in `scripts/ack_sweep.py`.
 - **Provider contract** - the interface a source implements → `engine/provider.md`; to add one, see `docs/writing-a-provider.md`.
 - **Per-machine facts** - who the user is and where things live → each machine's `context.md`, started from `templates/context.example.md`.
 - **Scheduling** - two Scheduled Tasks (the poller and the daily digest), registered version-independently so a routine `claude plugin update` is picked up automatically → `scripts/install-schedule.ps1`, `scripts/install-digest-schedule.ps1`, `scripts/launch-drainer.py`.

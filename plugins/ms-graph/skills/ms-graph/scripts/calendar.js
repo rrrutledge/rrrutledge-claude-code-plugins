@@ -25,13 +25,13 @@
 //                   node calendar.js --update-occurrence --subject="Youth Activities" \
 //                     --date=2026-09-09 --new-subject="Youth Activities - Game Night" \
 //                     [--body="..."] [--calendar="Family"]
-// --delete-occurrence / --reschedule-occurrence / --update-occurrence all take an optional
-// --calendar=<name> to scope the series lookup to a secondary calendar (default: primary
-// "Calendar") - needed when the recurring series lives somewhere other than the default calendar.
 // Delete a plain (non-recurring) event by subject + date:
 //                   node calendar.js --delete-event --subject="Dentist" --date=2026-06-20
 // Update reminder: node calendar.js --update --subject="Dentist" --reminder=off
 //                    [--date=YYYY-MM-DD]  (narrows to one day when the subject isn't unique)
+// The five by-name commands above (occurrence delete/reschedule/update, --delete-event, --update)
+// search every editable calendar, or just --calendar=<name>. They change nothing and exit 1 when
+// the subject isn't found, or matches on more than one calendar.
 // Create calendar: node calendar.js --create-calendar="Physical Tasks"
 //                    (idempotent - reports the existing id if a calendar with that name is already there)
 // List due tasks:  node calendar.js --list-due-tasks --calendar="Physical Tasks" [--json] [--tz=]
@@ -198,47 +198,83 @@ async function createRecurringEvent(client) {
   console.log(`Created recurring: "${created.subject}" ${args.days} ${args.start}-${args.end} ${rangeStart}..${args['range-end']} (${created.id.slice(0, 16)}...)`);
 }
 
+// --- By-name lookup, shared by the commands that find an event by --subject ---
+
+// The calendars a by-name command searches: the named one, else every editable one, so the caller
+// needn't know which calendar holds the event.
+async function calendarsToSearch(client, calendar) {
+  const id = calendar && await resolveCalendarId(client, calendar);
+  return (await getCalendars(client)).filter(c => (id ? c.id === id : c.canEdit));
+}
+
+const lookedOn = calendars => `looked on: ${calendars.map(c => c.name).join(', ')}`;
+
+// Without --calendar the search can reach shared calendars, so a change never spans two of them.
+function requireOneCalendar(matches) {
+  const calendars = new Map(matches.map(m => [m.calendar.id, m.calendar.name]));
+  if (calendars.size > 1) {
+    throw new Error(`"${args.subject}" matches on more than one calendar (${[...calendars.values()].join(', ')}). Nothing changed - pass --calendar=<name>.`);
+  }
+}
+
+// Events with exactly this subject between `from` and `to`, each tagged with its calendar. `keep`
+// says which of them count: by default, those starting on a day in the range. getEvents bounds its window in the machine's local time, which can differ from --tz, so
+// the lookup asks for a day either side and keeps the events whose start, as returned in --tz, falls
+// in the range.
+async function findEvents(client, calendars, subject, from, to, keep = e => e.date >= from && e.date <= to) {
+  const matches = [];
+  for (const calendar of calendars) {
+    const events = await getEvents({ calendar: calendar.id, start: addRepeatInterval(from, -1, 'day'), end: addRepeatInterval(to, 1, 'day'), tz: TZ, client });
+    for (const e of events) {
+      if (e.subject === subject && keep(e)) matches.push({ ...e, calendar });
+    }
+  }
+  return matches;
+}
+
 // Resolves which series (of possibly several sharing a subject - an old expired series left in
 // place, a duplicate created by mistake) actually has an occurrence on `date`. Checking every
-// candidate's /instances rather than taking the first match is what makes --delete-occurrence and
-// --reschedule-occurrence safe to point at a subject without knowing in advance which series (if
-// any) is the live one.
-async function resolveOccurrenceForDate(client, subject, date, calendarId) {
+// candidate's /instances rather than taking the first match is what makes the three occurrence
+// commands safe to point at a subject without knowing in advance which series (if any) is the live
+// one. Looking up the series also finds an occurrence that
+// --update-occurrence has since renamed. Throws when nothing matches.
+async function resolveOccurrenceForDate(client, subject, date) {
   const escaped = String(subject).replace(/'/g, "''");
-  const base = calendarId ? `/me/calendars/${calendarId}/events` : '/me/events';
-  const found = await client.api(base)
-    .filter(`subject eq '${escaped}' and type eq 'seriesMaster'`)
-    .select('id,subject').top(10).get();
-  const candidates = found.value || [];
-  for (const master of candidates) {
-    const instances = await client.api(`/me/events/${master.id}/instances`)
-      .query({ startDateTime: `${date}T00:00:00`, endDateTime: `${date}T23:59:59` })
-      .header('Prefer', `outlook.timezone="${TZ}"`)
-      .select('id,subject,start,end')
-      .get();
-    const occurrences = instances.value || [];
-    if (occurrences.length) return { master, occurrences, candidateCount: candidates.length };
+  const calendars = await calendarsToSearch(client, args.calendar);
+  const hits = [];
+  let candidateCount = 0;
+  for (const calendar of calendars) {
+    const found = await client.api(`/me/calendars/${calendar.id}/events`)
+      .filter(`subject eq '${escaped}' and type eq 'seriesMaster'`)
+      .select('id,subject').top(10).get();
+    for (const master of found.value || []) {
+      candidateCount++;
+      const instances = await client.api(`/me/events/${master.id}/instances`)
+        .query({ startDateTime: `${addRepeatInterval(date, -1, 'day')}T00:00:00`, endDateTime: `${addRepeatInterval(date, 1, 'day')}T23:59:59` })
+        .header('Prefer', `outlook.timezone="${TZ}"`)
+        .select('id,subject,start,end')
+        .get();
+      const occurrences = (instances.value || []).filter(o => o.start.dateTime.slice(0, 10) === date);
+      if (occurrences.length) hits.push({ calendar, master, occurrences });
+    }
   }
-  return { master: null, occurrences: [], candidateCount: candidates.length };
+  if (!candidateCount) {
+    throw new Error(`Recurring series "${subject}" not found (${lookedOn(calendars)}; a non-recurring event with that exact subject doesn't count)`);
+  }
+  if (!hits.length) {
+    throw new Error(`"${subject}" not found on ${date}: no occurrence that day in ${candidateCount} matching series (${lookedOn(calendars)})`);
+  }
+  requireOneCalendar(hits);
+  return hits[0];
 }
 
 // Deletes a single occurrence of a recurring series (e.g. a day the athlete has no practice)
-// without touching the rest of the series. Graph requires resolving the series master first,
-// then asking it for the specific day's occurrence id via /instances - a calendarView-expanded
-// occurrence id is not itself deletable.
+// without touching the rest of the series.
 async function deleteOccurrence(client) {
   if (!args.subject || !args.date) {
     throw new Error('--delete-occurrence requires --subject and --date=YYYY-MM-DD [--calendar=<name>]');
   }
-  const calendarId = args.calendar ? await resolveCalendarId(client, args.calendar) : null;
-  const { master, occurrences, candidateCount } = await resolveOccurrenceForDate(client, args.subject, args.date, calendarId);
-  if (!candidateCount) {
-    throw new Error(`No recurring series found with subject "${args.subject}"${args.calendar ? ` on calendar "${args.calendar}"` : ''} (a non-recurring event with that exact subject doesn't count)`);
-  }
-  if (!master) {
-    console.log(`No occurrence of "${args.subject}" on ${args.date} across ${candidateCount} matching series (already removed, or none scheduled that day).`);
-    return;
-  }
+  const { master, occurrences } = await resolveOccurrenceForDate(client, args.subject, args.date);
   for (const occ of occurrences) {
     await client.api(`/me/events/${occ.id}`).delete();
     console.log(`Deleted occurrence of "${master.subject}" on ${args.date}`);
@@ -253,14 +289,7 @@ async function rescheduleOccurrence(client) {
   if (!args.subject || !args.date || !args.start || !args.end) {
     throw new Error('--reschedule-occurrence requires --subject, --date=YYYY-MM-DD, --start=HH:MM, --end=HH:MM [--calendar=<name>]');
   }
-  const calendarId = args.calendar ? await resolveCalendarId(client, args.calendar) : null;
-  const { master, occurrences, candidateCount } = await resolveOccurrenceForDate(client, args.subject, args.date, calendarId);
-  if (!candidateCount) {
-    throw new Error(`No recurring series found with subject "${args.subject}"${args.calendar ? ` on calendar "${args.calendar}"` : ''} (a non-recurring event with that exact subject doesn't count)`);
-  }
-  if (!master) {
-    throw new Error(`No occurrence of "${args.subject}" on ${args.date} across ${candidateCount} matching series to reschedule`);
-  }
+  const { master, occurrences } = await resolveOccurrenceForDate(client, args.subject, args.date);
   for (const occ of occurrences) {
     await client.api(`/me/events/${occ.id}`).patch({
       start: { dateTime: `${args.date}T${args.start}:00`, timeZone: TZ },
@@ -277,14 +306,7 @@ async function updateOccurrence(client) {
   if (!args.subject || !args.date || (!args['new-subject'] && !args.body)) {
     throw new Error('--update-occurrence requires --subject, --date=YYYY-MM-DD, and --new-subject and/or --body [--calendar=<name>]');
   }
-  const calendarId = args.calendar ? await resolveCalendarId(client, args.calendar) : null;
-  const { master, occurrences, candidateCount } = await resolveOccurrenceForDate(client, args.subject, args.date, calendarId);
-  if (!candidateCount) {
-    throw new Error(`No recurring series found with subject "${args.subject}"${args.calendar ? ` on calendar "${args.calendar}"` : ''} (a non-recurring event with that exact subject doesn't count)`);
-  }
-  if (!master) {
-    throw new Error(`No occurrence of "${args.subject}" on ${args.date} across ${candidateCount} matching series to update`);
-  }
+  const { master, occurrences } = await resolveOccurrenceForDate(client, args.subject, args.date);
   const patch = {};
   if (args['new-subject']) patch.subject = args['new-subject'];
   if (args.body) patch.body = { contentType: 'text', content: args.body };
@@ -298,55 +320,48 @@ async function updateOccurrence(client) {
 // error, or one being replaced by a differently-timed one-off.
 async function deleteEvent(client) {
   if (!args.subject || !args.date) {
-    throw new Error('--delete-event requires --subject and --date=YYYY-MM-DD');
+    throw new Error('--delete-event requires --subject and --date=YYYY-MM-DD [--calendar=<name>]');
   }
-  const data = await client.api('/me/calendarView')
-    .query({ startDateTime: `${args.date}T00:00:00`, endDateTime: `${args.date}T23:59:59` })
-    .header('Prefer', `outlook.timezone="${TZ}"`)
-    .select('id,subject,start')
-    .get();
-  const matches = (data.value || []).filter(e => e.subject === args.subject);
+  const calendars = await calendarsToSearch(client, args.calendar);
+  const matches = await findEvents(client, calendars, args.subject, args.date, args.date);
   if (!matches.length) {
-    console.log(`No event "${args.subject}" on ${args.date} (already removed).`);
-    return;
+    throw new Error(`"${args.subject}" not found on ${args.date} (${lookedOn(calendars)})`);
   }
+  requireOneCalendar(matches);
   for (const m of matches) {
     await client.api(`/me/events/${m.id}`).delete();
-    console.log(`Deleted "${m.subject}" on ${args.date}`);
+    console.log(`Deleted "${m.subject}" on ${args.date} from "${m.calendar.name}"`);
   }
 }
 
 // --date narrows the search to one day - needed when the subject isn't unique across the year
-// (e.g. several one-off events sharing a subject on different dates). Without --date, keeps the
-// original behavior: first upcoming match within the next 365 days.
+// (e.g. several one-off events sharing a subject on different dates). Without --date, updates the
+// matches on the first date, within the next 365 days, that has one not yet ended.
 async function updateReminder(client) {
   if (!args.subject || args.reminder === undefined) {
-    throw new Error('--update requires --subject and --reminder=N|off [--date=YYYY-MM-DD]');
+    throw new Error('--update requires --subject and --reminder=N|off [--date=YYYY-MM-DD] [--calendar=<name>]');
   }
-  let data;
-  if (args.date) {
-    data = await client.api('/me/calendarView')
-      .query({ startDateTime: `${args.date}T00:00:00`, endDateTime: `${args.date}T23:59:59` })
-      .header('Prefer', `outlook.timezone="${TZ}"`)
-      .select('subject,id,start')
-      .get();
-  } else {
-    const now = new Date();
-    const end = new Date(now.getTime() + 365 * 86400000);
-    data = await client.api('/me/calendarView')
-      .query({ startDateTime: now.toISOString(), endDateTime: end.toISOString() })
-      .top(100).orderby('start/dateTime').select('subject,id,start').get();
-  }
-  const matches = (data.value || []).filter(e => e.subject === args.subject);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: TZ });
+  const calendars = await calendarsToSearch(client, args.calendar);
+  // Without --date, an event counts until it ends, so one already under way is included.
+  const now = `${today}T${localHHMM(TZ)}`;
+  let matches = args.date
+    ? await findEvents(client, calendars, args.subject, args.date, args.date)
+    : await findEvents(client, calendars, args.subject, today, addRepeatInterval(today, 365, 'day'), e => e.end >= now);
   if (!matches.length) {
-    throw new Error(`No ${args.date ? `event on ${args.date}` : 'upcoming event'} with subject "${args.subject}"`);
+    throw new Error(`"${args.subject}" not found ${args.date ? `on ${args.date}` : 'in the next 365 days'} (${lookedOn(calendars)})`);
+  }
+  requireOneCalendar(matches);
+  if (!args.date) {
+    const first = matches.map(m => m.date).sort()[0];
+    matches = matches.filter(m => m.date === first);
   }
   const patch = args.reminder === 'off'
     ? { isReminderOn: false }
     : { isReminderOn: true, reminderMinutesBeforeStart: parseInt(args.reminder, 10) || 0 };
   for (const match of matches) {
     await client.api(`/me/events/${match.id}`).patch(patch);
-    console.log(`Updated reminder on "${match.subject}"${args.date ? ` (${args.date})` : ''} -> ${args.reminder}`);
+    console.log(`Updated reminder on "${match.subject}" (${match.date}, "${match.calendar.name}") -> ${args.reminder}`);
   }
 }
 
@@ -411,11 +426,11 @@ async function setBodyById(client) {
 
 // --- Reusable library functions (param-driven; each builds its own client) ---
 
-// All calendars on the account, as [{ id, name }].
+// All calendars on the account, as [{ id, name, canEdit }].
 async function getCalendars(client) {
   client = client || await getGraphClient();
-  const data = await client.api('/me/calendars').select('id,name').top(100).get();
-  return (data.value || []).map(c => ({ id: c.id, name: c.name }));
+  const data = await client.api('/me/calendars').select('id,name,canEdit').top(100).get();
+  return (data.value || []).map(c => ({ id: c.id, name: c.name, canEdit: c.canEdit }));
 }
 
 // Resolve a calendar name (case-insensitive) or id to its id.
@@ -699,7 +714,7 @@ async function getGapUntilNextCommitment({ tz = 'America/Chicago', lookaheadHour
   const now = new Date();
   const end = new Date(now.getTime() + lookaheadHours * 3600000);
   const excludeSet = new Set(exclude.map(s => s.trim().toLowerCase()));
-  const cals = (await client.api('/me/calendars').select('id,name,canEdit').top(100).get()).value || [];
+  const cals = await getCalendars(client);
   const targets = cals.filter(c => c.canEdit && !excludeSet.has(c.name.toLowerCase()));
   let earliest = null;
   for (const cal of targets) {
@@ -770,6 +785,8 @@ if (require.main === module) {
       console.log(`${minutes} minute(s) until the next real commitment.`);
       return;
     }
+    // By-date lookups compare dates as strings, so an unpadded one would read as "not found".
+    if (args.date && !/^\d{4}-\d{2}-\d{2}$/.test(args.date)) throw new Error(`--date must be YYYY-MM-DD, got "${args.date}"`);
     const client = await getGraphClient();
     if (args['create-calendar']) return createCalendar(client);
     if (args['delete-event-id']) return deleteEventById(client);
