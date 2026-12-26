@@ -177,7 +177,7 @@ Then the card ends in exactly one of these:
    - the card's work kept by a live peer session, with the comment and check-back date set per session-mgr's `duplicate-sessions.md` step 6
    - another unanswered ask to the same contact, held under worker-core's "One active ask per person at a time", with Start set to that ask's next check
    - work phone mode parked, with the Start and comment set by session-mgr's `/session-mgr:phone-mode`
-   - `business_days.py` printing a later day for the follow-up, with Start set to it, per worker-core §2's **`business_days.py` picks the day of every nudge**
+   - `business_days.py` printing a later day for the follow-up, with Start set to it, per `../engine/nudge-dates.md`
 
 **A party who hasn't replied gets a follow-up or a decision.**
 On any card, silence from the party who owns the next step ends the card in outcome 1's finish when the Start test finds no follow-up Russell will send for this wait.
@@ -229,12 +229,12 @@ Every fixed tier below counts from the last written message on that wait, from e
 A contact's reply or Russell's later send restarts the count.
 
 **The script turns the interval into a date.**
-Set Start to the day `business_days.py` prints for the interval or date the rules below give, per worker-core §2's **`business_days.py` picks the day of every nudge**, and name the arguments you passed in the dated comment.
+Set Start to the day `business_days.py` prints for the interval or date the rules below give, per `../engine/nudge-dates.md`, and name the arguments you passed in the dated comment.
 
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:
 - **Someone owes a dated step or undated work** - follow up once the miss is plain.
-  When the contact named the day they will reply or act, use worker-core §2's `--contact-named` form.
+  When the contact named the day they will reply or act, use the `--contact-named` form in `../engine/nudge-dates.md`.
   Otherwise pass the due date to `business_days.py` as `<date>` and a reasonable grace period as `<days>`.
   The due date is a deadline the step carries or, for a piece of work beyond a reply with no date named, the day you judge the work should reasonably be done.
   When they name no date but say they are doing that work now or will do it soon, set Start one or two days out, grace period included; a promise to reply stays on the tiers below.
