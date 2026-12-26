@@ -8,17 +8,13 @@ those sessions in two places:
     sessions the registry no longer lists. The service retires an idle background session after 8
     hours (sooner when memory is low) and labels its last turn done or blocked; either way its
     process is gone, whether or not `claude agents` still lists it. Only a stopped job (an executed
-    `claude stop`) ended cleanly, so every job that isn't live and wasn't stopped is an orphan,
-    bounded by JOBS_SINCE and held back by the wake backoff for a session Russell keeps leaving
-    untouched (wake_backoff). A session the drainer already woke and sent the orphan wake note
-    (bg_session.orphan_wake_note), and that retired again blocked, is left alone until
-    Russell types into it. A job whose transcript is gone is skipped, since there is nothing to
-    resume. A registry entry that has a job record is judged by the job record alone.
+    `claude stop`) ended cleanly, so every job that isn't live, wasn't stopped, and wasn't continued
+    under a new id is an orphan, bounded by JOBS_SINCE. A job whose transcript is gone is skipped, since
+    there is nothing to resume. A registry entry that has a job record is judged by the job record alone.
 It also repairs live blocked or done background sessions whose job record has lost its
 bridgeSessionId - see bridgeless_orphans; one still bridge-less after
-BRIDGE_REPAIR_ATTEMPTS cycles comes back as an orphan. A bridge can also drop while the job record
-keeps its bridgeSessionId, so a live blocked or done session with no turn for STALE_BRIDGE_AFTER is
-respawned once for that turn too - see stale_bridge_respawns.
+BRIDGE_REPAIR_ATTEMPTS cycles comes back as an orphan. And it keeps live blocked or done sessions from
+being retired for idling - see keep_alive.
 This does NOT run the resume-sessions skill's fallback scan (every session transcript's tail) -
 that stays exclusive to the interactive skill, which calls it as a separate step. This script is
 deliberately fast enough to run every drainer poll cycle (a few seconds' work, mostly the
@@ -27,8 +23,8 @@ deliberately fast enough to run every drainer poll cycle (a few seconds' work, m
 Run directly, prints JSON to stdout:
     python find-orphans.py
     [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456"}, ...]
-A session found through its job record also carries "ended_at", when the service last touched it -
-its retirement.
+A session found through its job record also carries "ended_at", when the service last touched it,
+and "waiting", whether it ended on a message saying what it needs from Russell.
 
 Shared by two callers:
   - the resume-sessions skill, from its Step 1
@@ -39,6 +35,7 @@ import json
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import psutil
@@ -58,19 +55,19 @@ ENDED_STATES = {"stopped", "done"}
 # deliberate close by the session itself or by Russell, or bg_session.spawn_bg stopping a job whose
 # session it continued on another account.
 JOB_STATES_LEFT_ALONE = {"stopped"}
-# Live background sessions in these states get their Remote Control bridge repaired - by
-# bridgeless_orphans when the job record has no bridgeSessionId, by stale_bridge_respawns when the
-# bridge is stale; a working one is left for a later cycle. A session still bridge-less after
+# Live background sessions in these states are respawned: by bridgeless_orphans to repair the Remote
+# Control bridge when the job record has no bridgeSessionId, and by keep_alive to hold off idle retirement
+# otherwise. A working one is left for a later cycle. A session still bridge-less after
 # BRIDGE_REPAIR_ATTEMPTS cycles of failed repair is raised as an orphan.
 BRIDGE_REPAIR_STATES = {"blocked", "done"}
 BRIDGE_REPAIR_ATTEMPTS = 2
 BRIDGE_REPAIRS_PATH = os.path.expanduser("~/.claude/session-mgr/bridge-repairs.json")
-# Russell works every session on Remote Control through the day, so a live blocked or done session left
-# this long since its last turn is treated as having a bridge he can't reach, even when its job record
-# still holds a bridgeSessionId. It is respawned once per turn; STALE_RESPAWNS_PATH keeps the turn (the job's
-# updatedAt) each session was last respawned for.
-STALE_BRIDGE_AFTER = timedelta(hours=8)
-STALE_RESPAWNS_PATH = os.path.expanduser("~/.claude/session-mgr/stale-respawns.json")
+# The service retires a session after 8 idle hours, and no setting changes that. A live blocked or done
+# session is respawned this long after its job was last touched, which starts the idle clock over
+# (bg_session.respawn_session), so it stays reachable from Russell's phone until he answers or it closes.
+KEEP_ALIVE_AFTER = timedelta(hours=7)
+# Respawns run side by side, so one that hangs doesn't push the scan past the drainer adapter's time limit.
+RESPAWNS_AT_ONCE = 8
 # Job records last touched before this are never resumed. The service's mislabelled retirements
 # began losing sessions on 2026-09-28; everything older predates that and is left where it lies, so
 # older job records aren't mass-resurrected.
@@ -78,13 +75,8 @@ JOBS_SINCE = datetime(2026, 9, 28, tzinfo=timezone.utc)
 # A job touched within this window is left for the next run: a session launched or woken just after
 # `claude agents` was read isn't listed yet, and a retirement may still be settling.
 JOB_SETTLE_GRACE = timedelta(minutes=5)
-# Re-waking a session Russell left untouched since its last wake waits this long after it is retired
-# again, doubling for every further untouched wake up to WAKE_BACKOFF_CAP. Without it, a session
-# nobody answers would be woken, retired after 8 idle hours, and woken again, forever.
-WAKE_BACKOFF_BASE = timedelta(hours=12)
-WAKE_BACKOFF_CAP = timedelta(days=4)
 # Per retired job, whether it is free of a self-close, keyed by the job's updatedAt - so the transcript
-# tails are read once per turn, not on every drainer cycle.
+# tails are read once per updatedAt, not on every drainer cycle.
 RETIRED_VERDICTS_PATH = os.path.expanduser("~/.claude/session-mgr/retired-verdicts.json")
 
 
@@ -233,38 +225,25 @@ def _parse_time(value):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def wake_backoff(session_id, wakes, turns=None):
-    """How long after its latest retirement `session_id` waits before it is woken again. Zero unless
-    an earlier automated wake (bg_session.record_wake) found it and Russell has typed nothing into it
-    since: then WAKE_BACKOFF_BASE, doubled for each earlier wake he also left untouched, up to
-    WAKE_BACKOFF_CAP. Any message from him resets it to zero. An entry's count is its `typed`, else its
-    `turns` (bg_session.wake_count says why). `turns` is the session's human_turns when the caller
-    already has it."""
-    entry = wakes.get(session_id)
-    if not isinstance(entry, dict):
-        return timedelta(0)
-    if (bg_session.human_turns(session_id) if turns is None else turns) > bg_session.wake_count(entry):
-        return timedelta(0)
-    return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
+def _waiting(job):
+    """True when the session's last turn ended on a message saying what it needs from Russell. A job's
+    `block` holds the question or approval dialog a session is paused on, which dies with its process."""
+    return job.get("state") == "blocked" and not job.get("block")
 
 
 def retired_job_orphans(jobs, active, now=None):
     """Background sessions the service has stopped running without anyone closing them: every job
     record in `jobs` (bg_session.job_records) whose session isn't live, whose state isn't one left
     alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
-    the settle grace - minus any a resume continued under a new id, which has its own job, any whose transcript shows an executed self-close or is missing
-    (nothing to resume), any the drainer sent its orphan wake note that Russell hasn't typed into
-    since, and any still inside its wake backoff."""
+    the settle grace - minus any a resume continued under a new id, which has its own job, and any whose
+    transcript shows an executed self-close or is missing (nothing to resume)."""
     now = now or datetime.now(timezone.utc)
-    wakes = bg_session.load_wakes()
-    notes = {sid: e for sid, e in bg_session.load_notes().items() if isinstance(e, dict)}
     # The retention cleanup can delete a transcript after its verdict was cached, so presence is
     # checked every run, from one listing.
     transcripts = bg_session.transcript_files()
     cached = _load_json(RETIRED_VERDICTS_PATH)
     job_ids = {job["sessionId"] for _, job in jobs}
-    # Copies, so an entry filled in below still differs from the cache and gets saved.
-    verdicts = {sid: dict(v) for sid, v in cached.items() if sid in job_ids and isinstance(v, dict)}
+    verdicts = {sid: v for sid, v in cached.items() if sid in job_ids and isinstance(v, dict)}
     orphans, seen, latest = [], set(), bg_session.session_resolver()
     for _, job in jobs:
         sid = job["sessionId"]
@@ -284,24 +263,13 @@ def retired_job_orphans(jobs, active, now=None):
                 verdicts[sid] = verdict
         if not verdict.get("resumable"):
             continue
-        if sid in wakes or sid in notes:
-            # human_turns reads the whole transcript; like the verdict it only moves with updatedAt.
-            # A verdict with no `typed` count gets one.
-            if "typed" not in verdict:
-                verdict["typed"] = bg_session.human_turns(sid)
-            turns = verdict["typed"]
-            # The hold covers a session that stopped on the `blocked:` line the note asks for; one retired
-            # in any other state after the note is resumed as usual, under the wake backoff.
-            if sid in notes and turns <= notes[sid].get("turns", 0) and job.get("state") == "blocked":
-                continue
-            if now - ended < wake_backoff(sid, wakes, turns):
-                continue
         seen.add(sid)
         orphans.append({
             "session_id": sid,
             "cwd": job.get("cwd"),
             "started_at": job.get("createdAt"),
             "ended_at": job.get("updatedAt") or ended.isoformat(),
+            "waiting": _waiting(job),
         })
     if verdicts != cached:
         _save_json(RETIRED_VERDICTS_PATH, verdicts)
@@ -336,29 +304,22 @@ def _save_repairs(repairs):
     _save_json(BRIDGE_REPAIRS_PATH, repairs)
 
 
-def stale_bridge_respawns(jobs, active, now=None):
-    """Respawn, in place, every live blocked or done background session whose job record still
-    holds a bridgeSessionId but whose last turn is at least STALE_BRIDGE_AFTER old - once per turn,
-    keyed by the job's updatedAt in STALE_RESPAWNS_PATH. A session with no bridge id at all is
-    bridgeless_orphans' to repair. Returns the short ids respawned."""
-    now = now or datetime.now(timezone.utc)
-    done, respawned = _load_json(STALE_RESPAWNS_PATH), []
-    kept = {sid: turn for sid, turn in done.items() if sid in active}
-    for _, job in jobs:
+def keep_alive(jobs, active):
+    """Respawn, in place, every live blocked or done background session whose job was last touched at least
+    KEEP_ALIVE_AFTER ago, except one a resume continued under a new id. The respawn touches the job, so each
+    session comes due again KEEP_ALIVE_AFTER later. One paused on a dialog (`block`) is left alone,
+    since the dialog lives in the process a respawn replaces. A session with no bridge id is
+    bridgeless_orphans' to respawn."""
+    now, latest, due = datetime.now(timezone.utc), bg_session.session_resolver(), []
+    for config_dir, job in jobs:
         sid, short = job["sessionId"], job.get("daemonShort") or job["sessionId"].split("-", 1)[0]
-        turn = job.get("updatedAt")
-        if (sid not in active or job.get("state") not in BRIDGE_REPAIR_STATES or not job.get("bridgeSessionId")
-                or job.get("backend") != "daemon" or kept.get(sid) == turn):
-            continue
-        ended = _parse_time(turn)
-        if ended is None or now - ended < STALE_BRIDGE_AFTER:
-            continue
-        bg_session.respawn_session(short, bg_session.find_job(short)[0] or None)
-        kept[sid] = turn
-        respawned.append(short)
-    if kept != done:
-        _save_json(STALE_RESPAWNS_PATH, kept)
-    return respawned
+        touched = _parse_time(job.get("updatedAt"))
+        if (sid in active and latest(sid) == sid and job.get("state") in BRIDGE_REPAIR_STATES
+                and not job.get("block") and job.get("bridgeSessionId") and job.get("backend") == "daemon"
+                and touched and now - touched >= KEEP_ALIVE_AFTER):
+            due.append((short, config_dir))
+    with ThreadPoolExecutor(RESPAWNS_AT_ONCE) as pool:
+        list(pool.map(lambda args: bg_session.respawn_session(*args), due))
 
 
 def bridgeless_orphans(jobs, active):
@@ -385,7 +346,8 @@ def bridgeless_orphans(jobs, active):
         if failed >= BRIDGE_REPAIR_ATTEMPTS:
             bg_session.stop_session(short, owner)
             repairs.pop(sid, None)
-            orphans.append({"session_id": sid, "cwd": job.get("cwd"), "started_at": job.get("createdAt")})
+            orphans.append({"session_id": sid, "cwd": job.get("cwd"), "started_at": job.get("createdAt"),
+                            "ended_at": job.get("updatedAt"), "waiting": _waiting(job)})
             continue
         bg_session.respawn_session(short, owner)
         repairs[sid] = failed + 1
@@ -435,7 +397,7 @@ def find_confirmed_orphans():
             for sid in to_prune:
                 registry.pop(sid, None)
         bg_session.update_record(REGISTRY_PATH, prune)
-    stale_bridge_respawns(jobs, active)
+    keep_alive(jobs, active)
     return orphans + retired_job_orphans(jobs, active) + bridgeless_orphans(jobs, active)
 
 

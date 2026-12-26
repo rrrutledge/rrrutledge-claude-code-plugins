@@ -41,8 +41,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # keep the default, so a pause doesn't expire their context.
 ONE_SHOT_CACHE_FLAGS = ["--settings", '{"promptCacheTtl": "5m"}']
 
-# Every read-modify-write of a session-mgr record (the live-session registry, the paused record, the wake
-# logs, the account list, a coordinator job's job.json) holds the records lock (records_lock), most
+# Every read-modify-write of a session-mgr record (the live-session registry, the paused record, the account
+# list, a coordinator job's job.json) holds the records lock (records_lock), most
 # through update_record. Those writers run in many processes at once - each new session's start hook,
 # the drainer's parallel launch threads, find-orphans - so the lock has two layers. _RECORDS_LOCK makes
 # one process's threads take turns, and its outermost holder also locks a byte of RECORDS_LOCK_PATH,
@@ -402,13 +402,6 @@ def find_job(short_id, session_guid=None):
     return False, None
 
 
-def _saved_flags_ok(short_id):
-    """True when the job `short_id`'s saved respawnFlags carry --remote-control and manual mode. A job
-    whose record can't be read yet counts as ok: there is nothing to judge it by."""
-    state = find_job(short_id)[1]
-    return True if state is None else _flags_whole(state.get("respawnFlags"))
-
-
 def _service_command(verb, short_id, config_dir, *flags, timeout=60):
     try:
         return run_bounded(["claude", verb, short_id, *flags], timeout=timeout,
@@ -482,19 +475,30 @@ def remove_session(short_id):
     return None
 
 
+RESPAWN_TIMEOUT = 30  # seconds; a respawn takes under 2, and find-orphans runs them inside the drainer's 90
+
+
 def respawn_session(short_id, config_dir):
-    """`claude respawn <short_id>` on the account holding the job: the service restarts the session
-    under the same id, name and saved launch flags, and Remote Control reconnects. Best effort."""
-    _service_command("respawn", short_id, config_dir)
+    """`claude respawn <short_id>` on the account holding the job: the service restarts the session,
+    running or not, under the same id, name, saved launch flags and Remote Control link, with no model
+    turn. The restart moves the job's updatedAt and starts the service's idle clock over. True when it
+    restarted; a failure is reported (_launch_failed)."""
+    res = _service_command("respawn", short_id, config_dir, timeout=RESPAWN_TIMEOUT)
+    if res.returncode:
+        _launch_failed(f"claude respawn {short_id} exited {res.returncode}: "
+                       f"{_ANSI_RE.sub('', res.stderr or res.stdout).strip() or 'no output'}")
+    return res.returncode == 0
 
 
 def _wake_account(session_guid):
     """The config dir (None = main) of the account whose background service holds `session_guid` as
-    a job that a bare `claude --bg --resume <guid>` can wake in place, or False when there is no such
-    job. Waking reuses the job's saved launch flags, so it only qualifies when those already carry
-    the two a launch can't do without: `--remote-control` and `--permission-mode manual`."""
+    a job that respawn_session can wake in place, or False when there is no such job. Waking reuses the
+    job's saved launch flags, so it only qualifies when those already carry the two a launch can't do
+    without: `--remote-control` and `--permission-mode manual`. A job with no bridgeSessionId doesn't
+    qualify either: a respawn reconnects a Remote Control link, and that one has none."""
     d, state = find_job(session_guid.split("-", 1)[0], session_guid)
-    return d if state and _flags_whole(state.get("respawnFlags")) else False
+    whole = state and state.get("bridgeSessionId") and _flags_whole(state.get("respawnFlags"))
+    return d if whole else False
 
 
 def list_agents(config_dir):
@@ -724,8 +728,8 @@ def _run_claude_bg(args, cwd, env):
 
 
 def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
-    """Launch a headless background Claude session with `claude --bg` and return the short session id
-    claude prints (hand it to write_receipt), or None when the launch fails or the id can't be parsed
+    """Launch a headless background Claude session with `claude --bg`, or wake an existing one in place,
+    and return its short session id (hand it to write_receipt), or None when the launch fails or the id can't be parsed
     (`last_launch_error` then says why).
 
     Load-bearing details:
@@ -746,19 +750,17 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
         session enters a worktree, and it has no per-path exemption, so the flag turns the guard off
         for that one session. The setting rides in the job's saved launch flags, so a respawn keeps
         it. Every other launch keeps the guard, so a handoff that edits source still isolates.
-    `resume` takes an existing session's full guid: `claude --bg --resume <guid>` continues it in the
-    background with its full history, on the current account. A history another account holds is carried
+    `resume` takes an existing session's full guid and brings that session back in the background with its
+    full history, on the current account. A history another account holds is carried
     over first (_resume_account, which also says when it stays put). `seed` may then be None to reopen
     it with nothing queued, and `model`/`name` None to keep the ones it already has.
     Two ways that resume can go:
       - A background job already on the account the resume runs on, reopened with nothing queued, is
-        woken in place: the bare `claude --bg --resume <guid>`, with no other flag, continues that same
-        job under its own id, name and saved launch flags (_wake_account says when the saved flags qualify). It costs no model
-        turn, and the wake is logged (record_wake) so find-orphans can tell a session Russell left
-        untouched since its last wake. A wake that comes back as a new job instead (a retired job is
-        copied) saves no flags, so it is stopped and the session continued as below.
+        woken in place (respawn_session) when the service can bring it back whole (_wake_account), and
+        left as it is when it is already running. A restart that fails leaves it for a later try.
       - Anything else - an interactive session, a follow-up seed, saved flags missing
-        --remote-control, or a job on another account - starts a continuation under a new session id.
+        --remote-control, no Remote Control link to reconnect, or a job on another account - starts a
+        continuation under a new session id.
         Any flag on the command makes the service copy a job its own account holds; for a job on another
         account, --fork-session gives the continuation its new id. The continuation is launched under
         the name typed on the session's launch (unless the caller passes one) and keeps the worktree
@@ -778,16 +780,14 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
     if resume and not seed:
         owner = _wake_account(resume)
         if owner is not False and _same_account(owner, account):
-            woken = _wake(resume, owner, cwd)
-            # A wake can come back as a new job rather than the same one (a job the service had
-            # already retired is copied), and a copy saves only the flags typed on the wake - none -
-            # so a respawn of it would drop Remote Control. Keep it only when its saved flags are
-            # whole; otherwise stop it and continue the session below with every flag.
-            if woken is None or _saved_flags_ok(woken):
-                if woken:
-                    record_resume(resume)
-                return woken
-            stop_session(woken, find_job(woken)[0] or None)
+            short_id, agents = resume.split("-", 1)[0], list_agents(owner)
+            if agents is None:
+                _launch_failed(f"could not tell whether {resume} is running, so it was not restarted")
+                return None
+            if not live_agent(resume, agents) and not respawn_session(short_id, owner):
+                return None
+            record_resume(resume)
+            return short_id
     args = ["claude", "--bg", "--remote-control", "--permission-mode", "manual"]
     env = _account_env(account, _launch_env())
     if resume:
@@ -849,27 +849,7 @@ def _resumed_identity(session_guid):
         return name, recorded
 
 
-def _wake(session_guid, config_dir, cwd):
-    """Wake a background job in place: `claude --bg --resume <guid>` and nothing else, on the
-    account `config_dir` holding the job. Returns the short id claude prints (the job's own), or
-    None when the wake fails."""
-    env = _account_env(config_dir, _launch_env())
-    short_id = _run_claude_bg(["claude", "--bg", "--resume", session_guid], cwd, env)
-    if short_id:
-        record_wake(session_guid)
-    return short_id
-
-
 REGISTRY_PATH = os.path.expanduser("~/.claude/session-mgr/live-sessions.json")
-# Every automated wake of a background job: guid -> when it was woken, how many messages Russell had
-# sent it by then, and how many wakes in a row he has left untouched. find-orphans reads it to back
-# off re-waking a session he keeps leaving alone (see find-orphans' wake_backoff_seconds).
-WAKES_PATH = os.path.expanduser("~/.claude/session-mgr/wakes.json")
-# Every session the drainer woke and sent the orphan wake note (orphan_wake_note): guid -> when, and how
-# many typed messages it had received by then. find-orphans reads it to hold the session (see its
-# docstring).
-NOTES_PATH = os.path.expanduser("~/.claude/session-mgr/wake-notes.json")
-NOTES_KEEP = datetime.timedelta(days=60)
 
 
 def transcript_files():
@@ -894,91 +874,9 @@ def transcript_file(session_guid):
     return None
 
 
-# Text Claude Code itself writes into user records (local command output and caveats, background-task
-# notices, interrupt markers), which no one typed. A typed slash command's own `<command-name>` record
-# stays, since Russell typed it.
-INJECTED_PREFIXES = ("<local-command-", "<task-notification>", "[Request interrupted")
-# The opening words of the pointer the drainer sends a session it woke (orphan_wake_note). The pointer arrives
-# wrapped as a cross-session message, so it is matched anywhere in the text; it is the drainer talking, not
-# Russell, so it never counts as a typed message.
+# The opening words of the pointer the drainer sends a session it woke (orphan_wake_note), which is how the
+# drainer finds the pointer in the session's transcript.
 ORPHAN_WAKE_LEAD = "The drainer woke this session."
-
-
-def human_turns(session_guid):
-    """How many messages a person (or another session) has typed into the session: user records carrying
-    text, as opposed to tool results, meta records, compaction summaries, text Claude Code injects
-    (INJECTED_PREFIXES), and the drainer's wake pointer (ORPHAN_WAKE_LEAD). A wake or a stop appends
-    none of those, so this count moves only when someone actually talks to the session. 0 when there is
-    no readable transcript."""
-    path = transcript_file(session_guid)
-    if not path:
-        return 0
-    count = 0
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"type":"user"' not in line and '"type": "user"' not in line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if (not isinstance(record, dict) or record.get("type") != "user" or record.get("isMeta")
-                        or record.get("isCompactSummary")):
-                    continue
-                content = (record.get("message") or {}).get("content")
-                texts = [content] if isinstance(content, str) else [
-                    b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
-                if any(t.strip() and not t.strip().startswith(INJECTED_PREFIXES) and ORPHAN_WAKE_LEAD not in t
-                       for t in texts):
-                    count += 1
-    except OSError:
-        return 0
-    return count
-
-
-def load_wakes():
-    return _load_record(WAKES_PATH)
-
-
-def load_notes():
-    return _load_record(NOTES_PATH)
-
-
-def record_note(session_guid, turns):
-    """Log that the orphan wake note (orphan_wake_note) reached `session_guid`, which had then received `turns`
-    typed messages (the note's pointer is not one). Entries older than NOTES_KEEP are dropped on the way, since find-orphans
-    never reaches back that far. A log that can't be written only means the session may be noted again
-    after its next retirement."""
-    now = datetime.datetime.now(datetime.timezone.utc)
-
-    def mutate(notes):
-        for guid in [g for g, e in notes.items() if (_iso_at(e, "noted_at") or now - NOTES_KEEP) <= now - NOTES_KEEP]:
-            del notes[guid]
-        notes[session_guid] = {"noted_at": now.isoformat(), "turns": turns}
-    update_record(NOTES_PATH, mutate)
-
-
-def wake_count(entry):
-    """The message count a wakes.json entry was logged at: its `typed`, else its `turns`. A `turns` entry
-    counted injected text too, so it reads at or above today's count and keeps the session's backoff
-    until Russell types past it."""
-    return entry.get("typed", entry.get("turns", 0))
-
-
-def record_wake(session_guid):
-    """Log an automated wake of `session_guid`. `untouched` counts the wakes in a row that Russell
-    never answered: it resets to 0 when he has typed into the session since the previous wake
-    (wake_count), and otherwise goes up by one. A log that can't be written only means the next wake
-    is not held back."""
-    typed = human_turns(session_guid)
-
-    def mutate(wakes):
-        prev = wakes.get(session_guid) or {}
-        untouched = prev.get("untouched", -1) + 1 if prev and typed <= wake_count(prev) else 0
-        wakes[session_guid] = {"woken_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                               "typed": typed, "untouched": untouched}
-    update_record(WAKES_PATH, mutate)
 
 
 # ------------------------------------------------------------------------------- paused sessions
@@ -1032,7 +930,7 @@ def _iso_at(entry, key):
 
 def _update_paused(mutate):
     """Apply `mutate` to the record and write it back, dropping pauses past PAUSE_HOLD, which no
-    longer count, and handoff links past HANDOFF_KEEP. Best effort, like the wake log."""
+    longer count, and handoff links past HANDOFF_KEEP. Best effort."""
     now = datetime.datetime.now(datetime.timezone.utc)
     cutoff, keep = now - PAUSE_HOLD, now - HANDOFF_KEEP
 
@@ -1211,7 +1109,7 @@ def forget_session(session_guid):
 
 # ------------------------------------------------------------------------------- before-you-start check
 # Every fresh launch gets this section in its brief or prompt file (ensure_session, through
-# add_duplicate_check), and a woken orphan gets it in its wake note (orphan_wake_note): check where the work
+# add_duplicate_check), and an orphan sent a wake note (orphan_wake_note) gets it there: check where the work
 # stands at its source, then compare it against the live sessions and settle any overlap by
 # duplicate-sessions.md. Built here once so births and wakes say the same thing.
 
@@ -1293,7 +1191,8 @@ def add_duplicate_check(path, parent_id=None):
 
 
 # ------------------------------------------------------------------------------- orphan wake note
-# A session woken after it ended without being closed gets this in place of a launch prompt: the same
+# A session woken after it ended without being closed, and not waiting on Russell, gets this in place of a
+# launch prompt: the same
 # before-you-start section every launch prompt carries, between a wake-only opening and the wake-only
 # choice of what to do next. (schedule-resume.py's wake note is a different one: it tells a paused session
 # the work it waited on is done.)
