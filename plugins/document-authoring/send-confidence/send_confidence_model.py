@@ -13,7 +13,7 @@ A draft's terms come from its scored event's `attributes` block:
   same way.
 - **Binary terms.** Each is a conjunction of literals: a flag (`short`), a negated flag
   (`!personal`), or a kind (`kind:scheduling`). The defaults are every flag, every pair of flags, and
-  every kind the regression judges; the cluster screen adds named three-literal conjunctions.
+  every message kind; the cluster screen adds named three-literal conjunctions.
   The attributes of the exchange around the draft (`exchange.py`) enter only as flags.
 
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
@@ -23,12 +23,11 @@ judge rates on; a missing attribute leaves its flag at 0 and the "no value" mark
 The `personal` flag is set when the draft speaks in Russell's personal voice (`send_confidence.voice`).
 Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
-Those terms are the pooled regression. A kind in RECORD_KINDS is judged on its record instead, its past
-drafts on the same channel. One Russell kept counts when no attribute stood better for it than for this
-draft (`standing`), since a harder draft he kept is evidence for an easier one. One he didn't keep counts
-unless it was harder than this draft. A new attribute joins by a row in NUMERIC_FLAGS. The regression
-neither trains on such a kind nor scores it. Reactions are such a kind: a reaction (an emoji added to a
-message, on any channel) has no text for the judged attributes to read.
+Those terms are the pooled regression. An artifact whose attributes match a row of RECORDS is judged on that
+record instead: the past artifacts that match the same row. One Russell kept counts when no attribute stood
+better for it than for this one (`standing`), since a harder one he kept is evidence for an easier one. One he
+didn't keep counts unless it was harder than this one. A new attribute joins by a row in NUMERIC_FLAGS or
+RECORD_FAVORS. The regression neither trains on such an artifact nor scores it.
 
 A written draft with a judged attribute missing went unmeasured (a failed reading, or no ask to measure
 claims against), so the fit and the scorer draw that attribute from the population.
@@ -50,6 +49,9 @@ NEAR_AS_IS_MAX_DISTANCE = 0.05
 ROUTE_DISCARD_RE = re.compile(
     r"\binstead\b|\bdirectly\b|\bphone\b|in person|\blive\b|reaction|portal|channel|switched|himself|"
     r"already (?:met|replied|handled|answered|sent)", re.IGNORECASE)
+
+# A merged pull request's outcomes (`code_confidence.py`) and their targets.
+PR_TARGETS = {"merged-as-is": 1, "changed": 0}
 
 # The auto-send test: the floor (5th percentile of `set_probabilities`) clears AUTO_SEND_FLOOR and
 # `support` is at least AUTO_SEND_MIN_SUPPORT.
@@ -88,15 +90,27 @@ NUMERIC_FLAGS = (
 )
 FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS if f not in RETIRED_FLAGS] + [
     "personal", "familiarity_missing", "rule_coverage_missing", "exchange_missing"]
-# The judge labels a written draft's kind from its text; the stager sets a reaction's, since an
-# emoji has no text to read.
+# The kinds the judge labels a written draft with.
 MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge", "substantive-reply")
-STAGER_KINDS = ("reaction",)
 
-# The kinds judged on their record; add a kind here to judge it this way.
-# Each channel keeps its own record: a Gmail reaction is an email, which can't be taken back, and Russell
-# turns it down more often than a Slack one.
-RECORD_KINDS = STAGER_KINDS
+# What can go out without Russell: each record's name, and the attribute values an artifact needs to be judged
+# on it. The first row that matches is the one, and a tuple lists the values that match. A new row turns
+# auto-send on for the work it describes, once that work's past outcomes pass the test, whatever type of
+# artifact it is; the type needs a releaser (`send_confidence.release`).
+# - Each reaction channel keeps its own record: a Gmail reaction is an email, which can't be taken back, and
+#   Russell turns it down more often than a Slack one.
+# - An accepted rule is a safe-compounds PR that still makes the rule he accepted as recommended
+#   (`rule_choice.py`). A rule that runs an irreversible call on his word (`transcript-rule`) always waits.
+RECORDS = (
+    ("reaction on slack", {"kind": "reaction", "channel": "slack"}),
+    ("reaction on email", {"kind": "reaction", "channel": "email"}),
+    ("accepted rule", {"areas": ["plugins/safe-compounds"], "recommended": ("allow-rule", "block-rule"),
+                       "response": ("accepted", "accepted-after-question"), "as_recommended": True,
+                       "matches_answer": True}),
+)
+# (attribute, the value that favors going out as written), for `standing` alone. A block rule refuses a call and
+# names another form, so an allow rule he kept is evidence for a block, and never the reverse.
+RECORD_FAVORS = (("recommended", "block-rule"),)
 # Enough draws that the sampled floor lands within 0.001 of the exact one.
 RECORD_DRAWS = 40000
 
@@ -125,10 +139,13 @@ def target(outcome):
     judgment as `material`; one without it (logged before the judgment, or whose judging call
     failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
     A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
+    A pull request is good when it merged as opened, and a miss when it changed because Russell asked.
     Routing discards, a draft the worker restaged on its own or whose restage the log can't
     attribute, an outcome with no measured distance, and a draft the model sent on its own,
     which Russell never ruled on, leave the target; `record_rows` counts that last one once he has seen it."""
     disposition = (outcome or {}).get("disposition")
+    if disposition in PR_TARGETS:
+        return PR_TARGETS[disposition]
     if disposition in ("sent-as-is", "edited"):
         distance = outcome.get("edit_distance")
         if distance is None:
@@ -200,7 +217,7 @@ def outcome_class(outcome):
     report names outcomes without re-deriving them: pending (no outcome yet), auto-sent,
     discard-route, discard-wording, superseded (replaced with no reading of Russell's feedback),
     unmeasured (any other outcome with no target, such as a send with no measured distance), edited (sent with a
-    material change, or restaged after his feedback), near (sent with cosmetic changes only, or, unjudged,
+    material change, restaged after his feedback, or a pull request changed at his ask), near (sent with cosmetic changes only, or, unjudged,
     within the distance fallback), as-is."""
     if not outcome:
         return "pending"
@@ -214,7 +231,7 @@ def outcome_class(outcome):
         return "superseded" if disposition == "superseded" else "unmeasured"
     if y == 0:
         return "edited"
-    return "as-is" if disposition == "sent-as-is" else "near"
+    return "as-is" if disposition in ("sent-as-is", "merged-as-is") else "near"
 
 
 # --- attributes to terms ---
@@ -273,7 +290,7 @@ def binary_row(attrs, terms):
 def default_binary_terms():
     singles = [[f] for f in FLAG_NAMES]
     pairs = [list(p) for p in itertools.combinations(FLAG_NAMES, 2)]
-    kinds = [[f"kind:{k}"] for k in MESSAGE_KINDS if k not in RECORD_KINDS]
+    kinds = [[f"kind:{k}"] for k in MESSAGE_KINDS]
     return singles + pairs + kinds
 
 
@@ -297,12 +314,15 @@ def observed_value(attrs, name):
     return (None, 0) if value is None else (transform(name, value), 1)
 
 
-# --- a kind's own record ---
+# --- the records ---
 
 def record_name(attrs):
-    """The record a draft is judged from, such as "reaction on slack", or None for one the regression judges."""
-    kind = _kind_label(attrs)
-    return f"{kind} on {attrs['channel']}" if kind in RECORD_KINDS else None
+    """The name of the first row of RECORDS that `attrs` matches, or None for an artifact that has no record."""
+    def matches(name, want):
+        value = _kind_label(attrs) if name == "kind" else attrs.get(name)
+        return value in want if isinstance(want, tuple) else value == want
+
+    return next((name for name, row in RECORDS if all(matches(*item) for item in row.items())), None)
 
 
 def standing(attrs):
@@ -310,7 +330,8 @@ def standing(attrs):
     unmeasured, 0 without it."""
     on = flags(attrs)
     return [2 if on[flag] else int(flag_value(attrs, name) is None)
-            for flag, name, _, _ in NUMERIC_FLAGS if flag not in RETIRED_FLAGS]
+            for flag, name, _, _ in NUMERIC_FLAGS if flag not in RETIRED_FLAGS] + [
+        2 * (attrs.get(name) == value) for name, value in RECORD_FAVORS]
 
 
 def one_per_body(rows):
@@ -325,8 +346,8 @@ def one_per_body(rows):
 
 
 def record_rows(drafts):
-    """[{"ts", "attrs", "y", "sha256"}] for every draft in `drafts` (a send_confidence.fold_drafts result) judged
-    by its own record that counts toward it: one with a target, or one the model sent on its own that
+    """[{"ts", "attrs", "y", "sha256"}] for every artifact in `drafts` (a send_confidence.fold_drafts result) that
+    has a record and counts toward it: one with a target, or one the model sent on its own that
     Russell has seen in a digest and left standing. A body counts once, by its newest outcome, so a
     reaction undone and later approved is kept."""
     rows = []
@@ -446,14 +467,14 @@ def support(attrs, model):
 
 
 def score(attrs, model, seed=0):
-    """{"version", "probability", "floor", "support", "auto_send"} for one draft under `model`, which
-    must carry `records` when the draft is judged by its own record: the mean
+    """{"version", "record", "probability", "floor", "support", "auto_send"} for one draft under `model`, which
+    must carry `records` when the draft is judged by its own record: that record's name or None, the mean
     of `set_probabilities`, its 5th percentile, the support behind it, and whether it passes the
     auto-send test."""
     probs = set_probabilities(attrs, model, seed)
     mean = sum(probs) / len(probs)
     floor = quantile(probs, FLOOR_QUANTILE)
     n_support = support(attrs, model)
-    return {"version": model.get("version"), "probability": round(mean, 4), "floor": round(floor, 4),
-            "support": n_support,
+    return {"version": model.get("version"), "record": record_name(attrs),
+            "probability": round(mean, 4), "floor": round(floor, 4), "support": n_support,
             "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}

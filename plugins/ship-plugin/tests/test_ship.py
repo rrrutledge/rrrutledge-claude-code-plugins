@@ -70,14 +70,14 @@ class FakeRun:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self._saved = {k: getattr(ship, k) for k in ('run', 'CACHE', 'INSTALLED', 'HOME', 'PLUGINS_HOME', 'POLL_SECONDS', 'GH_REPO', 'account_dirs')}
+        self._saved = {k: getattr(ship, k) for k in ('run', 'CACHE', 'INSTALLED', 'HOME', 'PLUGINS_HOME', 'POLL_SECONDS', 'SCORE_TIMEOUT', 'GH_REPO', 'account_dirs')}
         ship.account_dirs = lambda: [None]
         self.tmp = Path(tempfile.mkdtemp())
         ship.PLUGINS_HOME = self.tmp / 'plugins_home'
         ship.CACHE = self.tmp / 'cache'
         ship.INSTALLED = self.tmp / 'installed_plugins.json'
         ship.HOME = self.tmp / 'home'
-        ship.POLL_SECONDS = 0
+        ship.POLL_SECONDS = ship.SCORE_TIMEOUT = 0
 
     def tearDown(self):
         for k, v in self._saved.items():
@@ -191,6 +191,10 @@ class BeforeTheMerge(Base):
         self.fake([(['gh', 'pr', 'checks'], done(returncode=1, stderr="no checks reported on the 'feature' branch"))])
         self.assertEqual(ship.checks_settled(pr_data()), [])
 
+    def test_checks_that_cannot_be_read_are_not_green(self):
+        self.fake([(['gh', 'pr', 'checks'], done(returncode=1, stderr='HTTP 502'))])
+        self.assertIsNone(ship.checks_settled(pr_data()))
+
     def test_pending_then_failed_checks(self):
         self.fake([(['gh', 'pr', 'checks'], [done(json.dumps([{'name': 'a', 'bucket': 'pending'}])),
                                               done(json.dumps([{'name': 'a', 'bucket': 'fail'},
@@ -201,9 +205,20 @@ class BeforeTheMerge(Base):
         fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 3}))),
                           (['gh', 'pr', 'checks'], done('[]'))])
         with contextlib.redirect_stdout(io.StringIO()):
+            ship.mark_ready(pr_data(draft=True))
             ship.make_mergeable(pr_data(draft=True))
         self.assertTrue(fake.ran(['gh', 'pr', 'ready', '7']))
         self.assertTrue(fake.ran(['gh', 'pr', 'update-branch', '7']))
+
+    def test_checks_a_branch_had_are_waited_for_after_the_base_is_merged_in(self):
+        none = done(returncode=1, stderr="no checks reported on the 'feature' branch")
+        green = done(json.dumps([{'name': 'a', 'bucket': 'pass'}]))
+        pending = done(json.dumps([{'name': 'a', 'bucket': 'pending'}]))
+        for answers, polls in (([green, none, green], 3), ([pending, none, pending, green], 4), ([none, none], 2)):
+            fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 1}))), (['gh', 'pr', 'checks'], answers)])
+            with contextlib.redirect_stdout(io.StringIO()):
+                ship.make_mergeable(pr_data())
+            self.assertEqual(len(fake.ran(['gh', 'pr', 'checks'])), polls)
 
     def test_up_to_date_branch_is_left_alone(self):
         fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 0}))),
@@ -459,6 +474,54 @@ class WholeChain(Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(fake.ran([sys.executable])[0][2:], ['outcome', '--url', pr_data()['url']])
         self.assertIn('outcome: changed (judge)', out)
+
+    def unattended(self, scored="{'draft_id': 'c-1'}", why_not=None, changed=None):
+        """An unattended run against a stand-in for document-authoring's scorer."""
+        self.cached_outcome_script().write_text(
+            'class PullRequest:\n'
+            '    def __init__(self, merge): self.merge = merge\n'
+            'class sc:\n'
+            f'    why_not = staticmethod(lambda scored: {why_not!r})\n'
+            f'    release = staticmethod(lambda draft_id, pr: {changed!r} or pr.merge())\n'
+            f'def scored_or_failed(url): return {scored}\n')
+        moved = dict(pr_data(draft=True), headRefOid='newhead')
+        fake = self.chain([done(json.dumps(pr_data(draft=True))), done(json.dumps(moved)),
+                           done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        fake.script.insert(0, ([sys.executable], done('outcome: auto-sent\n')))
+        code, out = self.run_ship(['--pr', '7', '--unattended'])
+        names = [c[2] for c, _ in fake.calls if c[0] == sys.executable
+                 or c[:3] in (['gh', 'pr', 'checks'], ['gh', 'pr', 'ready'], ['gh', 'pr', 'merge'])]
+        return fake, code, out, names
+
+    def test_a_pr_whose_score_does_not_pass_waits_untouched(self):
+        for case, said in (({'why_not': 'it matches no record'}, 'it matches no record'), ({'scored': None}, 'waiting for its score'),
+                           ({'scored': '1 / 0'}, 'could not be read (ZeroDivisionError')):
+            with self.subTest(said):
+                self.setUp()
+                _, code, out, names = self.unattended(**case)
+                self.assertEqual((code, names), (ship.WAITS, []), out)
+                self.assertIn('WAITS: ', out)
+                self.assertIn(said, out)
+
+    def test_a_pr_that_changed_since_its_score_stays_a_draft(self):
+        _, code, out, names = self.unattended(changed='he has spoken')
+        self.assertEqual((code, names), (ship.WAITS, ['checks']), out)
+        self.assertIn('WAITS: he has spoken', out)
+
+    def test_a_pr_that_passes_is_marked_ready_and_merged_at_the_commit_that_was_checked(self):
+        fake, code, out, names = self.unattended()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(names, ['checks', 'ready', 'merge', 'outcome'])
+        self.assertEqual(fake.ran(['gh', 'pr', 'merge'])[0][-2:], ['--match-head-commit', 'newhead'])
+
+    def test_an_unattended_merge_is_never_queued(self):
+        ship.run = FakeRun([(['gh', 'pr', 'merge'], done(returncode=1, stderr='head moved'))])
+        with self.assertRaises(ship.ShipError):
+            ship.merge(pr_data(), False, unattended=True)
+        self.assertEqual(len(ship.run.ran(['gh', 'pr', 'merge'])), 1)
+
+    def test_without_the_scorer_in_the_cache_the_pr_waits(self):
+        self.assertIn('not in the plugin cache', ship.scored_pr('u')[2])
 
     def test_outcome_failure_is_a_note_and_the_ship_goes_on(self):
         self.cached_outcome_script()

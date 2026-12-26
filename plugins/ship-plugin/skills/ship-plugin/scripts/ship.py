@@ -44,14 +44,20 @@ Every step checks the PR's current state first, so rerunning after any stop resu
 
 Usage:
   python ship.py [--pr <n>] [--repo <path>] [--admin]   the whole chain
+  python ship.py --pr <n> --unattended                   the whole chain, when the PR may merge without Russell
   python ship.py --sync-only                             step 9 alone
 
 `--admin` passes through to `gh pr merge` to override branch protection.
+`--unattended` changes steps 3 and 4: the PR merges only when send-confidence, in document-authoring, says it
+may go out without Russell. A PR whose score doesn't pass stops before step 3 touches it. For the rest,
+`send_confidence.release` asks again once checks are green, before the draft is marked ready. The merge is pinned to
+the commit whose checks passed and never queued. On a no it prints `WAITS: <why>` and exits 4, with the PR still a draft.
 The repo is the main checkout of `--repo` if given, else of the git repo holding the current directory.
 `--repo` takes `--pr` with it, since the open PR for the current branch belongs to the current
 directory's repo.
 
-Exit codes: 0 shipped, 1 a line starting `ERR` needs attention, 3 `EXIT_WORKTREE` (see step 5).
+Exit codes: 0 shipped, 1 a line starting `ERR` needs attention, 3 `EXIT_WORKTREE` (see step 5),
+4 `WAITS` (see `--unattended`).
 """
 import argparse
 import importlib.util
@@ -74,10 +80,12 @@ INSTALLED = PLUGINS_HOME / 'installed_plugins.json'
 CACHE = PLUGINS_HOME / 'cache' / MARKETPLACE
 POLL_SECONDS = 10
 CHECKS_TIMEOUT = 30 * 60
+SCORE_TIMEOUT = 2 * 60
 MERGE_TIMEOUT = 30 * 60
 BUMP_TIMEOUT = 10 * 60
 OUTCOME_TIMEOUT = 3 * 60
 EXIT_WORKTREE = 3
+WAITS = 4
 PR_FIELDS = 'number,url,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
 
 
@@ -226,33 +234,43 @@ def behind_by(pr):
     return json.loads(r.stdout).get('behind_by', 0)
 
 
-def checks_settled(pr):
-    """Probe: None while any check is pending; [] when all passed or there are none; else the names of
-    failed checks."""
+def reported_checks(pr):
+    """The PR's checks, [] when none is reported, or None when they can't be read."""
     r = run(['gh', 'pr', 'checks', str(pr['number']), '--repo', GH_REPO, '--json', 'name,bucket'])
     if 'no checks reported' in (r.stderr or '') + (r.stdout or ''):
         return []
     try:
-        checks = json.loads(r.stdout or '[]')
+        return json.loads(r.stdout or '')
     except ValueError:
         return None
-    if any(c.get('bucket') == 'pending' for c in checks):
+
+
+def checks_settled(pr, expected=False):
+    """Probe: None while any check is pending, or while none is reported and one is `expected`; [] when all
+    passed or there are none; else the names of failed checks."""
+    checks = reported_checks(pr)
+    if checks is None or expected and not checks or any(c.get('bucket') == 'pending' for c in checks):
         return None
     return [c['name'] for c in checks if c.get('bucket') in ('fail', 'cancel')]
 
 
-def make_mergeable(pr):
-    n = str(pr['number'])
+def mark_ready(pr):
     if pr.get('isDraft'):
-        r = run(['gh', 'pr', 'ready', n, '--repo', GH_REPO])
+        r = run(['gh', 'pr', 'ready', str(pr['number']), '--repo', GH_REPO])
         if r.returncode != 0:
             raise ShipError(f'marking ready: {last_line(r)}')
         print('ready: marked the draft ready for review')
+
+
+def make_mergeable(pr):
+    n = str(pr['number'])
     # A fork PR's workflows can be held for a maintainer's approval, and `gh pr checks` reports none of them.
     if gh_json('run', 'list', '--commit', pr['headRefOid'], '--status', 'action_required', '--json', 'workflowName'):
         raise ShipError('workflows are waiting for approval on the PR page, so checks have not run - '
                         'approve them there, then rerun')
     behind = behind_by(pr)
+    # The checks a branch had before the base is merged in run again on the new head, once GitHub registers them.
+    expected = bool(behind and reported_checks(pr))
     if behind:
         r = run(['gh', 'pr', 'update-branch', n, '--repo', GH_REPO])
         if r.returncode != 0:
@@ -260,7 +278,7 @@ def make_mergeable(pr):
                             'update the branch, resolving any conflicts, then rerun')
         print(f'updated: merged {behind} new {pr["baseRefName"]} commit(s) into the branch')
         time.sleep(POLL_SECONDS)
-    failed = wait_for(lambda: checks_settled(pr), CHECKS_TIMEOUT, 'checks')
+    failed = wait_for(lambda: checks_settled(pr, expected), CHECKS_TIMEOUT, 'checks')
     if failed:
         raise ShipError(f'checks failed: {", ".join(failed)}')
     print('checks: green')
@@ -283,15 +301,38 @@ def merge_method():
     return 'squash'
 
 
-def merge(pr, admin):
+def load_script(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def scored_pr(url):
+    """(code_confidence module, the PR's scored row, why the PR waits for Russell or None when its score passes)."""
+    script = newest_cached_file('document-authoring', 'send-confidence/code_confidence.py')
+    if not script:
+        return None, None, 'document-authoring is not in the plugin cache'
+    try:
+        cc = load_script('code_confidence', script)
+        scored = wait_for(lambda: cc.scored_or_failed(url), SCORE_TIMEOUT, 'its score')
+        return cc, scored, cc.sc.why_not(scored)
+    except Exception as e:
+        return None, None, f'its score could not be read ({type(e).__name__}: {e})'
+
+
+def merge(pr, admin, unattended=False):
     method = merge_method()
     base = ['gh', 'pr', 'merge', str(pr['number']), '--repo', GH_REPO, f'--{method}']
+    if unattended:
+        base += ['--match-head-commit', pr['headRefOid']]
     r = run(base + (['--admin'] if admin else []))
     if r.returncode == 0:
         print(f'merge: {method}-merged')
         return
     first = last_line(r)
-    r = run(base + ['--auto'])
+    if not unattended:
+        r = run(base + ['--auto'])
     if r.returncode != 0:
         raise ShipError(f'merge refused: {first}')
     print('merge: queued with --auto until branch protection allows it')
@@ -540,10 +581,7 @@ def account_dirs():
     accounts. Without session-mgr, the main account and the one this process runs under."""
     script = newest_cached_file('session-mgr', 'skills/resume-sessions/scripts/bg_session.py')
     if script:
-        spec = importlib.util.spec_from_file_location('bg_session', script)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module.account_config_dirs()
+        return load_script('bg_session', script).account_config_dirs()
     current = os.environ.get('CLAUDE_CONFIG_DIR')
     return [None, current] if current and Path(current).resolve() != (HOME / '.claude').resolve() else [None]
 
@@ -634,7 +672,7 @@ def print_sync(rows):
 
 # --- entry point ------------------------------------------------------------------------------------
 
-def ship(number, repo_arg, admin):
+def ship(number, repo_arg, admin, unattended=False):
     global GH_REPO
     if repo_arg and number is None:
         raise ShipError('--repo needs --pr, since the open PR for the current branch is in this directory\'s repo')
@@ -661,8 +699,24 @@ def ship(number, repo_arg, admin):
             elif held:
                 raise ShipError(f'local branch {pr["headRefName"]} has {held} commit(s) that are not on the '
                                 'PR - push them, then rerun')
-        make_mergeable(pr)
-        merge(pr, admin)
+        if unattended:
+            cc, scored, waits = scored_pr(pr['url'])
+            if not waits:
+                make_mergeable(pr)
+                pr = resolve_pr(pr['number'])  # its head moved if the base branch was merged in
+
+                def send():
+                    mark_ready(pr)
+                    merge(pr, admin, unattended)
+
+                waits = cc.sc.release(scored['draft_id'], cc.PullRequest(send))
+            if waits:
+                print(f'WAITS: {waits}')
+                return WAITS
+        else:
+            mark_ready(pr)
+            make_mergeable(pr)
+            merge(pr, admin)
     elif pr['state'] == 'CLOSED':
         raise ShipError(f'PR #{pr["number"]} was closed without merging')
     pr = wait_for(lambda: merged_pr(pr['number']), MERGE_TIMEOUT, 'the merge')
@@ -720,6 +774,7 @@ def main(argv=None):
     p.add_argument('--pr', type=int, help='PR number (default: the open PR for the current branch)')
     p.add_argument('--repo', help="path to a checkout of the PR's repo (default: from cwd)")
     p.add_argument('--admin', action='store_true', help='override branch protection when merging')
+    p.add_argument('--unattended', action='store_true', help='merge only when the PR may merge without Russell')
     p.add_argument('--sync-only', action='store_true', help='only refresh the plugin cache')
     args = p.parse_args(argv)
     if args.sync_only:
@@ -731,7 +786,7 @@ def main(argv=None):
         print_sync(rows)
         return 1 if any(s.startswith('ERR') for _, _, s in rows) else 0
     try:
-        return ship(args.pr, args.repo, args.admin)
+        return ship(args.pr, args.repo, args.admin, args.unattended)
     except ShipError as e:
         print(f'ERR: {e}')
         return 1
