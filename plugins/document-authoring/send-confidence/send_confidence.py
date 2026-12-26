@@ -2,9 +2,8 @@
 """Send-confidence scoring - estimates how likely a drafted message is to need a change
 before Russell sends it, and decides when a sent draft has something to teach.
 
-For a written draft this is score-and-measure only: nothing here gates or auto-sends it, and no
-score is shown per draft. A proposed reaction is the exception - its proposer acts on the
-auto-send verdict (see the reactions section below). The stage gate handles every written draft: it calls
+No score is shown per draft, and staging is never gated on it. A message with a record in
+`send_confidence_model.RECORDS` can go out without Russell, through `release` below. The stage gate handles every written draft: it calls
 `record_stage` for every stage it lets through, which logs a `staged` event and, when the hash
 has no `scored` row yet, launches a detached `auto-score` process (a draft with a slot left to fill gets its row with no score). That process builds the
 context itself - channel, recipient, thread, and account from the stage command; the reviewer's
@@ -24,8 +23,8 @@ the exchange around the draft (`exchange.py`) come from plain code and are exact
 
 The scored event's `model` block is the draft's score under the live coefficient file the weekly
 refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
-for a draft with a slot left to fill, and until a first model ships. A kind judged by its own
-record (`send_confidence_model.RECORD_KINDS`) is scored from this log instead, as it stands at that
+for a draft with a slot left to fill, and until a first model ships. An artifact judged by its own
+record (`send_confidence_model.RECORDS`) is scored from this log instead, as it stands at that
 moment.
 
 The logged `score` is the weighted composite of five 0-100 factors under the frozen `weights.json`,
@@ -110,7 +109,7 @@ REACTION_EMOJI_CHANGE = "different-emoji"
 
 # Gmail and both Outlooks are one "email" value in the scored attributes' `channel`; any channel
 # outside this table is "other". A model fitted with the `slack` flag reads `channel`, and so does a
-# reaction's record (`send_confidence_model.record_name`).
+# reaction's record (`send_confidence_model.RECORDS`).
 CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work": "email",
                    "slack": "slack", "teams": "teams"}
 
@@ -725,7 +724,7 @@ def model_path():
 
 
 def model_score(attributes, seed):
-    """The draft's score under the live coefficient file, or for a kind judged by its own record, under
+    """The draft's score under the live coefficient file, or for one judged by its own record, under
     that record as the log has it now - see send_confidence_model.score - or
     None when no model has shipped yet. A failure comes back as {"error": ...}, never raised."""
     try:
@@ -872,6 +871,31 @@ def transcript_context(path, upto=None):
 def session_transcripts(session_id="*"):
     """The transcript files of one session, or of every session, in every account's projects folder."""
     return glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl"))
+
+
+EPOCH = datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
+
+
+def shown_in_transcript(path):
+    """(time, words) for each reply and each question dialog the session showed Russell in the transcript at
+    `path`."""
+    for line in _transcript_lines(path, None):
+        if b'"assistant"' not in line:
+            continue
+        try:
+            e = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        at = _parse_ts(e.get("timestamp"))
+        if e.get("type") != "assistant" or e.get("isSidechain") or not at:
+            continue
+        for block in (e.get("message") or {}).get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("name") == "AskUserQuestion":
+                yield at, re.sub(r"\\[nrt]", "\n", json.dumps(block.get("input"), ensure_ascii=False))
+            elif block.get("type") == "text" and (block.get("text") or "").strip():
+                yield at, block["text"].strip()
 
 
 def said_in_transcript(path, after):
@@ -1095,13 +1119,57 @@ def stage_reaction(emoji, channel, target, *, on, recipient, familiar_by=None, t
     return fold_drafts()[draft_id]["scored"]
 
 
+# --- going out without Russell ---
+#
+# One path for every type of message. A type supplies a releaser, an object with:
+#   send(scored)          sends it, raising when it can't tell that it went
+#   take_back(scored)     takes back one that went, and says how that turned out
+
+def why_not(scored):
+    """Why Russell decides on this scored artifact, or None when it may go out without him: it has a record, and
+    its attributes, as they were scored, pass the auto-send test against the log as it stands."""
+    import send_confidence_model as scm
+    if not scm.record_name(scored["attributes"]):
+        return "it matches no record in send_confidence_model.RECORDS"
+    model = model_score(scored["attributes"], seed=scored.get("sha256")) or {"error": "no model has shipped"}
+    if "error" in model:
+        return f"its score failed: {model['error']}"
+    if not model["auto_send"]:
+        return f"the record '{model['record']}' is under the bar for it (floor {model['floor']:.2f} on {model['support']} past)"
+    return None
+
+
+def release(draft_id, releaser):
+    """Send a scored artifact without Russell when `why_not` clears it, and log it as `auto-sent`. Returns None
+    once it went, else why it waits for him. One whose send raised stays pending, for him to answer."""
+    d = fold_drafts().get(draft_id)
+    if not d or not d["scored"]:
+        return "it was never scored"
+    if d["outcome"]:
+        return "it already has an outcome"
+    scored = d["scored"]
+    reason = why_not(scored)
+    if reason:
+        return reason
+    releaser.send(scored)
+    record_auto_sent(draft_id)
+    return None
+
+
 def record_auto_sent(draft_id):
-    """Log that a reaction went out on the auto-send verdict; `send_confidence_model.record_rows` says when
+    """Log that an artifact went out on the auto-send verdict; `send_confidence_model.record_rows` says when
     it counts. An undo records a discard, which the fold reads as the newer outcome."""
     event = {**_superseded_event(draft_id, datetime.datetime.now().astimezone().isoformat()),
              "v": 2, "disposition": "auto-sent"}
     _append_event(event)
     return event
+
+
+def undo(draft_id, releaser):
+    """Record Russell's no to an artifact as a discard, a miss on its record, then take it back. Returns what the
+    releaser says about taking it back. His no comes first, so it counts even when that fails."""
+    record_outcome(draft_id, None, discarded=True, edit_nature=[], reason="Russell took it back")
+    return releaser.take_back(fold_drafts()[draft_id]["scored"])
 
 
 def record_seen(draft_ids):

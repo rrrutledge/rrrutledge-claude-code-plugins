@@ -418,7 +418,7 @@ def test_score_and_log_scores_under_the_live_model(tmp_path):
         json.dump(model, fh)
     draft_id, _ = _score(tmp_path)
     scored = [e for e in sc.load_events() if e["event"] == "scored" and e["draft_id"] == draft_id][0]
-    assert scored["model"] == {"version": 3, "probability": 0.5, "floor": 0.5, "support": 0, "auto_send": False}
+    assert scored["model"] == {"version": 3, "record": None, "probability": 0.5, "floor": 0.5, "support": 0, "auto_send": False}
 
 
 def test_score_and_log_survives_a_model_file_that_is_not_an_object(tmp_path):
@@ -1762,3 +1762,76 @@ def test_quotes_an_app_curled_on_the_way_out_are_no_edit(tmp_path):
                                discarded=False, edit_nature=[], reason=None)
     assert result["edit_distance"] == 0
     assert result["disposition"] == "sent-as-is"
+
+
+# --- going out without Russell ---
+
+class Releaser:
+    """Any type's releaser, recording what `release` and `undo` ask of it."""
+
+    def __init__(self, fails=False):
+        self.fails, self.did = fails, []
+
+    def send(self, scored):
+        self.did.append("send")
+        if self.fails:
+            raise RuntimeError("refused")
+
+    def take_back(self, scored):
+        self.did.append("take back")
+        return "taken back"
+
+
+def _stored(draft_id, outcome=None, kind="reaction"):
+    sc._append_event({"event": "scored", "draft_id": draft_id, "ts": "2026-12-01T10:00:00+00:00", "sha256": draft_id,
+                      "message_type": "reaction", "attributes": {"kind": {"label": kind}, "channel": "slack"}})
+    if outcome:
+        sc._append_event({"event": "outcome", "draft_id": draft_id, "ts": "2026-12-01T11:00:00+00:00", **outcome})
+
+
+@pytest.fixture
+def waiting():
+    """A reaction, scored and waiting, with a record of 60 kept."""
+    os.makedirs(os.path.dirname(sc.model_path()), exist_ok=True)
+    with open(sc.model_path(), "w", encoding="utf-8") as fh:
+        json.dump({"version": 3}, fh)
+    for i in range(60):
+        _stored(f"past-{i}", {"disposition": "sent-as-is", "edit_distance": 0.0})
+    _stored("mine")
+
+
+def _mine():
+    return sc.fold_drafts()["mine"]
+
+
+def test_it_goes_out_once_and_comes_back_as_a_miss(waiting):
+    releaser = Releaser()
+    assert sc.release("mine", releaser) is None
+    assert _mine()["outcome"]["disposition"] == "auto-sent"
+    assert "already has an outcome" in sc.release("mine", releaser)
+    assert sc.undo("mine", releaser) == "taken back"
+    assert releaser.did == ["send", "take back"]
+    assert _mine()["outcome"]["disposition"] == "discarded"
+
+
+def test_the_verdict_is_the_log_s_at_the_moment_of_sending(waiting):
+    for i in range(5):
+        _stored(f"miss-{i}", {"disposition": "edited", "edit_distance": 1.0})
+    assert "is under the bar" in sc.release("mine", Releaser())
+
+
+def test_a_send_that_raised_stays_pending(waiting):
+    with pytest.raises(RuntimeError):
+        sc.release("mine", Releaser(fails=True))
+    assert _mine()["outcome"] is None
+
+
+def test_work_that_matches_no_record_waits():
+    _stored("mine", kind="nudge")
+    assert "matches no record" in sc.release("mine", Releaser())
+    assert "never scored" in sc.release("gone", Releaser())
+
+
+def test_a_record_with_no_model_file_waits(waiting):
+    os.remove(sc.model_path())
+    assert "no model has shipped" in sc.release("mine", Releaser())
