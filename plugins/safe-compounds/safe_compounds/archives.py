@@ -44,8 +44,7 @@ def is_archive_command_safe(seg):
     tool = tool_name(os.path.basename(tokens[0].replace('\\', '/')))
     if not tool:
         return False
-    args = tokens[1:]
-    return args in (['--version'], ['--help']) or CHECKERS[tool](args)
+    return CHECKERS[tool](tokens[1:])
 
 
 # --------------------------------------------------------------- unzip --------
