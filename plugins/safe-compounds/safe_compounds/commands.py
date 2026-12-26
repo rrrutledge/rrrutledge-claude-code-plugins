@@ -821,15 +821,14 @@ GLAB_API_WRITES = compile_api_rules([
     # do protected environments, which can grant deploy access (GitHub's
     # environment PUT prompts too), and external status checks, which send merge
     # request data to another server. Changing an existing setting (PATCH or
-    # PUT) prompts, since it can remove protection.
+    # PUT) prompts, since it can remove protection. Protected branches and tags
+    # prompt too, though GitHub's branch protection PUT is approved: where rules
+    # overlap GitLab applies the most permissive, so a new rule can grant push
+    # access, and pipelines on a protected ref receive protected CI/CD variables
+    # and runners, which deleting the rule can't take back.
     *(ApiRule(_POST, f'projects/<project>/{setting}', fields=ANY_BODY,
               why='adds a push rule or approval rule, which deleting undoes')
       for setting in ('push_rule', 'approval_rules')),
-    *(ApiRule(_POST, f'projects/<project>/{setting}', fields=ANY_BODY,
-              why="protects a branch or tag, which unprotecting undoes, as GitHub's branch protection PUT is "
-                  'approved. Where rules overlap GitLab applies the most permissive, so a new wildcard rule can '
-                  'grant access until it is deleted')
-      for setting in ('protected_branches', 'protected_tags')),
 ], GLAB_API_PLACEHOLDERS)
 
 
