@@ -126,9 +126,18 @@
   },
   "sc": {
     "subcommands": [
+      "EnumDepend",
       "GetDisplayName",
       "GetKeyName",
       "qc",
+      "qdescription",
+      "qfailure",
+      "qfailureflag",
+      "qmanagedaccount",
+      "qprivs",
+      "qprotection",
+      "qsidtype",
+      "qtriggerinfo",
       "query",
       "queryex"
     ]

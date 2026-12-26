@@ -658,5 +658,41 @@
   "tool": "Bash",
   "command": "soffice --headless --convert-to pdf --outdir ../outside in.docx",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_allow_4",
+  "tool": "Bash",
+  "command": "sc query ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_allow_5",
+  "tool": "Bash",
+  "command": "sc qc ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_allow_6",
+  "tool": "Bash",
+  "command": "sc qfailure ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_prompt_4",
+  "tool": "Bash",
+  "command": "sc stop ExampleService",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_prompt_5",
+  "tool": "Bash",
+  "command": "sc delete ExampleService",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_prompt_6",
+  "tool": "Bash",
+  "command": "sc config ExampleService start= disabled",
+  "expect": "PROMPT"
  }
 ]
