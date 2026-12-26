@@ -348,13 +348,16 @@ def is_runner_package_safe(words):
 # may carry; the first rule whose method and path match decides. A new write
 # of a shape the table already holds is a new rule, with no new code.
 ANY_FIELD = None
+ANY_BODY = 'any body'
 
 
 class ApiRule(NamedTuple):
     """One rule in a host's API write table. `path` is spelled with the host's
     `<placeholder>`s. `fields` is ANY_FIELD (each parameter passes the host's
-    own check) or {name: value regex} (each parameter one of these names,
-    given once unless it ends `[]`, its value matching in full). `allow=False` makes a match
+    own check), ANY_BODY (for `glab api`: as ANY_FIELD, and a JSON body from
+    `--input` passes too, each of its top-level keys judged as a field) or
+    {name: value regex} (each parameter one of these names, given once unless
+    it ends `[]`, its value matching in full). `allow=False` makes a match
     prompt, for a path under a broader rule further down. `why` says how the
     call is undone, or why it prompts."""
     methods: frozenset
@@ -393,7 +396,26 @@ def api_write_ok(rules, method, path, params, any_field_ok):
     return False
 
 
+def _body_params(name, value):
+    """The parameters one of a call's flags or fields sends: an `--input`
+    file's top-level keys, nothing for the header that says the body is JSON,
+    and otherwise the pair itself. A body the hook can't read stays an
+    `--input` pair, which no field check passes."""
+    if name == '--header' and re.fullmatch(r'content-type:\s*application/json', value, re.IGNORECASE):
+        return []
+    if name == '--input':
+        try:
+            body = json.loads(_sent_scratch_text(value) or '')
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            return [(key, item if isinstance(item, str) else json.dumps(item)) for key, item in body.items()]
+    return [(name, value)]
+
+
 def _api_params_ok(rule, params, any_field_ok):
+    if rule.fields == ANY_BODY:
+        return all(any_field_ok(*pair) for param in params for pair in _body_params(*param))
     if rule.fields is ANY_FIELD:
         return all(any_field_ok(name, value) for name, value in params)
     seen = set()
@@ -451,6 +473,10 @@ GH_API_WRITES = compile_api_rules([
       for switch in ('private-vulnerability-reporting', 'vulnerability-alerts', 'automated-security-fixes')),
     ApiRule(frozenset({'PATCH'}), 'user/repository_invitations/<n>', fields={},
             why='accepts an invitation to a repo, which you can leave later; a DELETE declines it, so that prompts'),
+    ApiRule(frozenset({'POST'}), 'repos/<owner>/<repo>/rulesets',
+            why='creates a ruleset, which only adds restrictions, and deleting it undoes. `gh ruleset` has no '
+                'create command. A PUT or DELETE on one can remove protection, so those prompt, as do '
+                'organization rulesets and GraphQL mutations'),
     ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
     *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
       for family in ('branches', 'labels', 'milestones', 'git/refs')),
@@ -532,22 +558,33 @@ def set_written_beside(files):
     _written_beside = files
 
 
-# A query file's name that bash can't rewrite. A wrapper's command is rebuilt
-# with each word quoted, so the name itself has to rule that out. It holds no
-# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
-_PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
-
-
 def _left_unwritten(path):
     """True when no segment after the first counts as writing `path`
-    (`approve.files_written_by` says what counts). A GraphQL call
-    that isn't first fails too, since it is then one of those segments and
-    `files_written_by` can't vouch for it."""
+    (`approve.files_written_by` says what counts). A call that sends
+    a file and isn't first fails too, since it is then one of those segments
+    and `files_written_by` can't vouch for it."""
     if _written_beside is None:
         return False
     read = local_script_path(path)
     return not any(read and other and os.path.exists(read) and os.path.exists(other) and os.path.samefile(read, other)
                    for other in map(local_script_path, _written_beside))
+
+
+# A sent file's name that bash can't rewrite. A wrapper's command is rebuilt
+# with each word quoted, so the name itself has to rule that out. It holds no
+# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
+_PLAIN_SENT_FILE = re.compile(r'(?!.*\.\.)[\w./:-]+')
+
+
+def _sent_scratch_text(path):
+    """The text of a `.tmp` file the call sends, or None. The hook reads it
+    before bash runs the command, so the file passes only when the call leads
+    the command, every later segment is one `approve.files_written_by` accepts
+    as leaving the file alone (a pipeline runs them all at once), and its name
+    is plain."""
+    if not _PLAIN_SENT_FILE.fullmatch(path) or not _left_unwritten(path):
+        return None
+    return scratch_text(path)
 
 
 def _graphql_reads_only(flags):
@@ -556,16 +593,11 @@ def _graphql_reads_only(flags):
     from any other file, a variable, or --input is unseen here, so it prompts,
     and so does any other field that sends a file from outside `.tmp`.
 
-    The hook reads a query file before bash runs the command, so
-    `query=@<file>` passes only when the call leads the command, every later
-    segment is one `approve.files_written_by` accepts as leaving the file alone
-    (a pipeline runs them all at once), and the file's name is plain."""
+    `_sent_scratch_text` says when a query file passes."""
     for name, value in flags:
-        if name == '--field' and value.startswith('query=@'):
-            if not _PLAIN_QUERY_FILE.fullmatch(value):
-                return False
-            if not _left_unwritten(value.removeprefix('query=@')):
-                return False
+        if (name == '--field' and value.startswith('query=@')
+                and _sent_scratch_text(value.removeprefix('query=@')) is None):
+            return False
     params = _api_params('', flags)
     queries = [text for name, text in params if name == 'query']
     if not queries or any(text is None for _, text in params) or any(name == '--input' for name, _ in flags):
@@ -692,20 +724,23 @@ def is_gh_command_safe(seg):
 
 
 # ---------------------------------------------------------------- glab --------
-# The `glab api` flags read here. The rest stay unlisted, so they prompt:
-# --input, --form, --placeholder and --header can put text in a request, or
-# change how it is read, in a way the checks below don't see, and --hostname
-# sends it to another server. `--hostname gitlab.com`, GitLab's own public
+# The `glab api` flags read here. A flag that puts text in a request, or changes
+# how it is read, in a way the checks below don't see prompts: --form and
+# --placeholder. --input and --header prompt too, except that a write whose rule
+# takes ANY_BODY passes a JSON body from --input and its
+# `Content-Type: application/json` header (`_body_params`). --hostname sends the
+# request to another server, so it prompts. `--hostname gitlab.com`, GitLab's own public
 # server, is the exception `is_glab_command_safe` passes.
-_GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field'}
+_GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header'}
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
-                         | {'--output'})
+                         | {'--output', '--input'})
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
 # Every `glab api` flag that takes a value, the unlisted ones too, so reading a
 # call never takes a flag's value for the endpoint.
-_GLAB_API_READ_SHORT_VALUE_FLAGS = {**_GLAB_API_SHORT_VALUE_FLAGS, '-H': '--header'}
-_GLAB_API_READ_VALUE_FLAGS = (_GLAB_API_VALUE_FLAGS | set(_GLAB_API_READ_SHORT_VALUE_FLAGS)
-                              | {'--header', '--input', '--form', '--hostname', '--placeholder'})
+_GLAB_API_READ_VALUE_FLAGS = _GLAB_API_VALUE_FLAGS | {'--form', '--hostname', '--placeholder'}
+# The flags of a JSON body. `is_glab_command_safe` hands them to the write's
+# rule as parameters, which only an ANY_BODY rule passes.
+_GLAB_BODY_FLAGS = frozenset({'--input', '--header'})
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
 # A `glab api` path: <project> and <group> are an id or a percent-encoded path,
 # <label> a label's id or encoded name (a scoped label's `::` included), and
@@ -781,6 +816,19 @@ GLAB_API_WRITES = compile_api_rules([
                 'project in the group; every field the new-group rule leaves out stays out too'),
     ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks',
             why='adds a merge request dependency, which only holds a merge back, and deleting it undoes'),
+    # The counterparts of creating a GitHub ruleset. No `glab` command creates
+    # any of them. Group-level protections and GraphQL mutations prompt, and so
+    # do protected environments, which can grant deploy access (GitHub's
+    # environment PUT prompts too), and external status checks, which send merge
+    # request data to another server. Changing an existing setting (PATCH or
+    # PUT) prompts, since it can remove protection. Protected branches and tags
+    # prompt too, though GitHub's branch protection PUT is approved: where rules
+    # overlap GitLab applies the most permissive, so a new rule can grant push
+    # access, and pipelines on a protected ref receive protected CI/CD variables
+    # and runners, which deleting the rule can't take back.
+    *(ApiRule(_POST, f'projects/<project>/{setting}', fields=ANY_BODY,
+              why='adds a push rule or approval rule, which deleting undoes')
+      for setting in ('push_rule', 'approval_rules')),
 ], GLAB_API_PLACEHOLDERS)
 
 
@@ -792,7 +840,7 @@ def parse_glab_api(args, neutral=()):
 
 def read_glab_api(args):
     """read_api_call with glab's flags, the ones approval refuses included."""
-    return read_api_call(args, _GLAB_API_READ_SHORT_VALUE_FLAGS, _GLAB_API_READ_VALUE_FLAGS)
+    return read_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_READ_VALUE_FLAGS)
 
 
 def _has_quick_action(text):
@@ -1061,12 +1109,14 @@ def is_glab_command_safe(seg):
     if parsed is None or '://' in parsed[1] or (endpoint_glob and parsed[1] != endpoint_glob):
         return False
     method, endpoint, flags = parsed
+    body = [(name, value) for name, value in flags if name in _GLAB_BODY_FLAGS]
     if endpoint.strip('/') == 'graphql' or method in ('GET', 'HEAD'):
-        return ((endpoint.strip('/') != 'graphql' or _graphql_reads_only(flags))
+        return not body and ((endpoint.strip('/') != 'graphql' or _graphql_reads_only(flags))
                 and all(_glab_any_param_ok(name, text) for name, text in _api_params('', flags)))
     path, _, query = endpoint.partition('?')
     params = _api_params(query, flags)
-    return params is not None and api_write_ok(GLAB_API_WRITES, method, path.strip('/'), params, _glab_any_param_ok)
+    return params is not None and api_write_ok(GLAB_API_WRITES, method, path.strip('/'), params + body,
+                                               _glab_any_param_ok)
 
 
 # Read-only WMI verbs; everything else (call/delete/set/create/assoc) mutates.
