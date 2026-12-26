@@ -46,6 +46,9 @@ For each piece of information the change uses, the sketch finds where the projec
 Where several places already produce it, the sketch keeps one and moves every use to it; that move is part of the job.
 A decision or a prediction the system makes is information too: parts of the system that settle the same thing share one result, worked out once from one set of inputs, and an input that bears on the result joins that set, since every part that reads the result depends on it.
 A value that could come out differently when worked out again is saved when it is produced, and every use reads the saved value; a use that needs the current state reads it from the one place that holds that state.
+Whether to take an action is decided outside the tool that takes it: the tool does what it is told, the same way for every caller, and its own checks cover only whether the action can be carried out properly.
+When a change adds a new way of deciding, the sketch puts that decision in a step before the tool, which runs the tool as it stands once the answer is yes.
+Where that answer could stop being true before the tool acts, the step passes the tool the exact state it decided on, and the tool acts on that state or stops.
 Ask whether the case Russell names is one of a broader pattern: can other similar cases reasonably be foreseen?
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
@@ -90,6 +93,9 @@ Read the note, then report each of these:
   Name the copies and the one function they become.
 - **One caller's data in shared code.** A script, skill, or doc that more than one feature uses holds values only one of those features needs.
   Name the values and the place in that caller they move to.
+- **A decision inside the tool that acts.** The design has a tool work out, or ask another part of the system, whether it should take its action, against Step 1's rule that this is decided outside the tool.
+  A mode or flag that makes the tool decide is one, and so is a rewording that lets the tool's own test stand in for the go-ahead its caller used to bring.
+  Name the decision, the step before the tool that it moves to, and what the tool goes back to doing.
 - **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
   Name the cases you foresee, the pattern they share, and where the next one is added.
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
