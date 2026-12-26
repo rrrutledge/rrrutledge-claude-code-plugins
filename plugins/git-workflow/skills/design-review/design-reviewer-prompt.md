@@ -46,6 +46,12 @@ For each piece of information the change uses, the sketch finds where the projec
 Where several places already produce it, the sketch keeps one and moves every use to it; that move is part of the job.
 A decision or a prediction the system makes is information too: parts of the system that settle the same thing share one result, worked out once from one set of inputs, and an input that bears on the result joins that set, since every part that reads the result depends on it.
 A value that could come out differently when worked out again is saved when it is produced, and every use reads the saved value; a use that needs the current state reads it from the one place that holds that state.
+Each module, meaning any script, function, skill, or other unit that something else calls, does one well-defined task on the inputs it is given, and those inputs tell it everything about what to do.
+The only thing it looks up for itself is the state of what it was told to work on, as far as its task needs; its caller reads anything else that bears on what it does from that information's one source, and passes it in.
+A module knows only its task: who calls it, why, and what they do with the result stay with the callers, so a new use, or a change in an old one, leaves the module as it is.
+Deciding whether to act is a task of its own, done by the caller or by a module for that decision, and the module that acts does what it is told.
+Where the decision could stop being true before the action, the exact state it was made on is one of the inputs, and the acting module acts on that state or stops.
+These are the principles of information hiding, explicit dependencies, and separating policy from mechanism; settle a case this rule leaves open by them.
 Ask whether the case Russell names is one of a broader pattern: can other similar cases reasonably be foreseen?
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
@@ -88,8 +94,10 @@ Read the note, then report each of these:
   When the project already uses that term for something else, report that under **An exception where the original should change** as well.
 - **The same edit made to several copies.** The design makes one edit in each of several places that repeat the same job, where your sketch merges them into one function and makes the edit there.
   Name the copies and the one function they become.
-- **One caller's data in shared code.** A script, skill, or doc that more than one feature uses holds values only one of those features needs.
-  Name the values and the place in that caller they move to.
+- **A module that reaches outside its task.** A module the design adds or edits finds out for itself something its inputs should tell it, decides whether it should act, or holds something about who uses it or why, against Step 1's rule on modules.
+  For each such module, list what it reads beyond its inputs, and each value, name, mode, branch, or sentence in it that would change if one of its callers did.
+  A flag that has the module work out what to do is one of these, however little code it adds.
+  Name the module, what it reaches for or knows, and the caller or deciding module that takes it over.
 - **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
   Name the cases you foresee, the pattern they share, and where the next one is added.
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
