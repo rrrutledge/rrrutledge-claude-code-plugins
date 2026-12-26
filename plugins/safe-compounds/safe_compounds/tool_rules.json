@@ -2,23 +2,13 @@
   "arp": {
     "unless_flags": [
       "--delete",
-      "--device",
       "--file",
-      "--hw-type",
-      "--protocol",
       "--set",
-      "--type",
-      "--version",
-      "-A",
       "-Ds",
-      "-H",
+      "-S",
       "-d",
       "-f",
-      "-i",
-      "-p",
-      "-s",
-      "-t",
-      "-v"
+      "-s"
     ]
   },
   "docx2pdf": {
