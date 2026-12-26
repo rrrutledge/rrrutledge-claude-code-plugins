@@ -170,8 +170,15 @@ def runs_unvetted_copy(seg):
 # extension take a built-in's name, so `--help` reaches the built-in and only
 # prints usage. Any other first word could name an alias or extension that
 # runs. Later words go to the group's own subcommand tree.
+# `gh extension` and `gh copilot` stay out, since each can hand `--help` to
+# another program: `gh extension exec <name>` and the Copilot CLI.
 HELP_GROUPS = {
-    'gh': frozenset({'pr', 'issue', 'repo', 'run', 'release', 'workflow', 'label', 'gist', 'search'}),
+    'gh': frozenset({
+        'agent-task', 'alias', 'api', 'attestation', 'auth', 'browse', 'cache', 'codespace', 'completion',
+        'config', 'gist', 'gpg-key', 'issue', 'label', 'licenses', 'org', 'pr', 'preview', 'project', 'release',
+        'repo', 'ruleset', 'run', 'search', 'secret', 'ssh-key', 'status', 'variable', 'workflow',
+        # gh's other names for agent-task, attestation, codespace and ruleset
+        'agent', 'agent-tasks', 'agents', 'at', 'cs', 'rs'}),
     'glab': frozenset({'mr', 'issue', 'ci', 'repo', 'release', 'label', 'milestone', 'variable'}),
 }
 
