@@ -48,8 +48,8 @@ from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
-                      extract_script_filename, has_parent_part, is_unread_script_call, split_chdir_option,
-                      takes_next_word)
+                      extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
+                      split_chdir_option)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -337,8 +337,7 @@ def detect_wrapper_picks_script(command):
                 continue
             args = run.tokens[1:]
             language = 'node' if _program(run.tokens[0]) == 'node' else 'python'
-            at = next((i for i, a in enumerate(args)
-                       if not a.startswith('-') and not (i and takes_next_word(args[i - 1], language))), len(args))
+            at = first_operand_index(args, language)
             script = args[at] if at < len(args) else None
             flags = args[:at]
             module = next((f[2:] or script or '' for f in flags if f.startswith('-m')), '')

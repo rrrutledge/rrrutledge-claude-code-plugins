@@ -224,6 +224,13 @@ def takes_next_word(word, language):
     return word in _INTERPRETER_OPTIONS[language]['valued'] or (language == 'node' and word in _NODE_PRELOADS)
 
 
+def first_operand_index(args, language):
+    """Where the interpreter's own options end: the index in `args` of the first
+    word that is no option and no option's value, else len(args)."""
+    return next((i for i, a in enumerate(args)
+                 if not a.startswith('-') and not (i and takes_next_word(args[i - 1], language))), len(args))
+
+
 # pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1).
 # These pick, order, or set up tests, stop early, shape output, list what
 # exists, run local worker processes, or clear pytest's own cache. An option in
