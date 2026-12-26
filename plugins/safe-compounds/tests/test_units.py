@@ -1069,6 +1069,10 @@ class TestTaskkill:
         self._mock(monkeypatch, 16552, running=self.RUNNING)
         assert is_taskkill_safe("taskkill /F /PID 10 /PID 12") is False
 
+    def test_viewer_pid_approved_with_tree(self, monkeypatch):
+        self._mock(monkeypatch, 16552, running={20: "photos.exe"})
+        assert is_taskkill_safe("taskkill /F /T /PID 20") is True
+
     def test_unreadable_process_list_rejected(self, monkeypatch):
         self._mock(monkeypatch, 16552)
         assert is_taskkill_safe("taskkill /F /PID 10") is False
