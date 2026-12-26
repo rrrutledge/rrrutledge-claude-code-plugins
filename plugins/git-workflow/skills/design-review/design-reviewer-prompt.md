@@ -41,6 +41,8 @@ When the new code decides whether two records are the same thing, an exact ident
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
 Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
+Predicting a decision and making it automatically are alike in this way: when the project already has a path that measures cases to predict how a decision goes (the predicting path), the code that makes the decision takes the case's attributes and the verdict from the predicting path.
+An attribute the decision needs and the predicting path lacks is added to that path, which measures and saves it on every case it applies to, so each decision is made on what the prediction learns from.
 Ask whether the case Russell names is one of a broader pattern: can other similar cases reasonably be foreseen?
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
@@ -70,8 +72,9 @@ Read the note, then report each of these:
   Quote the original and where it lives, name the case it gets wrong, and give your revised wording.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
-- **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
+- **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, or makes a decision from attributes or a verdict that the predicting path doesn't produce, against Step 1's rule that things meant to behave alike share one implementation.
   Name the existing way and the files that use it.
+  For a decision made apart from its prediction, list each attribute the decision uses and whether the predicting path saves it, and name where the verdict comes from.
 - **Docs and code disagree.** What the README or docs set down for a technical job the change does differs from how the code does it across the project.
   Name the docs and the files on each side.
 - **A name that differs from common use.** The design coins a name for a behavior that widely used tools already name, against Step 1's rule on names.
