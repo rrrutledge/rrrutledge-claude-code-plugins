@@ -137,7 +137,7 @@ blanket-approved, etc.).
 }
 ```
 
-A script in a [trusted location](#trusted-locations), the Claude config folder, or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
+A script in a [trusted location](#trusted-locations), the Claude config folder, another account's plugin cache (`~/.claude-<name>/plugins/cache`), or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
 Any other script gets the check.
 
 A `trusted_script_dirs` entry adds one folder, named by its absolute path; a relative entry adds nothing, since a folder inside a repo is already trusted.
@@ -333,7 +333,7 @@ One orchestrator (not two separate hook processes) preserves the block-then-
 approve ordering, which the Write/Edit path depends on (a temp-named file
 *inside* `.tmp/` must be allowed, not redirected).
 
-## Tests (run locally as needed)
+## Tests
 
 ```
 python -m pip install pytest
@@ -346,8 +346,8 @@ subprocess (exactly how the harness invokes it) over the corpus and asserts each
 decision; `test_units.py` covers the parsing/classification helpers. Everything
 is hermetic - the autouse fixture in `tests/conftest.py` keeps every test off
 this machine's `~/.claude` files and the AI, with the trusted set pinned (generated from `trust.py` at
-test time, so it can't drift), config from a fixture, temp working dirs. There's
-no CI; run these locally when you change the hook.
+test time, so it can't drift), config from a fixture, temp working dirs.
+The `safe-compounds-test` workflow runs them on every pull request that changes this plugin or any file other than Markdown, and again on `main` after the merge.
 
 ## Requirements
 

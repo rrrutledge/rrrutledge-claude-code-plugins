@@ -42,6 +42,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
   The feed writes and prunes entries, and `feed_pending` in `run-poller.py` holds the rule, including what a source keeps when its listing fails or it is disabled.
   An entry for an item Russell handled by hand while its source was down may dispatch once; its worker's situational check resolves it quietly (see "Fail-safe").
 - **The dispatch loop** (the process's main thread) runs one dispatch pass (step 5) over the whole pending list on a short interval, and at once whenever a feed cycle finishes.
+  A starting poller's first pass waits for its first feed cycle to end, up to the limit in `scripts/keeper.py`, so that sessions a restart interrupted can be on the list, ahead of new work, when workers open.
   A dispatch pass is the only code that opens item workers, and an on-demand `--channel` run dispatches through the same pass.
   An item that opens a worker, or is handed to a live one, is recorded seen and leaves the list; a held item stays on it for the next pass.
   Every pass holds the dispatch lock (`<runtime_dir>/dispatch.lock`), so two passes never open workers from two views of the same sessions.

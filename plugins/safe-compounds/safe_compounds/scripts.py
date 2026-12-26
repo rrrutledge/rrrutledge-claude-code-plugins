@@ -33,7 +33,7 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    assigned_vars, convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
+    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
     is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path,
     read_script_file, stray_root_entry,
 )
@@ -926,17 +926,19 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
     return ai.call_ai(prompt)
 
 
-# A script path under the plugin cache, from `/.claude` on. No part below the
-# cache folder may start with a dot, so a wildcard can't reach `..` and leave
-# that folder.
-_PLUGIN_CACHE_TAIL = r'(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)'
-# The interpreters a plugin's own script may be run from the cache with.
+# A script path under the plugin cache of any account's config folder, from
+# `/.claude` on. The config folder is named without wildcards, and no part below
+# the cache folder may start with a dot, so a wildcard can't reach `..` and
+# leave that folder.
+_PLUGIN_CACHE_TAIL = (r'(/(?:\.claude|' + re.escape(ALT_CONFIG_DIR_PREFIX) + r'[\w.-]+)'
+                      r'/plugins/cache(?:/[\w*-][\w.*-]*)+)')
+# The interpreters a plugin's own script may be run from a cache with.
 PLUGIN_CACHE_INTERPRETERS = ('python', 'python3', 'py', 'node')
 
 
 def _plugin_cache_script_match(seg, home):
-    """Match an interpreter followed by a script under the plugin cache, written
-    from `~` or from the home folder itself. The path is read as bash reads it
+    """Match an interpreter followed by a script under a plugin cache
+    (_PLUGIN_CACHE_TAIL), written from `~` or from the home folder itself. The path is read as bash reads it
     (shell.bash_words), so quotes around part of it change nothing, and a quoted
     `*` or `~` stays literal and leaves the segment unmatched.
 
@@ -971,8 +973,8 @@ def _newest_copy(paths):
 
 
 def _pin_plugin_cache_glob(seg):
-    """Return `seg` with a `*` script path under ~/.claude/plugins/cache replaced
-    by the one file it matches, so the call is judged as bash will run it.
+    """Return `seg` with a `*` script path under a plugin cache
+    (_PLUGIN_CACHE_TAIL) replaced by the one file it matches, so the call is judged as bash will run it.
 
     Skills spell their scripts this way to skip the marketplace and version
     folders. A path that matches several cached versions of one script records a

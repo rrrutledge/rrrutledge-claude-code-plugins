@@ -224,6 +224,10 @@ SAVED_FILE_PATTERN = re.compile(
     r'|(?<![\w.-])\.claude[/\\]uploads(?![\w.~-])', re.IGNORECASE)
 
 
+# The name prefix of another account's Claude config folder, `.claude-<name>`.
+ALT_CONFIG_DIR_PREFIX = '.claude-'
+
+
 def is_within_claude_jobs_dir(path):
     """True if a folder named `.claude` or `.claude-<anything>` (`.claude-backup`
     is the config folder this machine's sessions use) is followed by `jobs`
@@ -236,7 +240,7 @@ def is_within_claude_jobs_dir(path):
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
     segs = _canonical(_abs_against_cwd(path)).split('/')
-    return any((segs[i] == '.claude' or segs[i].startswith('.claude-')) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
+    return any((segs[i] == '.claude' or segs[i].startswith(ALT_CONFIG_DIR_PREFIX)) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
 def is_within_alt_job_tmp_dir(path):
@@ -247,7 +251,7 @@ def is_within_alt_job_tmp_dir(path):
     `~/.claude/jobs` itself stays blocked, since Claude Code confirms those
     paths natively."""
     segs = _canonical(_abs_against_cwd(path)).split('/')
-    return any(segs[i].startswith('.claude-') and segs[i + 1] == 'jobs' and segs[i + 3] == 'tmp'
+    return any(segs[i].startswith(ALT_CONFIG_DIR_PREFIX) and segs[i + 1] == 'jobs' and segs[i + 3] == 'tmp'
                for i in range(len(segs) - 3))
 
 
@@ -748,8 +752,10 @@ def is_in_trusted_script_dir(filename):
     """True if the script lives where it runs without a read of its contents:
     a trusted location (is_in_trusted_location: any temp folder or git work
     tree, tracked or not, downloads that land there included), ~/.claude or
-    CLAUDE_CONFIG_DIR (installed plugins), or an absolute "trusted_script_dirs"
-    config entry. A relative config entry adds nothing, since it would name a
+    CLAUDE_CONFIG_DIR (installed plugins), the plugin cache of another
+    account's config folder directly in home (a session that moved between
+    accounts still names the cache it started on), or an absolute
+    "trusted_script_dirs" config entry. A relative config entry adds nothing, since it would name a
     folder inside a repo, which is already trusted.
 
     A path still holding a variable after expansion is never trusted: the
@@ -762,6 +768,10 @@ def is_in_trusted_script_dir(filename):
     path = _abs_against_cwd(expanded)
     config_dirs = [os.path.expanduser('~/.claude'), os.environ.get('CLAUDE_CONFIG_DIR')]
     if any(base and path_under(path, base, resolve_cwd=False) for base in config_dirs):
+        return True
+    name = first_name_under_home(path)
+    if name and name.startswith(ALT_CONFIG_DIR_PREFIX) and path_under(
+            path, os.path.expanduser(f'~/{name}/plugins/cache'), resolve_cwd=False):
         return True
     if is_in_trusted_location(expanded):
         return True

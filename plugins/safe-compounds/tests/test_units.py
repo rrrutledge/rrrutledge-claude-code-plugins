@@ -1769,6 +1769,23 @@ class TestPluginCacheGlobBlock:
         assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/x/run.py go', 'python') is False
         assert 'matches no file' in get_block_reason()
 
+    def test_other_account_glob_is_judged_like_the_default(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        monkeypatch.setenv('USERPROFILE', str(tmp_path))
+        cache = tmp_path / '.claude-other' / 'plugins' / 'cache' / 'mp' / 'p'
+        (cache / '1.0.0').mkdir(parents=True)
+        (cache / '1.0.0' / 'run.py').write_text('print(1)\n')
+        monkeypatch.setattr(paths, 'is_in_trusted_location', lambda path: False)
+        set_config()
+        seg = 'python ~/.claude-other/plugins/cache/*/p/*/run.py go'
+        reset_block_reason()
+        assert check_python_segment(seg, 'python') is True
+        (cache / '1.1.0').mkdir()
+        (cache / '1.1.0' / 'run.py').write_text('print(1)\n')
+        reset_block_reason()
+        assert check_python_segment(seg, 'python') is False
+        assert 'matches 2 cached copies' in get_block_reason()
+
     @pytest.mark.parametrize('copies', [
         ('aa-mp/p/2.0.0', 'zz-mp/p/1.0.0'),
         ('mp/p/1.0.0', 'mp/p/unknown'),
@@ -1929,6 +1946,24 @@ class TestTrustedScriptDirsAreAnchored:
         self._repo(tmp_path)
         monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'cfg'))
         assert paths.is_in_trusted_script_dir(str(tmp_path / 'cfg' / 'plugins' / 'cache' / 'x.py')) is True
+
+    def test_other_account_plugin_cache_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        home = os.path.expanduser('~').replace('\\', '/')
+        for path in ('~/.claude-other/plugins/cache/mp/p/1.0.0/run.js',
+                     f'{home}/.claude-other/plugins/cache/mp/p/1.0.0/run.js'):
+            assert paths.is_in_trusted_script_dir(path) is True, path
+
+    def test_rest_of_other_account_folder_is_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        for path in ('~/.claude-other/run.py',
+                     '~/.claude-other/plugins/run.py',
+                     '~/.claude-other/plugins/cache/../../run.py',
+                     '~/.claudeother/plugins/cache/run.py',
+                     '~/elsewhere/.claude-other/plugins/cache/run.py'):
+            assert paths.is_in_trusted_script_dir(path) is False, path
 
     def test_unset_home_reads_as_home_folder(self, tmp_path, monkeypatch):
         set_config()
