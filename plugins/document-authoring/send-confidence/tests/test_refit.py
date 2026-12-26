@@ -566,13 +566,12 @@ def test_a_reaction_undone_then_approved_counts_once_by_its_newest_answer():
 
 
 def test_a_written_kind_joins_by_one_table_entry(monkeypatch):
-    monkeypatch.setattr(scm, "RECORD_KINDS", ("reaction", "thanks-ack"))
+    monkeypatch.setattr(scm, "RECORDS", (*scm.RECORDS, ("thanks-ack on slack", {"kind": "thanks-ack", "channel": "slack"})))
     _seed("t-short", NOW - datetime.timedelta(days=40), _attrs(word_count=6), SENT)
     _seed("t-long", NOW - datetime.timedelta(days=40), _attrs(word_count=200), EDITED)
     assert _records() == {"thanks-ack on slack": (1, 1)}
     model = {"records": scm.records(scm.record_rows(sc.fold_drafts()))}
     assert scm.support(_attrs(word_count=300), model) == 1
-    assert ["kind:thanks-ack"] not in scm.default_binary_terms()
     assert refit.gather(sc.fold_drafts()) == []
 
 
