@@ -18,7 +18,7 @@ No config - `outlook-rest: {}`.
 Auth is a bearer token the `ms-rest` skill sniffs from the live Outlook web session (signed in as yourself; no tenant baked in) and caches at `~/.claude/drainer/.tmp/outlook-token.json`.
 The one-time sniff needs `playwright` (resolved from the home repo's `node_modules`); once cached, reads run with no browser at all.
 
-The `ms-rest` `outlook-mail.js` lives at `<ms-rest-skill>/outlook-mail.js` - run it with `node`.
+Load the `ms-rest:ms-rest` skill and run `outlook-mail.js` as its **Invocation** section says; `<ms-rest>` below is the base directory it names.
 
 ## AUTH-GLANCE
 Run `node <ms-rest>/outlook-mail.js token`.

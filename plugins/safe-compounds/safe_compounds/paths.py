@@ -66,6 +66,15 @@ def resolve_against_cwd(path):
     return _abs_against_cwd(path)
 
 
+def from_folder(path, folder):
+    """`path` as a program running in `folder` reads it: a relative path starts
+    at `folder`, and a rooted one stays as written. `~` gets no special reading,
+    so the caller expands it first."""
+    if path.startswith(('/', '\\')):
+        return path
+    return os.path.join(folder, path)
+
+
 def path_under(path, base, *, resolve_cwd=True):
     """True if `path` equals or is nested within `base` directory."""
     try:
@@ -149,7 +158,7 @@ def stray_root_reason(entry):
 
 
 # Credential/token stores under home that must never be treated as a safe
-# cp/mv/ln source, even though they live under an otherwise-trusted base
+# cp/mv/ln/link source, even though they live under an otherwise-trusted base
 # (home itself, or Documents for the PowerShell profile).
 SENSITIVE_READ_DIRS = [
     '.ssh', '.aws', '.azure', '.gnupg', '.docker', '.kube',
@@ -312,7 +321,7 @@ def is_within_any_tmp_dir(path):
     return '.tmp' in _canonical(_abs_against_cwd(path)).split('/')
 
 
-# Built into the plugin: dirs cp/mv/ln/mkdir may write to even though they're
+# Built into the plugin: dirs cp/mv/ln/link/mkdir may write to even though they're
 # outside the repo. Downloads is a personal-computer staging area (build
 # outputs, exported PDFs, attachments) rather than org-specific data, so it's
 # trusted by default -- unlike curl_domains/trusted_script_dirs, which really
@@ -323,7 +332,7 @@ TRUSTED_DESTINATION_DIRS = ['~/Downloads']
 def is_path_within_trusted_destination(path):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
-    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/mkdir
+    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir
     may write to even though they're outside the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])

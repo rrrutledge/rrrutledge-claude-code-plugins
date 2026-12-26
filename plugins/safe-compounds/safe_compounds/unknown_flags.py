@@ -65,7 +65,7 @@ from .approve import HELP_GROUPS
 from .cloud import HELP_WORD
 from .shell import shell_tokenize, strip_redirections
 
-_COBRA_GROUPS = {name: groups | {'api', 'auth'} for name, groups in HELP_GROUPS.items()}
+_COBRA_GROUPS = {**HELP_GROUPS, 'glab': HELP_GROUPS['glab'] | {'api', 'auth'}}
 # Anchored to the line's start, since an error about a bad value echoes the value.
 _COBRA_UNKNOWN = re.compile(r"^\W*(?:unknown flag: (--[\w-]+)|unknown shorthand flag: '(\w)' in)", re.I | re.M)
 _TF_UNKNOWN = re.compile(r'flag provided but not defined: -+([\w-]+)')
