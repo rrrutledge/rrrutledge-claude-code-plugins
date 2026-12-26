@@ -21,8 +21,8 @@ from .checks import _git_read
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_path_within_claude_plugins, is_path_within_cwd, is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
-    system_temp_roots,
+    is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, local_script_path,
+    path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
 )
 from .process_prompt import _claude_dir
 from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
@@ -479,10 +479,12 @@ _FIND_WRITES = {'-delete', '-fprint', '-fprint0', '-fprintf', '-fls'}
 
 
 def _find_ok(args):
-    """Search freely; `-delete` and the actions that write a file prompt.
+    """Search freely; `-delete` prompts, as does an action that writes a file
+    other than /dev/null.
     An unquoted wildcard is read as written where no match of it can be an
     action (wildcards.quote_fixed_start_wildcards)."""
-    return not any(a in _FIND_WRITES for a in args)
+    return not any(a in _FIND_WRITES and (a == '-delete' or not is_null_device(''.join(args[i + 1:i + 2])))
+                   for i, a in enumerate(args))
 
 
 # --------------------------------------------------------------- kill ---------
