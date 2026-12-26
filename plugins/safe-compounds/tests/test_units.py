@@ -2010,7 +2010,8 @@ class TestThrowawayClone:
     counts as temp, since pytest's own folders all sit in system temp."""
 
     COMMANDS = ['reset -q --hard HEAD~1', 'checkout -f main', 'switch -f main',
-                'switch --discard-changes main', 'tag -d v1', 'clean -fdx']
+                'switch --discard-changes main', 'tag -d v1', 'clean -fdx',
+                '-c core.longpaths=true reset -q --hard HEAD~1']
 
     @pytest.fixture(autouse=True)
     def _only_dot_tmp_is_temp(self, tmp_path, monkeypatch):
@@ -2052,7 +2053,8 @@ class TestThrowawayClone:
         assert git_decision('git -C .tmp/clone reset --hard HEAD~1') == 'prompt'
 
     @pytest.mark.parametrize('command', ['--git-dir=../../real/.git reset --hard HEAD~1',
-                                         'clean -i', 'checkout -f --recurse-submodules main'])
+                                         'clean -i', 'checkout -f --recurse-submodules main',
+                                         '-c core.worktree=../../real reset --hard HEAD~1'])
     def test_options_the_check_does_not_read_prompt(self, tmp_path, command):
         self._repo(tmp_path / '.tmp' / 'clone')
         assert git_decision(f'git -C .tmp/clone {command}') == 'prompt'
@@ -2520,10 +2522,12 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         subprocess.run([*git, 'add', '.'], check=True)
         d = repo.as_posix()
         for seg in (f'go -C "{d}" test -race ./...', f'go -C "{d}" vet ./...',
-                    f'go -C {d} test -v -count=1 -run "TestA|TestB" -timeout 30s ./pkg/...'):
+                    f'go -C {d} test -v -count=1 -run "TestA|TestB" -timeout 30s ./pkg/...',
+                    f'go -C "{d}" test -o /dev/null -coverprofile=/dev/null -trace /dev/null ./...'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (f'go -C "{d}" test -exec /tmp/x ./...', f'go -C "{d}" test -o out ./...',
                     f'go -C "{d}" test -coverprofile=c.out ./...', f'go -C "{d}" test ../elsewhere',
+                    f'go -C "{d}" test -cpuprofile=/dev/null ./...',
                     f'go -C "{d}" test example.com/mod/pkg', f'go -C "{d}" test ...',
                     f'go -C "{d}" test ./... -args -x', f'go -C "{d}" run .',
                     f'go -C "{(tmp_path / "elsewhere").as_posix()}" test ./...'):
