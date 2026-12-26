@@ -686,6 +686,7 @@ _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 # mid-task can recover. `rm` keeps the conversation too, and Claude Code refuses to delete a worktree
 # holding unpushed or uncommitted work unless a flag says to.
 # Gitignored files in that worktree go with it, the accepted loss for anything in a Git work tree.
+# Through `xargs`, `stop` and `kill` also take unseen ids (REVERSIBLE_FOR_UNSEEN_ARGS in approve.py).
 # `respawn --all` restarts every running session, so blocks.json blocks it:
 _CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 # Prompt for every other subcommand, each for what it does:

@@ -18,7 +18,9 @@ proceed to approval. Individual detectors are exposed for unit testing.
 import fnmatch
 import importlib.util
 import itertools
+import json
 import os
+import pathlib
 import pkgutil
 import re
 import shlex
@@ -27,12 +29,13 @@ import string
 import subprocess
 import tempfile
 
-from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
+from .approve import SCRIPT_FILE_SUFFIXES, fixed_script_index, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
-from .commands import (CWD_FILE_COMMAND_CONFIG, IMAGE_EXTENSIONS, _dest_allowed, _gh_find_group,
-                       is_launch_target_safe, sed_has_inplace_flag, start_positionals)
+from .commands import (CWD_FILE_COMMAND_CONFIG, IMAGE_EXTENSIONS, SUBCOMMAND_SPECS, _dest_allowed,
+                       _extract_subcommand, _gh_find_group, is_launch_target_safe, sed_has_inplace_flag,
+                       start_positionals)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
@@ -41,7 +44,7 @@ from .paths import (
     is_same_folder, local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
     stray_root_entry, stray_root_reason,
 )
-from .program_forms import WRITER_SPECS, plugin_update_target, writer_outputs
+from .program_forms import WRITER_SPECS, _npx_ok, plugin_update_target, writer_outputs
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
@@ -340,11 +343,18 @@ def detect_wrapper_picks_script(command):
             if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
                                    for f in flags):
                 continue
-            # A script file right after the interpreter is certainly the script, so only that word is checked.
-            # Otherwise the placeholder anywhere in the arguments counts: an option no table lists (`--env-file x`)
-            # or a word with no script suffix (`node inspect`) can hide the script.
-            certain = not flags and script is not None and script.endswith(SCRIPT_FILE_SUFFIXES)
-            if script is None or (replace and any(replace in arg for arg in ([script] if certain else args))):
+            # A script the call certainly names is checked with the words ahead of it. A script file
+            # right after the interpreter is certainly the script even when its name can't be read (a
+            # wildcard). Otherwise the placeholder anywhere in the arguments counts: an option no table lists
+            # (`--env-file x`) or a word with no script suffix (`node inspect`) can hide the script.
+            index = fixed_script_index(run.tokens)
+            if index is not None:
+                chosen = run.tokens[1:index + 1]
+            elif not flags and script is not None and script.endswith(SCRIPT_FILE_SUFFIXES):
+                chosen = [script]
+            else:
+                chosen = args
+            if script is None or (replace and any(replace in arg for arg in chosen)):
                 return True
     return False
 
@@ -558,14 +568,9 @@ def detect_cloud_batch_spelling(command):
 
 def _launched_runs(command):
     """The words of each program `command` runs: each segment past its
-    assignments and shell keywords, or what its wrapper launches."""
-    for seg in command_segments(command):
-        text = split_leading_assignments(seg.strip().lstrip('({'))[1]
-        tokens = strip_command_prefixes(shell_tokenize(text))
-        runs = unwrap(tokens)
-        for words in [run.tokens for run in runs] if runs else [tokens]:
-            if words:
-                yield words
+    assignments and shell keywords, or what its wrapper launches. A call under
+    `env -C` starts at its `env`."""
+    return (run.tokens for _, run in _env_folder_runs(command, read_env_folder=False))
 
 
 def _is_relative_path(word):
@@ -1272,15 +1277,27 @@ def _split_env_chdir(tokens):
     return '', tokens
 
 
+def _env_folder_runs(command, read_env_folder=True):
+    """(the folder a leading `env -C` names, or '', the wrappers.Run) for each
+    program `command` runs, past assignments, shell keywords and wrappers."""
+    for seg in command_segments(command):
+        text = split_leading_assignments(seg.strip().lstrip('({'))[1]
+        folder, tokens = '', strip_command_prefixes(shell_tokenize(text))
+        if read_env_folder:
+            folder, tokens = _split_env_chdir(tokens)
+        for run in unwrap(tokens) or [Run(tokens, False, ())]:
+            if run.tokens:
+                yield folder, run
+
+
 def detect_env_chdir_pr_create(command):
     """True if a segment runs `gh pr create` through `env -C DIR`. The hook
     reads relative paths from the working directory, so it doesn't approve gh
     in another folder, and `gh pr create` needs no folder change: `--head`
     names the branch and `--repo` the repository."""
-    for seg in command_segments(command):
-        folder, words = _split_env_chdir(
-            strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1])))
-        if not folder or not words or _program(words[0]) != 'gh':
+    for folder, run in _env_folder_runs(command):
+        words = run.tokens
+        if not folder or _program(words[0]) != 'gh':
             continue
         start = _gh_find_group(words)[0]
         if words[start:start + 2] in (['pr', 'create'], ['pr', 'new']):
@@ -1296,34 +1313,67 @@ def detect_node_report_outside(command):
     outside the places a command may write (commands._dest_allowed), else None.
     Node overwrites that file. A relative path under `env -C DIR` is judged
     from DIR."""
-    for seg in command_segments(command):
-        folder, tokens = _split_env_chdir(
-            strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1])))
-        runs = unwrap(tokens)
-        for words in [run.tokens for run in runs] if runs else [tokens]:
-            if not words or _program(words[0]) != 'node':
+    for folder, run in _env_folder_runs(command):
+        words = run.tokens
+        if _program(words[0]) != 'node':
+            continue
+        for i, word in enumerate(words[1:], 1):
+            flag, has_value, value = word.partition('=')
+            if flag != _NODE_REPORT_FLAG:
                 continue
-            for i, word in enumerate(words[1:], 1):
-                flag, has_value, value = word.partition('=')
-                if flag != _NODE_REPORT_FLAG:
-                    continue
-                if not has_value:
-                    value = words[i + 1] if i + 1 < len(words) else ''
-                value = _expand_home_spelling(value)
-                if value in ('', 'stdout', 'stderr', '/dev/stdout', '/dev/stderr'):
-                    continue
-                if not _dest_allowed(os.path.join(os.path.expanduser(folder), os.path.expanduser(value))):
-                    return value
+            if not has_value:
+                value = words[i + 1] if i + 1 < len(words) else ''
+            value = _expand_home_spelling(value)
+            if value in ('', 'stdout', 'stderr', '/dev/stdout', '/dev/stderr'):
+                continue
+            if not _dest_allowed(os.path.join(os.path.expanduser(folder), os.path.expanduser(value))):
+                return value
     return None
+
+
+# The option each program takes for the folder to work in.
+_FOLDER_OPTIONS = {'git': '-C', 'npm': '--prefix', 'yarn': '--cwd'}
+
+
+def _is_own_npm_root(folder, subcommand):
+    """True when npm started in `folder` works on that folder's own package, as
+    `--prefix` always does. npm looks above a folder with no package.json. In a
+    workspace member, it runs the member's own scripts, and does everything
+    else from the workspace root."""
+    folder = local_script_path(os.path.expanduser(folder))
+    if not folder or not os.path.isfile(os.path.join(folder, 'package.json')):
+        return False
+    return subcommand in ('run', 'start', 'test') or not any(
+        '"workspaces"' in (read_script_file(str(parent / 'package.json')) or '')
+        for parent in pathlib.Path(folder).parents)
+
+
+def _own_folder_option(folder, run):
+    """The option that replaces `env -C <folder>` for `run`, the words of a
+    call, or None. npm's and yarn's options apply only when the hook approves
+    the subcommand (`npm exec` runs its tool in the starting folder whatever
+    `--prefix` names) and the call names no folder already. A global npm call
+    is out too, since `--prefix` then names where global packages go."""
+    program = run[0].removesuffix('.exe') if run else ''
+    option = _FOLDER_OPTIONS.get(program)
+    if option and program in SUBCOMMAND_SPECS:
+        spec = SUBCOMMAND_SPECS[program]
+        subcommand = _extract_subcommand(run, spec.get('global_opts', set()), spec.get('flag_style', 'simple'))[0]
+        if subcommand not in spec['trusted'] or not {option, '-C', '-g', '--global', '--location'}.isdisjoint(
+                word.partition('=')[0] for word in run):
+            return None
+        if program == 'npm' and not _is_own_npm_root(folder, subcommand):
+            return None
+    return option
 
 
 def detect_env_chdir_rewrite(command):
     """Return a block message for the first `env -C DIR` call, behind other
     wrappers too, that does the same job in a form the hook approves, else None:
-    `git` takes the folder as its own `-C`, and a `python` or `node` script
-    runs under `env -C` only when neither DIR nor the script path has a `..`
-    (`is_env_chdir_safe` in `scripts.py`). Any other call is left to the
-    approval check."""
+    a program in `_FOLDER_OPTIONS` takes the folder as its own option, and a
+    `python` or `node` script runs under `env -C` only when neither DIR nor the
+    script path has a `..` (`is_env_chdir_safe` in `scripts.py`). Any other call
+    is left to the approval check."""
     for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
         while words and (program := _program(words[0])) in WRAPPERS:
@@ -1331,9 +1381,12 @@ def detect_env_chdir_rewrite(command):
             if found:
                 folder, run = found
                 target = run[0] if run else ''
-                if target in ('git', 'git.exe'):
-                    return (f'BLOCKED: `env -C {folder} git ...` runs git in another folder, which git does '
-                            'itself. Re-send it as `git -C <folder> ...`, with the folder quoted as you had it.')
+                option = _own_folder_option(folder, run)
+                if option:
+                    program = target.removesuffix('.exe')
+                    return (f'BLOCKED: `env -C {folder} {program} ...` runs {program} in another folder, which '
+                            f'{program} does itself. Re-send it as `{program} {option} <folder> ...`, with the '
+                            'folder quoted as you had it.')
                 if target in ('node', 'python', 'python3', 'py'):
                     script = extract_script_filename(shlex.join(run), target)
                     if script and (has_parent_part(folder) or has_parent_part(script)):
@@ -1346,6 +1399,109 @@ def detect_env_chdir_rewrite(command):
             if options is None:
                 break
             words = words[options[0]:]
+    return None
+
+
+# npm's options that say nothing about which tool `npx` or `npm exec` runs.
+_NPM_EXEC_BARE_FLAGS = {'--yes', '-y', '--no', '--no-install'}
+
+
+def _npm_exec_call(words):
+    """(the folder `--prefix` or `-C` names, or '', the words of the tool run)
+    for an `npx`, `npm exec` or `npm x` call, else None. An option not listed
+    here can change what runs, so it gives None. So does a later option in an
+    `npm exec` call with no `--`, since npm may read that one as its own."""
+    program = _program(words[0])
+    if program not in ('npx', 'npm'):
+        return None
+    folder, in_exec, i = '', program == 'npx', 1
+    while i < len(words):
+        word = words[i]
+        name, joined, value = word.partition('=')
+        if name in ('--prefix', '-C'):
+            folder = value if joined else ''.join(words[i + 1:i + 2])
+            i += 1 if joined else 2
+        elif word == '--' and in_exec:
+            return folder, words[i + 1:]
+        elif word in _NPM_EXEC_BARE_FLAGS:
+            i += 1
+        elif word.startswith('-'):
+            return None
+        elif not in_exec:
+            if word not in ('exec', 'x'):
+                return None
+            in_exec = True
+            i += 1
+        elif program == 'npm' and any(later.startswith('-') for later in words[i:]):
+            return None
+        else:
+            return folder, words[i:]
+    return None
+
+
+# Tools that only test or check code, whatever words follow, so a call may add
+# its own words to a script that runs one.
+_CHECK_TOOLS = {'eslint', 'jest', 'mocha', 'tsc', 'vitest'}
+
+
+def _script_run_by(tool, folder):
+    """(name, word count) of the script in `folder`'s package.json that `tool`,
+    the words of a call, starts with, the longest when several fit, else None.
+
+    The call may add words only for a tool in _CHECK_TOOLS. For any other tool
+    they could name a subcommand, a file to run or a folder to delete, and
+    naming the script would send that call past the prompt. A script with a
+    `pre` or `post` script is out, since `npm run` runs those as well."""
+    try:
+        scripts = dict(json.loads(read_script_file(os.path.join(folder, 'package.json')) or '{}')['scripts'])
+    except (ValueError, KeyError, TypeError):
+        return None
+    found = []
+    for name, text in scripts.items():
+        try:
+            script = shlex.split(text)
+        except (ValueError, AttributeError):
+            continue
+        if (script and tool[:len(script)] == script and not scripts.keys() & {f'pre{name}', f'post{name}'}
+                and (len(tool) == len(script) or tool[0] in _CHECK_TOOLS)):
+            found.append((name, len(script)))
+    return max(found, key=lambda match: match[1], default=None)
+
+
+def detect_exec_of_script(command):
+    """Return a block message for the first `npx` or `npm exec` call that runs
+    what a script in the package already runs, else None. The hook approves
+    `npm run <script>`, and prompts for a package runner, which can download
+    and run anything.
+
+    The package is the folder `--prefix` or `env -C` names, else the working
+    directory. An `npx` call the hook approves as written (`_npx_ok`) is left
+    alone, and so is one a wrapper adds words to, which nothing here can read.
+    The message names the words to swap and leaves the rest of the call to the
+    session, whose quotes and variables these words no longer show."""
+    for env_folder, run in _env_folder_runs(command):
+        call = None if run.appended else _npm_exec_call(run.tokens)
+        if not call or (not env_folder and _program(run.tokens[0]) == 'npx' and _npx_ok(run.tokens[1:])):
+            continue
+        prefix, tool = call
+        folder = os.path.join(env_folder, prefix) if prefix else env_folder
+        script = _script_run_by(tool, os.path.expanduser(folder))
+        if not script:
+            continue
+        name, length = script
+        # The runner's own `--prefix` leaves the tool in the starting folder, so
+        # a file the script names would become the package's file of that name.
+        if prefix and any(os.path.exists(os.path.join(resolve_against_cwd(os.path.expanduser(base)), word))
+                          for word in tool[1:length] for base in (env_folder or '.', folder)):
+            continue
+        ran = join(tool[:length])
+        start = f'env -C {env_folder} ' if env_folder else ''
+        form = join(['npm', 'run', '--silent', name, *(['--prefix', folder] if folder else []), '--'])
+        return (f'BLOCKED: `{ran}` is what the "{name}" script runs in the package.json of '
+                f'{folder or "the working directory"}, and the hook approves the script, not a package runner. '
+                f'Re-send the call with `{form}` in place of `{start}{run.tokens[0]} ... {ran}`, and the rest as '
+                "you had it. The script runs in the package's folder, so give file paths relative to that "
+                'folder, and drop any flag that only pointed the tool there.')
     return None
 
 
@@ -1984,8 +2140,14 @@ def enforce_bash(command, written=None):
                 '  • For git: Use -C to specify the repository:\n'
                 f'      git -C {cd_target} status\n'
                 f'      git -C {cd_target} checkout origin/main -- path/to/file\n\n'
+                '  • For npm: Use --prefix to specify the package folder:\n'
+                f'      npm --prefix {cd_target} test\n\n'
                 '  • For file operations: Use paths relative to the current directory.\n\n'
                 'The Bash tool\'s working directory is already set correctly. Just run commands directly.')
+
+    script_exec = detect_exec_of_script(command)
+    if script_exec:
+        return script_exec
 
     assigned = detect_variable_assignment(command)
     if assigned:
