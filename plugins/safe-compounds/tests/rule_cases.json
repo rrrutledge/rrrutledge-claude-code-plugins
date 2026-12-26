@@ -838,5 +838,41 @@
   "tool": "Bash",
   "command": "arp -f hosts.txt",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_allow_4",
+  "tool": "Bash",
+  "command": "winget list",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_allow_5",
+  "tool": "Bash",
+  "command": "winget search editor --count 5",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_allow_6",
+  "tool": "Bash",
+  "command": "winget show some.package",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_prompt_4",
+  "tool": "Bash",
+  "command": "winget install some.package",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_prompt_5",
+  "tool": "Bash",
+  "command": "winget list --log ../outside.log",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_prompt_6",
+  "tool": "Bash",
+  "command": "winget show some.package -o out/report.txt",
+  "expect": "PROMPT"
  }
 ]

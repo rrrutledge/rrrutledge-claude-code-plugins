@@ -196,7 +196,11 @@
       "show"
     ],
     "unless_flags": [
+      "--log",
+      "--logs",
+      "--open-logs",
       "--output",
+      "--verbose-logs",
       "-o"
     ]
   },
