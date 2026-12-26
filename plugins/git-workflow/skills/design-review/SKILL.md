@@ -35,7 +35,7 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
      A clash with an existing name is recorded under the next item, per that rule.
    - **The existing rules the request goes against.** Each rule or default in the project that Russell's request goes against, quoted, with the rewording, or the separate exception, that Step 1 of `design-reviewer-prompt.md` calls for.
      Ask him about it per `writing-flow`'s Draft step before going on; a request that itself names the rule and asks for the change is already his answer.
-   - **The reverse and what stays behind.** For each operation the change builds or documents, how someone undoes it, and what a later reader still has to work from once any cleanup the change schedules has run.
+   - **The reverse and what stays behind.** For each operation the change builds or documents, how someone undoes it at each point they may want to, once later work has come to depend on what it made included, and what a later reader still has to work from once any cleanup the change schedules has run.
      Each is covered in the change or ruled out with a reason.
    - **The proof.** How the change is shown to work, and which tests ship in the diff; a check that others rely on to fail ships with the test that makes it fail.
      In a repo with CI meant to run every test, name the job that runs each of those tests, and have the same diff extend that job to any it would skip.
@@ -44,7 +44,7 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
      Read the test tool's documented limits before planning on it, and name the ones that shape the tests.
    - **Constraints and their source.** Every requirement the design serves, each marked with where it came from: Russell's words, the brief, or the session's own inference.
 2. **Log the note:** `<review_miss> log --kind design-note --file <note>`.
-3. **Dispatch a fresh `git-workflow:code-reviewer` subagent** with `design-reviewer-prompt.md`, giving it Russell's words with any proposal step 1 quotes beside them, the note's path, and this file's absolute path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
+3. **Dispatch a fresh `git-workflow:code-reviewer` subagent on `model: sonnet`** with `design-reviewer-prompt.md`, giving it Russell's words with any proposal step 1 quotes beside them, the note's path, and this file's absolute path, and log its reply with `<review_miss> log --kind design-review --agent <the subagent's id>`.
    The agent looks up the `CLAUDE.md` rules it needs on its own, so the brief holds just these.
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.

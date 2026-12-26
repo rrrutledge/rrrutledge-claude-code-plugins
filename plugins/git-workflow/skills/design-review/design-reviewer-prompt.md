@@ -77,7 +77,9 @@ Read the note, then report each of these:
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
   Name the existing way and the files that use it.
-- **The same information from two sources.** The design has information produced in more than one place, by working it out, asking a model for it, or keeping a copy; or works out again a value Step 1 says to save; or settles something another part of the system settles from a different set of inputs, against Step 1's rule that each piece of information has one source.
+  When new code does a job existing code already does, go through the existing code and name each kind of input, state, and failure it handles that the new code leaves out.
+- **The same information from two sources.** The design has information produced in more than one place, by working it out, asking a model for it, or keeping a copy; or works out again a value Step 1 says to save; or settles something another part of the system settles from a different set of inputs; or acts on a value that may have stopped being true, against Step 1's rule that each piece of information has one source.
+  For each value the design saves, and each one it reads before a wait, name what can change it before it is used and what clears or rereads it then: a mark that holds for one run is a finding when a later run acts on it.
   Name the information, every place that produces it, and the one source every use should read.
 - **Docs and code disagree.** What the README or docs set down for a technical job the change does differs from how the code does it across the project.
   Name the docs and the files on each side.
@@ -95,6 +97,10 @@ Read the note, then report each of these:
 - **A missed requirement.** Something Russell's words, read by the goal, the task, and the problem as Step 1 settles them, ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
   A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change; when Step 1 removes a known cause, this means a path where that cause still produces the problem.
   Name the path.
+  Where his words cover every case, list the cases the project's data can produce, those at the edges and those where two conditions meet included, and check the design against each.
+- **A claim that doesn't hold.** The note says something about the project as it stands, that an existing rule covers a case or that something is unaffected, and the code does otherwise.
+  Trace each such claim through the code with the inputs most likely to break it: nested, repeated, empty, combined with another feature, or arriving another way.
+  Quote the claim, and name the input and what the code does with it.
 - **A design that misses the goal.** The note names a different person, goal, task, or problem than Step 1 finds; or, in a case your sketch covers, its design eases the task and leaves the person no closer to the goal or further from it.
   Name the person, the goal, the task, the problem, the case, and what would serve the person there.
 - **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
@@ -109,4 +115,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, names each behavior the way widely used tools do, keeps each caller's data with that caller, gives each piece of information one source, handles the broader pattern wherever one can be foreseen, settles each existing rule the request goes against the way Step 1 does, with Russell's answer on it, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that departs from the rule, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
+When Step 2 gives no finding, reply `CLEAN` after the sketch.
