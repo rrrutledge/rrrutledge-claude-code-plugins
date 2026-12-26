@@ -787,6 +787,13 @@ ASK_CHAR_CAP = 6000
 
 _TAG_BLOCK = re.compile(
     r"<(system-reminder|task-notification|command-[a-z-]+|local-command-[a-z-]+)>[\s\S]*?</\1>")
+SLASH_RE = re.compile(r"<command-(?:name|args)>([\s\S]*?)</command-(?:name|args)>")
+# Slash commands that tend the session and ask it for nothing.
+HOUSEKEEPING_RE = re.compile(
+    r"^/(clear|compact|config|effort|fast|login|logout|mcp|model|plugin|reload-plugins|status|usage)\b")
+# The launcher's own words in a prompt it types into a live session, which Claude Code records as typed
+# by a person (session-mgr's bg_session.py, `prompt_seed` and `brief_seed`).
+LAUNCHER_RE = re.compile(r"Your task instructions are in '|^Resume from the handoff at ")
 
 
 def _block_text(content):
@@ -847,6 +854,48 @@ def transcript_context(path, upto=None):
     if inputs:
         out["inputs"] = "\n\n".join(inputs)[-INPUTS_CHAR_CAP:]
     return out
+
+
+def session_transcripts(session_id="*"):
+    """The transcript files of one session, or of every session, in every account's projects folder."""
+    return glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl"))
+
+
+def said_in_transcript(path, after):
+    """(time, words) for each message Russell typed into the transcript at `path` after `after`,
+    and each answer he gave to a question dialog. A message typed while the session works is an
+    attachment record, the rest are user records; an answer is the dialog's tool result."""
+    for line in _transcript_lines(path, None):
+        if b'"human"' not in line and b'"answers"' not in line:
+            continue
+        try:
+            e = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if e.get("isSidechain"):
+            continue
+        queued, result = e.get("attachment") or {}, e.get("toolUseResult")
+        if (e.get("type") == "user" and isinstance(result, dict)
+                and isinstance(result.get("answers"), dict)):
+            notes = [n.get("notes") or "" for n in (result.get("annotations") or {}).values()]
+            text = "\n".join([str(a) for a in result["answers"].values()] + notes).strip()
+        else:
+            if queued.get("type") == "queued_command":
+                origin, content = queued.get("origin"), queued.get("prompt")
+            elif e.get("type") == "user" and not e.get("isMeta"):
+                origin, content = e.get("origin"), (e.get("message") or {}).get("content")
+            else:
+                continue
+            if (origin or {}).get("kind") != "human":
+                continue
+            raw = _block_text(content)
+            # A typed slash command is all tags, so its name and arguments are its words.
+            text = _TAG_BLOCK.sub("", raw).strip() or " ".join(SLASH_RE.findall(raw)).strip()
+            if LAUNCHER_RE.search(text) or HOUSEKEEPING_RE.search(text):
+                continue
+        at = _parse_ts(e.get("timestamp"))
+        if text and at and at > after:
+            yield at, text
 
 
 def prior_session_count(recipient, session_id, events=None):
