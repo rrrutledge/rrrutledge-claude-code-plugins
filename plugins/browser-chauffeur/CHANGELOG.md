@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.28.0] - 2026-12-24
+
+### Added
+- **Browser subagents run on Sonnet.**
+  They do so whatever model the calling session uses.
+  The plugin ships a `browser` agent with every tool and the model set in its definition, and the skill launches it for each browser task.
+
 ## [1.27.0] - 2026-12-22
 
 ### Added
