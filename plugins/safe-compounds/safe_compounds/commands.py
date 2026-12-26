@@ -1441,14 +1441,36 @@ def describe_taskkill(segments):
 
 
 # -------------------------------------------------- CWD-scoped file ops -------
+# Each command's options that take a value, as split_options reads them.
+_TARGET_DIRECTORY = {'-t', '--target-directory'}
+_COPY_VALUED = _TARGET_DIRECTORY | {'-S', '--suffix'}
 CWD_FILE_COMMAND_CONFIG = {
-    'mv':    {'flags_with_args': {'-S', '--suffix', '-t', '--target-directory'}, 'min_args': 2, 'skip_args': 0},
-    'cp':    {'flags_with_args': {'-S', '--suffix', '-t', '--target-directory'}, 'min_args': 2, 'skip_args': 0},
-    'touch': {'flags_with_args': {'-r', '--reference', '-d', '--date', '-t'},    'min_args': 1, 'skip_args': 0},
-    'ln':    {'flags_with_args': {'-t', '--target-directory', '-S', '--suffix'}, 'min_args': 2, 'skip_args': 0},
-    'mkdir': {'flags_with_args': {'-m', '--mode'},                              'min_args': 1, 'skip_args': 0},
-    'chmod': {'flags_with_args': {'--reference'},                                'min_args': 2, 'skip_args': 1},
+    'mv':    _COPY_VALUED,
+    'cp':    _COPY_VALUED | {'--sparse', '--no-preserve'},
+    'ln':    _COPY_VALUED,
+    'touch': {'-r', '--reference', '-d', '--date', '-t', '--time'},
+    'mkdir': {'-m', '--mode'},
+    'chmod': {'--reference'},
 }
+# A dash word holding one of these is a chmod mode (`-w`, `-Rx`), not a switch.
+_CHMOD_MODE_CHARS = set('rwxXstugoa,+=01234567')
+
+
+def file_operands(command, args):
+    """(destinations, sources) of a CWD_FILE_COMMAND_CONFIG command's arguments.
+    cp/mv/ln write to the folder -t/--target-directory names, else to the last
+    positional. touch/mkdir write every positional, and chmod every positional
+    after the mode, which an option may already have given."""
+    options, positionals = split_options(args, CWD_FILE_COMMAND_CONFIG[command])
+    if command in ('cp', 'mv', 'ln'):
+        folders = [value for name, value in options if name in _TARGET_DIRECTORY]
+        if folders:
+            return folders, positionals
+        return positionals[-1:], positionals[:-1]
+    if command == 'chmod' and not any(
+            name == '--reference' or name[1] in _CHMOD_MODE_CHARS for name, _ in options):
+        positionals = positionals[1:]
+    return positionals, []
 
 
 def _dest_allowed(path):
@@ -1472,56 +1494,34 @@ def check_cwd_file_command(seg, command):
     """Approve cp/mv/touch/ln/chmod/mkdir only when every destination passes
     _dest_allowed; cp/mv/ln/mkdir may also write to a trusted destination dir.
     Sources may also come from safe read locations."""
-    cfg = CWD_FILE_COMMAND_CONFIG.get(command)
-    if not cfg:
+    if command not in CWD_FILE_COMMAND_CONFIG:
         return False
     tokens = shell_tokenize(seg)
     if not tokens or tokens[0].replace('.exe', '') != command:
         return False
 
-    args = []
-    i = 1
-    skip_next = False
-    while i < len(tokens):
-        token = tokens[i]
-        if skip_next:
-            skip_next = False
-            i += 1
-            continue
-        if token.startswith('-') and token != '-':
-            if token in cfg['flags_with_args']:
-                skip_next = True
-            i += 1
-            continue
-        args.append(token)
-        i += 1
-
-    if len(args) < cfg['min_args']:
+    dests, sources = file_operands(command, tokens[1:])
+    dests = [d.strip('"\'') for d in dests]
+    copies = command in ('cp', 'mv', 'ln')
+    if not dests or copies and not sources:
         return False
-    paths = args[cfg['skip_args']:]
 
-    if command in ('cp', 'mv', 'ln') and len(paths) >= 2:
-        dest = paths[-1].strip('"\'')
-        if is_null_device(dest):
-            # Content copied to /dev/null is discarded, never written or
-            # exposed anywhere -- the source-location check exists to stop
-            # sensitive files from landing somewhere readable, which can't
-            # happen here, so skip it. `mv` removes its source and `ln -f`
-            # replaces the device, so both prompt.
-            return command == 'cp'
-        if not (_dest_allowed(dest) or is_path_within_trusted_destination(dest)):
+    if copies and len(dests) == 1 and is_null_device(dests[0]):
+        # Content copied to /dev/null is discarded, never written or
+        # exposed anywhere -- the source-location check exists to stop
+        # sensitive files from landing somewhere readable, which can't
+        # happen here, so skip it. `mv` removes its source and `ln -f`
+        # replaces the device, so both prompt.
+        return command == 'cp'
+
+    for dest in dests:
+        if not (_dest_allowed(dest)
+                or (copies or command == 'mkdir') and is_path_within_trusted_destination(dest)):
             log_debug(f"{command} destination outside allowed areas: {dest}")
             return False
-        for src in paths[:-1]:
-            if not _source_allowed(src.strip('"\'')):
-                log_debug(f"{command} source outside allowed areas: {src}")
-                return False
-        return True
-
-    for path in paths:
-        dest = path.strip('"\'')
-        if not (_dest_allowed(dest) or command == 'mkdir' and is_path_within_trusted_destination(dest)):
-            log_debug(f"{command} path outside allowed areas: {path}")
+    for src in sources:
+        if not _source_allowed(src.strip('"\'')):
+            log_debug(f"{command} source outside allowed areas: {src}")
             return False
     return True
 
