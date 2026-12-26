@@ -213,6 +213,7 @@ The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) 
 
 With `auto_explain_repo` set in your config, a call the hook defers that goes on to prompt you starts a background Sonnet session that investigates it.
 That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's shape against [Philosophy](#philosophy), brings you its recommendation, and opens a draft PR when you pick a rule.
+When you take the recommendation as made, the PR can merge without you: document-authoring's `send-confidence.md` says when under **Which sends go out on their own**, and the drainer's daily digest lists each one, where you can ask to undo it.
 It records the verdict you settle on in a ledger on this machine, so a repeat you already settled as a prompt starts nothing.
 The `prompts.py` docstring says which calls are recorded, and the `tools/explain.py` docstrings say how a launch, a repeat, and the ledger work.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.

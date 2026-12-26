@@ -21,7 +21,6 @@ transcripts, so a draft it reaches too late keeps only its `kept_similarity`.
 
 import datetime
 import difflib
-import json
 import os
 import re
 
@@ -40,7 +39,6 @@ MIN_SHARED_WORDS = 0.35
 # the chat as one unbroken run. A draft under MIN_OPENING_WORDS words is too short to tell.
 OPENING_WORDS = 12
 MIN_OPENING_WORDS = 6
-EPOCH = datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
 
 
 def _words(text):
@@ -90,30 +88,12 @@ def _shown(words, path, before):
     if len(words) < MIN_OPENING_WORDS:
         return False
     opening = f" {' '.join(words[:OPENING_WORDS])} "
-    for line in sc._transcript_lines(path, None):
-        if b'"assistant"' not in line:
-            continue
-        try:
-            e = json.loads(line.decode("utf-8", errors="replace"))
-        except ValueError:
-            continue
-        at = sc._parse_ts(e.get("timestamp"))
-        if e.get("type") != "assistant" or e.get("isSidechain") or not at or at >= before:
-            continue
-        for block in (e.get("message") or {}).get("content") or []:
-            if not isinstance(block, dict):
-                continue
-            if block.get("name") == "AskUserQuestion":
-                text = re.sub(r"\\[nrt]", "\n", json.dumps(block.get("input"), ensure_ascii=False))
-            else:
-                text = block.get("text") if block.get("type") == "text" else ""
-            if opening in f" {' '.join(_words(text))} ":
-                return True
-    return False
+    return any(at < before and opening in f" {' '.join(_words(text))} "
+               for at, text in sc.shown_in_transcript(path))
 
 
 def _spoke(words, meta, events, paths, before):
-    said = sorted(s for path in paths for s in sc.said_in_transcript(path, EPOCH) if s[0] < before)
+    said = sorted(s for path in paths for s in sc.said_in_transcript(path, sc.EPOCH) if s[0] < before)
     if not said:
         return {"minutes_since_spoke": None, "approval": 0}
     last_at, last = said[-1]
