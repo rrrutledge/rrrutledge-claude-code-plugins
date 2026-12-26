@@ -2522,10 +2522,12 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         subprocess.run([*git, 'add', '.'], check=True)
         d = repo.as_posix()
         for seg in (f'go -C "{d}" test -race ./...', f'go -C "{d}" vet ./...',
-                    f'go -C {d} test -v -count=1 -run "TestA|TestB" -timeout 30s ./pkg/...'):
+                    f'go -C {d} test -v -count=1 -run "TestA|TestB" -timeout 30s ./pkg/...',
+                    f'go -C "{d}" test -o /dev/null -coverprofile=/dev/null -trace /dev/null ./...'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (f'go -C "{d}" test -exec /tmp/x ./...', f'go -C "{d}" test -o out ./...',
                     f'go -C "{d}" test -coverprofile=c.out ./...', f'go -C "{d}" test ../elsewhere',
+                    f'go -C "{d}" test -cpuprofile=/dev/null ./...',
                     f'go -C "{d}" test example.com/mod/pkg', f'go -C "{d}" test ...',
                     f'go -C "{d}" test ./... -args -x', f'go -C "{d}" run .',
                     f'go -C "{(tmp_path / "elsewhere").as_posix()}" test ./...'):

@@ -7,8 +7,8 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    is_admin_only_program, is_full_local_path, is_node_path_folder, is_on_inherited_path, is_one_trusted_folder,
-    is_trusted_location_program, local_script_path,
+    is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
+    is_one_trusted_folder, is_trusted_location_program, local_script_path,
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
@@ -119,7 +119,7 @@ def files_written_by(segments):
             return None
         if words[0] == 'tee':
             _, outputs = program_forms.writer_outputs('tee', words[1:])
-            outputs = [path for path in outputs if path != '/dev/null']
+            outputs = [path for path in outputs if not is_null_device(path)]
             if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
                 return None
             written += outputs

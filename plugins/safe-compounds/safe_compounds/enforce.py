@@ -39,10 +39,9 @@ from .commands import (CWD_FILE_COMMAND_CONFIG, IMAGE_EXTENSIONS, SUBCOMMAND_SPE
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
-    is_in_trusted_location, is_new_loose_project_file, is_within_claude_jobs_dir,
-    is_within_alt_job_tmp_dir,
-    is_same_folder, local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
-    stray_root_entry, stray_root_reason,
+    is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
+    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, path_under, read_script_file,
+    resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, _npx_ok, plugin_update_target, writer_outputs
 from .unknown_flags import _find, _git_root, _run, _which
@@ -601,7 +600,7 @@ def detect_output_redirection(command):
     leaves its segment to the trust check, which prompts on it."""
     for seg in split_segments(command):
         for redirection in find_redirections(seg) or []:
-            if redirection.writes_file() and redirection.word() != '/dev/null':
+            if redirection.writes_file() and not is_null_device(redirection.word()):
                 return True
         if any(detect_output_redirection(body) for body in process_substitution_bodies(seg)):
             return True
@@ -1324,7 +1323,7 @@ def detect_node_report_outside(command):
             if not has_value:
                 value = words[i + 1] if i + 1 < len(words) else ''
             value = _expand_home_spelling(value)
-            if value in ('', 'stdout', 'stderr', '/dev/stdout', '/dev/stderr'):
+            if value in ('', 'stdout', 'stderr', '/dev/stdout', '/dev/stderr') or is_null_device(value):
                 continue
             if not _dest_allowed(os.path.join(os.path.expanduser(folder), os.path.expanduser(value))):
                 return value

@@ -227,7 +227,7 @@ from urllib.parse import unquote
 
 from . import ai, config, curl_judge
 from .log import log_debug
-from .paths import scratch_text
+from .paths import is_null_device, scratch_text
 from .shell import (find_redirections, literal_words, rewrite_for_judging, shell_tokenize,
                     split_leading_assignments, split_options, split_segments, strip_command_prefixes,
                     strip_redirections)
@@ -955,7 +955,7 @@ def read_bash(segment, words):
     "The general path" says which segments those are, and step 6 what a call
     acts on."""
     found = find_redirections(segment) or []
-    if any(r.feeds_input() or (r.writes_file() and r.word() != '/dev/null') for r in found):
+    if any(r.feeds_input() or (r.writes_file() and not is_null_device(r.word())) for r in found):
         return None, [], 'a redirection feeds it input or writes a file'
     if words[0] == 'curl':
         request = curl_judge.parse_request(words, methods=('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'))
