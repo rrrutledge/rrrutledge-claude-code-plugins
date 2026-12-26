@@ -44,7 +44,8 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
      Read the test tool's documented limits before planning on it, and name the ones that shape the tests.
    - **Constraints and their source.** Every requirement the design serves, each marked with where it came from: Russell's words, the brief, or the session's own inference.
 2. **Log the note:** `<review_miss> log --kind design-note --file <note>`.
-3. **Dispatch a fresh subagent** with `design-reviewer-prompt.md`, giving it Russell's words with any proposal step 1 quotes beside them, the note's path, and this file's absolute path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
+3. **Dispatch a fresh `git-workflow:code-reviewer` subagent** with `design-reviewer-prompt.md`, giving it Russell's words with any proposal step 1 quotes beside them, the note's path, and this file's absolute path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
+   The agent looks up the `CLAUDE.md` rules it needs on its own, so the brief holds just these.
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.
    When the settled design, with every fix below in it, would behave differently from a proposal step 1 quotes, it goes to Russell as a question, both behaviors side by side; the design waits on his answer.

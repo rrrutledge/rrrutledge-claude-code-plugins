@@ -152,7 +152,7 @@ BG_DISALLOWED_TOOLS = "Artifact,Workflow,SendFeedback,PowerShell"
 _BG_ID_RE = re.compile(r"backgrounded[^0-9a-f]*([0-9a-f]{6,})", re.I)
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
-# Why the latest failed `claude --bg` call failed, for a caller that got None back and reports it.
+# Why the latest failed launch failed, for a caller that got None back. _launch_failed prints it too.
 last_launch_error = ""
 
 # Vars a running Claude session sets for its own tool subprocesses. A launch from inside a session (a
@@ -268,7 +268,7 @@ def remember_account(config_dir):
     """Add `config_dir` (a CLAUDE_CONFIG_DIR value; None or the default dir is the main account, which
     is always known) to the known-accounts list. Best effort: a list that can't be written only means
     the account is found again at its next session start."""
-    if not config_dir or _norm(config_dir) == _norm(DEFAULT_CONFIG_DIR):
+    if _same_account(config_dir, None):
         return
 
     def add(known):
@@ -301,15 +301,66 @@ def _account_env(config_dir, base=None):
     return env
 
 
+def _same_account(a, b):
+    """True when two config dir values (None = main) name the same account."""
+    return _norm(a or DEFAULT_CONFIG_DIR) == _norm(b or DEFAULT_CONFIG_DIR)
+
+
 def transcript_account(session_guid):
     """The config dir (None = main) of the account holding `session_guid`'s transcript, or False when
-    no account has it. A session resumes on the account that owns its history, since a resume reads
-    the transcript from that account's projects folder."""
-    for d in account_config_dirs():
+    no account has it. The current account comes first, so a transcript it holds is never replaced by
+    another account's copy."""
+    for d in (current_config_dir(), *account_config_dirs()):
         root = os.path.expanduser(d or DEFAULT_CONFIG_DIR)
         if glob.glob(os.path.join(root, "projects", "*", session_guid + ".jsonl")):
             return d
     return False
+
+
+# What Claude Code keeps per session beside its transcript, relative to the config dir: subagent
+# transcripts and saved tool results, file checkpoints, and the task list.
+SESSION_FOLDERS = ("projects/*/{guid}", "file-history/{guid}", "tasks/{guid}")
+
+
+def _carry_history(session_guid, source, dest):
+    """Move `session_guid`'s history from the account `source` to the account `dest`. The transcript
+    moves last, by a rename that happens whole or not at all, so exactly one account holds it at any
+    time and a failure leaves it where it was. SESSION_FOLDERS are copied, because the transcript names
+    saved tool results by their full path; a file that can't be copied is reported and left behind."""
+    transcript = transcript_file(session_guid)
+    source, dest = (os.path.abspath(os.path.expanduser(d or DEFAULT_CONFIG_DIR)) for d in (source, dest))
+    for pattern in SESSION_FOLDERS:
+        for folder in glob.glob(os.path.join(source, pattern.format(guid=session_guid))):
+            try:
+                shutil.copytree(folder, os.path.join(dest, os.path.relpath(folder, source)), dirs_exist_ok=True)
+            except OSError as e:
+                _say(f"could not copy all of {folder}: {e}")
+    target = os.path.join(dest, os.path.relpath(transcript, source))
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    os.rename(transcript, target)
+
+
+def _resume_account(session_guid):
+    """The config dir (None = main) a resume of `session_guid` runs on: the current account, with the
+    history carried over from the account holding it (_carry_history), or the holding account when the
+    session is running there. False, with the reason in `last_launch_error`, when that account's sessions
+    can't be listed or the history can't be carried; the session then stays as it was for a later try."""
+    current, holder = current_config_dir(), transcript_account(session_guid)
+    if holder is False or _same_account(holder, current):
+        return current
+    agents = list_agents(holder)
+    if agents is None:
+        _launch_failed(f"could not tell whether {session_guid} is running on {holder or DEFAULT_CONFIG_DIR}, "
+                       "so it was not moved to the current account")
+        return False
+    if live_agent(session_guid, agents):
+        return holder
+    try:
+        _carry_history(session_guid, holder, current)
+    except OSError as e:
+        _launch_failed(f"could not move {session_guid} to the current account: {e}")
+        return False
+    return current
 
 
 def job_records():
@@ -643,21 +694,32 @@ def canonical_cwd(path):
     return current
 
 
+def _say(text):
+    """Print `text`, which can quote claude: characters the caller's stdout can't encode print as escapes."""
+    print(f"session-mgr: {text}".encode("ascii", "backslashreplace").decode())
+
+
+def _launch_failed(reason):
+    """Print why a launch failed and keep it in `last_launch_error`."""
+    global last_launch_error
+    last_launch_error = reason
+    _say(reason)
+
+
 def _run_claude_bg(args, cwd, env):
     """Run one `claude --bg` command and return the short session id it prints. A failure returns None
-    and leaves the reason in `last_launch_error`: what claude said on stderr (stdout when stderr is
-    empty) with its exit code, or why it never ran."""
-    global last_launch_error
+    and reports the reason (_launch_failed): what claude said on stderr (stdout when stderr is empty)
+    with its exit code, or why it never ran."""
     try:
         res = run_bounded(args, timeout=120, cwd=canonical_cwd(cwd), env=env, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
-        last_launch_error = f"could not run claude: {e}"
+        _launch_failed(f"could not run claude: {e}")
         return None
     err, out = (_ANSI_RE.sub("", text or "").strip() for text in (res.stderr, res.stdout))
     m = _BG_ID_RE.search(out)
     if res.returncode == 0 and m:
         return m.group(1)
-    last_launch_error = f"claude exited {res.returncode}: {err or out or 'no output'}"
+    _launch_failed(f"claude exited {res.returncode}: {err or out or 'no output'}")
     return None
 
 
@@ -685,29 +747,37 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
         for that one session. The setting rides in the job's saved launch flags, so a respawn keeps
         it. Every other launch keeps the guard, so a handoff that edits source still isolates.
     `resume` takes an existing session's full guid: `claude --bg --resume <guid>` continues it in the
-    background with its full history, on the account that holds its transcript. `seed` may then be
-    None to reopen it with nothing queued, and `model`/`name` None to keep the ones it already has.
+    background with its full history, on the current account. A history another account holds is carried
+    over first (_resume_account, which also says when it stays put). `seed` may then be None to reopen
+    it with nothing queued, and `model`/`name` None to keep the ones it already has.
     Two ways that resume can go:
-      - A background job reopened with nothing queued is woken in place: the bare `claude --bg
-        --resume <guid>`, with no other flag, continues that same job under its own id, name and
-        saved launch flags (_wake_account says when the saved flags qualify). It costs no model
+      - A background job already on the account the resume runs on, reopened with nothing queued, is
+        woken in place: the bare `claude --bg --resume <guid>`, with no other flag, continues that same
+        job under its own id, name and saved launch flags (_wake_account says when the saved flags qualify). It costs no model
         turn, and the wake is logged (record_wake) so find-orphans can tell a session Russell left
         untouched since its last wake. A wake that comes back as a new job instead (a retired job is
         copied) saves no flags, so it is stopped and the session continued as below.
-      - Anything else - an interactive session, a follow-up seed, or saved flags missing
-        --remote-control - starts a continuation under a new session id, because any flag on the
-        command makes the service copy the job rather than continue it. The continuation is launched
-        under the name typed on the session's launch (unless the caller passes one) and keeps the worktree guard off
-        when its launch turned it off (_resumed_identity).The resumed guid then leaves the live-session registry
+      - Anything else - an interactive session, a follow-up seed, saved flags missing
+        --remote-control, or a job on another account - starts a continuation under a new session id.
+        Any flag on the command makes the service copy a job its own account holds; for a job on another
+        account, --fork-session gives the continuation its new id. The continuation is launched under
+        the name typed on the session's launch (unless the caller passes one) and keeps the worktree
+        guard off when its launch turned it off (_resumed_identity). A job left on another account is
+        then stopped, which keeps its worktree and tells find-orphans to leave it alone. The resumed guid then leaves the live-session registry
         (forget_session); its history lives on in the new session, which registers itself.
     A resume of a guid that an earlier resume already continued under a new one continues the newest
     (latest_session), and a successful resume clears the session's paused record (record_resume).
     """
+    account = current_config_dir()
+    remember_account(account)  # before any history moves there, so it is still found if the launch fails
     if resume:
         resume = latest_session(resume)
+        account = _resume_account(resume)
+        if account is False:
+            return None
     if resume and not seed:
         owner = _wake_account(resume)
-        if owner is not False:
+        if owner is not False and _same_account(owner, account):
             woken = _wake(resume, owner, cwd)
             # A wake can come back as a new job rather than the same one (a job the service had
             # already retired is copied), and a copy saves only the flags typed on the wake - none -
@@ -719,12 +789,18 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
                 return woken
             stop_session(woken, find_job(woken)[0] or None)
     args = ["claude", "--bg", "--remote-control", "--permission-mode", "manual"]
-    env = _launch_env()
+    env = _account_env(account, _launch_env())
     if resume:
         args += ["--resume", resume]
-        owner = transcript_account(resume)
-        if owner is not False:
-            env = _account_env(owner, env)
+        old_short = resume.split("-", 1)[0]
+        old_account, old_job = find_job(old_short, resume)
+        left_behind = old_job and not _same_account(old_account, account)
+        if left_behind:
+            # An account with no job for this guid would continue it under the same guid, leaving two job
+            # records for one session. A fork starts in the folder it is launched from, so it is launched
+            # in the session's worktree.
+            args += ["--fork-session"]
+            cwd = session_worktree({"cwd": cwd, **old_job}) or cwd
         saved_name, saved_scratch_only = _resumed_identity(resume)
         name = name or saved_name
         scratch_only = scratch_only or saved_scratch_only
@@ -736,8 +812,6 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
     if seed:
         args += ["--", seed]
     short_id = _run_claude_bg(args, cwd, env)
-    if short_id:
-        remember_account(env.get("CLAUDE_CONFIG_DIR"))
     new_guid = None
     if short_id and (resume or scratch_only):
         # The new session's guid; its job record has it before `claude agents` lists a session this new.
@@ -747,6 +821,10 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
     if short_id and resume:
         forget_session(resume)
         record_resume(resume, continued_as=new_guid)
+        if left_behind:
+            error = stop_session(old_short, old_account)
+            if error:
+                _say(f"{resume} now runs as {short_id}, but its old job could not be stopped: {error}")
     return short_id
 
 
