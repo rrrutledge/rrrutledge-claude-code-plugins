@@ -420,16 +420,16 @@ def _checkout_skill_dir(checkout, name):
 # drainer and its tests can stub its functions in one place. The names below are re-exported so the
 # poller, the digest, and the tests keep importing them from here.
 
-def session_mgr_script(name):
-    """Path to one of session-mgr's `resume-sessions/scripts/<name>` files, or None."""
-    return find_skill_script(__file__, "session-mgr", os.path.join("scripts", name), skill="resume-sessions")
+def session_mgr_script(name, skill="resume-sessions"):
+    """Path to one of session-mgr's `<skill>/scripts/<name>` files, or None."""
+    return find_skill_script(__file__, "session-mgr", os.path.join("scripts", name), skill=skill)
 
 
-def _load_session_mgr(name):
+def _load_session_mgr(name, skill="resume-sessions"):
     """session-mgr's `<name>` module, loaded once under that name."""
     if name in sys.modules:
         return sys.modules[name]
-    path = session_mgr_script(f"{name}.py")
+    path = session_mgr_script(f"{name}.py", skill)
     if not path:
         raise ImportError(f"drainer: session-mgr's {name}.py was not found - install or update the "
                           "session-mgr plugin, which launches everything the drainer starts.")
@@ -485,6 +485,14 @@ live_agent = getattr(bg_session, "live_agent", lambda receipt, agents: next(
     (a for a in agents or [] if receipt in (a.get("id"), a.get("sessionId")) and a.get("pid")), None))
 session_address = getattr(bg_session, "session_address", lambda receipt, agents: None)
 send_note = getattr(bg_session, "send_note", lambda address, message, cwd: False)
+# The session modes (opening.py asks the ones that judge the work). None on a session-mgr too old to have
+# any of those, which reads as no mode being on.
+try:
+    modes = _load_session_mgr("modes", skill="modes")
+except ImportError:
+    modes = None
+if not hasattr(modes, "active"):
+    modes = None
 
 
 def orphan_session_name(session_id, home=None):

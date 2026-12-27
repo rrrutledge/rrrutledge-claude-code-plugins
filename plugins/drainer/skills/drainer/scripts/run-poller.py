@@ -61,6 +61,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from collections import Counter, namedtuple
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as futures_wait
@@ -76,10 +77,11 @@ from provider_base import (run_node, ProviderError, ListingSkipped, ProviderBase
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt, write_json_atomic, remove_older_than,
                            load_providers as base_load_providers, load_seen,
-                           resolve_skill_dirs, session_mgr_script, bg_session, orphan_session_name)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
+                           resolve_skill_dirs, session_mgr_script, bg_session, modes as session_modes, orphan_session_name)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
 _LIVE_UNSET = object()  # reconcile_unhandled sentinel: scan for live sessions itself unless one is passed in
 from drainer_config import read_config, find_provider_file, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
 import headless  # noqa: E402  (the per-item headless AI calls and the background account's usage breaker)
+import opening  # noqa: E402  (the gate a session's work passes while a session mode is on)
 import pending  # noqa: E402  (the on-disk list of judged items waiting for a worker)
 import keeper  # noqa: E402  (the long-running dispatch loop and feed thread the scheduled task starts)
 
@@ -1180,10 +1182,11 @@ def _mark_launcher_resume(launcher_id, title, short_id):
 
 
 def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, config_repo, item, peers=None,
-                 resume_launcher=None, batch=(), title=None, work=None, own_only=False):
+                 resume_launcher=None, batch=(), title=None, work=None, own_only=False, mode_note=""):
     """Launch one worker on the captured item at `json_file`, or on a batch: `batch` holds the
     `(iid, json_file, item)` of every other item swept into this launch, and `title` names the batch
     session. `work` is the conversation key the launch names as its work (`own_only` for a named batch).
+    `mode_note` says why no session mode holds this work, which the worker gets so it doesn't ask.
     The seed lists every item, and each swept item gets a receipt naming the worker, as a handed-over
     item does. True once the worker launched; HANDED when the item went to the live worker holding its
     conversation (routed there as `item["_handTo"]`) instead, whose id its receipt then holds."""
@@ -1261,6 +1264,7 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
             f"Read repo-tracked drainer config (e.g. `initiatives/<slug>.md`) from the merged-main "
             f"config repo `{config_repo}`.\n"
         )
+        f.write(mode_note)
         holder = item.get("_conversationHolder")
         if holder:
             f.write(
@@ -1301,7 +1305,7 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     if work and WORK_KEYS:
         named = {"work": WORK_PREFIX + work, "own_only": own_only}
         if item.get("_handTo"):
-            named["note"] = forward_note(iid, json_file, item["_bucket"])
+            named["note"] = forward_note(iid, json_file, item["_bucket"], mode_note)
     bg_id, ident = ensure_session(cwd=repo, model=worker_model, name=title, prompt_file=prompt_file,
                           lead=summary_text, scratch_only=True, **named)
     if bg_id == HANDED:
@@ -1388,7 +1392,7 @@ def wake_baseline(session_id):
     return resumed, _notes_in_transcript(resumed)
 
 
-def owe_wake_note(runtime_dir, short_id, it, agents, baseline):
+def owe_wake_note(runtime_dir, short_id, it, agents, baseline, mode_note=""):
     """Write the wake note for the session just woken as `short_id` for item `it`, with the duplicate check
     built from `agents` (this pass's `claude agents` scan), and record that it is owed, with `baseline`
     (wake_baseline). Does nothing for a session waiting on Russell, or on a session-mgr that
@@ -1398,7 +1402,7 @@ def owe_wake_note(runtime_dir, short_id, it, agents, baseline):
     note_file = os.path.join(runtime_dir, "seeds", f"wake-{short_id}.md")
     os.makedirs(os.path.dirname(note_file), exist_ok=True)
     with open(note_file, "w", encoding="utf-8") as f:
-        f.write(wake_note(agents))
+        f.write(wake_note(agents) + (f"\n{mode_note}" if mode_note else ""))
     owed = _load_wake_notes_owed(runtime_dir)
     resumed, notes = baseline
     owed[short_id] = {"session_id": resumed, "item": it["_id"], "note_file": note_file,
@@ -1569,7 +1573,7 @@ def _worker_items(runtime_dir, ids):
             yield hits, rec
 
 
-def forward_note(iid, json_file, bucket):
+def forward_note(iid, json_file, bucket, mode_note=""):
     """The message a routed item's live worker receives. Built only from code-derived values (the item
     id, its path, its bucket), never the item's own text, so the delivery call reads no untrusted content.
     Paths go forward-slashed so no backslash rides through the delivery model."""
@@ -1580,7 +1584,7 @@ def forward_note(iid, json_file, bucket):
             f"Read its captured item at {path} and the body file that item names. Triage judged it {bucket}.\n"
             "Handle it as part of this conversation under worker-core before you close: fold it into the "
             "reply you are drafting, or work it as its own ask. This session is now its only tracker, and "
-            "its source is still uncleared: run its provider's CLEAR on that item when you finish it.")
+            "its source is still uncleared: run its provider's CLEAR on that item when you finish it.\n" + mode_note)
 
 
 def launched_peer(title, earlier=False):
@@ -2110,12 +2114,20 @@ def main():
             print(f"on-demand: nothing to drain in {args.channel}.")
         return
 
+    prov = {p.name: p for p in providers}  # name -> adapter
+
+    def finish_feed(keep, drop):
+        """The end of a live feed cycle: update the pending list, have the modes that are on judge what it
+        now holds, and with --once dispatch it."""
+        feed_pending(cfg["runtime_dir"], offered, set(cfg["providers"]), keep, drop)
+        opening.judge_pending(order_needs(pending.load_all(cfg["runtime_dir"])), prov, cfg, repo)
+        if args.once:
+            run_dispatch(cfg, prov, repo, config_repo)
+
     if not all_new:
         print("0 new items across all sources. Nothing to dispatch.")
         if not args.dry_run and not args.channel:
-            feed_pending(cfg["runtime_dir"], offered, set(cfg["providers"]), [], [])
-            if args.once:
-                run_dispatch(cfg, {p.name: p for p in providers}, repo, config_repo)
+            finish_feed([], [])
         return
 
     # --- deterministic pre-triage rules ---
@@ -2153,7 +2165,6 @@ def main():
             ai_triage.append(it)
 
     # --- one combined triage call over all sources (remaining items) ---
-    prov = {p.name: p for p in providers}  # name -> adapter (also used below for cross-source dispatch)
     if ai_triage:
         # Dry-run reads the verdict cache and the backoff but never writes either, like every other state file.
         cache = VerdictCache(cfg["runtime_dir"], persist=not args.dry_run)
@@ -2226,6 +2237,19 @@ def main():
               f"{counts['needs-you']} needs-you, {counts['auto-handle']} auto-handle, "
               f"{counts['fyi']} fyi, {counts['junk']} junk ({len(correctly_junked)} correctly-filed junk) | "
               f"worker buffer {buf}")
+        work_modes, held_by_mode = opening.modes_on(), {}
+        for it in auto + needs:
+            it["_modeVerdicts"] = pending.mode_verdicts(cfg["runtime_dir"], it)
+            if why := opening.held_by(it, work_modes):
+                held_by_mode[it["_source"], it["_id"]] = (it, why)
+        if held_by_mode:
+            print("  held by a session mode until it ends:")
+            for it, why in held_by_mode.values():
+                print(f"    [{it['_source']:20}] {it['_id']}  ->  HOLD "
+                      f"({'; '.join(f'{name} mode: {reason}' for name, reason in why.items())})\n"
+                      f"        {it.get('received')} | {it.get('from')} | {it.get('subject')}")
+        auto, needs = ([it for it in group if (it["_source"], it["_id"]) not in held_by_mode]
+                       for group in (auto, needs))
         if auto:
             print("  auto-handle (autonomous worker, not capped):")
             for it in auto:
@@ -2348,9 +2372,7 @@ def main():
     # came back to judging only because its listing changed, so its stored verdicts no longer cover what
     # it says, and it waits off the list (fail-closed) until a cycle can judge it.
     held_unjudged = [it for it in ai_triage if it["_id"] in unjudged]
-    feed_pending(cfg["runtime_dir"], offered, set(cfg["providers"]), auto + needs, others + correctly_junked + to_rescue + held_unjudged)
-    if args.once:
-        run_dispatch(cfg, prov, repo, config_repo)
+    finish_feed(auto + needs, others + correctly_junked + to_rescue + held_unjudged)
 
 
 # ---------------------------------------------------------------------------- pending list and dispatch
@@ -2588,12 +2610,13 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                   log=None, leave_running=False):
     """Open workers for the top judged items, up to the free slots. The only code that opens item workers.
 
-    Drops any item already recorded seen from the pending list, then reads the machine's sessions once and
-    decides, item by item, auto-handle items unconditionally and needs-you items in order_needs order while
-    slots remain, with the correspondent hold and the conversation routing applied to each item. Each
-    launch takes its slot, correspondent, conversation and batch as it is decided, so deciding stays in
-    one thread and needs no launch to have finished. Then every decided launch runs together
-    (run_launches).
+    Drops any item already recorded seen from the pending list, sets aside the ones a session mode holds
+    (opening.py; an on-demand --channel run is work someone asked for, so no mode holds its items), then
+    reads the machine's sessions once and decides, item by item, auto-handle items without waiting for a
+    slot and needs-you items in order_needs order while slots remain, with the correspondent hold and the
+    conversation routing applied to each item. Each launch takes its slot, correspondent, conversation and
+    batch as it is decided, so deciding stays in one thread and needs no launch to have finished. Then every
+    decided launch runs together (run_launches).
     An item that opens a worker, or is handed to a live one, is recorded seen and leaves the pending list;
     a held item stays on it for the next pass. An item whose source isn't loaded this pass waits for a pass
     that has it. `channel`, `now`, `launcher_id` and `on_demand` carry an on-demand --channel run's flags
@@ -2630,6 +2653,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     launching = {iid for entry in inflight for iid in entry.get("items") or []}
     # The pass's outcome counts, for its summary line, including leftovers it finishes (run_launches).
     tally = Counter()
+    work_modes = [] if channel else opening.modes_on()
+    mode_note = ("Russell asked for this work, so it goes ahead under any session mode that judges the work.\n" if channel
+                 else "".join(f"{mode.title} mode's check already let this work through.\n" for mode in work_modes))
     for it in items:
         if it["_source"] not in prov:
             continue
@@ -2642,8 +2668,13 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             tally["held_launching"] += 1
             on_demand.append(f"held {it['_id']} - its worker is still launching, retry shortly")
             continue
+        if opening.held_by(it, work_modes):  # it stays pending until the mode ends
+            tally["held_mode"] += 1
+            continue
         fresh.append(it)
-    if not fresh and not _IN_FLIGHT:  # a pass with only launches left to take over still runs, to finish them
+    # A pass with only launches left to take over still runs, to finish them, and one whose every item a mode
+    # holds still runs, to say so in its summary line.
+    if not fresh and not _IN_FLIGHT and not tally["held_mode"]:
         print("dispatch: nothing pending.")  # printed only, so a quiet day's empty passes don't roll keeper.log over
         return 0
 
@@ -2682,7 +2713,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             elif health.get(POLLER_KEY, {}).get("tab_scan_consecutive_failures"):
                 _record_scan_ok(health)
                 save_health(runtime_dir, health)
-    if alert:  # launched after the health lock is released, since a launch can take a while
+    # Launched after the health lock is released, since a launch can take a while. While a session mode that
+    # judges the work is on, the repair waits, unasked, since the question is an AI call and this pass holds
+    # the dispatch lock. The alert comes up again after its cooldown.
+    if alert and not work_modes:
         _spawn_scan_diagnostic(repo, runtime_dir, cfg["worker_model"])
 
     # Ordered by order_needs: recent and older orphan-sessions bracket every other source, which runs by
@@ -2696,10 +2730,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # lifts above and leads.
     needs = order_needs([it for it in fresh if it.get("_bucket") == "needs-you"])
     # auto-handle items get a worker too (they need a browser to act), but the worker acts and CLEARs the
-    # source without ever waiting on Russell - so they resolve fast and are dispatched unconditionally,
-    # never held behind the worker-buffer throttle that gates needs-you below, letting a standing-rule
-    # action run without waiting behind workers parked for Russell's attention. They still consume a
-    # concurrency slot, so the needs-you budget below subtracts the auto workers opened this pass.
+    # source without ever waiting on Russell - so they resolve fast and are never held behind the
+    # worker-buffer throttle that gates needs-you below, letting a standing-rule action run without waiting
+    # behind workers parked for Russell's attention. They still consume a concurrency slot, so the needs-you
+    # budget below subtracts the auto workers opened this pass.
     auto = [it for it in fresh if it.get("_bucket") == "auto-handle"]
 
     # Correspondents that already have an open worker - seed of the dispatch hold below, which applies only
@@ -2828,7 +2862,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         # holder lacks the standing rule to run an auto-handle item.
         def launch(job):
             return spawn_worker(iid, json_file, repo, runtime_dir, model, cfg["local_dir"], config_repo, it,
-                                peers=peers_for(job), resume_launcher=launcher_id)
+                                peers=peers_for(job), resume_launcher=launcher_id, mode_note=mode_note)
 
         def finish(spawned, tally):
             if spawned:
@@ -2876,7 +2910,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 return
             tally["launched"] += 1
             try:  # the note goes out from a later pass, once the session is reachable
-                owe_wake_note(runtime_dir, short_id, it, peers_for(None), baseline)
+                owe_wake_note(runtime_dir, short_id, it, peers_for(None), baseline, mode_note)
             except Exception as e:  # the session is awake either way, so it is still recorded seen below
                 print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
             recorded(it, "needs-you")
@@ -2934,7 +2968,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         def launch(job):
             return spawn_worker(iid, json_file, repo, runtime_dir, model, cfg["local_dir"], config_repo, it,
                                 peers=peers_for(job), resume_launcher=launcher_id, batch=batch_files,
-                                title=title, work=work, own_only=bool(named))
+                                title=title, work=work, own_only=bool(named), mode_note=mode_note)
 
         def finish(spawned, tally):
             if spawned == HANDED:
@@ -3053,7 +3087,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     launch_secs = time.monotonic() - launch_started
 
     t = tally
-    held = sum(t[k] for k in ("held_corr", "held_conv", "held_paused", "held_cap", "held_slot", "held_launching"))
+    held = sum(t[k] for k in ("held_corr", "held_conv", "held_paused", "held_cap", "held_slot", "held_launching",
+                              "held_mode"))
     buf = ("scan failed" if wcounts is None
            else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
     outcome = (f"launched {t['launched']} worker(s) (+{t['batched']} batched item(s), {t['spawn_archived']} "
@@ -3062,7 +3097,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     rest = (f"{t['forwarded']} handed to the live worker on their conversation; held {held}: "
             f"{t['held_corr']} same correspondent, {t['held_conv']} conversation's worker still starting, "
             f"{t['held_paused']} paused or handed-off worker, {t['held_cap']} batch at {BATCH_MAX}, "
-            f"{t['held_slot']} no slot, {t['held_launching']} launch still running; buffer {buf}")
+            f"{t['held_slot']} no slot, {t['held_launching']} launch still running, "
+            f"{t['held_mode']} by a session mode; buffer {buf}")
     line = f"dispatch: {slots_open} slot(s) open; {outcome}, in {launch_secs:.1f}s; {rest}"
     print(line)
     # The keeper dispatches every minute, so a pass whose line matches the last one logged (its timing
@@ -3075,6 +3111,25 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
 
 # ---------------------------------------------------------------------------- the keeper
+
+_LOGGED_MODE_PROBLEMS = []  # the mode problems last logged, so an unchanged one isn't logged every pass
+
+
+def announce_modes(log):
+    """Tell the open sessions about a scheduled mode that has just started, and log any mode definition that
+    can't be used. A failure is logged."""
+    if not session_modes:
+        return
+    try:
+        problems = session_modes.load()[1]
+        if problems != _LOGGED_MODE_PROBLEMS:
+            _LOGGED_MODE_PROBLEMS[:] = problems
+            for problem in problems:
+                log(f"modes: {problem}")
+        session_modes.announce(log)
+    except Exception as e:
+        log(f"modes: telling the open sessions failed: {type(e).__name__}: {e}")
+
 
 VERSION_CHECK_INTERVAL = 15 * 60
 
@@ -3114,7 +3169,13 @@ def serve(source_repo):
     retried = set()
     log = keeper.Log(os.path.join(runtime_dir, keeper.LOG_FILE))
 
+    telling = []
+
     def dispatch():
+        # On its own thread, since telling a machine full of sessions can take minutes.
+        if not any(t.is_alive() for t in telling):
+            telling[:] = [threading.Thread(target=announce_modes, args=(log,), name="drainer-modes", daemon=True)]
+            telling[0].start()
         cfg = read_config(config_repo, runtime_root=source_repo)
         items = pending.load_all(runtime_dir)
         missing = {e["_source"] for e in items} - set(prov) - retried

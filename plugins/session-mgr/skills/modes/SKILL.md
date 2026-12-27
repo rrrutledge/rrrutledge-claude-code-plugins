@@ -5,8 +5,9 @@ description: "Session modes. Use on \"phone mode on/off\", \"I'm on my phone\", 
 
 # Session modes
 
-A mode is a condition Russell is in, with a test for which steps suit it.
-While a mode is on, work waiting on a step it parks goes on a Trello card starting an hour out.
+A mode is a condition Russell is in, with a test for what suits it.
+While a mode is on, work it parks goes on a Trello card whose Start brings it back later.
+Some modes run on his say-so and some on the clock, and more than one can be on.
 
 Below, `modes.py` stands for `python "${CLAUDE_PLUGIN_ROOT}/skills/modes/scripts/modes.py"`.
 
@@ -17,12 +18,22 @@ Run the command that matches what Russell says.
 - **"Phone mode on" or "I'm on my phone":** run `modes.py on phone` with a 600000 ms timeout, then tell Russell what it printed.
   When this session is itself waiting on a step the mode parks, park it next.
 - **"Phone mode off" or "I'm back at my computer":** run `modes.py off phone` and tell him.
-  Each parked card comes up within the hour it was given.
+  A card parked for phone mode alone comes up within the hour it was given.
+
+A mode on the clock starts and ends by itself.
 
 ## What a mode parks
 
-The test in a mode's definition file is the one definition of what that mode parks.
-Ask it of each step the session waits on Russell for: a step every mode that is on lets through goes ahead as usual, and any other step is parked.
+The test in a mode's definition file is the one definition of what that mode parks, and the file's `judges` line says what the test is asked of:
+
+- **`judges: step`** asks it of each step the session waits on Russell for.
+- **`judges: work`** asks it of the session's work as a whole.
+  Work Russell has asked for since the mode came on goes ahead: he asked for it or talked about it in this conversation since then, or the brief says so.
+  Work he asked for before then is judged like any other.
+  A session launched for work he asked for while the mode is on needs that line in its brief.
+  A brief or a note that says the mode's check already let the work through is the answer.
+
+What every mode that is on lets through goes ahead as usual, and anything else is parked.
 
 ## Park the work
 
@@ -36,11 +47,13 @@ A mode being on is Russell's say-so to park and close, so run these steps withou
 3. **Put it on the card.**
    Each deliverable has one card, so a session working from a Trello card, or whose work an open card already tracks, parks that card:
 
-   `modes.py park --card <card id> --desc-file <file>`
+   `modes.py park --mode <mode> --card <card id> --desc-file <file>`
 
    Work with no card gets a new one on the board it belongs to per `trello-boards.yaml` (the `trello-outreach` skill's board registry), Personal Follow-Up by default:
 
-   `modes.py park --board <board id> --name "<card name>" --desc-file <file>`
+   `modes.py park --mode <mode> --board <board id> --name "<card name>" --desc-file <file>`
+
+   Pass `--mode` once for each mode that parked it.
 4. **Close at once when the card holds everything left to do**, in every session, one Russell is talking to included.
    When something is left for him that the card doesn't hold, tell him what it is and stay open.
    - **A drainer worker** first clears its item, once the card covers all of the item's open work (worker-core §2d), then closes per worker-core "Close silently".

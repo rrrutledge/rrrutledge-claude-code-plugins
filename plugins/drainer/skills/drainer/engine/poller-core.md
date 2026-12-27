@@ -2,14 +2,14 @@
 
 The drainer runs as **the poller**: one long-running process that holds each source at **zero un-started actionable items**.
 Its feed cycle finds and judges new items, and its dispatch loop opens workers for them (see "How the poller runs" below).
-Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py` - not prose an AI re-derives each run.
+Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
 This doc is the *contract*: what the script does and where AI is (and isn't) used.
 Every other drainer file that describes the poller points here.
 
 ## Where AI is used (and where it isn't)
 
 The script owns everything deterministic.
-AI is invoked for exactly three judgments, plus the judgment-free sessions in items 4 and 5 of this list:
+AI is invoked for exactly four judgments, plus the judgment-free sessions in items 5 and 6 of this list:
 
 1. **One triage call per new item, once** (a held item's verdict is cached, step 4c) - `run-poller.py` builds the general-rules brain once per cycle (`engine/triage.md`, the local `context.md`, each provider's AUTO-HANDLE rules - gated against the whole cycle's batch), then sends `claude -p` one call per item with that brain as the system prompt and the single item's payload as the whole user message.
    Full model attention lands on one item at a time instead of splitting across a whole cycle's items, and prompt caching keeps the repeated brain cheap (see `_brain_file` in `headless.py`).
@@ -19,10 +19,11 @@ AI is invoked for exactly three judgments, plus the judgment-free sessions in it
    Same cache pattern (first alone, rest concurrent) on the background account.
    What it judges, why junk skips it, and what a flag does are in `engine/screen.md`; the fail-closed hold is step 4b below.
 3. **The worker session** - each needs-you (or auto-handle) item, or a batch of needs-you items sharing a conversation key ("One conversation, one worker"), opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule per `engine/auto-handle.md`).
-4. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
+4. **One session-mode call per pending item, or per `opening.py ask`, while a mode that judges the work is on** - whether the work suits that mode ("While a session mode is on" below).
+5. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
    It makes no judgment: the routing decision is code, and code verifies the send (see "One conversation, one worker" below).
    A delivery call of the same kind carries the wake note to the orphan sessions that get one (`../providers/orphan-sessions-provider.md`, "The wake note").
-5. **Mechanical sessions the code fully briefs** - the Teams mark-read batch worker (step 5) and the diagnostic sessions the poller launches when a source or the session scan fails in a way that won't heal on its own (a deploy error, an auth failure its transport couldn't refresh, a failed `claude agents` scan).
+6. **Mechanical sessions the code fully briefs** - the Teams mark-read batch worker (step 5) and the diagnostic sessions the poller launches when a source or the session scan fails in a way that won't heal on its own (a deploy error, an auth failure its transport couldn't refresh, a failed `claude agents` scan).
    Each gets a code-written prompt and makes no triage judgment; the diagnostic sessions are visible to Russell in the Claude app, so a broken source can reach him before the daily digest does.
 
 Triage's `sender` and `chaser` verdicts are stored on the item's pending entry (step 4c), where the once-a-day acknowledgement sweep in the digest's daily task reads them (`engine/ack-review.md`).
@@ -36,7 +37,7 @@ No AI re-implements the loop.
 The task restarts it on its schedule (`scripts/install-schedule.ps1`) and ignores a start while one is running, so the task is the poller's watchdog: a poller that died or recycled is back by the next start.
 The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a second start from any path exits at once.
 
-- **The feed thread** runs `run-poller.py --repo <project> --feed` as a child process: the cycle below, through judging and the fyi/junk handling, ending with every needs-you and auto-handle item written to the pending list.
+- **The feed thread** runs `run-poller.py --repo <project> --feed` as a child process: the cycle below, through judging and the fyi/junk handling, ending with every needs-you and auto-handle item written to the pending list, and judged there by any session mode that judges the work.
   Feed cycles never skip: an overrun delays the next one (the spacing and the hung-cycle handling live in `scripts/keeper.py`).
 - **The pending list** (`scripts/pending.py`) holds one file per item under `<runtime_dir>/pending/`, the item with its verdicts, until a worker opens for it.
   The feed writes and prunes entries, and `feed_pending` in `run-poller.py` holds the rule, including what a source keeps when its listing fails or it is disabled.
@@ -98,7 +99,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
      The point is that whenever Russell turns his attention there is always something waiting for review, so he is never idle on the AI; while he is busy those waiting workers stay unresolved, so the buffer stays full and few new ones open.
      With no room: the item stays **unrecorded** on the pending list, and a later pass picks it up (throttle + fail-safe).
      If the `claude agents --json` scan itself fails, the pass fail-CLOSES (opens no new needs-you workers) rather than dispatching unbounded.
-   - **auto-handle** → capture + spawn a headless worker too (it needs a browser to act), but the worker runs the standing rule autonomously and clears the source right away, so it resolves fast and is dispatched unconditionally, never throttled by the worker buffer (though it still counts toward `max_concurrent`).
+   - **auto-handle** → capture + spawn a headless worker too (it needs a browser to act), but the worker runs the standing rule autonomously and clears the source right away, so it resolves fast and is dispatched without waiting for a slot in the worker buffer (though it still counts toward `max_concurrent`).
      It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch.
      The digest reports it under "Auto-handled."
    - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `dispatch_pass` and `run_launches` in `run-poller.py` hold the order, what each launch claims, and what a failed launch leaves pending.
@@ -114,6 +115,24 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
    A worker that dies after the clear is resumed by the orphan-sessions provider, the same backstop that covers a worker's early clear (worker-core §2d).
    The worker's own CLEAR for such an item is a harmless no-op.
    For a provider whose adapter has no `clear`, the worker does the CLEAR, per worker-core §2d.
+
+## While a session mode is on
+
+A session mode whose definition says `judges: work` (session-mgr's `modes` skill) decides which work the AI may bring up on its own while it is on.
+The drainer keeps collecting, triaging, and screening, and `scripts/opening.py` is the one gate before a session opens:
+
+- **An item on the pending list** is judged at the end of a feed cycle by the mode's own test, one call per item on the background account.
+  An item that fits dispatches as usual.
+  One that waits, or that nobody could judge, stays on the pending list, auto-handle items included, and dispatches once the mode ends.
+  A follow-up in a conversation whose worker is still open waits the same way.
+  Two kinds pass without being judged, because Russell asked for them or the gate already passed them: an orphaned session that started since the mode came on, and a note he sent himself since then, when the mail proves it came from him.
+  `scripts/pending.py` and `_verdict` in `scripts/opening.py` hold when a stored verdict still counts.
+- **The digest, the acknowledgement review, and the session-scan repair** wait without being judged, and keep their work: the digest's queue carries over, the review's next sweep finds the same people, and the repair's alert comes up again within the hour.
+- **A session a scheduled script outside this plugin would open** is judged as it is about to launch (`opening.py ask`).
+- **Work someone asked for skips the gate**: an on-demand `--channel` run, and a handoff.
+  So do the Teams mark-read batch, which surfaces nothing, and the repair of a source that has stopped being collected.
+
+The keeper also tells the open sessions when a mode on the clock starts, and logs a mode definition it can't use (`announce_modes` in `run-poller.py`).
 
 ## Reconcile: completion is read off the source, not off a receipt
 
@@ -150,7 +169,7 @@ Every cycle records each provider's outcome to `<runtime_dir>/provider-health.js
 Because the poller is headless, this file is how a silently-dead provider becomes visible: the daily digest reads it and surfaces any provider with a sustained failure streak so Russell knows to refresh the credential.
 (Dry-run doesn't write it - it's often run without the live creds.)
 
-**Dry-run** (`--dry-run`) does steps 1–5 and prints a triage report (counts + per-item bucket + intended action, including any held at the cap) plus the count of items the reconcile would re-queue and of finished workers it would stop, with no spawns, no queueing, no records, no clears, no re-queues, and no stops.
+**Dry-run** (`--dry-run`) does steps 1–5 and prints a triage report (counts + per-item bucket + intended action, including any held at the cap or by a session mode) plus the count of items the reconcile would re-queue and of finished workers it would stop, with no spawns, no queueing, no records, no clears, no re-queues, and no stops.
 
 ## Close a parked worker whose item already finished
 

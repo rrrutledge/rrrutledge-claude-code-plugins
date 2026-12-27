@@ -4,6 +4,7 @@ Runs against the real ~/.claude/session-mgr/live-sessions.json using unique thro
 session ids (seeded and removed within each test, cleaned up on failure).
 Run directly: python plugins/session-mgr/tests/test_session_registry.py
 """
+import datetime
 import importlib.util
 import json
 import os
@@ -108,6 +109,8 @@ def test_session_start_records_pid_key():
         entry = registry_entry(session_id)
         check("entry written", entry is not None)
         check("pid key present", bool(entry) and "pid" in entry, f"got {entry}")
+        started = datetime.datetime.fromisoformat((entry or {}).get("started_at") or "1970-01-01")
+        check("started_at carries its UTC offset", started.utcoffset() is not None, f"got {entry}")
     finally:
         fire_event("SessionEnd", session_id)
         check("cleaned up on SessionEnd", registry_entry(session_id) is None)

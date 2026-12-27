@@ -17,6 +17,7 @@ sys.path.insert(0, SCRIPTS)
 spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
 poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
+poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
 from provider_base import ProviderBase  # noqa: E402
 

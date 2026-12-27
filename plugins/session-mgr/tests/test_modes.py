@@ -1,9 +1,10 @@
-"""Tests for modes.py: each mode's switch and its reminder, the note `on` sends to the other open
-sessions, and where `park` puts the work.
+"""Tests for modes.py: each mode's switch and its reminder, the modes that run on the clock, the note the
+other open sessions get, definitions that can't be used, and where `park` puts the work and when it returns.
 
-The switches are redirected to a temp folder, and Trello, the session scan, and delivery are stubbed.
+The switches and the user's own definitions are redirected to a temp folder, and Trello, the session scan, and delivery are stubbed.
 Run directly: python plugins/session-mgr/tests/test_modes.py
 """
+import _winapi
 import contextlib
 import datetime
 import importlib.util
@@ -22,8 +23,12 @@ modes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(modes)
 
 modes.SWITCHES = pathlib.Path(tempfile.mkdtemp()) / "home"
+modes.ANNOUNCED = modes.SWITCHES / "session-mgr" / "modes-announced.json"
+SHIPPED = modes.FOLDERS[0]
+MINE = modes.SWITCHES / "modes"
+modes.FOLDERS = (SHIPPED, MINE)
 MARKER = modes.SWITCHES / "phone-mode"
-ON = f"phone: on, and its test is {modes.MODES['phone']}"
+ON = f"phone: on, and its test is {SHIPPED / 'phone.md'}"
 failures = []
 
 
@@ -64,6 +69,7 @@ try:
 
     print("\non: creates the marker and notes every other live session")
     out = run("on", "phone")
+    on_note = sent[0][1]
     check("marker created", (MARKER.exists(), run("status")), (True, ON))
     check("reminder", run("remind"), "Phone mode is on: before waiting on Russell, check `/session-mgr:modes` for "
           "whether it parks that step")
@@ -81,6 +87,141 @@ try:
           (True, ON))
     run("off", "phone")
     check("off removes the marker", (MARKER.exists(), run("status")), (False, "phone: off"))
+
+    print("\na mode on the clock: on for its whole day, local midnight to midnight")
+    MINE.mkdir(parents=True)
+
+    def define(name, schedule="sunday", judges="work", test="Is it deep work?"):
+        (MINE / f"{name}.md").write_text(f"---\nschedule: {schedule}\njudges: {judges}\n---\n\n{test}\n",
+                                         encoding="utf-8")
+
+    def at(*when):
+        return datetime.datetime(*when).astimezone()
+
+    def names_on(now):
+        return [m.name for m in modes.active(now)]
+
+    def wall(moment):
+        return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+
+    define("focus")
+    focus = modes.load()[0]["focus"]
+    check("off a minute before midnight", names_on(at(2027, 1, 2, 23, 59)), [])
+    check("on at midnight", names_on(at(2027, 1, 3)), ["focus"])
+    check("on to the day's last minute", names_on(at(2027, 1, 3, 23, 59)), ["focus"])
+    check("off at the next midnight", names_on(at(2027, 1, 4)), [])
+    # An ordinary Sunday, then the two in 2027 when US daylight time starts and ends.
+    for day in ((2027, 1, 3), (2027, 3, 14), (2027, 11, 7)):
+        start, end = focus.window(at(*day, 12))
+        check(f"midnight to midnight on {datetime.date(*day)}", (wall(start), wall(end)),
+              (f"{datetime.date(*day)} 00:00", f"{datetime.date(day[0], day[1], day[2] + 1)} 00:00"))
+        check("a time given in UTC reads the same", focus.window(at(*day, 23, 30).astimezone(datetime.timezone.utc)),
+              (start, end))
+
+    print("\nboth modes on: each reminds, and the last to end sets the return")
+    sunday, monday = at(2027, 1, 3, 15), at(2027, 1, 4)
+    phone = modes.load()[0]["phone"]
+    real_now, modes.local_now = modes.local_now, lambda: sunday
+    MARKER.touch()
+    check("both are on", names_on(sunday), ["phone", "focus"])
+    check("one reminder each, and the second says what it covers",
+          [line.split(" mode")[0] + (" asked" if "he has asked for" in line else "") for line in run("remind").splitlines()],
+          ["Phone", "Focus asked"])
+    check("status names both tests", run("status").splitlines(),
+          [ON, f"focus: on, and its test is {MINE / 'focus.md'}, asked of all work but what Russell has asked for since it came on"])
+    check("a manual mode returns work in an hour", phone.returns(sunday), sunday + datetime.timedelta(hours=1))
+    check("a mode on the clock returns it when it ends", focus.returns(sunday), monday)
+    check("one that ended while the session was parking returns it in an hour", focus.returns(monday),
+          monday + datetime.timedelta(hours=1))
+    parked, real_park = [], modes.park
+    modes.park = lambda desc, due, **kw: parked.append(due)
+    desc_file = MINE.parent / "desc.txt"
+    desc_file.write_text("d", encoding="utf-8")
+    for flags in ([], ["--mode", "phone"], ["--mode", "phone", "--mode", "focus"], ["--mode", "focus", "--mode", "phone"]):
+        run("park", "--card", "C", "--desc-file", str(desc_file), *flags)
+    check("park --mode takes the latest return", parked, [sunday + datetime.timedelta(hours=1)] * 2 + [monday] * 2)
+    modes.park = real_park
+    MARKER.unlink()
+    modes.local_now = lambda: monday
+    check("off again, status says when it is next on", run("status").splitlines(), ["phone: off", "focus: off until Sunday"])
+    modes.local_now = real_now
+
+    modes.turn_on(phone)
+    os.utime(MARKER, (1000, 1000))
+    modes.turn_on(phone)
+    check("turning a mode on again leaves the time it came on", MARKER.stat().st_mtime, 1000)
+
+    print("\nannounce: one note per window, and again only when nobody was reached")
+
+    def announce(now):
+        """(sessions sent to, the lines said)"""
+        sent.clear()
+        said = []
+        modes.local_now = lambda: now
+        modes.announce(said.append)
+        modes.local_now = real_now
+        return sorted(s for s, _ in sent), said
+
+    MARKER.touch()  # a mode switched by hand told the sessions itself
+    bg.claude_agents = lambda: AGENTS
+    check("nothing before it starts", announce(at(2027, 1, 2, 23, 59)), ([], []))
+    bg.claude_agents = lambda: None
+    check("an unreadable session list tells nobody", announce(sunday)[0], [])
+    bg.claude_agents = lambda: AGENTS
+    reach, bg.send_note = bg.send_note, lambda address, message, cwd: sent.append((address[0], message)) or False
+    check("no network: tried, and nobody reached", announce(sunday)[0], ["a", "b"])
+    bg.send_note = reach
+    to, said = announce(sunday)
+    check("so the next call tries again", to, ["a", "b"])
+    check("with the note `on` sends", {m for _, m in sent}, {on_note.replace("Phone", "Focus")})
+    check("and says who it missed", said, ["focus mode is on.", "Told 1 of 3 other open session(s).",
+                                           "  not reached: Trello: unreachable", "  not reached: no inbox"])
+    check("one session reached settles the window", announce(at(2027, 1, 3, 23, 59)), ([], []))
+    check("the next window tells them again", announce(at(2027, 1, 10))[0], ["a", "b"])
+    bg.send_note = lambda address, message, cwd: sent.append((address[0], message)) or False
+    tries = [bool(announce(at(2027, 1, 24))[0]) for _ in range(modes.ANNOUNCE_TRIES + 2)]
+    check("a window nobody can be reached in is given up on", tries, [True] * modes.ANNOUNCE_TRIES + [False] * 2)
+    bg.send_note = reach
+    bg.claude_agents = lambda: AGENTS[:1]
+    announce(at(2027, 1, 17))
+    bg.claude_agents = lambda: AGENTS
+    check("a window that found no session open is settled too", announce(at(2027, 1, 17, 9)), ([], []))
+    MARKER.unlink()
+
+    print("\na definition that can't be used is reported, and a missing folder is quiet")
+    check("a good folder has no problems", modes.load()[1], [])
+    for name, content, said in (
+            ("bare", "Is it deep work?\n", "has no frontmatter"),
+            ("short", "---\nschedule: sunday\n---\nx\n", "needs exactly the keys schedule and judges"),
+            ("extra", "---\nschedule: sunday\njudges: work\ncolor: red\n---\nx\n", "needs exactly the keys"),
+            ("someday", "---\nschedule: someday\njudges: work\n---\nx\n", "has schedule: someday"),
+            ("empty", "---\nschedule: sunday\njudges: work\n---\n\n", "has no test"),
+            ("phone", "---\nschedule: sunday\njudges: work\n---\nx\n", "has the name of")):
+        (MINE / f"{name}.md").write_text(content, encoding="utf-8")
+        found, problems = modes.load()
+        check(f"{name}: {said}", (len(problems), said in problems[0], f"{name}.md" in problems[0]), (1, True, True))
+        check("  the good ones still load", (sorted(found), found["phone"].path), (["focus", "phone"], SHIPPED / "phone.md"))
+        check("  and status prints it", f"problem: {problems[0]}" in run("status"), True)
+        (MINE / f"{name}.md").unlink()
+    check("a changed test changes the version", define("focus", test="Is it a chore?") or
+          modes.load()[0]["focus"].version != focus.version, True)
+    check("a changed schedule does not", define("focus", schedule="monday") or
+          modes.load()[0]["focus"].version == focus.version, True)
+    (MINE / "focus.md").unlink()
+    MINE.mkdir(exist_ok=True)
+    spaced = MINE / "spaced.md"
+    spaced.write_bytes(b"\xef\xbb\xbf---\r\nschedule: sunday\r\njudges: work\r\n---  \r\n\r\nx\r\n")
+    check("a byte-order mark, Windows line ends, and spaces after the dashes are fine",
+          (modes.load()[1], modes.load()[0]["spaced"].test), ([], "x"))
+    spaced.unlink()
+    MINE.rmdir()
+    check("no folder: no problem", (sorted(modes.load()[0]), modes.load()[1]), (["phone"], []))
+    target = MINE.parent / "gone"
+    target.mkdir()
+    _winapi.CreateJunction(str(target), str(MINE))
+    target.rmdir()
+    check("a folder link that leads nowhere is a problem", [str(MINE) in p for p in modes.load()[1]], [True])
+    os.rmdir(MINE)
 finally:
     bg.claude_agents, bg.session_address, bg.send_note = real[:3]
     if real[3] is None:
@@ -111,12 +252,14 @@ class FakeTrello:  # stands in for the trello_utils module
         return {"shortUrl": "https://trello.com/c/old"}
 
 
-def park(trello, **kw):
+def park(trello, *, on=None, **kw):
+    now = modes.local_now()
+    due = modes.local_time(on, modes.PARK_ON_HOUR) if on else now + modes.PARK_FOR
     out, real_load = io.StringIO(), modes.load_trello
     modes.load_trello = lambda: trello
     try:
         with contextlib.redirect_stdout(out):
-            modes.park("the description", **kw)
+            modes.park("the description", due, **kw)
     finally:
         modes.load_trello = real_load
     return out.getvalue()
@@ -166,9 +309,9 @@ check("prints the card link", "https://trello.com/c/old" in out, True)
 
 print("\npark --on: Start at 8:00 AM local on that day")
 DAY = datetime.date(2026, 12, 3)
-want = modes.start_on(DAY).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+want = modes.local_time(DAY, 8).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 for day in (DAY, datetime.date(2026, 7, 3)):
-    local = modes.start_on(day).astimezone()
+    local = modes.local_time(day, modes.PARK_ON_HOUR)
     check(f"8:00 AM local on {day}, across daylight time", (local.date(), local.hour, local.minute), (day, 8, 0))
 t = FakeTrello()
 out = park(t, card="C1", on=DAY)
@@ -197,7 +340,9 @@ with open(desc, "w", encoding="utf-8") as f:
 for name, argv in (("a mode needs a definition", ["on", "nap"]),
                    ("--board needs --name", ["park", "--board", "B", "--desc-file", desc]),
                    ("a board or a card", ["park", "--desc-file", desc]),
-                   ("--on takes a YYYY-MM-DD date", ["park", "--card", "C", "--desc-file", desc, "--on", "12-3-2026"])):
+                   ("--on takes a YYYY-MM-DD date", ["park", "--card", "C", "--desc-file", desc, "--on", "12-3-2026"]),
+                   ("--on or --mode", ["park", "--card", "C", "--desc-file", desc, "--on", "2026-12-03", "--mode", "phone"]),
+                   ("--mode needs a definition", ["park", "--card", "C", "--desc-file", desc, "--mode", "nap"])):
     try:
         with contextlib.redirect_stderr(io.StringIO()):
             modes.main(argv)
