@@ -4,6 +4,7 @@ import contextlib
 import glob
 import json
 import os
+import re
 import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -111,6 +112,18 @@ def ask(item_id, what, prompt, brain_file, model, cwd, config_dir=None):
         return json.loads(res.stdout).get("result", res.stdout)
     except ValueError:
         return res.stdout
+
+
+def json_object(reply, item_id, what):
+    """The JSON object in a model's reply, whatever text surrounds it. Raises Unavailable when there is none,
+    or it doesn't parse."""
+    found = re.search(r"\{.*\}", reply, re.DOTALL)
+    if not found:
+        raise Unavailable(f"{item_id}: {what} returned no JSON:\n{reply[:400]}")
+    try:
+        return json.loads(found.group(0))
+    except ValueError as e:
+        raise Unavailable(f"{item_id}: {what} returned unparseable JSON: {e}")
 
 
 @contextlib.contextmanager

@@ -76,7 +76,7 @@ from provider_base import (run_node, ProviderError, ListingSkipped, ProviderBase
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt, write_json_atomic, remove_older_than,
                            load_providers as base_load_providers, load_seen,
-                           resolve_skill_dirs, session_mgr_script, bg_session)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
+                           resolve_skill_dirs, session_mgr_script, bg_session, orphan_session_name)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
 _LIVE_UNSET = object()  # reconcile_unhandled sentinel: scan for live sessions itself unless one is passed in
 from drainer_config import read_config, find_provider_file, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
 import headless  # noqa: E402  (the per-item headless AI calls and the background account's usage breaker)
@@ -556,13 +556,7 @@ def _triage_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=
         except ValueError as e:
             raise headless.Unavailable(f"{item['_id']}: triage returned unparseable JSON array: {e}")
         return parsed[0] if parsed else {}
-    m = re.search(r"\{.*\}", result, re.DOTALL)
-    if m:
-        try:
-            return json.loads(m.group(0))
-        except ValueError as e:
-            raise headless.Unavailable(f"{item['_id']}: triage returned unparseable JSON object: {e}")
-    raise headless.Unavailable(f"{item['_id']}: triage returned no JSON for this item:\n{result[:400]}")
+    return headless.json_object(result, item["_id"], "triage")
 
 
 def triage(items, repo, local_dir, model, providers_by_name, bg_config_dir=None, breaker=None,
@@ -648,13 +642,7 @@ def _screen_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=
         payload["selfAuthenticated"] = True
     prompt = f"## Item to screen (JSON)\n{json.dumps(payload, indent=2)}\n"
     result = headless.ask(item["_id"], "screen", prompt, brain_file, model, repo, bg_config_dir)
-    m = re.search(r"\{.*\}", result, re.DOTALL)
-    if not m:
-        raise headless.Unavailable(f"{item['_id']}: screen returned no JSON:\n{result[:400]}")
-    try:
-        verdict = json.loads(m.group(0))
-    except ValueError as e:
-        raise headless.Unavailable(f"{item['_id']}: screen returned unparseable JSON: {e}")
+    verdict = headless.json_object(result, item["_id"], "screen")
     if "flagged" not in verdict:  # no explicit verdict -> can't prove safe, so treat as unscreened
         raise headless.Unavailable(f"{item['_id']}: screen verdict missing 'flagged'")
     # Carry the code-computed authenticity alongside the model's flag so it survives caching and reaches
@@ -1335,42 +1323,6 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     return False
 
 
-def _orphan_session_name(session_id, home=None):
-    """The orphaned session's own name, read from its transcript (`~/.claude*/projects/*/<id>.jsonl`, which
-    covers every account's config dir): the last `custom-title` record's name, else the last `ai-title`'s,
-    else None. A leading `Resume: ` (left by an earlier version of the resume path) is dropped. Lines are
-    screened by substring before parsing because a transcript can run to many MB."""
-    home = home or os.path.expanduser("~")
-    hits = glob.glob(os.path.join(home, ".claude*", "projects", "*", f"{session_id}.jsonl"))
-    custom = ai = None
-    for path in hits:
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if '"custom-title"' in line:
-                        key = "customTitle"
-                    elif '"ai-title"' in line:
-                        key = "aiTitle"
-                    else:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    name = rec.get(key)
-                    if isinstance(name, str) and name.strip():
-                        if key == "customTitle" and rec.get("type") == "custom-title":
-                            custom = name
-                        elif key == "aiTitle" and rec.get("type") == "ai-title":
-                            ai = name
-        except OSError:
-            continue
-    name = (custom or ai or "").strip()
-    if name.startswith("Resume:"):
-        name = name[len("Resume:"):].strip()
-    return name or None
-
-
 def spawn_resume(session_id, cwd, repo):
     """Dispatch an orphan-sessions item: reopen an existing session in the background (spawn_bg),
     in ITS OWN original `cwd` (not the drainer's repo) - unlike every other
@@ -1379,7 +1331,7 @@ def spawn_resume(session_id, cwd, repo):
     is titled `Resume: <cwd basename>`. A background session the service retired can be woken in place
     under its own id and name instead (spawn_bg says when). Returns the session's short id, or None."""
     base = os.path.basename((cwd or "").rstrip("/\\")) or session_id[:8]
-    own = _orphan_session_name(session_id)
+    own = orphan_session_name(session_id)
     title = _session_title(own or f"Resume: {base}", f"resume:{session_id[:8]}")
     short_id = spawn_bg(None, None, cwd or repo, title, resume=session_id)
     if not short_id:
@@ -2430,9 +2382,7 @@ def reuse_pending_verdicts(runtime_dir, it, drop_changed=True):
     entry = pending.get(runtime_dir, it["_source"], it["_id"])
     if not entry or entry.get("_bucket") not in ("needs-you", "auto-handle"):
         return False
-    listing = {k: v for k, v in it.items() if not k.startswith("_")}
-    stored = {k: v for k, v in entry.items() if not k.startswith("_")}
-    if json.loads(json.dumps(listing, default=str)) != stored:
+    if not pending.same_listing(it, entry):
         if drop_changed:
             pending.remove(runtime_dir, it["_source"], it["_id"])
         return False  # the source changed the item (a longer unread span, an edited card): judge it again

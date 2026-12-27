@@ -487,6 +487,42 @@ session_address = getattr(bg_session, "session_address", lambda receipt, agents:
 send_note = getattr(bg_session, "send_note", lambda address, message, cwd: False)
 
 
+def orphan_session_name(session_id, home=None):
+    """The orphaned session's own name, read from its transcript (`~/.claude*/projects/*/<id>.jsonl`, which
+    covers every account's config dir): the last `custom-title` record's name, else the last `ai-title`'s,
+    else None. A leading `Resume: ` is dropped. Lines are
+    screened by substring before parsing because a transcript can run to many MB."""
+    home = home or os.path.expanduser("~")
+    hits = glob.glob(os.path.join(home, ".claude*", "projects", "*", f"{session_id}.jsonl"))
+    custom = ai = None
+    for path in hits:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if '"custom-title"' in line:
+                        key = "customTitle"
+                    elif '"ai-title"' in line:
+                        key = "aiTitle"
+                    else:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    name = rec.get(key)
+                    if isinstance(name, str) and name.strip():
+                        if key == "customTitle" and rec.get("type") == "custom-title":
+                            custom = name
+                        elif key == "aiTitle" and rec.get("type") == "ai-title":
+                            ai = name
+        except OSError:
+            continue
+    name = (custom or ai or "").strip()
+    if name.startswith("Resume:"):
+        name = name[len("Resume:"):].strip()
+    return name or None
+
+
 # ---------------------------------------------------------------------------- correspondent identity
 #
 # `ProviderBase.correspondent` needs a stable answer to "who is this from" per item. For a DIRECT sender
