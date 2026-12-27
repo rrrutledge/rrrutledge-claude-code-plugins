@@ -1,5 +1,5 @@
 {
-  "description": "Maintains a live-session registry so resume-sessions can find every crash-interrupted session with certainty, not heuristics, and tells each session when phone mode is on.",
+  "description": "Maintains a live-session registry so resume-sessions can find every crash-interrupted session with certainty, not heuristics, and tells each session which modes are on.",
   "hooks": {
     "SessionStart": [
       {
@@ -12,7 +12,7 @@
           },
           {
             "type": "command",
-            "command": "python \"${CLAUDE_PLUGIN_ROOT}/skills/phone-mode/scripts/phone_mode.py\" remind",
+            "command": "python \"${CLAUDE_PLUGIN_ROOT}/skills/modes/scripts/modes.py\" remind",
             "timeout": 10
           }
         ]
@@ -24,7 +24,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"${CLAUDE_PLUGIN_ROOT}/skills/phone-mode/scripts/phone_mode.py\" remind",
+            "command": "python \"${CLAUDE_PLUGIN_ROOT}/skills/modes/scripts/modes.py\" remind",
             "timeout": 10
           }
         ]

@@ -164,7 +164,7 @@ Then the card ends in exactly one of these:
 2. **It didn't happen, and someone else owns the next step** - draft the ping to that person, staged for Russell per DRAFT-MODE (a channel the pod can't draft in, such as LinkedIn or a text message, stages in the chat per `document-authoring`'s **Draft text in chat**, beside the link or place); once he sends it, CLEAR's nudge sets Start to the next check under the nudge cadence below.
    That person can be an outreach contact, a ⏳ Waiting card's party, a business, a colleague, or a family member.
 3. **It didn't happen, and Russell or you own the next step** - a needs-you item: a PR to review or merge, an institution login or MFA only he can do, a decision, a purchase, a call to make, an unmet hold condition, or the task itself.
-   A step among these that phone mode parks (session-mgr's `/session-mgr:phone-mode`) takes outcome 4.
+   A step among these that a mode parks (session-mgr's `/session-mgr:modes`) takes outcome 4.
    Do every part you can do alone first (worker-core step 3), then present what Russell needs to do now, in order ("review and merge PR #417, then let's do the bank logins together").
    Its Start stays put, and it never self-closes through worker-core §6a.
 4. **One of the listed events has set a later date that passes the Start test** - set Start to that date, and name in the comment what happened and when.
@@ -176,7 +176,7 @@ Then the card ends in exactly one of these:
    - the card's work handed to a session this worker launched, named in the comment along with the fact that it resets Start when it finishes
    - the card's work kept by a live peer session, with the comment and check-back date set per session-mgr's `duplicate-sessions.md` step 6
    - another unanswered ask to the same contact, held under worker-core's "One active ask per person at a time", with Start set to that ask's next check
-   - work phone mode parked, with the Start and comment set by session-mgr's `/session-mgr:phone-mode`
+   - work a mode parked, with the Start and comment set by session-mgr's `/session-mgr:modes`
    - `business_days.py` printing a later day for the follow-up, with Start set to it, per `../engine/nudge-dates.md`
 
 **A party who hasn't replied gets a follow-up or a decision.**

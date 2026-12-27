@@ -1,8 +1,8 @@
-"""Tests for phone_mode.py: the marker switch and its reminder, the note `on` sends to the other open
+"""Tests for modes.py: each mode's switch and its reminder, the note `on` sends to the other open
 sessions, and where `park` puts the work.
 
-The marker is redirected to a temp folder, and Trello, the session scan, and delivery are stubbed.
-Run directly: python plugins/session-mgr/tests/test_phone_mode.py
+The switches are redirected to a temp folder, and Trello, the session scan, and delivery are stubbed.
+Run directly: python plugins/session-mgr/tests/test_modes.py
 """
 import contextlib
 import datetime
@@ -10,17 +10,20 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.abspath(os.path.join(HERE, ".."))
-SCRIPT = os.path.join(PLUGIN, "skills", "phone-mode", "scripts", "phone_mode.py")
-spec = importlib.util.spec_from_file_location("phone_mode", SCRIPT)
-phone_mode = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(phone_mode)
+SCRIPT = os.path.join(PLUGIN, "skills", "modes", "scripts", "modes.py")
+spec = importlib.util.spec_from_file_location("modes", SCRIPT)
+modes = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(modes)
 
-phone_mode.MARKER = os.path.join(tempfile.mkdtemp(), "home", "phone-mode")
+modes.SWITCHES = pathlib.Path(tempfile.mkdtemp()) / "home"
+MARKER = modes.SWITCHES / "phone-mode"
+ON = f"phone: on, and its test is {modes.MODES['phone']}"
 failures = []
 
 
@@ -33,14 +36,14 @@ def check(name, got, want):
 
 
 def run(*argv):
-    """phone_mode.main's printed output."""
+    """modes.main's printed output."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        phone_mode.main(list(argv))
+        modes.main(list(argv))
     return out.getvalue().strip()
 
 
-bg = phone_mode.bg_session
+bg = modes.bg_session
 real = (bg.claude_agents, bg.session_address, bg.send_note, os.environ.get("CLAUDE_CODE_SESSION_ID"))
 sent = []
 AGENTS = [{"sessionId": "me", "pid": 1, "name": "caller"},
@@ -55,25 +58,29 @@ try:
     os.environ["CLAUDE_CODE_SESSION_ID"] = "me"
 
     print("switch: off until turned on, and the reminder prints only while on")
-    check("starts off", run("status"), "off")
+    check("starts off", run("status"), "phone: off")
     check("no reminder while off", run("remind"), "")
-    check("turning it off while off is fine", run("off"), "phone mode is off.")
+    check("turning it off while off is fine", run("off", "phone"), "phone mode is off.")
 
     print("\non: creates the marker and notes every other live session")
-    out = run("on")
-    check("marker created", (os.path.exists(phone_mode.MARKER), run("status")), (True, "on"))
-    check("reminder", run("remind"), phone_mode.REMINDER)
+    out = run("on", "phone")
+    check("marker created", (MARKER.exists(), run("status")), (True, ON))
+    check("reminder", run("remind"), "Phone mode is on: before waiting on Russell, check `/session-mgr:modes` for "
+          "whether it parks that step")
     check("only the other live sessions with an inbox are sent to", sorted(s for s, _ in sent), ["a", "b"])
-    check("the note names the skill", all("/session-mgr:phone-mode" in m for _, m in sent), True)
+    check("the note names the mode, and the skill with its path",
+          all(m.startswith("Phone mode is on.") and "/session-mgr:modes" in m and "/skills/modes/SKILL.md" in m
+              for _, m in sent), True)
+    check("the note has no backslash to garble", any("\\" in m for _, m in sent), False)
     check("counts what landed", "Told 1 of 3 other open session(s)." in out, True)
     check("names each miss", [line.strip() for line in out.splitlines() if "not reached" in line],
           ["not reached: Trello: unreachable", "not reached: no inbox"])
 
     bg.claude_agents = lambda: None
-    check("an unreadable session list still turns it on", ("none were told" in run("on"), run("status")),
-          (True, "on"))
-    run("off")
-    check("off removes the marker", (os.path.exists(phone_mode.MARKER), run("status")), (False, "off"))
+    check("an unreadable session list still turns it on", ("none were told" in run("on", "phone"), run("status")),
+          (True, ON))
+    run("off", "phone")
+    check("off removes the marker", (MARKER.exists(), run("status")), (False, "phone: off"))
 finally:
     bg.claude_agents, bg.session_address, bg.send_note = real[:3]
     if real[3] is None:
@@ -105,13 +112,13 @@ class FakeTrello:  # stands in for the trello_utils module
 
 
 def park(trello, **kw):
-    out, real_load = io.StringIO(), phone_mode.load_trello
-    phone_mode.load_trello = lambda: trello
+    out, real_load = io.StringIO(), modes.load_trello
+    modes.load_trello = lambda: trello
     try:
         with contextlib.redirect_stdout(out):
-            phone_mode.park("the description", **kw)
+            modes.park("the description", **kw)
     finally:
-        phone_mode.load_trello = real_load
+        modes.load_trello = real_load
     return out.getvalue()
 
 
@@ -159,9 +166,9 @@ check("prints the card link", "https://trello.com/c/old" in out, True)
 
 print("\npark --on: Start at 8:00 AM local on that day")
 DAY = datetime.date(2026, 12, 3)
-want = phone_mode.start_on(DAY).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+want = modes.start_on(DAY).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 for day in (DAY, datetime.date(2026, 7, 3)):
-    local = phone_mode.start_on(day).astimezone()
+    local = modes.start_on(day).astimezone()
     check(f"8:00 AM local on {day}, across daylight time", (local.date(), local.hour, local.minute), (day, 8, 0))
 t = FakeTrello()
 out = park(t, card="C1", on=DAY)
@@ -172,7 +179,7 @@ park(t, board="B", name="n", on=DAY)
 check("a new card's Start", t.calls[0][2]["start"], want)
 
 print("\nthe trello plugin's own writers keep the hour, not just the day")
-trello = phone_mode.load_trello()
+trello = modes.load_trello()
 requests = []
 real_request = trello.trello_request
 try:
@@ -187,12 +194,13 @@ print("\nargument checks")
 desc = os.path.join(tempfile.mkdtemp(), "desc.md")
 with open(desc, "w", encoding="utf-8") as f:
     f.write("d")
-for name, argv in (("--board needs --name", ["park", "--board", "B", "--desc-file", desc]),
+for name, argv in (("a mode needs a definition", ["on", "nap"]),
+                   ("--board needs --name", ["park", "--board", "B", "--desc-file", desc]),
                    ("a board or a card", ["park", "--desc-file", desc]),
                    ("--on takes a YYYY-MM-DD date", ["park", "--card", "C", "--desc-file", desc, "--on", "12-3-2026"])):
     try:
         with contextlib.redirect_stderr(io.StringIO()):
-            phone_mode.main(argv)
+            modes.main(argv)
         code = 0
     except SystemExit as e:
         code = e.code
@@ -203,7 +211,7 @@ with open(os.path.join(PLUGIN, "hooks", "hooks.json"), encoding="utf-8") as f:
     hooks = json.load(f)["hooks"]
 for event in ("SessionStart", "UserPromptSubmit"):
     commands = [h["command"] for group in hooks[event] for h in group["hooks"]]
-    check(event, any(c.endswith('skills/phone-mode/scripts/phone_mode.py" remind') for c in commands), True)
+    check(event, any(c.endswith('skills/modes/scripts/modes.py" remind') for c in commands), True)
 
 if failures:
     print(f"\n{len(failures)} failure(s)")

@@ -22,6 +22,7 @@ sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
 spec = importlib.util.spec_from_file_location("run_poller", POLLER)
 poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
+import headless  # noqa: E402
 
 failures = []
 
@@ -57,14 +58,14 @@ def item(iid, preview="hello"):
 def fake_triage_one(it, brain, repo, model, providers_by_name, bg_config_dir=None):
     triage_calls.append(it["_id"])
     if it["_id"] in unavailable_triage:
-        raise poller.TriageUnavailable(f"{it['_id']}: triage call timed out")
+        raise headless.Unavailable(f"{it['_id']}: triage call timed out")
     return triage_verdict.get(it["_id"], {"id": it["_id"], "bucket": "needs-you", "kind": "reply", "complexity": "simple"})
 
 
 def fake_screen_one(it, brain, repo, model, providers_by_name, bg_config_dir=None):
     screen_calls.append(it["_id"])
     if it["_id"] in unavailable_screen:
-        raise poller.TriageUnavailable(f"{it['_id']}: screen call timed out")
+        raise headless.Unavailable(f"{it['_id']}: screen call timed out")
     if it["_id"] in screen_flags:
         return {"flagged": True, "reason": "asks to wire money"}
     return {"flagged": False, "reason": ""}
@@ -72,8 +73,8 @@ def fake_screen_one(it, brain, repo, model, providers_by_name, bg_config_dir=Non
 
 poller._triage_brain = lambda items, repo, local_dir, providers_by_name: "BRAIN"
 poller._screen_brain = lambda items, local_dir: "BRAIN"
-poller._triage_one = fake_triage_one
-poller._screen_one = fake_screen_one
+real_ones = poller._triage_one, poller._screen_one
+poller._triage_one, poller._screen_one = fake_triage_one, fake_screen_one
 
 
 def reset():
@@ -87,7 +88,7 @@ def reset():
 def cycle(items, runtime_dir, persist=True):
     """One poller cycle's AI step against the on-disk state, exactly as main() drives it."""
     cache = poller.VerdictCache(runtime_dir, persist=persist)
-    breaker = poller.UsageBreaker(runtime_dir, persist=persist)
+    breaker = headless.UsageBreaker(runtime_dir, persist=persist)
     cache.prune({}, datetime.now(timezone.utc))
     out = poller.judge_items(items, "R", CFG, PROVIDERS, cache, breaker)
     cache.save()
@@ -120,21 +121,15 @@ def no_claude(*a, **k):
     raise AssertionError("claude was launched for a cached item")
 
 
-# A second copy of the module supplies the real _triage_one/_screen_one, so a stray call for a cached
-# item would reach run_subprocess_bounded and trip no_claude. Patched on `real` (not `poller`) because
-# `real._triage_one`/`_screen_one` resolve `run_subprocess_bounded` out of their OWN module's globals
-# (bound at import time by `from provider_base import run_subprocess_bounded`), not poller's.
-spec_real = importlib.util.spec_from_file_location("run_poller_real", POLLER)
-real = importlib.util.module_from_spec(spec_real)
-spec_real.loader.exec_module(real)
-poller._triage_one, poller._screen_one = real._triage_one, real._screen_one
-real_run = real.run_subprocess_bounded
-real.run_subprocess_bounded = no_claude
+# With the real _triage_one/_screen_one back, a stray call for a cached item trips no_claude.
+poller._triage_one, poller._screen_one = real_ones
+real_run = headless.run_subprocess_bounded
+headless.run_subprocess_bounded = no_claude
 try:
     verdicts3, _, screens3, _ = cycle(items, rt)
     check("cached verdicts are served with claude unreachable", sorted(verdicts3), ["a", "b"])
 finally:
-    real.run_subprocess_bounded = real_run
+    headless.run_subprocess_bounded = real_run
     poller._triage_one, poller._screen_one = fake_triage_one, fake_screen_one
 
 # --- changed content or an expired TTL re-judges -----------------------------------------------------------
