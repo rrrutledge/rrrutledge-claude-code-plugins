@@ -102,9 +102,36 @@ def takes_unseen_args(seg):
 _PLAIN_RELATIVE_FILE = re.compile(r'(?!.*\.\.)[\w.][\w./-]*')
 
 
+# Git subcommands that leave the files in the working tree as they are, unless
+# `--output` names one to write.
+_GIT_LEAVES_FILES = frozenset({
+    'add', 'branch', 'commit', 'diff', 'fetch', 'log', 'push', 'rev-parse', 'show', 'status'})
+
+
+def _writes_no_file(words):
+    """True for a READ_ONLY_FOR_UNSEEN_ARGS or _GIT_LEAVES_FILES command named
+    bare, since a path (`bin/test`) can name any script. `words` are the
+    segment's `literal_words`."""
+    if not words or '/' in words[0] or '\\' in words[0]:
+        return False
+    if words[0] == 'git':
+        return words[1:2] != [] and words[1] in _GIT_LEAVES_FILES and not any(w.startswith('--out') for w in words)
+    return takes_unseen_args(shlex.join(words))
+
+
+def after_first_writer(segments):
+    """The segments after the first one that could write a file. Those ahead of
+    it (`_writes_no_file`) leave every file as the hook read it, so the one they
+    lead up to is judged as if it came first."""
+    for i, seg in enumerate(segments):
+        if not _writes_no_file(literal_words(strip_redirections(seg) or '')):
+            return segments[i + 1:]
+    return []
+
+
 def files_written_by(segments):
     """The files that `segments` are treated as writing, or None when what one of
-    them writes is unknown. A one-word READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
+    them writes is unknown. A command `_writes_no_file` passes writes none, and
     `tee` writes the files it names. Redirections aren't counted: enforce.py
     blocks every one that writes a file before any approval.
 
@@ -124,7 +151,7 @@ def files_written_by(segments):
             if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
                 return None
             written += outputs
-        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS:
+        elif not _writes_no_file(words):
             return None
     return written
 

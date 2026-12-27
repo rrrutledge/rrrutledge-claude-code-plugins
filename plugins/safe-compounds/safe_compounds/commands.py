@@ -16,7 +16,7 @@ from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
     HOME_FOLDER_VARIABLES, assigned_vars, from_folder, is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
-    is_path_within_trusted_destination, is_safe_read_location, local_script_path, overlaps_sensitive_read_path,
+    is_path_within_trusted_destination, is_safe_read_location, local_script_path, names_scratch_file, overlaps_sensitive_read_path,
     resolve_against_cwd, scratch_text,
 )
 from .shell import (
@@ -555,17 +555,17 @@ _written_beside = None
 
 
 def set_written_beside(files):
-    """Record what the segments after the first may write
+    """Record what the segments of `approve.after_first_writer` may write
     (`approve.files_written_by`)."""
     global _written_beside
     _written_beside = files
 
 
 def _left_unwritten(path):
-    """True when no segment after the first counts as writing `path`
-    (`approve.files_written_by` says what counts). A call that sends
-    a file and isn't first fails too, since it is then one of those segments
-    and `files_written_by` can't vouch for it."""
+    """True when no segment of `approve.after_first_writer` counts as writing
+    `path` (`approve.files_written_by` says what counts), and False when what
+    one of them writes is unknown, as it is for a call that sends a file and is
+    itself among them."""
     if _written_beside is None:
         return False
     read = local_script_path(path)
@@ -580,14 +580,22 @@ _PLAIN_SENT_FILE = re.compile(r'(?!.*\.\.)[\w./:-]+')
 
 
 def _sent_scratch_text(path):
-    """The text of a `.tmp` file the call sends, or None. The hook reads it
-    before bash runs the command, so the file passes only when the call leads
-    the command, every later segment is one `approve.files_written_by` accepts
+    """The text of a `.tmp` file the call sends, or None, for a call judged by
+    what the file says. The hook reads it before bash runs the command, so the
+    file passes only when nothing that could write a file runs ahead of the
+    call, every later segment is one `approve.files_written_by` accepts
     as leaving the file alone (a pipeline runs them all at once), and its name
     is plain."""
     if not _PLAIN_SENT_FILE.fullmatch(path) or not _left_unwritten(path):
         return None
     return scratch_text(path)
+
+
+def _sent_scratch_path(path):
+    """`path` when it plainly names a `.tmp` file, else None, for a call judged
+    the same whatever the file says. Another part of the command may write the
+    file, since the same two steps as separate calls would both pass."""
+    return path if _PLAIN_SENT_FILE.fullmatch(path) and names_scratch_file(path) else None
 
 
 def _graphql_reads_only(flags):
@@ -628,7 +636,7 @@ def _gh_api_safe(seg):
     """gh api: reads are fine; writes as `GH_API_WRITES` allows, with any
     field. A read or a write goes only to github.com, whether a flag, a full URL
     or a variable the command assigns names the server, and sends only a file
-    `_sent_scratch_text` passes. GraphQL sends reads and writes alike as a
+    `_sent_scratch_path` passes. GraphQL sends reads and writes alike as a
     POST, so `_graphql_reads_only` judges its fields.
 
     The words are read as bash passes them. A GraphQL call or a write holding a
@@ -653,8 +661,8 @@ def _gh_api_safe(seg):
         return literal is not None and _graphql_reads_only(flags)
     # Every flag but --method, --jq, --silent and the host checked above counts
     # as a parameter, so a rule that takes none refuses a body or a header.
-    params = _api_params('', flags) + [
-        (name, _sent_scratch_text(value) if name == '--input' else value) for name, value in flags
+    params = _api_params('', flags, _sent_scratch_path) + [
+        (name, _sent_scratch_path(value) if name == '--input' else value) for name, value in flags
         if name not in _API_FIELD_FLAGS | {'--method', '--jq', '--silent', '--hostname'}]
     if any(text is None for _, text in params):
         return False
@@ -879,12 +887,12 @@ def _has_quick_action(text):
     return any(line.lstrip().startswith('/') for line in text.splitlines())
 
 
-def _api_params(query, flags):
+def _api_params(query, flags, read_file=_sent_scratch_text):
     """The request's parameters as (name, text) pairs: the query string's,
     decoded as GitLab decodes them, then each field's. A `--field` value
-    `@file` sends that file's content, so its text is what `_sent_scratch_text`
-    reads, None for a file it refuses. A `$` that could fill in the `@` gives None
-    too. A server may read `;` in a query string
+    `@file` sends that file's content, so its value here is what `read_file`
+    returns for the file (its text by default), or None for a file it refuses. A
+    `$` that could fill in the `@` gives None too. A server may read `;` in a query string
     as a separator, and the client drops what follows a `#`, so a query string
     holding either gives None."""
     if ';' in query or '#' in query:
@@ -897,7 +905,7 @@ def _api_params(query, flags):
             if flag == '--field' and '$' in name + value[:1]:
                 value = None
             elif flag == '--field' and value.startswith('@'):
-                value = _sent_scratch_text(value[1:])
+                value = read_file(value[1:])
             params.append((name, value))
     return params
 

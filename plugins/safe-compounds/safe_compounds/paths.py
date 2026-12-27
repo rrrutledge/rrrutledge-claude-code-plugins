@@ -549,12 +549,17 @@ def read_script_file(filename):
         return None
 
 
+def names_scratch_file(path):
+    """True for a path in a `.tmp` folder. `.tmp` has to be written in the path:
+    a working directory under a `.tmp` folder would otherwise pass every file
+    in it."""
+    return '.tmp' in os.path.normpath(path).split(os.sep)
+
+
 def scratch_text(path):
     """The text of a `.tmp` file a command is to send to a server, or None for
-    any other file, whose content could be anything on disk. `.tmp` has to be
-    written in the path: a working directory under a `.tmp` folder would
-    otherwise pass every file in it."""
-    return read_script_file(path) if '.tmp' in os.path.normpath(path).split(os.sep) else None
+    any other file, whose content could be anything on disk."""
+    return read_script_file(path) if names_scratch_file(path) else None
 
 
 def system_temp_roots():
