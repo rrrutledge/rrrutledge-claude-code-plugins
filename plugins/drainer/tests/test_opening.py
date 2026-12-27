@@ -269,7 +269,7 @@ answers["T"] = '{"fits": false, "reason": "a chore"}'
 ok, out = quiet(opening.may_open, "T", "w", cfg, "R")
 check("it doesn't: no, and it says why", (ok, "focus mode" in out, "a chore" in out), (False, True, True))
 answers["T"] = headless.Unavailable("down")
-check("unavailable: no", quiet(opening.may_open, "T", "w", cfg, "R")[0], False)
+check("unavailable: neither yes nor no", quiet(opening.may_open, "T", "w", cfg, "R")[0], None)
 
 print("\nthe digest and the ack review wait on any mode that judges the work, with no AI call")
 sessions = []
@@ -309,6 +309,8 @@ opening.read_config = lambda repo, runtime_root=None: cfg
 argv = ["ask", "--repo", ".", "--title", "Watch", "--prompt-file", prompt]
 check("it waits", quiet(opening.main, argv)[0], 3)
 check("judged on the prompt", asked[-1][1]["text"], "watch a price")
+answers["Watch"] = headless.Unavailable("down")
+check("it could not be judged", quiet(opening.main, argv)[0], 4)
 answers["Watch"] = FITS
 check("it opens", quiet(opening.main, argv)[0], 0)
 on.clear()

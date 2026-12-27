@@ -11,7 +11,8 @@ The command line asks about one session as it is about to launch, for a schedule
 
     python opening.py ask --repo <project> --title <text> --prompt-file <path>
 
-It exits 0 when the session may open and 3 when it waits. Any other exit is a failure to ask.
+It exits 0 when the session may open, 3 when a mode's test says it waits, and 4 when the work could not be
+judged, so it waits and the script can report a failure. Any other exit is a failure to ask.
 """
 import argparse
 import json
@@ -25,6 +26,7 @@ from drainer_config import ensure_main_worktree, read_config
 from provider_base import modes as session_modes, received_dt
 
 WAITS = 3
+UNJUDGED = 4
 INSTRUCTIONS = """You decide whether one piece of work suits a mode its owner, Russell, is in.
 An AI session would open on this work by itself, without him asking for it, and bring it to his attention.
 Judge the work by the mode's test below, and by nothing else.
@@ -125,13 +127,14 @@ def held_by(item, modes):
 # ---------------------------------------------------------------------------- one session
 
 def may_open(title, text, cfg, repo):
-    """Whether a session called `title`, whose work `text` describes, may open now."""
+    """Whether a session called `title`, whose work `text` describes, may open now: True, False when a mode's
+    test says it waits, or None when a mode could not judge it."""
     for mode in modes_on():
         verdict = _judge(mode, [{"_id": title}], lambda _: {"subject": title, "text": text}, cfg, repo).get(title)
         if not (verdict and verdict["fits"]):
             why = verdict["reason"] if verdict else "it could not be judged"
             print(f"{title}: waits for {mode.name} mode to end - {why}")
-            return False
+            return False if verdict else None
     return True
 
 
@@ -148,7 +151,7 @@ def main(argv=None):
         text = f.read()
     repo = os.path.abspath(a.repo)
     cfg = read_config(ensure_main_worktree(repo), runtime_root=repo)
-    return 0 if may_open(a.title, text, cfg, repo) else WAITS
+    return {True: 0, False: WAITS, None: UNJUDGED}[may_open(a.title, text, cfg, repo)]
 
 
 if __name__ == "__main__":
