@@ -848,15 +848,21 @@ def is_trusted_location_program(seg):
     return local is not None and is_in_trusted_location(local)
 
 
+def is_network_path(path):
+    r"""True for a path starting with two slashes or two backslashes, which names
+    a network share on Windows and in Git Bash, or with Windows' `\??\` prefix,
+    which can spell one."""
+    return bool(re.match(r'^([/\\]{2}|[/\\]\?\?[/\\])', path))
+
+
 def is_full_local_path(path):
     """True for a path spelled out from the root or a drive. A path built from a
     variable, a glob, or a brace names no folder until it runs, a quote left in
     the token means bash would read the path differently, and a `..` can climb
-    back out through a symlink or junction, so none of these qualifies. A path
-    starting with two slashes or two backslashes names a network share on
-    Windows and in Git Bash, so it doesn't either."""
+    back out through a symlink or junction, so none of these qualifies. A
+    network share (`is_network_path`) doesn't either."""
     return not (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:[\\/])', path)
-                or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path))
+                or is_network_path(path) or '..' in re.split(r'[/\\]', path))
 
 
 def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
