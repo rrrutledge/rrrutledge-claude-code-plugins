@@ -3,6 +3,13 @@
 Read this file after the core `message-rules/SKILL.md`, when its row in the core's **Situation index** matches the message.
 Each heading names the core section its rules extend, and a pointer to a section or rule by name means the core's unless it names a situation file.
 
+## Asks
+
+- **Offer a new timeline as enough.**
+  This extends **Exception — a lighter fallback tucked onto the harder ask costs the reader nothing to skip.**
+  A status ask on the recipient's own work, made because others expect to hear by a date the recipient hasn't been told, when the work may not be done by then, gives that date as the reason and then says in its own sentence that a new expected timeline would be enough, so the reader knows they can answer before the work is done.
+  It holds over the release skips in the core and the reassurance cut under **Lead with a genuine fresh reason**.
+
 ## Brevity (overrides everything but a bad-news response)
 
 - Under **Keep asks open and tentative — don't pre-commit.**: **A same-day or short-notice request for a deliverable is one short chat line: the open question ("will you be able to share X today?"), the one-clause reason, and a light "Hope that works!" release.**
