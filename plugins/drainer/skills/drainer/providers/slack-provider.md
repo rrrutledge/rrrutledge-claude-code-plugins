@@ -10,7 +10,14 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 > This is the Web-API counterpart to the Gmail-REST `gmail-provider.md` / Graph `outlook-graph-provider.md`.
 
 ## Config (in `.claude/drainer.local.md` → `providers.slack`)
-No config - auth is by environment variables.
+- `skip_posts` (optional) - `[<user id>:<text prefix>, ...]`, for a bot post that never needs Russell while the rest of its channel does.
+  An unread message by that user whose text starts with the prefix never reaches triage or the digest.
+  The poller marks a channel, DM, or thread read when everything unread in it is skipped.
+  The prefix matches the message's raw `text`, as the Slack API returns it.
+  An item's **unread span** is every unread message apart from these matches, and the item is keyed to the newest of them.
+  A prefix holds no comma.
+
+Auth is by environment variables.
 Credentials: `SLACK_BOT_TOKEN` (the Slack API token - for a personal user token, the `xoxc-` value), `SLACK_COOKIE_D` (the `d` session cookie - required for a browser `xoxc` token, which is `invalid_auth` without it, and for the `client.*` endpoints), and `SLACK_TEAM_ID` (the workspace's team id) in the environment.
 
 The `slack` `slack.js` lives at `<slack-skill>/scripts/slack.js` - run it with `node`.
@@ -18,11 +25,10 @@ The `slack` `slack.js` lives at `<slack-skill>/scripts/slack.js` - run it with `
 ## What is an item
 - one **unread DM** (im) - keyed to its latest unread message,
 - one **unread group DM** (mpim) - keyed to its latest unread message,
-- one **@-mention in a channel** - one item per mentioning message,
-- one **unread channel** (no @-mention) - one item per channel, keyed to its latest unread message,
+- one **unread channel** - keyed to its latest unread top-level message, its item holding the unread span, @-mentions of you included (subject format per the `slack` skill's `--list-unread`),
 - one **subscribed thread with unread replies** - keyed to its latest unread reply (the `subject` notes whether it also @-mentions you).
 
-**Muted conversations are skipped** by enumerate for the first four kinds above - muting a channel/DM is the user's "stop" on ambient noise, so the drainer honors it.
+**Muted conversations are skipped** by enumerate for the first three kinds above - muting a channel/DM is the user's "stop" on ambient noise, so the drainer honors it.
 A **subscribed thread** is different: it only exists because Russell replied to it or was mentioned in it, so it still surfaces even when the parent channel is muted - the same distinction Slack's own Threads panel makes.
 A new message/reply produces a new `ts`, so the conversation re-surfaces next cycle.
 
@@ -46,12 +52,8 @@ There is no refresh-token flow; never surface a raw auth error to the user.
 The captured item is the message as it arrived; the conversation may have moved on.
 Re-read the full surrounding context with `node slack.js --history --channel=<C>` (add `--thread-ts=<threadTs>` for a thread item) - not `--show` alone, which returns only the single captured message.
 `--history` surfaces everything posted since, in both directions: the counterparty may have already replied, or - easy to miss - Russell may have posted his own follow-up that's still unanswered, which means the item is blocked on them, not ready to act on.
-Confirm there's not already a reply and the ask is still open before drafting.
-A post the ack ledger lists as a sent acknowledgement is not a reply; check the ledger first, per worker-core §2 "An acknowledgement is not a reply".
-The `message-draft` slack mode stages drafts in the Slack composer - check the conversation in Slack so you don't stack a second draft.
-Reply only to what is still open.
-
-A Slack item's body carries the **full unread span** (every unread message since Russell's last read, not just the newest), so apply worker-core §2's group-then-handle model to it: read the whole span and decide how many distinct asks it holds before you draft.
+A Slack item's body carries the **full unread span**, so read the whole span and group it into distinct asks per `../engine/chat-span.md`.
+Then apply worker-core §2's done test (an acknowledgement doesn't count, per "An acknowledgement is not a reply") and reply only to what is still open.
 
 ## READ-IN-CONTEXT (triage, the worker, and the digest all follow this)
 When a message does not make sense on its own, fetch the messages just before it and read it against them before judging it.
@@ -61,12 +63,12 @@ Never call a Slack item context-free, or surface it as such, until this fetch ha
 
 ## CAPTURE (the item shape the worker reads)
 The adapter writes these two files for each dispatched item (`slack-adapter.py` → `capture`); this is the shape the worker can rely on:
-- `items/<id>.slack.md` - header block (From, Channel, Received, Unread messages, Link, MessageRef) + the **full unread span**: every unread message since Russell's last read, oldest first, each labelled with its author and time (from the `unread` array `slack.js --list-unread --json` attaches to each item).
+- `items/<id>.slack.md` - header block (From, Channel, Received, Unread messages, Link, MessageRef) + the **full unread span**, oldest first, each labelled with its author and time (from the `unread` array `slack.js --list-unread --json` attaches to each item).
   The capture holds the unread messages only; earlier messages are fetched on demand (see READ-IN-CONTEXT above).
   A bot post with empty `text` shows its attachment/block content instead, so judge it by that.
   A single-message item falls back to that one message's text.
-  A message carrying an image/file shows an `[Attachment: <name> (<mimetype>)] <permalink>` line right after its text.
-  **Always open that permalink and look before concluding on the item** - the same "read it yourself before acting" principle as `../engine/pointers.md`, which also covers reading a screenshot only inside a subagent, per worker-core step 3.
+  A message carrying a file shows an `[Attachment: <name> (<mimetype>)]` line right after its text, naming its saved copy or how to reach it.
+  Images are read by opening them, per worker-core §2 "Look at every image a message shows".
 - `items/<id>.json` - `{ "id","source":"slack","triage","kind","triageReason","from","subject","received","snippet",`
   `"url":"<permalink>","messageId":"<channel>:<ts>","channel","ts","threadTs","channelType",`
   `"channelName","knownContact","teamId","bodyFile","ts_captured","files"(optional) }`.
@@ -83,27 +85,24 @@ Advance the read cursor (the Slack "gone") - reversible and non-destructive (not
 Narrate it.
 Never delete messages.
 
-Marking read advances the cursor to `ts` in one move, clearing every unread message under it - so a still-unhandled ask in the span silently disappears and never re-surfaces.
-This is worker-core §2d's clear-as-soon-as-scope-is-accounted-for principle, same as every other source - it just lands later here because a Slack item's full scope (how many distinct asks the unread span holds) isn't knowable until the §2 grouping read is done.
-Once it is: mark read as soon as every ask in the span is handled, staged, or tracked - don't hold it for step 6 beyond that point.
+Marking read advances the cursor to `ts` in one move, clearing every unread message under it.
+The poller marks a needs-you conversation read after its worker launches (`../engine/poller-core.md` step 6); `../engine/chat-span.md` covers what that means for this worker.
 
-- **DM / group DM / channel mention / channel unread** - `node slack.js --mark --channel=<channel> --ts=<ts>` (`conversations.mark`).
-  Advances the read cursor to `ts`.
-  For a channel @-mention this clears the mention badge but leaves any newer messages unread (the channel may re-surface as "Unread in #channel" on the next cycle - that is expected, not an error).
+- **DM / group DM / channel** - `node slack.js --mark --channel=<channel> --ts=<ts>` (`conversations.mark`).
+  Advances the read cursor to `ts` (above).
 - **Thread item** - `node slack.js --mark --channel=<channel> --ts=<ts> --thread-ts=<threadTs>` (`subscriptions.thread.mark`) - advances the thread's own read cursor.
 
-**Poll-time clear (fyi/junk).**
-Same triage-time archive mechanism as `engine/poller-core.md` - here it's the `--mark` cursor advance above, done in-process over the Web API with no browser batch worker needed, unlike Teams.
+The poller's triage-time clear of a Slack fyi/junk item (`../engine/poller-core.md` step 5) is this same `--mark`, run in-process over the Web API.
 
 ## REACT
 Add an emoji reaction to a message: `node slack.js --react --channel=<channel> --ts=<ts> --emoji=<name>` (`reactions.add`).
 Emoji name without colons - e.g. `thumbsup`, `tada`, `white_check_mark`.
-Irreversible (reactions cannot be removed by the drainer), so propose and execute only when the reaction is clearly warranted.
-Reactions are visible to everyone in the workspace.
+Take one off with `node slack.js --unreact --channel=<channel> --ts=<ts> --emoji=<name>` (`reactions.remove`).
+A reaction is reversible, and every one goes through REACTION-PROPOSAL below.
 
-**React only to a message a 👍 actually fits** - a genuinely positive or acknowledgeable note (a "thanks", a "sounds good", a shared win, a closing agreement aimed at Russell).
-A question, a lament, or a "where is everyone?" is **not** one of these: a 👍 there reads as tone-deaf, and because the reaction can't be undone, the cost of a wrong one is real.
-When no reaction clearly fits, add none and just clear (mark read); when the message actually warrants a written reply, that's `needs-you`, not a reaction.
+Whether the answer is a reaction or a written reply is decided per `../engine/reaction-proposal.md`.
+A question, a lament, or a "where is everyone?" takes no 👍 in Slack: it reads as tone-deaf, and others see it before it comes off.
+When no reaction fits, propose none and just clear (mark read).
 
 ## AUTO-HANDLE
 Standing rules where Russell has decided the answer in advance, so the poller triages the item **`auto-handle`** (per `../engine/triage.md`) and the worker executes it autonomously - no wait for Russell - then records it in the digest's "Auto-handled" section.
@@ -134,13 +133,21 @@ Marking read (CLEAR) silences the current item but does not stop the next one - 
 There is no inbound-mail-style unsubscribe for Slack.
 
 ## DRAFT-MODE
-Stage the reply through the **`message-draft`** skill's **`slack`** mode (browser, draft-only) - that skill owns the composer mechanics and the voice gate.
-It jumps to the conversation, confirms the header matches, and **types the reply into the Slack composer without sending** (Slack auto-saves it as a per-conversation draft).
-**Never press Enter / never send.**
 Before writing the body, follow the pre-draft step in `email-base.md`.
-Show the draft text in your reply and tell the user to edit + send it themselves in Slack.
-(message-draft loads `document-authoring` for the voice and runs its stage-time voice gate; learning from the send still applies: after the user sends, run the document-authoring skill's Learn step, `learn-from-send.md`.)
+Stage the reply the moment it passes `writing-review`, before showing it.
+Stage it through the **`message-draft`** skill's **`slack`** mode.
+The reply shows the staged text and says it sits in the conversation's Slack drafts.
+Learning from the send applies: after the user sends, run the document-authoring skill's Learn step, `learn-from-send.md`.
 
-- **Reply in the same conversation** (a DM, group DM, the channel where the user was mentioned, or the thread): point `message-draft` slack mode at that conversation.
+- **Reply in the same conversation** (a DM, group DM, the channel where the user was mentioned, or the thread): target that conversation's `--channel` and `--thread-ts`.
   For a channel/thread mention, reply in-channel / in-thread rather than starting a DM, unless the content is clearly better handled privately.
-- A reply is warranted only after any underlying **work** (step 3 of worker-core) is done - draft about the outcome, not a promise.
+- **A reply to an earlier message in the span:** pass the ts of the message it answers as `slack.js --create-draft --thread-ts=<that ts>`; the `message-draft` skill's Slack carve-out says when a reply is threaded and when it is the next top-level message.
+
+## REACTION-PROPOSAL
+Propose the reaction with this command, then follow `../engine/reaction-proposal.md`:
+
+```
+python <skill>/scripts/reaction.py propose --channel=<channel> --ts=<ts of the message> --emoji=<name> --permalink=<message permalink> [--thread-ts=<threadTs>]
+```
+
+For a proposal that printed no `draft_id`, the `approve` that adds it takes the same `--channel`, `--ts`, and `--emoji`.

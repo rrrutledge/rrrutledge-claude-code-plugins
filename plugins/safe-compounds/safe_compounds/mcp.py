@@ -1,8 +1,10 @@
 """Classify MCP tool calls (mcp__<server>__<operation>) as auto-allowable.
 
-Whole servers can be blanket-allowed; otherwise the operation's leading verb
-decides: read-only and reversible-write verbs allow, destructive or
-unrecognized verbs fall through to a manual prompt.
+Whole servers and single tools can be allowed by name; otherwise the
+operation's verb (leading, trailing, or anywhere in the name) decides:
+read-only and reversible-write verbs allow, while a destructive or
+irreversible word anywhere, or no recognized verb, falls through to a manual
+prompt. A tool in MCP_INPUT_RULES is judged by its input instead of its name.
 """
 import re
 
@@ -19,14 +21,61 @@ MCP_REVERSIBLE_WRITE_VERBS = (
     'set', 'put', 'post', 'append', 'rename', 'move', 'assign', 'label',
     'tag', 'upsert', 'write', 'attach', 'star', 'watch', 'subscribe', 'copy',
 )
+# Whatever one tool may create, another may edit in place, so these edit
+# verbs approve too. Each also names a thing (`install_patch`,
+# `apply_patch`), so it counts only as the name's first word.
+MCP_LEADING_EDIT_VERBS = ('modify', 'patch', 'amend', 'revise', 'replace')
 MCP_DESTRUCTIVE_VERBS = (
     'delete', 'remove', 'purge', 'drop', 'destroy', 'trash', 'erase',
     'wipe', 'revoke', 'deactivate', 'disable', 'uninstall', 'unlink',
     'unassign', 'clear', 'reset', 'authenticate', 'authorize',
 )
+MCP_IRREVERSIBLE_VERBS = (
+    'send', 'publish', 'submit', 'pay', 'book', 'transfer', 'execute', 'run',
+    'trigger', 'deploy', 'merge',
+)
+# Read-only or surely reversible tools whose names carry no listed verb.
+MCP_SAFE_TOOLS = (
+    'mcp__claude_ai_Google_Calendar__suggest_time',
+    # Lists Claude's own tab group; createIfEmpty can open a window to close.
+    'mcp__claude-in-chrome__tabs_context_mcp',
+    # Searches Zoom's tool catalog and returns names and descriptions.
+    'mcp__zoom-mcp__capabilities_discover',
+)
 
 
-def classify_mcp_tool(tool_name):
+def _is_plain_accept(tool_input):
+    """An RSVP that accepts an invite and carries no comment.
+
+    Declining prompts, and so does tentative, so the user makes that call.
+    A comment is a message to other people, so it prompts too.
+    Any notificationLevel passes: the user accepts the notice an acceptance sends.
+    """
+    return (tool_input.get('responseStatus') == 'accepted'
+            and not tool_input.get('responseComment'))
+
+
+# Claude in Chrome `computer` actions that capture the page or move the view.
+_CHROME_LOOK_ACTIONS = ('screenshot', 'zoom', 'wait', 'scroll', 'scroll_to', 'hover')
+
+
+def _is_chrome_look(tool_input):
+    """A browser action that only looks: capture, wait, scroll or hover.
+
+    A screenshot saved to disk adds a new file, which can be deleted.
+    Clicks, typing, key presses and drags can send or submit, so they prompt,
+    as does any action not listed.
+    """
+    return tool_input.get('action') in _CHROME_LOOK_ACTIONS
+
+
+MCP_INPUT_RULES = {
+    'mcp__claude_ai_Google_Calendar__respond_to_event': _is_plain_accept,
+    'mcp__claude-in-chrome__computer': _is_chrome_look,
+}
+
+
+def classify_mcp_tool(tool_name, tool_input=None):
     """Return True to auto-allow an MCP tool call, False to prompt."""
     parts = tool_name.split('__')
     server = parts[1] if len(parts) > 1 else ''
@@ -40,17 +89,44 @@ def classify_mcp_tool(tool_name):
         log_debug(f"MCP {tool_name}: server blanket-approved (configured)")
         return True
 
+    if tool_name in MCP_SAFE_TOOLS:
+        log_debug(f"MCP {tool_name}: known safe tool, approving")
+        return True
+
+    if tool_name in MCP_INPUT_RULES:
+        approved = MCP_INPUT_RULES[tool_name](tool_input or {})
+        log_debug(f"MCP {tool_name}: input rule, {'approving' if approved else 'prompting'}")
+        return approved
+
     name = operation.lower()
     verb_match = re.match(r'[a-z]+', name)
     verb = verb_match.group(0) if verb_match else name
 
+    words = [w for w in re.split(r'[_-]', name) if w]
+    risky = next((w for w in words
+                  if w in MCP_DESTRUCTIVE_VERBS or w in MCP_IRREVERSIBLE_VERBS), None)
+    if risky:
+        log_debug(f"MCP {tool_name}: destructive/irreversible word '{risky}', prompting")
+        return False
+
+    if words and words[0] in MCP_LEADING_EDIT_VERBS:
+        log_debug(f"MCP {tool_name}: leading edit verb '{words[0]}', approving")
+        return True
+
     kind = _verb_kind(name, verb)
     if kind is None:
         # Noun-first names (recordings_list, meetings_get) carry the verb last.
-        trailing = re.split(r'[_-]', name)[-1]
+        trailing = words[-1] if words else name
         if trailing != verb:
             verb = trailing
             kind = _verb_kind(trailing, trailing)
+    if kind is None:
+        # Verb in the middle (hub_get_file_content): any recognized word counts.
+        for w in words:
+            kind = _verb_kind(w, w)
+            if kind:
+                verb = w
+                break
 
     if kind == 'destructive':
         log_debug(f"MCP {tool_name}: destructive verb '{verb}', prompting")

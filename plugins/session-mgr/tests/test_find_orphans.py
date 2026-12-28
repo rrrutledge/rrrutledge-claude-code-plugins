@@ -25,6 +25,7 @@ spec = importlib.util.spec_from_file_location("find_orphans", FIND_ORPHANS)
 find_orphans = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(find_orphans)
 bg_session = find_orphans.bg_session
+bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # not the machine's record
 
 failures = []
 
@@ -46,11 +47,11 @@ def agent(session_id, *, pid=None, status=None, state=None, kind="background", c
             "kind": kind, "pid": pid, "status": status, "state": state, "configDir": config_dir}
 
 
-# A recorded snapshot's shapes: a running background session, a parked (blocked, no pid) one, an
-# interactive one, and a stopped one.
+# A recorded snapshot's shapes: a running background session, one blocked on Russell with its process
+# still running, an interactive one, and a stopped one.
 def snapshot(live_running, live_blocked, stopped, other_account_live=None, backup_dir=None):
     entries = [agent(live_running, pid=37636, status="busy", state="working"),
-               agent(live_blocked, state="blocked"),
+               agent(live_blocked, pid=13472, status="idle", state="blocked"),
                agent(new_id(), pid=15244, status="idle", state=None, kind="interactive"),
                agent(stopped, state="stopped")]
     if other_account_live:
@@ -61,7 +62,7 @@ def snapshot(live_running, live_blocked, stopped, other_account_live=None, backu
 
 @contextlib.contextmanager
 def sandbox(agents, active=(), pid_alive=lambda pid: False):
-    """A temp registry and wake log, a temp main account dir (plus a backup account dir), a stubbed
+    """A temp registry, a temp main account dir (plus a backup account dir), a stubbed
     `claude agents` snapshot, and stubbed cmdline/pid liveness. Yields (registry_seed,
     write_transcript, backup_dir)."""
     tmp = tempfile.mkdtemp(prefix="test-find-orphans-")
@@ -71,8 +72,8 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     os.makedirs(backup_dir)
     saved = (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
              bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-             bg_session.WAKES_PATH)
-    bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
+             find_orphans.RETIRED_VERDICTS_PATH)
+    find_orphans.RETIRED_VERDICTS_PATH = os.path.join(tmp, "retired-verdicts.json")
     find_orphans.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
     find_orphans.active_session_ids = lambda: set(active)
     find_orphans.pid_still_claude = pid_alive
@@ -81,9 +82,8 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     bg_session.DEFAULT_CONFIG_DIR = main_dir
 
     def seed(session_id, pid=None):
-        registry = find_orphans.load_registry()
-        registry[session_id] = {"cwd": "C:/fake/repo", "started_at": "2026-07-20T00:00:00", "pid": pid}
-        find_orphans.save_registry(registry)
+        bg_session.update_record(find_orphans.REGISTRY_PATH, lambda r: r.update(
+            {session_id: {"cwd": "C:/fake/repo", "started_at": "2026-07-20T00:00:00", "pid": pid}}))
 
     def write_transcript(session_id, records, account_dir=None):
         project = os.path.join(account_dir or main_dir, "projects", "C--fake-repo")
@@ -97,7 +97,7 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     finally:
         (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
          bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-         bg_session.WAKES_PATH) = saved
+         find_orphans.RETIRED_VERDICTS_PATH) = saved
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -147,8 +147,8 @@ def test_confirmed_orphan_returned():
 
 
 def test_live_bg_sessions_never_orphans():
-    print("test: a live background session (running, or parked with no pid) is never an orphan, "
-          "even with no cmdline/pid match")
+    print("test: a live background session (working, or blocked on Russell with its process running) is "
+          "never an orphan, even with no cmdline/pid match")
     running, blocked, stopped = new_id(), new_id(), new_id()
     with sandbox(snapshot(running, blocked, stopped)) as (seed, _, _b):
         seed(running)
@@ -183,7 +183,13 @@ def test_agents_unreadable_reports_nothing():
     with sandbox(None) as (seed, write_transcript, _b):
         seed(sid)
         write_transcript(sid, [ran("claude stop " + sid[:8])])
-        check("no orphans", find_orphans.find_confirmed_orphans() == [])
+        check("the scan has no answer", find_orphans.find_confirmed_orphans() is None)
+        try:
+            find_orphans.main()
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        check("and the script fails rather than printing an empty list", bool(code), code)
         check("entry not pruned", sid in find_orphans.load_registry())
 
 
@@ -250,13 +256,15 @@ def test_mention_only_not_pruned():
 
 
 def test_agent_session_ids():
-    print("test: agent_session_ids keeps pid-bearing and blocked entries, drops stopped/done/blank")
+    print("test: agent_session_ids keeps pid-bearing and running-status entries, drops retired "
+          "(state only, no pid), stopped, done, and blank ones")
     ids = find_orphans.agent_session_ids([
         {"sessionId": "a", "pid": 1}, {"sessionId": "b", "state": "blocked"},
         {"sessionId": "c", "status": "idle"}, {"sessionId": "d", "state": "stopped"},
         {"sessionId": "e"}, {"id": "f", "pid": 2},
-        {"sessionId": "g", "state": "done"}, {"sessionId": "h", "pid": 3, "status": "idle", "state": "done"}])
-    check("live set", ids == {"a", "b", "c", "h"}, f"got {ids}")
+        {"sessionId": "g", "state": "done"}, {"sessionId": "h", "pid": 3, "status": "idle", "state": "done"},
+        {"sessionId": "i", "pid": 4, "status": "idle", "state": "blocked"}, {"sessionId": "j", "status": "stopped"}])
+    check("live set", ids == {"a", "c", "h", "i"}, f"got {ids}")
 
 
 def test_retired_done_job_is_orphan():
@@ -283,18 +291,61 @@ def test_retired_job_listed_done_without_pid_is_orphan():
         check("orphan present", sid in orphan_ids())
 
 
-def test_running_or_held_jobs_not_orphans():
-    print("test: a job still running (any state), blocked, or stopped is never an orphan")
-    running, blocked, stopped, held = new_id(), new_id(), new_id(), new_id()
+def test_running_or_stopped_jobs_not_orphans():
+    print("test: a job still running (any state, blocked included) or stopped is never an orphan")
+    running, waiting, stopped = new_id(), new_id(), new_id()
     with sandbox([agent(running, pid=11, status="idle", state="done"),
-                  agent(held, state="blocked")]) as (_, write_transcript, _b):
-        for sid, state in ((running, "done"), (held, "blocked"), (blocked, "blocked"), (stopped, "stopped")):
+                  agent(waiting, pid=12, status="idle", state="blocked")]) as (_, write_transcript, _b):
+        for sid, state in ((running, "done"), (waiting, "blocked"), (stopped, "stopped")):
             write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state=state)
             write_transcript(sid, [said("hi")])
         ids = orphan_ids()
-        for label, sid in (("running done job", running), ("listed blocked job", held),
-                           ("unlisted blocked job", blocked), ("stopped job", stopped)):
+        for label, sid in (("running done job", running), ("running blocked job", waiting),
+                           ("stopped job", stopped)):
             check(f"{label} not an orphan", sid not in ids, f"got {ids}")
+
+
+def test_job_continued_under_new_id_not_orphan():
+    print("test: a retired job whose session a resume continued under a new id is not an orphan; the new one is")
+    old, new = new_id(), new_id()
+    with sandbox([]) as (_, write_transcript, backup_dir):
+        write_job(backup_dir, old, state="blocked")
+        write_job(bg_session.DEFAULT_CONFIG_DIR, new, state="blocked")
+        for sid in (old, new):
+            write_transcript(sid, [said("hi")])
+        bg_session.record_resume(old, continued_as=new)
+        ids = orphan_ids()
+        check("only the continuation is raised", old not in ids and new in ids, f"got {ids}")
+
+
+def test_retired_blocked_job_is_orphan():
+    print("test: a job retired as blocked (waiting on Russell, no process) is an orphan, listed or not")
+    listed, unlisted = new_id(), new_id()
+    with sandbox([agent(listed, state="blocked")]) as (_, write_transcript, _b):
+        for sid in (listed, unlisted):
+            write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=9))
+            write_transcript(sid, [said("review Addie's doc")])
+        ids = orphan_ids()
+        check("listed retired blocked job is an orphan", listed in ids, f"got {ids}")
+        check("unlisted retired blocked job is an orphan", unlisted in ids, f"got {ids}")
+
+
+def test_job_label_does_not_matter():
+    print("test: retired blocked and done jobs share one cutoff - both orphans after JOBS_SINCE, "
+          "both left alone before it")
+    after = iso(find_orphans.JOBS_SINCE + timedelta(days=1))
+    before = iso(find_orphans.JOBS_SINCE - timedelta(days=1))
+    jobs = {(state, when): new_id() for state in ("blocked", "done") for when in (after, before)}
+    with sandbox([]) as (_, write_transcript, _b):
+        for (state, when), sid in jobs.items():
+            write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state=state, updated=when)
+            write_transcript(sid, [said("hi")])
+        ids = orphan_ids()
+        for (state, when), sid in jobs.items():
+            if when == after:
+                check(f"{state} job after the cutoff is an orphan", sid in ids, f"got {ids}")
+            else:
+                check(f"{state} job before the cutoff left alone", sid not in ids, f"got {ids}")
 
 
 def test_job_time_bounds():
@@ -310,6 +361,32 @@ def test_job_time_bounds():
         check("just-touched job waits for the next run", fresh not in ids, f"got {ids}")
 
 
+def test_just_stamped_job_after_a_restart():
+    print("test: a just-stamped job is listed at once when its session has been quiet since before the "
+          "Windows sign-in, and waits out the grace otherwise")
+    now = datetime.now(timezone.utc)
+    interrupted, launched, closed = new_id(), new_id(), new_id()
+    real = find_orphans.signed_in_at
+    try:
+        with sandbox([]) as (_, write_transcript, _b):
+            for sid in (interrupted, launched, closed):
+                write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="working", updated=ago(minutes=1))
+                write_transcript(sid, [ran("claude stop " + sid[:8]) if sid == closed else said("hi")])
+            before = (now - timedelta(minutes=20)).timestamp()
+            for sid in (interrupted, closed):
+                os.utime(bg_session.transcript_file(sid), (before, before))
+            find_orphans.signed_in_at = lambda: (now - timedelta(minutes=5)).timestamp()
+            ids = orphan_ids()
+            check("the interrupted session is listed", interrupted in ids, f"got {ids}")
+            check("one launched since the sign-in waits", launched not in ids, f"got {ids}")
+            check("one that closed itself stays closed", closed not in ids, f"got {ids}")
+            find_orphans.signed_in_at = lambda: 0
+            check("with no known sign-in, every session waits", orphan_ids() == set())
+    finally:
+        find_orphans.signed_in_at = real
+    check("the real sign-in time is found, and is past", 0 < real() < now.timestamp(), real())
+
+
 def test_job_self_closed_or_without_transcript_not_orphan():
     print("test: a retired job whose transcript ran a self-close, or that has no transcript, is not an orphan")
     closed, missing = new_id(), new_id()
@@ -320,6 +397,34 @@ def test_job_self_closed_or_without_transcript_not_orphan():
         ids = orphan_ids()
         check("self-closed job left alone", closed not in ids, f"got {ids}")
         check("job with no transcript left alone", missing not in ids, f"got {ids}")
+
+
+def test_retired_verdict_cached_per_turn():
+    print("test: a retired job's transcript verdict is reused until its updatedAt changes, "
+          "and cache entries for jobs that no longer exist are pruned")
+    sid, gone = new_id(), new_id()
+    reads = []
+    real_closed = find_orphans.closed_itself_on_purpose
+    find_orphans.closed_itself_on_purpose = lambda s: reads.append(s) or real_closed(s)
+    try:
+        with sandbox([]) as (_, write_transcript, _b):
+            write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=2))
+            write_transcript(sid, [said("hi")])
+            find_orphans._save_json(find_orphans.RETIRED_VERDICTS_PATH,
+                                    {gone: {"updatedAt": "2026-10-01T00:00:00Z", "resumable": True}})
+            check("first run reports the orphan", sid in orphan_ids())
+            check("first run reads the transcript", reads == [sid], reads)
+            reads.clear()
+            check("second run still reports it", sid in orphan_ids())
+            check("second run reads no transcript", reads == [], reads)
+            cache = find_orphans._load_json(find_orphans.RETIRED_VERDICTS_PATH)
+            check("stale id pruned, live id kept", list(cache) == [sid], list(cache))
+            write_transcript(sid, [said("hi"), ran("claude stop " + sid[:8])])
+            check("transcript change alone, same updatedAt: cached verdict stands", sid in orphan_ids())
+            write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=1))
+            check("new updatedAt forces a recheck", sid not in orphan_ids() and reads == [sid], reads)
+    finally:
+        find_orphans.closed_itself_on_purpose = real_closed
 
 
 def test_job_in_backup_account_is_orphan():
@@ -349,55 +454,33 @@ def test_registry_entry_judged_by_its_job():
         check("reported with ended_at", all(o.get("ended_at") for o in orphans if o["session_id"] == retired))
 
 
-def test_wake_backoff():
-    print("test: a session woken before and left untouched waits out a doubling backoff; a message "
-          "from Russell lifts it")
+def test_waiting_session_comes_back_after_every_retirement():
+    print("test: a session left waiting on Russell is an orphan again each time it is retired, marked "
+          "waiting; one a resume continued under a new id is left alone")
+    sid, continued = new_id(), new_id()
+    with sandbox([]) as (_, write_transcript, _b):
+        for s in (sid, continued):
+            write_transcript(s, [said("one")])
+            write_job(bg_session.DEFAULT_CONFIG_DIR, s, state="blocked", updated=ago(hours=3))
+        bg_session.record_resume(continued, continued_as=new_id())
+        first = find_orphans.find_confirmed_orphans()
+        check("only the current one, as waiting", [(o["session_id"], o["waiting"]) for o in first] == [(sid, True)], first)
+        check("one that lost an open dialog isn't waiting", not find_orphans._waiting({"state": "blocked", "block": {"questions": []}}))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=1))
+        again = find_orphans.find_confirmed_orphans()
+        check("retired again with no reply -> back at once, as a new retirement",
+              [o["session_id"] for o in again] == [sid] and again[0]["ended_at"] != first[0]["ended_at"], again)
+
+
+def test_deleted_transcript_drops_cached_orphan():
+    print("test: a job whose transcript was deleted after its verdict was cached is no longer an orphan")
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [said("one")])
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
-        bg_session.record_wake(sid)
-        check("first wake counted as touched", bg_session.load_wakes()[sid]["untouched"] == 0,
-              bg_session.load_wakes())
-        check("untouched since the wake -> held 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=13))
-        check("past 12h -> orphan again", sid in orphan_ids())
-        bg_session.record_wake(sid)
-        check("second untouched wake counted", bg_session.load_wakes()[sid]["untouched"] == 1,
-              bg_session.load_wakes())
-        check("second round held past 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=25))
-        check("past 24h -> orphan again", sid in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
-        write_transcript(sid, [said("one"), said("two")])
-        check("a new message lifts the backoff", sid in orphan_ids())
-        bg_session.record_wake(sid)
-        check("a touched round resets the count", bg_session.load_wakes()[sid]["untouched"] == 0,
-              bg_session.load_wakes())
-
-
-def test_backoff_capped():
-    print("test: the backoff stops doubling at WAKE_BACKOFF_CAP")
-    sid = new_id()
-    with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [said("one")])
-        wakes = {sid: {"woken_at": ago(days=30), "turns": 1, "untouched": 40}}
-        check("capped", find_orphans.wake_backoff(sid, wakes) == find_orphans.WAKE_BACKOFF_CAP)
-
-
-def test_human_turns_counts_only_typed_messages():
-    print("test: human_turns counts typed messages, not tool results, meta records or bookkeeping")
-    sid = new_id()
-    with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [
-            said("plain string"),
-            {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "block"}]}},
-            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x"}]}},
-            {"type": "user", "isMeta": True, "message": {"role": "user", "content": "skill body"}},
-            {"type": "cost-state", "sessionId": sid},
-            ran("ls")])
-        check("two typed messages", bg_session.human_turns(sid) == 2, bg_session.human_turns(sid))
-        check("no transcript -> 0", bg_session.human_turns(new_id()) == 0)
+        write_transcript(sid, [said("hi")])
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid)
+        check("orphan while its transcript exists", sid in orphan_ids())
+        os.remove(bg_session.transcript_files()[sid])
+        check("gone with its transcript, cached verdict or not", sid not in orphan_ids())
 
 
 def test_self_close_read_from_tail_of_large_transcript():
@@ -425,6 +508,36 @@ def test_cli_prints_json():
         check("stdout is a JSON list", isinstance(parsed, list), result.stdout[:200])
     except json.JSONDecodeError:
         check("stdout is valid JSON", False, result.stdout[:200])
+
+
+def test_keep_alive():
+    print("test: a live blocked/done session is respawned KEEP_ALIVE_AFTER after its job was last touched, before "
+          "the service's 8 hours; a fresh, working, bridge-less, not-live, continued or dialog-paused one is left")
+    saved = bg_session.respawn_session
+    calls = []
+    bg_session.respawn_session = lambda short, cfg: calls.append((short, cfg)) or True
+    try:
+        def job(sid, state, updated, bridge="cse_x", account=None):
+            return (account, {"sessionId": sid, "state": state, "bridgeSessionId": bridge, "backend": "daemon",
+                              "updatedAt": updated})
+        blocked, done, fresh, working, nobridge, notlive, continued, dialog = (new_id() for _ in range(8))
+        bg_session.record_resume(continued, continued_as=new_id())
+        due = ago(hours=7, minutes=1)
+        jobs = [job(blocked, "blocked", due), job(done, "done", due, account="C:/backup"),
+                job(fresh, "blocked", ago(hours=6)), job(working, "working", due),
+                job(nobridge, "blocked", due, bridge=None), job(notlive, "blocked", due), job(continued, "blocked", due),
+                ("", {**job(dialog, "blocked", due)[1], "block": {"questions": []}})]
+        active = {blocked, done, fresh, working, nobridge, continued, dialog}
+        short = lambda sid: sid.split("-", 1)[0]
+        find_orphans.keep_alive(jobs, active)
+        check("only the due sessions are respawned, each on the account holding its job",
+              set(calls) == {(short(blocked), None), (short(done), "C:/backup")} and len(calls) == 2, calls)
+        calls.clear()
+        jobs[0] = job(blocked, "blocked", ago(minutes=5))
+        find_orphans.keep_alive(jobs, active)
+        check("a respawn that touched the job puts the next one off", calls == [(short(done), "C:/backup")], calls)
+    finally:
+        bg_session.respawn_session = saved
 
 
 def test_bridgeless_live_sessions_repaired_then_raised():
@@ -460,8 +573,9 @@ def test_bridgeless_live_sessions_repaired_then_raised():
               find_orphans.bridgeless_orphans(jobs, active) == []
               and find_orphans._load_repairs() == {done: 2}, find_orphans._load_repairs())
         resumed.clear()
-        check("still bridge-less after the attempts: raised as an orphan",
-              [o["session_id"] for o in find_orphans.bridgeless_orphans(jobs, active)] == [done])
+        raised = find_orphans.bridgeless_orphans(jobs, active)
+        check("still bridge-less after the attempts: raised as an orphan, not waiting",
+              [(o["session_id"], o["waiting"]) for o in raised] == [(done, False)], raised)
         check("the orphan is stopped, not respawned again", stopped == [short(done)] and not resumed,
               (stopped, resumed))
         check("count cleared once raised", not find_orphans._load_repairs())
@@ -487,17 +601,22 @@ if __name__ == "__main__":
     test_agent_session_ids()
     test_retired_done_job_is_orphan()
     test_retired_job_listed_done_without_pid_is_orphan()
-    test_running_or_held_jobs_not_orphans()
+    test_running_or_stopped_jobs_not_orphans()
+    test_job_continued_under_new_id_not_orphan()
+    test_retired_blocked_job_is_orphan()
+    test_job_label_does_not_matter()
     test_job_time_bounds()
+    test_just_stamped_job_after_a_restart()
     test_job_self_closed_or_without_transcript_not_orphan()
+    test_retired_verdict_cached_per_turn()
     test_job_in_backup_account_is_orphan()
     test_registry_entry_judged_by_its_job()
-    test_wake_backoff()
-    test_backoff_capped()
-    test_human_turns_counts_only_typed_messages()
+    test_waiting_session_comes_back_after_every_retirement()
+    test_deleted_transcript_drops_cached_orphan()
     test_self_close_read_from_tail_of_large_transcript()
     test_pid_still_claude_false_for_missing_pid()
     test_cli_prints_json()
+    test_keep_alive()
     test_bridgeless_live_sessions_repaired_then_raised()
     print()
     if failures:

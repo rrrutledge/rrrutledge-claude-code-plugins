@@ -1,12 +1,15 @@
 """
 Confluence page creation helpers for marketing-style layouts.
 
-Credentials come from environment variables: JIRA_USERNAME and JIRA_API_TOKEN.
+Credentials come from environment variables: JIRA_USERNAME and JIRA_API_TOKEN, the token read
+registry-first through credential_env.
 """
 import urllib.request
 import json
 import base64
 import os
+
+from credential_env import credential
 
 BASE = os.environ.get("CONFLUENCE_BASE_URL", "https://your-org.atlassian.net/wiki")
 
@@ -15,7 +18,7 @@ HR = '<ac:layout-section ac:type="fixed-width" ac:breakout-mode="default"><ac:la
 
 def get_auth():
     username = os.environ.get("JIRA_USERNAME")
-    token = os.environ.get("JIRA_API_TOKEN")
+    token = credential("JIRA_API_TOKEN")
     if not username or not token:
         raise RuntimeError("Set JIRA_USERNAME and JIRA_API_TOKEN environment variables")
     return base64.b64encode(f"{username}:{token}".encode()).decode()

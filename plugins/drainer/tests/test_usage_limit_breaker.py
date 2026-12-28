@@ -21,6 +21,7 @@ sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
 spec = importlib.util.spec_from_file_location("run_poller", POLLER)
 poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
+import headless  # noqa: E402
 import usage_limit  # noqa: E402
 
 failures = []
@@ -88,31 +89,31 @@ class FakeCompleted:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-real_run = poller.run_subprocess_bounded
+real_run = headless.run_subprocess_bounded
 demo = {"_id": "x", "_source": "demo", "from": "", "subject": "", "preview": ""}
 
 for fn_name, call in (("triage", lambda: poller._triage_one(demo, "BRAIN", "R", "M", {})),
                       ("screen", lambda: poller._screen_one(demo, "BRAIN", "R", "M", {}))):
     for label, completed in (("an is_error result on a zero exit", FakeCompleted(0, envelope(LIMIT_TEXT))),
                              ("stderr on a nonzero exit", FakeCompleted(1, "", LIMIT_TEXT))):
-        poller.run_subprocess_bounded = lambda *a, **k: completed
+        headless.run_subprocess_bounded = lambda *a, **k: completed
         try:
             call()
             check(f"{fn_name}: {label} should raise", False, True)
-        except poller.UsageLimitReached as e:
+        except headless.UsageLimitReached as e:
             check(f"{fn_name}: {label} raises UsageLimitReached", e.kind, "usage-limit")
         finally:
-            poller.run_subprocess_bounded = real_run
+            headless.run_subprocess_bounded = real_run
 
-poller.run_subprocess_bounded = lambda *a, **k: FakeCompleted(1, "", "rate limited")
+headless.run_subprocess_bounded = lambda *a, **k: FakeCompleted(1, "", "rate limited")
 try:
     poller._triage_one(demo, "BRAIN", "R", "M", {})
-except poller.UsageLimitReached:
+except headless.UsageLimitReached:
     check("an ordinary failure is not a UsageLimitReached", True, False)
-except poller.TriageUnavailable:
-    check("an ordinary failure stays a plain TriageUnavailable", True, True)
+except headless.Unavailable:
+    check("an ordinary failure stays a plain Unavailable", True, True)
 finally:
-    poller.run_subprocess_bounded = real_run
+    headless.run_subprocess_bounded = real_run
 
 # --- the first refusal stops the cycle's remaining calls ---------------------------------------------------------
 print("\nthe first refusal stops the cycle")
@@ -121,13 +122,13 @@ calls = []
 
 def refusing_triage_one(it, brain, repo, model, providers_by_name, bg_config_dir=None):
     calls.append(("triage", it["_id"]))
-    raise poller.UsageLimitReached(f"{it['_id']}: triage call refused (usage-limit): {LIMIT_TEXT}",
+    raise headless.UsageLimitReached(f"{it['_id']}: triage call refused (usage-limit): {LIMIT_TEXT}",
                                    "usage-limit", datetime.now().astimezone() + timedelta(hours=40))
 
 
 def refusing_screen_one(it, brain, repo, model, providers_by_name, bg_config_dir=None):
     calls.append(("screen", it["_id"]))
-    raise poller.UsageLimitReached(f"{it['_id']}: screen call refused (usage-limit): {LIMIT_TEXT}",
+    raise headless.UsageLimitReached(f"{it['_id']}: screen call refused (usage-limit): {LIMIT_TEXT}",
                                    "usage-limit", datetime.now().astimezone() + timedelta(hours=40))
 
 
@@ -138,7 +139,7 @@ ids = [f"i{n}" for n in range(8)]
 batch = [{"_id": i, "_source": "demo", "from": "", "subject": "", "preview": ""} for i in ids]
 
 rt = tempfile.mkdtemp()
-breaker = poller.UsageBreaker(rt)
+breaker = headless.UsageBreaker(rt)
 verdicts, unavailable = poller.triage(batch, "R", "L", "M", {}, None, breaker)
 check("only the first (cache-priming) call is launched", calls, [("triage", "i0")])
 check("no verdict comes back", verdicts, {})
@@ -151,29 +152,29 @@ check("a tripped breaker launches no screen call either", calls, [])
 check("every item is held by the screen too", s_unavailable, set(ids))
 
 print("\nthe backoff is persisted until the reset")
-with open(os.path.join(rt, poller.BACKOFF_FILE), encoding="utf-8") as f:
+with open(os.path.join(rt, headless.BACKOFF_FILE), encoding="utf-8") as f:
     saved = json.load(f)
 check("the kind is stored", saved["kind"], "usage-limit")
 check("the message is stored", "weekly limit" in saved["message"], True)
 until = datetime.fromisoformat(saved["until"])
 
 later = datetime.now(timezone.utc)
-check("a new cycle before the reset starts backed off", poller.UsageBreaker(rt).check(later), until)
+check("a new cycle before the reset starts backed off", headless.UsageBreaker(rt).check(later), until)
 check("a new cycle after the reset probes the account again",
-      poller.UsageBreaker(rt).check(until + timedelta(seconds=1)), None)
+      headless.UsageBreaker(rt).check(until + timedelta(seconds=1)), None)
 
 print("\ndry-run reads the backoff but never writes it")
 rt_dry = tempfile.mkdtemp()
-dry = poller.UsageBreaker(rt_dry, persist=False)
+dry = headless.UsageBreaker(rt_dry, persist=False)
 poller.triage(batch, "R", "L", "M", {}, None, dry)
 check("the trip is held in memory", dry.tripped, True)
-check("no backoff file is written", os.path.exists(os.path.join(rt_dry, poller.BACKOFF_FILE)), False)
+check("no backoff file is written", os.path.exists(os.path.join(rt_dry, headless.BACKOFF_FILE)), False)
 
 # --- a backed-off cycle skips the AI step but still dispatches cached items ------------------------------------------
 print("\na backed-off cycle: skip the AI step, keep serving the cache")
 del calls[:]
 rt = tempfile.mkdtemp()
-CFG = {"background_config_dir": "", "local_dir": "L", "triage_model": "M"}
+CFG = {"background_config_dir": "", "local_dir": "L", "triage_model": "M", "runtime_dir": rt}
 
 
 class Provider:
@@ -192,9 +193,9 @@ cache.record(cached_item, h, now_utc, triage={"id": "i0", "bucket": "needs-you",
              screen={"flagged": False, "reason": ""})
 cache.save()
 
-breaker = poller.UsageBreaker(rt)
+breaker = headless.UsageBreaker(rt)
 breaker.trip("usage-limit", datetime.now(timezone.utc) + timedelta(hours=3), LIMIT_TEXT)
-breaker = poller.UsageBreaker(rt)  # a later cycle loading the persisted state
+breaker = headless.UsageBreaker(rt)  # a later cycle loading the persisted state
 check("the persisted backoff trips the breaker", breaker.check(datetime.now(timezone.utc)) is not None, True)
 verdicts, t_unavail, screens, s_unavail = poller.judge_items(batch[:3], "R", CFG, PROVIDERS,
                                                             poller.VerdictCache(rt), breaker)
@@ -218,7 +219,7 @@ def fake_screen_one(it, brain, repo, model, providers_by_name, bg_config_dir=Non
 
 
 poller._triage_one, poller._screen_one = fake_triage_one, fake_screen_one
-breaker = poller.UsageBreaker(rt)
+breaker = headless.UsageBreaker(rt)
 check("a check past the reset finds no backoff", breaker.check(datetime.now(timezone.utc) + timedelta(hours=4)), None)
 verdicts, t_unavail, screens, s_unavail = poller.judge_items(batch[:3], "R", CFG, PROVIDERS,
                                                             poller.VerdictCache(rt), breaker)

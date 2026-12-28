@@ -14,10 +14,11 @@ Example ~/.claude/safe-compounds-config.json:
       "trusted_script_dirs": ["my-plugins/"],
       "learned_sync_exclude": ["my-internal-cli"],
       "workflow_blanket_names": ["code-review"],
-      "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
+      "trusted_destination_dirs": ["~/OneDrive/Deliverables"],
+      "auto_explain_repo": "~/Dev/rrrutledge-claude-code-plugins"
     }
 
-Every value here is a command *name* or path/domain string — a name-level
+Every value here is a command *name* or path/domain string - a name-level
 allowlist, not a safety verdict. (The hook decides "safe" per command at
 runtime; this file just feeds the lists those decisions draw on.)
 
@@ -25,18 +26,18 @@ All keys are optional; defaults are empty, which means "trust nothing extra"
 (curl is then limited to localhost and read-only GETs, no MCP server is
 blanket-allowed, etc.).
 
-`trusted_commands` is your private/company trust — it is never promoted to the
-shared PR. `learned_sync_exclude` blocklists additional command names that the
-AI might learn but should never be shared publicly (e.g. an internal tool name).
+`trusted_commands` is your private/company trust, and `learned_sync_exclude` names
+more programs and subcommands to keep private; tools/sync_learned.py proposes no
+rule for a name in either list.
 
 `workflow_blanket_names` auto-allows Workflow tool calls by their saved
-workflow name (`tool_input.name` — a built-in workflow or one saved under
+workflow name (`tool_input.name` - a built-in workflow or one saved under
 `.claude/workflows/`). An inline/dynamic `script` payload is never
 blanket-allowed via this list, however it names itself, since nothing in
 that text is proof of what it does. Instead, an inline script is sent to
 an AI safety check (`scripts.ask_ai_about_workflow_script`) that reads the
-prompts it hands to `agent()` calls — the only thing such a script can
-actually do — every time it runs, since the text differs run to run.
+prompts it hands to `agent()` calls - the only thing such a script can
+actually do - every time it runs, since the text differs run to run.
 
 `mcp_blanket_tools` auto-allows individual MCP tool calls by their full
 name (`mcp__<server>__<operation>`), regardless of what verb the operation
@@ -45,12 +46,31 @@ run unattended but the server as a whole isn't (e.g. a Gmail label/trash
 tool whose effect is private and reversible, without blanket-trusting
 every other Gmail tool too).
 
-`trusted_destination_dirs` adds *extra* dirs `cp`/`mv`/`ln` may write to
-outside the repo, on top of the built-in default (`~/Downloads` — see
+`trusted_destination_dirs` adds *extra* dirs `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n`, and the Write/Edit tools may write to
+outside the repo, on top of the built-in default (`~/Downloads` - see
 `paths.TRUSTED_DESTINATION_DIRS`). Writing outside the repo is otherwise
 treated as elevated risk (an out-of-repo write can silently overwrite an
 existing file), so beyond the built-in default, only paths you list here are
 trusted as destinations.
+
+`recoverable_delete_dirs` names folders where a deleted file can be brought
+back. An `rm` that removes only files is approved there (flags and exceptions:
+`program_forms._rm_ok`). List a folder only when you accept the folder's
+recovery window.
+
+`trusted_marketplaces` names plugin marketplaces whose updates run without a
+prompt (`program_forms.plugin_update_target` gives the forms). An update installs
+whatever the marketplace holds now, hooks included, so list one only when you
+trust everyone who can change it.
+
+`auto_explain_repo` is your local checkout of this repo. Setting it turns on
+investigations of the calls the hook defers to a prompt (prompts.py says how);
+it needs the session-mgr plugin.
+
+`transcript_approval_general` is "off", "shadow", or "on": whether a call
+about to prompt that no `transcript_approvable.json` entry covers may run
+when your words in the current turn asked for it (transcript_approval.py,
+"The general path").
 """
 import json
 import os
@@ -64,6 +84,10 @@ _DEFAULTS = {
     "learned_sync_exclude": [],
     "workflow_blanket_names": [],
     "trusted_destination_dirs": [],
+    "recoverable_delete_dirs": [],
+    "auto_explain_repo": "",
+    "trusted_marketplaces": [],
+    "transcript_approval_general": "off",
 }
 
 _CONFIG = None

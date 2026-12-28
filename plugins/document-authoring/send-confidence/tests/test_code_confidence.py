@@ -1,0 +1,615 @@
+"""Tests for ship confidence on code (code_confidence.py).
+
+Data goes to a per-test temp dir through SEND_CONFIDENCE_DIR, the judge is off unless a test
+stubs the model call, and `gh` is stubbed wherever the scorer would call it.
+"""
+import json
+import os
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PACKAGE_DIR = os.path.dirname(HERE)
+sys.path.insert(0, PACKAGE_DIR)
+import code_confidence as cc  # noqa: E402
+import send_confidence as sc  # noqa: E402
+
+URL = "https://github.com/Owner/Repo/pull/12"
+
+
+@pytest.fixture(autouse=True)
+def _isolated_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEND_CONFIDENCE_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
+
+
+def _file(path, additions, deletions=0):
+    return {"path": path, "additions": additions, "deletions": deletions}
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("plugins/safe-compounds/hooks/x.py", "plugins/safe-compounds"),
+    ("scripts/run.py", "scripts"),
+    ("README.md", "(root)"),
+    ("plugins/README.md", "plugins"),
+])
+def test_area(path, expected):
+    assert cc.area(path) == expected
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("plugins/x/tests/test_a.py", True),
+    ("test_a.py", True),
+    ("pkg/a_test.py", True),
+    ("plugins/x/a.py", False),
+    ("plugins/x/contest.py", False),
+    ("src/__tests__/parser.ts", True),
+    ("src/parser.test.js", True),
+    ("src/parser.spec.ts", True),
+    ("src/spectrum.ts", False),
+])
+def test_is_test_path(path, expected):
+    assert cc.is_test_path(path) is expected
+
+
+def test_diff_stats_counts_lines_prose_and_tests():
+    files = [_file("plugins/a/x.py", 10, 2), _file("plugins/a/SKILL.md", 4, 4),
+             _file("docs/img.png", 0), _file("docs/notes.txt", 5), _file("plugins/b/tests/test_b.py", 3)]
+    assert cc.diff_stats(files) == {
+        "lines_added": 22, "lines_deleted": 6, "files_changed": 5,
+        "prose_share": round(8 / 28, 4), "tests_changed": True}
+
+
+def test_empty_pr_has_no_prose_share():
+    assert cc.diff_stats([])["prose_share"] is None
+
+
+OTHER = "https://github.com/o/b/pull/3"
+
+
+@pytest.mark.parametrize("text,expected", [
+    (f"Creating pull request...\n{URL}\n", [URL]),
+    (f"{URL}\n{OTHER}\n{URL}\n", [URL, OTHER]),
+    ("Opening github.com/o/r/pull/new/b in your browser.", []),
+    ("", []),
+    (None, []),
+])
+def test_prs_from_output(text, expected):
+    assert cc.prs_from_output(text) == expected
+
+
+def test_code_rows_stay_out_of_the_message_log(monkeypatch):
+    monkeypatch.setattr(sc, "_spawn_detached", lambda args: None)
+    cc.record_pr_open({"url": URL})
+    assert sc.load_events() == []
+    assert [e["event"] for e in cc.load_events()] == ["staged"]
+
+
+def _reading(latitude, stakes, kind):
+    return {"content_latitude": {"rating": latitude, "rationale": "r"},
+            "stakes": {"rating": stakes, "rationale": "s"}, "kind": kind}
+
+
+def test_run_judge_validates_and_labels(monkeypatch):
+    monkeypatch.setattr(sc, "_call_model", lambda *a, **k: (_reading(3, 4, "Fix"), None))
+    reading, error = cc.run_judge({"ask": "fix it"}, "diff", "aspects", "key")
+    assert error is None and reading["kind"] == "fix"
+    monkeypatch.setattr(sc, "_call_model", lambda *a, **k: (_reading(3, 4, "refactor"), None))
+    assert cc.run_judge({}, "diff", "", "key")[0]["kind"] is None
+    monkeypatch.setattr(sc, "_call_model", lambda *a, **k: ({"stakes": {"rating": 2}}, None))
+    assert cc.run_judge({}, "diff", "", "key") == (None, "judge response missing expected fields")
+
+
+def test_judge_prompt_carries_the_aspects_file_and_every_file(monkeypatch):
+    seen = {}
+
+    def fake(system, user, *a, **k):
+        seen["system"], seen["user"] = system, json.loads(user)
+        return _reading(2, 2, "prose"), None
+
+    monkeypatch.setattr(sc, "_call_model", fake)
+    aspects, _ = sc._load_aspects(cc.ASPECTS_PATH)
+    files = [_file("a.py", 1)]
+    cc.run_judge({"ask": "the ask", "title": "T", "files": files}, "x" * (sc.DIFF_CHAR_CAP + 5), aspects, "key")
+    assert "## Stakes" in seen["system"] and "rule-lesson" in seen["system"]
+    assert seen["user"]["ask"] == "the ask" and seen["user"]["pr_title"] == "T"
+    assert seen["user"]["files"] == files and len(seen["user"]["diff"]) == sc.DIFF_CHAR_CAP
+
+
+def test_no_ask_leaves_latitude_unmeasured():
+    attrs = cc.measure_attributes(cc.diff_stats([]), {}, [_reading(3, 4, "fix")])
+    assert attrs["content_latitude"] is None and attrs["stakes"] == [4]
+
+
+PR = {"title": "T", "body": "B", "createdAt": "2026-12-01T16:00:00Z", "paths": ["plugins/x/a.py"], "headRefName": "b", "headRefOid": "abcdef1234567890", "baseRefName": "main",
+      "additions": 5, "deletions": 1, "changedFiles": 1,
+      "files": [{"path": "plugins/x/a.py", "additions": 5, "deletions": 1, "changeType": "MODIFIED"}]}
+
+
+def test_score_and_log_writes_the_scored_row(monkeypatch):
+    answers = iter([_reading(2, 3, "fix"), _reading(3, 3, "fix"), _reading(2, 4, "feature")])
+    monkeypatch.setattr(sc, "_call_model", lambda *a, **k: (next(answers), None))
+    meta = {"url": URL, "session_id": "s"}
+    draft_id = cc.score_and_log(meta, PR, "the diff", {"ask": "do it", "turns_before_draft": 2})
+    (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
+    assert draft_id == row["draft_id"] and draft_id.startswith("c-abcdef123456-")
+    assert row["message_type"] == "code" and row["model"] is None
+    assert (row["url"], row["session_id"], row["branch"], row["base"], row["head"]) == (
+        URL, "s", "b", "main", "abcdef1234567890")
+    attrs = row["attributes"]
+    assert sorted(attrs["content_latitude"]) == [2, 2, 3] and sorted(attrs["stakes"]) == [3, 3, 4]
+    assert attrs["kind"] == {"label": "fix", "agreement": 2}
+    assert attrs["turn_count"] == 2 and attrs["lines_added"] == 5 and attrs["areas"] == ["plugins/x"]
+
+
+def test_record_pr_open_stages_and_launches_one_scorer_per_pr(monkeypatch):
+    launched = []
+    monkeypatch.setattr(sc, "_spawn_detached", launched.append)
+    meta = {"url": URL}
+    assert cc.record_pr_open(meta)
+    assert cc.record_pr_open(meta) is None
+    assert len(launched) == 1
+    assert [e["event"] for e in cc.load_events()] == ["staged", "staged"]
+
+
+def _job(monkeypatch):
+    monkeypatch.setattr(sc, "_spawn_detached", lambda args: None)
+    return cc.record_pr_open({"url": URL})
+
+
+def test_auto_score_reads_the_pr_from_github(monkeypatch):
+    job = _job(monkeypatch)
+    calls = []
+
+    def fake_gh(args):
+        calls.append(args[:2])
+        if args[0] == "api":
+            return "plugins/x/a.py\nplugins/old/a.py\n"
+        return json.dumps(PR) if args[1] == "view" else "the diff"
+
+    monkeypatch.setattr(cc, "_gh", fake_gh)
+    assert cc.cmd_auto_score(job) == 0
+    assert not os.path.exists(job)
+    assert calls == [["pr", "view"], ["api", "--paginate"], ["pr", "diff"]]
+    (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
+    assert row["head"] == "abcdef1234567890" and row["attributes"]["stakes"] is None
+    assert row["attributes"]["areas"] == ["plugins/old", "plugins/x"]  # a file moved out of the other counts there
+    assert row["errors"] == ["judge disabled (SEND_CONFIDENCE_JUDGE=off)"]
+
+
+def test_totals_come_from_the_pr_when_gh_lists_only_some_files(monkeypatch):
+    pr = {**PR, "additions": 900, "deletions": 40, "changedFiles": 140}
+    cc.score_and_log({"url": URL}, pr, "", {})
+    (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
+    attrs = row["attributes"]
+    assert (attrs["lines_added"], attrs["lines_deleted"], attrs["files_changed"], attrs["files_listed"]) == (
+        900, 40, 140, 1)
+
+
+def test_a_diff_github_wont_serve_still_scores(monkeypatch):
+    job = _job(monkeypatch)
+
+    def fake_gh(args):
+        if args[1] == "diff":
+            raise RuntimeError("diff too large")
+        return json.dumps(PR) if args[0] == "pr" else ""
+
+    monkeypatch.setattr(cc, "_gh", fake_gh)
+    cc.cmd_auto_score(job)
+    (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
+    assert "diff too large" in row["errors"][0]
+
+
+def test_a_failed_launch_frees_the_job_and_logs_it(monkeypatch):
+    def broken(args):
+        raise RuntimeError("no session-mgr")
+
+    monkeypatch.setattr(sc, "_spawn_detached", broken)
+    assert cc.record_pr_open({"url": URL}) is None
+    assert not os.listdir(cc.pending_dir())
+    (failed,) = [e for e in cc.load_events() if e["event"] == "score-failed"]
+    assert "no session-mgr" in failed["error"]
+
+
+def test_spawn_off_stages_without_a_job(monkeypatch):
+    monkeypatch.setenv("SEND_CONFIDENCE_SPAWN", "off")
+    assert cc.record_pr_open({"url": URL}) is None
+    assert [e["event"] for e in cc.load_events()] == ["staged"]
+    assert not os.path.exists(cc.pending_dir())
+
+
+def test_transcript_is_read_only_up_to_the_pr_open(tmp_path):
+    def human(text):
+        return json.dumps({"type": "user", "message": {"content": text}}) + "\n"
+
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps({"type": "user", "message": {"content": "pasted text"}},
+                               ensure_ascii=False) + "\n" + human("open the PR"), encoding="utf-8")
+    size = path.stat().st_size
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(human("rename that flag"))
+    full, cut = sc.transcript_context(str(path)), sc.transcript_context(str(path), size)
+    assert full["turns_before_draft"] == 2 and "rename" in full["ask"]
+    assert cut["turns_before_draft"] == 1 and cut["ask"] == "pasted text\n\nopen the PR"
+    assert sc.transcript_context(str(path), 0)["ask"] is None
+
+
+def test_auto_score_logs_a_failure(monkeypatch):
+    job = _job(monkeypatch)
+
+    def broken(args):
+        raise RuntimeError("gh is down")
+
+    monkeypatch.setattr(cc, "_gh", broken)
+    assert cc.cmd_auto_score(job) == 0
+    assert not os.path.exists(job)
+    failed = [e for e in cc.load_events() if e["event"] == "score-failed"]
+    assert failed and failed[0]["url"] == URL and "gh is down" in failed[0]["error"]
+
+
+# --- the outcome ---
+
+OPENED = "2026-12-01T16:00:00+00:00"
+
+
+def _scored(url=URL, head="h1", areas=("plugins/x",), draft_id="c-1"):
+    sc._append_event({"event": "scored", "ts": "2026-12-01T16:00:05+00:00", "draft_id": draft_id,
+                      "url": url, "session_id": "s-1", "base": "main", "head": head, "attributes": {"areas": list(areas)}},
+                     cc.log_path())
+
+
+def _commit(oid, at, headline="work"):
+    return {"oid": oid, "committedDate": at, "messageHeadline": headline}
+
+
+def _view(monkeypatch, state="MERGED", commits=(), **pr):
+    calls = []
+
+    def fake_gh(args):
+        calls.append(args)
+        return json.dumps({"state": state, "createdAt": OPENED, "mergedAt": "2026-12-02T16:00:00Z",
+                           "author": {"login": "russ"}, **pr,
+                           "commits": [_commit("h1", "2026-12-01T15:59:00Z"), *commits]})
+
+    monkeypatch.setattr(cc, "_gh", fake_gh)
+    return calls
+
+
+def _outcomes():
+    return [e for e in cc.load_events() if e["event"] == "outcome"]
+
+
+LATER = _commit("h2", "2026-12-01T16:30:00Z", "Rename the flag")
+
+
+@pytest.fixture
+def session(tmp_path, monkeypatch):
+    """Writes the opening session's transcript: (time, text) prompts typed by a person, or a whole record."""
+    monkeypatch.setattr(cc.os.path, "expanduser", lambda p: p.replace("~", str(tmp_path / "home")))
+
+    def write(*prompts):
+        folder = tmp_path / "home" / ".claude-background" / "projects" / "p"
+        folder.mkdir(parents=True, exist_ok=True)
+        records = [p if isinstance(p, dict) else _typed(*p) for p in prompts]
+        (folder / "s-1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    return write
+
+
+def _typed(at, text, **extra):
+    return {"type": "user", "origin": {"kind": "human"}, "timestamp": at, "message": {"content": text}, **extra}
+
+
+BEFORE_LATER, AFTER_LATER = "2026-12-01T16:20:00Z", "2026-12-01T16:40:00Z"
+
+
+def _queued(text, kind="human"):
+    return {"type": "attachment", "timestamp": BEFORE_LATER,
+            "attachment": {"type": "queued_command", "prompt": text, "origin": {"kind": kind}}}
+
+
+def _recorded(monkeypatch, **view):
+    _view(monkeypatch, **view)
+    event = cc.record_outcome(URL)[1]
+    return event["disposition"], event["later_commits"], event["asked_commits"]
+
+
+@pytest.mark.parametrize("headline", [
+    "Merge branch 'main' into b", "Merge remote-tracking branch 'origin/main' into b",
+    "Merge origin/main into b", "Merge main", "Merge main after the refactor PR",
+    "Merge origin/main; move the rule into the git spec"])
+def test_a_merge_of_the_base_branch_is_never_a_change(monkeypatch, session, headline):
+    _scored()
+    session((BEFORE_LATER, "Looks good, you can ship it."))
+    assert _recorded(monkeypatch, commits=[_commit("m", "2026-12-01T17:00:00Z", headline)]) == ("merged-as-is", 0, 0)
+
+
+@pytest.mark.parametrize("headline", ["Merge the parser rewrite", "Merge main-menu into b", "Merge main config loaders"])
+def test_a_merge_of_anything_else_counts(monkeypatch, session, headline):
+    _scored()
+    session((BEFORE_LATER, "Bring in the other branch."))
+    assert _recorded(monkeypatch, commits=[_commit("m", "2026-12-01T17:00:00Z", headline)]) == ("changed", 1, 1)
+
+
+def test_a_commit_after_russell_spoke_is_a_change(monkeypatch, session):
+    _scored()
+    session((BEFORE_LATER, "Rename the flag"))
+    own = _commit("h1b", "2026-12-01T16:10:00Z", "Fix a typo")
+    assert _recorded(monkeypatch, commits=[own, LATER]) == ("changed", 2, 1)
+
+
+def test_a_message_typed_while_the_session_works_counts(monkeypatch, session):
+    _scored()
+    session(_queued("Rename the flag"))
+    assert _recorded(monkeypatch, commits=[LATER]) == ("changed", 1, 1)
+
+
+def test_a_commit_he_asked_for_counts_even_when_the_scored_head_holds_it(monkeypatch, session):
+    _scored(head="h2")
+    session((BEFORE_LATER, "Rename the flag"))
+    assert _recorded(monkeypatch, commits=[LATER])[0] == "changed"
+
+
+@pytest.mark.parametrize("prompt", [
+    ("2026-12-01T15:30:00Z", "Build the flag"),
+    (AFTER_LATER, "Looks good, you can ship it."),
+    (BEFORE_LATER, "Daily digest Your task instructions are in 'x.md' - open it"),
+    (BEFORE_LATER, "Resume from the handoff at x.md. Read it fully"),
+    _queued("Build finished", kind="task-notification"),
+    (BEFORE_LATER, "<system-reminder>Check the list</system-reminder>"),
+    _typed(BEFORE_LATER, "Skill text", isMeta=True),
+    _typed(BEFORE_LATER, "Build finished", origin={"kind": "task-notification"})])
+def test_a_commit_the_session_made_on_its_own_is_as_is(monkeypatch, session, prompt):
+    _scored()
+    session(prompt)
+    assert _recorded(monkeypatch, commits=[LATER]) == ("merged-as-is", 1, 0)
+
+
+def test_an_answer_he_picks_in_a_question_dialog_counts(monkeypatch, session):
+    _scored()
+    session({"type": "user", "timestamp": BEFORE_LATER, "message": {"content": []},
+             "toolUseResult": {"answers": {"Which color?": "Blue"}}})
+    assert _recorded(monkeypatch, commits=[LATER]) == ("changed", 1, 1)
+
+
+def test_a_commit_that_quotes_him_counts_as_asked(monkeypatch, session):
+    _scored()
+    session()
+    quoted = {**LATER, "messageBody": 'Russell asked: "make it blue"'}
+    assert _recorded(monkeypatch, commits=[quoted]) == ("changed", 1, 1)
+
+
+def test_a_typed_slash_command_counts(monkeypatch, session):
+    _scored()
+    session((BEFORE_LATER, "<command-message>ship</command-message>\n<command-name>/ship</command-name>"))
+    assert _recorded(monkeypatch, commits=[LATER]) == ("changed", 1, 1)
+
+
+@pytest.mark.parametrize("login,disposition", [("russ", "changed"), ("a-bot", "merged-as-is")])
+@pytest.mark.parametrize("field,at", [("comments", "createdAt"), ("reviews", "submittedAt")])
+def test_his_words_on_the_pr_count(monkeypatch, session, field, at, login, disposition):
+    _scored()
+    session()
+    said = {field: [{"author": {"login": login}, "body": "", at: BEFORE_LATER}]}
+    assert _recorded(monkeypatch, commits=[LATER], **said)[0] == disposition
+
+
+def test_later_commits_with_no_transcript_record_nothing(monkeypatch, session):
+    _scored()
+    _view(monkeypatch, commits=[LATER])
+    assert cc.record_outcome(URL) == ("no-transcript", None)
+    assert not _outcomes()
+
+
+def test_an_outcome_whose_scored_row_has_not_synced_is_skipped():
+    sc._append_event({"event": "outcome", "draft_id": "c-elsewhere", "url": OTHER,
+                      "disposition": "merged-as-is"}, cc.log_path())
+    assert cc.scored_prs() == {} and cc.familiarity(URL, ["plugins/x"]) == 0
+
+
+def test_unscored_unmerged_and_settled_prs_record_nothing(monkeypatch):
+    assert cc.record_outcome(URL) == ("unscored", None)
+    _scored()
+    for state in ("OPEN", "CLOSED"):
+        _view(monkeypatch, state=state)
+        assert cc.record_outcome(URL) == ("not-merged", None)
+    _view(monkeypatch)
+    first = cc.record_outcome(URL)[1]
+    calls = _view(monkeypatch)
+    assert cc.record_outcome(URL) == ("settled", first) and not calls
+    assert len(_outcomes()) == 1
+
+
+def test_familiarity_counts_clean_merges_in_the_same_repo_and_area(monkeypatch):
+    _view(monkeypatch)
+    for n, areas in ((1, ["plugins/x"]), (2, ["plugins/y"]), (3, ["plugins/x", "docs"])):
+        url = f"https://github.com/Owner/Repo/pull/{n}"
+        _scored(url=url, areas=areas, draft_id=f"c-{n}")
+        cc.record_outcome(url)
+    _scored(url="https://github.com/Other/Repo/pull/1", draft_id="c-9")
+    cc.record_outcome("https://github.com/Other/Repo/pull/1")
+    assert cc.familiarity(URL, ["plugins/x"]) == 2
+    assert cc.familiarity("https://github.com/Owner/Repo/pull/3", ["plugins/x"]) == 1
+    assert cc.familiarity(URL, ["scripts"]) == 0
+
+
+def test_the_scored_row_carries_familiarity(monkeypatch):
+    _view(monkeypatch)
+    _scored(url="https://github.com/Owner/Repo/pull/1", draft_id="c-1")
+    cc.record_outcome("https://github.com/Owner/Repo/pull/1")
+    cc.score_and_log({"url": URL}, PR, "", {})
+    row = [e for e in cc.load_events() if e["event"] == "scored" and e["url"] == URL][0]
+    assert row["attributes"]["familiarity"] == 1
+
+
+# --- merging without Russell ---
+
+AREA = "plugins/safe-compounds"
+RULE = {"areas": [AREA], "recommended": "allow-rule", "response": "accepted", "as_recommended": True,
+        "matches_answer": True}
+
+
+def _rule_pr(n, disposition=None, **extra):
+    url = f"https://github.com/Owner/Repo/pull/{n}"
+    sc._append_event({"event": "scored", "ts": OPENED, "draft_id": f"c-{n}", "message_type": "code", "url": url,
+                      "session_id": "s-1", "base": "main", "head": "h1", "attributes": RULE, "sha256": f"sha-{n}", **extra},
+                     cc.log_path())
+    if disposition:
+        sc._append_event({"event": "outcome", "ts": OPENED, "draft_id": f"c-{n}", "disposition": disposition}, cc.log_path())
+    return url
+
+
+@pytest.fixture
+def record():
+    os.makedirs(os.path.dirname(sc.model_path()), exist_ok=True)
+    with open(sc.model_path(), "w", encoding="utf-8") as fh:
+        json.dump({"version": 3}, fh)
+    for n in range(100, 150):
+        _rule_pr(n, "merged-as-is")
+
+
+DIFF = "diff --git a/x b/x\n+y\n"
+
+
+def _score_rule(monkeypatch, **pr):
+    monkeypatch.setattr(cc.rule_choice, "_ask", lambda *a: {"same_rule": True})
+    monkeypatch.setattr(cc.rule_choice, "recommendation_and_reply", lambda *a: "RECOMMENDATION: x")
+    sc._append_event({"event": "choice", "ts": "2026-12-01T15:00:00+00:00", "branch": "b", "session_id": "s-1",
+                      "verdict": "allow-rule", "recommended": "allow-rule", "response": "accepted"}, cc.log_path())
+    cc.score_and_log({"url": URL, "session_id": "s-1"}, {**PR, "paths": [f"{AREA}/x.py"], **pr}, DIFF, {})
+    return cc.scored_prs()[URL]["scored"]
+
+
+def test_an_accepted_rule_is_scored_on_its_record_when_it_opens(monkeypatch, record):
+    model = _score_rule(monkeypatch)["model"]
+    assert (model["record"], model["support"], model["auto_send"]) == ("accepted rule", 50, True)
+
+
+def test_any_other_pr_has_no_score(monkeypatch, record):
+    assert _score_rule(monkeypatch, paths=[f"{AREA}/x.py", "docs/x.md"])["model"] is None
+
+
+def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, **view):
+    """`auto-merge` on a scored PR as GitHub shows it: (its exit code, the flags of each ship.py run)."""
+    _score_rule(monkeypatch)
+    pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "title": "T", "body": "B", "createdAt": OPENED,
+          "commits": [], "author": {"login": "russ"}, "comments": [], "reviews": [], **view}
+    shipped = []
+
+    def gh(args, **_):
+        if args[1] == "checks" and checks:
+            raise cc.subprocess.CalledProcessError(1, "gh", stderr=checks)
+        return diff if args[1] == "diff" else json.dumps(pr)
+
+    def run_ship(cmd):
+        shipped.append(cmd[2:])
+        if merges:
+            pr.update(state="MERGED", mergedAt=cc._now().isoformat())
+            cc.record_outcome(URL)  # as ship.py does right after the merge
+        return cc.subprocess.CompletedProcess(cmd, ship_exit)
+
+    monkeypatch.setattr(cc, "_gh", gh)
+    monkeypatch.setattr(cc.subprocess, "run", run_ship)
+    return cc.cmd_auto_merge(["--pr", "1"]), shipped
+
+
+@pytest.mark.parametrize("ship_exit", [0, 1, 3])  # done; its plugin sync failed; it needs the worktree left
+@pytest.mark.parametrize("span", [cc.RELEASE_SPAN, -cc.RELEASE_SPAN])  # the second makes the merge a slow one
+def test_a_pr_nothing_has_touched_ships_the_normal_way(monkeypatch, record, session, ship_exit, span):
+    session(("2026-12-01T14:30:00Z", "Sounds good."))
+    monkeypatch.setattr(cc, "RELEASE_SPAN", span)
+    assert _auto_merge(monkeypatch, ship_exit=ship_exit) == (ship_exit, [["--pr", URL.rsplit("/", 1)[1]]])
+    assert cc.scored_prs()[URL]["outcome"]["disposition"] == "auto-sent"
+    assert [e.get("disposition") for e in cc.load_events()].count("auto-sent") == 1  # the digest lists each
+
+
+def test_a_ship_that_stops_before_the_merge_is_not_tried_again(monkeypatch, capsys, record, session):
+    session()
+    assert _auto_merge(monkeypatch, ship_exit=1, merges=False)[0] == cc.WAITS
+    assert "stopped before the merge" in capsys.readouterr().out
+    assert cc.cmd_auto_merge(["--pr", "1"]) == cc.WAITS
+    assert "may have gone out" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change, reason", [
+    ({"body": "B, wider"}, "not what was scored"),
+    ({"diff": DIFF + "+z\n"}, "not what was scored"),
+    ({"diff": ""}, "not what was scored"),
+    ({"comments": [{"author": {"login": "russ"}, "createdAt": BEFORE_LATER}]}, "spoken since"),
+    ({"state": "MERGED"}, "already merged"),
+    ({"mergeable": "CONFLICTING"}, "conflicts"),
+    ({"checks": "1 failing"}, "checks did not pass"),
+])
+def test_what_the_pr_shows_holds_it(monkeypatch, capsys, record, session, change, reason):
+    session()
+    assert _auto_merge(monkeypatch, **change) == (cc.WAITS, [])
+    assert reason in capsys.readouterr().out
+    assert not cc.scored_prs()[URL]["unsettled"]
+
+
+@pytest.mark.parametrize("at", [BEFORE_LATER, "2026-12-01T15:30:00Z"])  # after it opened; after his answer was read
+def test_what_he_said_in_the_session_holds_it(monkeypatch, capsys, record, session, at):
+    session((at, "Hold on"))
+    assert _auto_merge(monkeypatch) == (cc.WAITS, [])
+    assert "spoken since" in capsys.readouterr().out
+
+
+def test_a_session_nobody_can_read_holds_it(monkeypatch, capsys, record, session):
+    assert _auto_merge(monkeypatch) == (cc.WAITS, [])
+    assert "transcript is gone" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("merged, words, disposition", [
+    ("2026-12-01T18:02:00Z", (), "auto-sent"),
+    ("2026-12-01T20:00:00Z", (), "merged-as-is"),  # he merged it himself, after the run died
+    ("2026-12-01T18:02:00Z", (("2026-12-01T18:01:00Z", "ship it"),), "merged-as-is"),
+    ("2026-12-01T18:02:00Z", ((BEFORE_LATER, "Rename the flag"),), "changed"),
+])
+def test_a_merge_whose_run_died_is_without_him_when_it_followed_at_once(monkeypatch, session, merged, words, disposition):
+    url = _rule_pr(900)
+    sc._append_event({"event": "release", "draft_id": "c-900", "ts": "2026-12-01T18:00:00+00:00"}, cc.log_path())
+    session(*words)
+    _view(monkeypatch, commits=[LATER], mergedAt=merged)
+    assert cc.record_outcome(url)[1]["disposition"] == disposition
+
+
+@pytest.mark.parametrize("state, refused, code, said", [
+    ("MERGED", False, 0, "reverts it is https://github.com/Owner/Repo/pull/2"),
+    ("CLOSED", False, 0, "nothing to revert"),
+    ("MERGED", True, 1, "still merged - conflict"),
+])
+def test_an_undo_is_a_miss_whether_or_not_a_revert_opens(monkeypatch, capsys, state, refused, code, said):
+    url = _rule_pr(900, "auto-sent" if state == "MERGED" else None)
+
+    def gh(args):
+        if args[1] == "view":
+            return json.dumps({"state": state})
+        if refused:
+            raise cc.subprocess.CalledProcessError(1, "gh", stderr="conflict")
+        return "https://github.com/Owner/Repo/pull/2\n"
+
+    monkeypatch.setattr(cc, "_gh", gh)
+    assert cc.cmd_undo(["--url", url]) == code
+    assert said in capsys.readouterr().out
+    assert cc.scm.target(cc.scored_prs()[url]["outcome"]) == 0
+
+
+def test_a_scorer_is_running_done_or_failed(monkeypatch):
+    monkeypatch.setattr(cc, "SCORE_TIMEOUT", 0)
+    with pytest.raises(RuntimeError, match="no score yet"):
+        cc.wait_for_score(URL)
+    cc._log_failure(URL, "gh down")
+    with pytest.raises(RuntimeError, match="scorer failed"):
+        cc.wait_for_score(URL)
+    assert cc.wait_for_score(_rule_pr(900))["draft_id"] == "c-900"
+
+
+def test_a_clean_merge_of_the_base_leaves_a_pr_s_hash_and_any_other_change_moves_it():
+    def sha(diff):
+        return cc.pr_sha(PR, diff)
+
+    text = "diff --git a/x b/x\nindex 1..2 100644\n@@ -1 +1 @@\n a\n-b\n+c\n"
+    assert sha(text) == sha(text.replace("1..2", "3..4").replace("@@ -1 +1 @@", "@@ -9 +9 @@"))
+    assert sha(text) != sha(text.replace("+c", "+d")) and sha("") is None
+    binary = "diff --git a/x b/x\nindex 1..2 100644\nBinary files a/x and b/x differ\n"
+    assert sha(binary) != sha(binary.replace("1..2", "1..3"))

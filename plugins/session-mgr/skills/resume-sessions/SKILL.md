@@ -1,12 +1,12 @@
 ---
 skill: resume-sessions
-description: Find and resume Claude Code sessions that ended abruptly (without an "exit" command). Use when the user asks to resume sessions after a computer restart, crash, or unplanned shutdown, or when they want to recover sessions that weren't properly closed.
+description: "Find and resume sessions that ended abruptly, as after a restart or crash."
 instructions: |-
   Find all Claude Code sessions that ended without an explicit "exit" command and resume each one
   as a background session (`claude --bg --remote-control`), reached from claude.ai/code and the
   Claude phone app. Skip sessions that are currently open.
 
-  ## Step 1 — Find confirmed orphans (shared script)
+  ## Step 1 - Find confirmed orphans (shared script)
 
   Run the shared detection script:
 
@@ -18,12 +18,12 @@ instructions: |-
   1. Builds the active set: every session `claude agents --json` reports live, read across every
      Claude account, plus the session ID on each running `claude.exe` command line
      (`--resume`/`--session-id`).
-  2. Reads the live-session registry (`~/.claude/session-mgr/live-sessions.json` — a dict of
+  2. Reads the live-session registry (`~/.claude/session-mgr/live-sessions.json` - a dict of
      `{session_id: {cwd, started_at, pid, host_pid}}` for every session that has started but not
      cleanly ended, maintained by this plugin's `SessionStart`/`SessionEnd` hooks) and returns every
      entry whose session isn't in the active set from part 1 **and** whose recorded `pid`
-     isn't a still-live `claude.exe` either. That `pid` — the launching `claude.exe`'s PID,
-     found by walking the hook's own process ancestry at `SessionStart` — is what actually
+     isn't a still-live `claude.exe` either. That `pid` - the launching `claude.exe`'s PID,
+     found by walking the hook's own process ancestry at `SessionStart` - is what actually
      covers a terminal session started bare, with no `--resume`/`--session-id`: without the pid
      check a still-open bare-launched session would be misdetected as an orphan and get a
      duplicate resume spawned on top of it. Two kinds of session survive both checks as a
@@ -43,28 +43,29 @@ instructions: |-
   itself by force-killing its own process dies before the harness can fire `SessionEnd`, so its
   registry entry survives even though the close was deliberate. The proper self-close
   primitive (`scripts/end-session.py`, next to the launcher) fires the SessionEnd hooks first
-  and can't leave this residue, but entries written before a session's tooling adopted it —
-  or by any independently-authored force-kill — still can. The script scans each candidate's
-  last ~30 transcript entries for an **executed** self-close among its final actions — a
+  and can't leave this residue, but entries written before a session's tooling adopted it -
+  or by any independently-authored force-kill - still can. The script scans each candidate's
+  last ~30 transcript entries for an **executed** self-close among its final actions - a
   `taskkill /PID <pid> /T /F`, a `close-session.py` / `end-session.py` run, or a
   `session-mgr:close` skill call that actually ran, not merely a passing mention of those names
   in the session's context (a session editing the drainer references them without closing
   itself). A match means it closed itself on purpose, so the script excludes it from the output
-  AND deletes its entry from `live-sessions.json` (so a later run doesn't re-litigate it) — you
+  AND deletes its entry from `live-sessions.json` (so a later run doesn't re-litigate it) - you
   don't need to re-check this by hand.
 
-  Prints a JSON array to stdout: `[{"session_id", "cwd", "started_at"}, ...]`, with `ended_at`
+  When it exits 1, the running sessions couldn't be read: tell Russell the reason from stderr and stop.
+  Otherwise it prints a JSON array to stdout: `[{"session_id", "cwd", "started_at"}, ...]`, with `ended_at`
   added for a session found through its job record.
   Everything in this list is confirmed - go straight to the launch list (Step 3) for these; do
   not apply Step 2's `last_user_text` exclusion rules to them (those are for the fallback scan
   only, next section) - the registry or the job record already proved they were still open.
 
-  Registry entries are self-healing: a resume through `spawn-session.py` drops the old session
+  Registry entries are self-healing: a resume through `ensure-session.py` drops the old session
   id from the registry, the resumed session registers its new id at `SessionStart`, and a later
   clean exit fires `SessionEnd` (removing it) - so nothing needs manual pruning beyond what the
   script already does for self-closed sessions.
 
-  ## Step 2 — Fallback scan for sessions the registry doesn't cover
+  ## Step 2 - Fallback scan for sessions the registry doesn't cover
 
   The registry only covers sessions started after this hook was installed. For completeness (and
   as a safety net if a registry write ever fails), also run the content-heuristic scan below, then
@@ -76,7 +77,7 @@ instructions: |-
   from datetime import datetime
 
   PROJECTS_DIR = os.path.expanduser("~/.claude/projects")
-  # Reuse Step 1's script for the active-process scan rather than re-implementing it —
+  # Reuse Step 1's script for the active-process scan rather than re-implementing it -
   # step1_orphans is the JSON list Step 1's `python find-orphans.py` call printed.
   spec = importlib.util.spec_from_file_location(
       "find_orphans",
@@ -148,16 +149,16 @@ instructions: |-
   abrupt.sort(key=lambda x: x["mtime"])
   ```
 
-  ### Exclusions — apply only these, and only in this fallback scan
+  ### Exclusions - apply only these, and only in this fallback scan
 
   Exclude a session found by the fallback scan only if its last_user_text matches one of these
-  exact machine-generated patterns — do NOT apply any other judgment about whether a session looks
+  exact machine-generated patterns - do NOT apply any other judgment about whether a session looks
   "complete" or "worth resuming":
 
   - Proper exit: last_user_text is exactly `<local-command-stdout>Goodbye!</local-command-stdout>`
     or `<local-command-stdout>Bye!</local-command-stdout>`
   - Automated triage prompt: last_user_text starts with `You are the drainer poller's triage step`
-    (a self-contained classification job that completes and ends on its own — never a live
+    (a self-contained classification job that completes and ends on its own - never a live
     conversation to resume)
   - Deliberate self-close: the transcript tail shows the session closing itself - the same
     self-close tail check Step 1's find-orphans.py applies to registry entries (a
@@ -171,12 +172,12 @@ instructions: |-
   mid-way through replying to a recruiter DM about a job posting reads exactly like one, right up
   to the moment a restart killed its background browser action. A `<status>killed</status>`
   field inside the notification is an especially strong signal the restart is exactly what
-  interrupted it. If the notification instead shows a passive timeout (e.g. "Monitor timed out —
+  interrupted it. If the notification instead shows a passive timeout (e.g. "Monitor timed out -
   re-arm if needed") and you want extra confidence before launching a whole session for it, it's fine
   to spot-check whether the underlying thing being watched (a PR, a deployment) is already resolved
   - but default to including it.
 
-  Launch everything else — short replies, drainer seeds, mid-sentence messages, one-word answers,
+  Launch everything else - short replies, drainer seeds, mid-sentence messages, one-word answers,
   all of it. Do not guess whether the user considered a session finished.
 
   ## Step 3 - Resume each session in the background
@@ -185,7 +186,7 @@ instructions: |-
   de-duplicated by session ID. For each session in that list, run:
 
   ```bash
-  python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py" \
+  python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/ensure-session.py" \
     --resume "<session_id>" --cwd "<its cwd>"
   ```
 
@@ -207,15 +208,17 @@ instructions: |-
 
   ## Notes
 
-  - `spawn-session.py` lives inside this plugin at
-    `~/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py`
+  - `ensure-session.py` lives inside this plugin at
+    `~/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/ensure-session.py`
     (the command above points there), backed by `bg_session.py` beside it. It is the one launcher
     for every automated session: a fresh session seeded with `--brief <handoff doc>` or
     `--prompt-file <instructions file>`, or an existing one continued with `--resume <guid>`. Every
-    launch is a `claude --bg --remote-control` background session: a fresh one runs on whichever
-    Claude account `claude-account main|backup` last selected, and a resume on the account that
-    holds its transcript. The drainer plugin ships a thin forwarder of its own
+    launch is a `claude --bg --remote-control` background session. The drainer plugin ships a thin forwarder of its own
     (`spawn-handoff.py`) that finds this launcher, so drainer workers keep one stable path.
+  - **Launching on another computer over SSH.**
+    `python scripts/desktop_launch.py submit -- <ensure-session.py flags>`, run on the other Windows computer, runs `ensure-session.py` in its signed-in desktop, where a session's browser can open.
+    On exit code 4 or a dropped connection, look for the session's title in `claude agents` there before trying again.
+    The script's header holds the setup.
   - `--resume <session_id>` continues an existing session by its UUID, carrying the full
     conversation history - under a new session id, or under its own id when a retired background
     session is woken in place (`spawn_bg` in `bg_session.py`).
@@ -223,13 +226,11 @@ instructions: |-
     tail of each (last user message), so it completes in a few seconds.
   - The live-session registry (`hooks/session_registry.py`, wired in `hooks/hooks.json`) is what
     makes Step 1's find-orphans.py authoritative instead of another heuristic. It only reflects
-    sessions started since the hook was installed — plan on the fallback scan doing more of the
+    sessions started since the hook was installed - plan on the fallback scan doing more of the
     work until the registry has enough history built up.
   - `scripts/end-session.py` (next to the launcher) is the correct way for a session to close
     itself: it fires this plugin's SessionEnd hooks with the same payload the harness would send,
-    then ends the session. A background session removes itself with `claude rm` (the
-    removal-versus-stop rules are in `commands/close.md`); a session Russell started by hand in a
-    terminal has its hosting tab's process tree killed. Anything that instructs a session to self-close should route through it (the
+    then ends the session (its header says how, for each kind of session). Anything that instructs a session to self-close should route through it (the
     drainer forwards via its own thin resolver, `close-session.py`), since a raw `taskkill` skips
     SessionEnd and strands a registry entry.
   - `/close` runs `scripts/end-session.py` on demand, for a session that's done and wants to close
@@ -239,9 +240,11 @@ instructions: |-
   - **Resume-on-completion** (`resume-on-completion.md`, with `scripts/schedule-resume.py`) is the
     pattern for a session whose remaining work is blocked on another specific session finishing -
     a peer already doing that work, or a fresh session it spawns. The blocked session runs
-    `schedule-resume.py` to capture the `spawn-session.py --resume` command that brings it back,
+    `schedule-resume.py` to capture the `ensure-session.py --resume` command that brings it back,
     hands that to the session doing the blocking work (a `SendMessage` to a peer, or a line in a
     spawned session's handoff doc), and closes now via `end-session.py --pause`; the other session runs the
     captured command when its work is done. Read that doc when a session needs to pause on a
     specific in-flight session rather than on Russell in this session.
+  - **Third-party wait** (`third-party-wait.md`) is the pattern for a session whose next step waits
+    on a third party.
 ---

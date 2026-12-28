@@ -1,11 +1,11 @@
 ---
 name: authoring-rules
-description: Russell's medium-independent rules for any text that ships - code comments, docstrings, SKILL.md and other skill prose, READMEs, repo docs, config prose, PR bodies, commit messages, Confluence pages, email, Teams and Slack messages. Load when authoring or editing any of these, and when reviewing authored text against the rules.
+description: "The writing rubric for any shipped text: code comments, skill prose, READMEs, docs, PR bodies, commit messages, messages. Load when authoring or reviewing."
 ---
 
 # Authoring rules (shared rubric)
 
-Every rule here is an **artifact rule**: you can tell whether it was followed by reading the finished text alone.
+Every rule here is an **artifact rule**: you can tell whether it was followed by reading the finished text, together with the scripts it runs when the text is skill prose, or the exchange it lands in when the text is a message.
 That is what makes this set shared.
 The writer loads it to compose against; a reviewer loads the same file to check against, so the two can never drift.
 These rules are the Draft-step rubric of the three-step flow in `writing-flow` (draft, review, then stage or ship).
@@ -17,7 +17,7 @@ Rules that constrain *how you get there* rather than what lands (draft then revi
 A reviewer holding only the output cannot evaluate them.
 
 Medium-specific rules - register, warmth, asks, links, personas, emoji, sign-offs, nudges - live in `message-rules`, the companion rubric.
-They are reviewable, but only for outward messages, so a reviewer loads `message-rules` alongside this file for a message and this file alone for anything else that ships.
+They are reviewable, but only for outward messages, so a reviewer loads `message-rules` alongside this file for a message (per its **Situation index**) and this file alone for anything else that ships.
 
 ---
 
@@ -47,12 +47,13 @@ A mistake you foresee while writing, or one that recurs after the text ships, ge
 A single standalone negative guardrail is a rare last resort, kept for a mistake that survives repeated rounds of sharpening.
 A single-valued fact forecloses its alternatives the moment it's named - stating which branch a PR targets already rules out every other branch, so state it once and let it stand alone.
 **Check:** a "don't do X, do Y" couplet where "do Y" alone would carry it; a definition that says what something is for and then appends what it is not for ("A is for X; not for Y", "goes on X instead, not here"), where the positive half stands alone; a trailing or parenthetical clause that rules out the alternative after the right thing is named ("by title, never by id", "(the title only; the id stays hidden)"); a prohibition where a recipe would bind better.
-Innocent: a standalone guardrail that meets the last-resort condition above.
+Innocent: a standalone guardrail that meets the last-resort condition above; a quoted reading a piece should give its audience set beside the reading to head off, where the contrast is the point being made.
 
 **Frame in the positive affirmative.**
 Describe a subject by what it is and what it did, not by what it lacked or fell short of - "I had to learn it" carries what "I was behind" only concedes, and "it spread because it worked" says positively what "a thing that doesn't work dies" states as the absence of failure.
 The affirmative names the action taken or the fact established; the deficit framing describes the same reality as a shortfall, which reads smaller and pulls the eye to what was missing.
-**Check:** a sentence built on a lack or a shortfall - "was behind", "didn't know", "never managed to", "failed to", "couldn't", "a thing that doesn't work" - where the same point states as an action taken or a fact established.
+What has to wait on something is told as what will happen once it arrives; in an outward message, `message-rules` decides whether that next step is stated at all.
+**Check:** a sentence built on a lack or a shortfall - "was behind", "didn't know", "never managed to", "failed to", "couldn't", "hard to do X before Y", "can't yet", "a thing that doesn't work" - where the same point states as an action taken, an action to come, or a fact established.
 Innocent: a scar deliberately anchoring a posture, and an honest limitation or gap stated plainly, where recasting it positively would misrepresent it (a cover letter's owned domain-gap, a risk called out to leadership).
 
 **Make the general statement carry it; a wanted example means it's too weak.**
@@ -67,15 +68,30 @@ Innocent: the Check lines' own surface-form evidence, which is a reviewer's dete
 Stop the moment the point is made.
 Treat any sentence after the main point as guilty until proven necessary: cut reassurance, offers, hedges, restated context, and invitations to react.
 An offer or invitation to react routed through the reader to someone else is still a tail even though it reads as answering the reader's own stated offer rather than one you're extending yourself; redirection doesn't exempt it.
-**Check:** does this sentence hand the reader something they don't already have? Watch for a close starting "happy to", "let me know if you'd like", "if you'd rather", "hope this helps", "feel free to"; a final paragraph restating what was already said; unrequested reassurance; an offer or invitation addressed past the reader to a third party.
-Innocent: a genuinely open decision, asked as one direct question and stopped there.
+A closing nudge to use access or instructions the reader asked for is a tail too, since they already know to use them; inviting a look at a deliverable they haven't seen stays governed by `message-rules`.
+**Check:** does this sentence hand the reader something they don't already have? Watch for a close starting "happy to", "let me know if you'd like", "if you'd rather", "hope this helps", "feel free to", a closing nudge to use what was just handed over; a final paragraph restating what was already said; unrequested reassurance; an offer or invitation addressed past the reader to a third party.
+Innocent: a genuinely open decision, asked directly and stopped there.
 
 **Skill prose carries only the steps that need the running Claude session.**
 In a `SKILL.md` or other skill instructions, a step whose commands, and every branch on their output, can be written down in advance belongs in a script the skill runs.
-The prose keeps the steps that need judgment and the calls to harness tools a script can't make.
+A how-to doc or runbook for a repeatable procedure splits its steps by the same test: a script it points to holds the steps whose commands and branches can be written down in advance.
+The prose keeps the steps that need judgment, Russell's own action, and the calls to harness tools a script can't make.
+A step whose commands and branches can be written down in advance, and that the session has run with no script yet, gets written as a script in that same session.
 A script runs the same way on every invocation and spends no tokens doing it, so the skill's behavior stays fixed across runs.
-**Check:** a numbered step whose body is a CLI command with its flags; consecutive steps that each run a command and branch on its output ("if it reports X, run Y"); a wait or poll described in prose; a fixed command sequence the session runs on every invocation.
-Innocent: one invocation of the skill's own script with its arguments; a reference list of a CLI's commands the session picks among by judgment; a command inside a step that otherwise needs judgment.
+Once a step lives in a script, the skill names the call and the decisions the session makes from what it returns; how the script does its work lives in the script's header comment, its one canonical home.
+Test every sentence that describes a script the skill runs: would the session carry out this step just as correctly without the sentence, because the script does it whatever the session knows?
+If so, the sentence restates the script, and it goes.
+The skill loads into context on every invocation, so a sentence the session never acts on costs tokens each run and buys nothing.
+A sentence stays when the session acts on it - choosing an argument, deciding something from an output, or carrying a result to Russell.
+**Check:** a numbered step whose body is a CLI command with its flags; consecutive steps that each run a command and branch on its output ("if it reports X, run Y"); a wait or poll described in prose; a fixed command sequence the session runs on every invocation; a sentence describing what a script the skill runs does on its own - what it matches, filters, drops, computes, or falls back to, or an output field the session never acts on; in a how-to doc or runbook, a run of numbered steps that are fixed commands, API calls, or template copies, with no script it points to.
+A restatement reads as plain explanation until it sits beside the script, so this check reads the scripts the skill runs alongside the prose.
+Innocent: one invocation of the skill's own script with its arguments; a reference list of a CLI's commands the session picks among by judgment; a command inside a step that otherwise needs judgment; a few words naming what a script produces, enough for the session to know what to run and where its output lands; a doc step that needs judgment or Russell's own action.
+
+**A skill description states its trigger, briefly.**
+All installed skills' descriptions share one budget in the session's skill listing, and an over-budget listing drops whole descriptions, starting with the least-used skills.
+A `description` says what the skill does and when to load it, and the body carries the detail.
+Aim for 130 characters; go up to 200 when a session needs more trigger wording to match a request or to tell neighboring skills apart.
+**Check:** a frontmatter `description` over 200 characters, one over 130 whose extra length is not trigger wording, or one listing steps, mechanisms, or options that don't help decide whether to load the skill.
 
 **One concept, one canonical place; everywhere else points to it.**
 A concept gets a single home that states it in full; other sections of the same document, and closely-linked docs, reference that home rather than restating it.
@@ -83,8 +99,14 @@ When you name a canonical source - a registry, a config file, another doc - let 
 When a concept the document already covers is asserted again somewhere else - a second full explanation, or a partial re-listing that states the same facts in its own words - unify the two and have one cross-reference the other, so a later change touches one place instead of leaving copies that drift apart.
 The test is whether the second mention can drift from the first: a pointer or a recap that defers to the canonical spot can't, an independent restatement can.
 The same drift runs the other way too: when the canonical spot itself changes, any other mention elsewhere that assumed the old version is now the copy that's drifted, for the same reason an independent restatement would be, and needs updating to match.
-**Check:** the same concept asserted independently in two sections, or across two closely-linked docs, with neither deferring to the other - including two lists or definitions of the same thing whose wording already differs; a sentence naming a source as authoritative for X ("see Y for Z", "Y is the source of truth for Z") followed by an inline restatement of that same X; or any mention elsewhere in the document - a cross-reference, a heading pointer, a pronoun, a worked example, a restated detail - that assumed a fact, section, or heading a change just altered or removed.
-Innocent: a brief cross-reference or a one-line recap that points to the canonical explanation rather than re-deriving it; naming in a few words what a source covers; quoting one specific value the reader needs right now while pointing to the source for the rest.
+For skill prose, the closely-linked docs are every file in the skill's folder and every file the skill names, plus the always-loaded instruction files: the global `CLAUDE.md` and the `CLAUDE.md` of the repo the skill lives in.
+A skill that applies one of their rules points at it, unless the skill ships in a plugin other people install: their sessions load their own `CLAUDE.md` files rather than Russell's, so the skill keeps its own single home for the rule.
+A skill states its order once, in one numbered flow or run table, and any recap points back to it; a rule several steps apply has one named home those steps link to.
+A checklist, symptom list, or index over a skill's rules is a set of pointers: each entry names its check or symptom, links the rule's home, and carries only what is unique to the entry.
+An exception to a rule lives with the rule, so the rule's home states it in its scoped form.
+A pointer reaches only a reader that loads its target: when different sessions load different files of one skill, a rule's home is a file every session that applies the rule reads, and the prompt a script writes for a session is skill prose that points there like any other file.
+**Check:** the same concept asserted independently in two sections, or across two closely-linked docs, with neither deferring to the other - including two lists or definitions of the same thing whose wording already differs; a sentence naming a source as authoritative for X ("see Y for Z", "Y is the source of truth for Z") followed by an inline restatement of that same X; a file that says it doesn't restate a thing and then restates it; a skill restating a rule from an always-loaded `CLAUDE.md`, or a value a registry file holds, as its own; a checklist or symptom list whose entries restate the rules they index; a skill's order told in more than one view (an intro, a chart, a gates list, step summaries, a closing recap) where the views restate the steps rather than point to them; an absolute rule in one file ("never", "always", "only") with a scoped exception to it in another; a pointer to a home the reading session never loads; a script's prompt string that restates a rule instead of pointing to it; or any mention elsewhere in the document - a cross-reference, a heading pointer, a pronoun, a worked example, a restated detail - that assumed a fact, section, or heading a change just altered or removed.
+Innocent: a brief cross-reference or a one-line recap that points to the canonical explanation rather than re-deriving it; naming in a few words what a source covers; quoting one specific value the reader needs right now while pointing to the source for the rest; a skill in a plugin other people install keeping its own home for a rule Russell's `CLAUDE.md` files also state.
 
 **Keep a collaborator's exact wording.**
 When incorporating text a named collaborator wrote, use their words as written - it acknowledges the effort they put in.
@@ -104,14 +126,16 @@ Write "see the [incident report](URL)", never a bare `https://…` in prose.
 
 **Name the specific thing, not the category.**
 "token cost" not "cost", "the deploy" not "it".
+A noun that comes in kinds takes the word saying which kind when the point depends on it, even where a neighboring sentence implies it.
 **Check:** can you point at what each noun refers to without reading around it?
 
 **Say it plainly.**
-**Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.
+**Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms, a correspondent's idiom restated as your own words included; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.
+Innocent: the quoted contrast of readings that **State guidance positively** allows.
 Sentence length and rhythm are drafting judgment rather than a decidable check, so they stay in `document-authoring`.
 
 **State facts without editorializing.**
-**Check:** cheerful labels ("the good news is", "you're all set"); unsolicited reassurance, including a consoling frame invented on the writer's behalf about someone else's setback ("the effort wasn't wasted") rather than the writer's own actual reaction; hedging something already confirmed ("looks like", "turns out").
+**Check:** cheerful labels ("the good news is", "you're all set"); unsolicited reassurance, including a consoling frame invented on the writer's behalf about someone else's setback ("the effort wasn't wasted") rather than the writer's own actual reaction; a release from an apology or worry the recipient never voiced ("no apology needed"); hedging something already confirmed ("looks like", "turns out").
 
 **Bold lead-ins on bullets.**
 Start each bullet with a bold 4-7 word key phrase, then the detail.
@@ -120,7 +144,7 @@ A list of named people or entities (a per-contact status roster) bolds just the 
 
 **Plain words over corporate and AI filler.**
 Raise or mention something with "mention", "tell you about", or "let me know".
-**Check:** "flag", "flagging", "flagged" used to mean raising or mentioning something, "leverage" as a verb, "streamline", "as per", "kindly", "delve", "furthermore", "moreover", "I wanted to reach out", "I hope this message finds you well", "please don't hesitate to", "I'm excited to share", "honestly" as a hedge opener.
+**Check:** "flag", "flagging", "flagged" used to mean raising or mentioning something, "leverage" as a verb, "streamline", "as per", "kindly", "delve", "furthermore", "moreover", "I wanted to reach out", "I hope this message finds you well", "please don't hesitate to", "I'm excited to share", "honestly" as a hedge opener, "quick" as a softener ("quick question", "a quick find").
 
 **Semantic line breaks in markdown source.**
 Within a paragraph or a multi-sentence bullet, start each sentence on a new line.

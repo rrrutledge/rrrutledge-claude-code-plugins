@@ -68,9 +68,8 @@ def comment_on_card(card_id, text):
 
 
 def seal(folder):
+    worker_job.update_job(folder, lambda job: job.__setitem__("sealed", True))
     job = worker_job.read_job(folder)
-    job["sealed"] = True
-    worker_job.write_job(folder, job)
     missing = worker_job.missing_results(job)
     if missing:
         print(f"worker-done: job sealed; waiting on {len(missing)} worker(s): {', '.join(missing)}. "

@@ -10,10 +10,10 @@ Google App Password via GMAIL_ADDRESS/GMAIL_APP_PASSWORD, which carries no Gmail
 `--top=500` mailbox scan `enumerate()` and `still_in_inbox_ids()` run twice a cycle (`_list_inbox()` →
 `gmail.js --list-inbox-imap`), and every per-item read - `triage_text`, `screen_signal`, `capture`'s body
 fetch, `_fetch_body` - which fetch by the INBOX UID the scan already returned (`gmail.js --show-imap` /
-`--auth-imap`). Over the poller's ~5-minute cadence those calls would otherwise pin Gmail's per-user REST
-quota. `clear` and the draft/send path stay on the Gmail **REST API over OAuth** (GMAIL_OAUTH_CLIENT_ID/
+`--auth-imap`). Over the poller's feed cadence (keeper.py) those calls would otherwise pin Gmail's per-user
+REST quota. `clear` and the draft/send path stay on the Gmail **REST API over OAuth** (GMAIL_OAUTH_CLIENT_ID/
 SECRET, via the gmail skill's cached token): draft/send is low-volume, human-triggered, and wants the
-structured JSON and signature handling REST gives; `clear` is a single archive call per fyi/junk item, and
+structured JSON and signature handling REST gives; `clear` is a single archive call per cleared item, and
 REST label-removal archives predictably where Gmail's IMAP archive result would depend on a per-account
 "when deleted" setting - so `clear` keeps exact archive semantics without adding meaningful REST volume.
 
@@ -30,8 +30,9 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import (ProviderBase, ProviderError, run_node, slug, find_skill_script,  # noqa: E402
-                           node_failure_kind, parse_email_auth)
+from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
+                           node_failure_kind, parse_email_auth, parse_attachments, parse_inline_images,
+                           new_message_excerpt, drop_look_line, attachments_section, draft_body)
 
 
 class Provider(ProviderBase):
@@ -78,7 +79,7 @@ class Provider(ProviderBase):
     def _own_outbound_reply(m):
         """True for a message the account owner sent to other people that the Workspace account keeps in
         the inbox (russ@ISC files its own sent replies under INBOX, so they come back through the enumerate).
-        That is Russell's own outbound side of a conversation, not inbound mail to triage — dropping it here
+        That is Russell's own outbound side of a conversation, not inbound mail to triage - dropping it here
         keeps a long thread from re-queuing his every reply as its own item. A genuine self-note (he is the
         only recipient, so `toMe` is set) is preserved: it's a task he captured for himself, not a reply to
         someone else. `fromMe`/`toMe` come from gmail.js, which knows the account owner's own address."""
@@ -96,7 +97,7 @@ class Provider(ProviderBase):
         show = run_node([self.gmailjs, f"--show-imap={uid}"])
         if show.returncode != 0:
             return item.get("preview") or ""
-        return self._new_message_excerpt(show.stdout)
+        return new_message_excerpt(show.stdout)
 
     def screen_signal(self, item):
         """Surface this message's envelope-authentication verdict into the security screen payload. Runs
@@ -126,21 +127,7 @@ class Provider(ProviderBase):
         if not uid:
             return ""
         show = run_node([self.gmailjs, f"--show-imap={uid}"])
-        return self._new_message_excerpt(show.stdout) if show.returncode == 0 else ""
-
-    @staticmethod
-    def _new_message_excerpt(raw, limit=1500):
-        """From a `gmail.js --show` dump (Subject/From/To/Cc/Date header lines, then the body), keep the
-        header lines and the new message text, dropping the quoted reply chain. The To/Cc lines are kept
-        on purpose — they're how triage tells a message aimed at Russell from one where he's only a CC.
-        The quote chain begins at the first `On <date> … wrote:` attribution or the first `>`-quoted line."""
-        kept = []
-        for line in (raw or "").splitlines():
-            s = line.strip()
-            if s.startswith(">") or re.match(r"^On .*wrote:\s*$", s):
-                break
-            kept.append(line)
-        return "\n".join(kept).strip()[:limit]
+        return new_message_excerpt(show.stdout) if show.returncode == 0 else ""
 
     def thread_state(self, item):
         """The thread's messages (Russell's sent replies and any staged draft included, over REST, so
@@ -166,20 +153,34 @@ class Provider(ProviderBase):
         return {"messages": msgs, "hasDraft": any(m.get("isDraft") for m in msgs),
                 "listUnsubscribe": unsub, "link": self._web_link(item.get("id") or item.get("messageId"))}
 
-    def send_reply(self, item, body_file):
-        """Stage a reply in the thread (gmail.js appends the account's signature), then send exactly that
-        draft."""
-        message_id = item.get("id") or item.get("messageId")
-        staged = run_node([self.gmailjs, "--reply", f"--message-id={message_id}", f"--body-file={body_file}"])
-        m = re.search(r"^draft-id: (\S+)", staged.stdout or "", re.MULTILINE)
-        if staged.returncode != 0 or not m:
-            raise ProviderError(f"gmail reply draft failed: {(staged.stderr or staged.stdout).strip()[:300]}")
-        sent = run_node([self.gmailjs, "--send-draft", f"--draft-id={m.group(1)}"])
+    def find_message(self, message_id):
+        """This mailbox's copy of a message, by RFC822 Message-ID, wherever it is filed (All Mail), as an
+        item `thread_state` and `send_reply` accept; None when the mailbox doesn't hold it. A REST search,
+        so call it per item, never per listing. The copy carries no `uid`: that field is an INBOX UID on
+        the IMAP paths, and this copy may not be in the inbox at all."""
+        res = run_node([self.gmailjs, f"--search=rfc822msgid:{message_id.strip('<>')}", "--top=1", "--json"])
+        if res.returncode != 0:
+            raise ProviderError(f"gmail message lookup failed: {res.stderr.strip()[:300]}",
+                                kind=node_failure_kind(res.stderr))
+        try:
+            found = json.loads(res.stdout or "[]")
+        except ValueError:
+            raise ProviderError("gmail message lookup returned unreadable output")
+        if not found or not found[0].get("threadId"):
+            return None
+        return {**found[0], "uid": None}
+
+    def send_reply(self, item, draft_id):
+        """Read the staged draft as it stands, then send it."""
+        shown = run_node([self.gmailjs, f"--show-draft={draft_id}"])
+        if shown.returncode != 0:
+            raise ProviderError(f"gmail draft read failed: {shown.stderr.strip()[:300]}")
+        sent = run_node([self.gmailjs, "--send-draft", f"--draft-id={draft_id}"])
         if sent.returncode != 0:
             raise ProviderError(f"gmail reply send failed: {sent.stderr.strip()[:300]}")
         sent_id = re.search(r"^sent-id: (\S+)", sent.stdout or "", re.MULTILINE)
-        return {"draftId": m.group(1), "sentId": sent_id.group(1) if sent_id else None,
-                "threadId": item.get("threadId")}
+        return {"draftId": draft_id, "sentId": sent_id.group(1) if sent_id else None,
+                "threadId": item.get("threadId"), "text": draft_body(shown.stdout)}
 
     def still_in_inbox_ids(self):
         try:
@@ -189,24 +190,34 @@ class Provider(ProviderBase):
         return {m["id"] for m in msgs if m.get("id")}
 
     def clear(self, item):
-        """Archive an fyi/junk message at triage time (the provider CLEAR: `gmail.js --archive` removes it
-        from the inbox, keeping it in [Gmail]/All Mail - reversible and still searchable). Returns True on
-        success, False on failure - see ProviderBase.clear for why this is safe for the poller to call.
+        """Archive a message (the provider CLEAR: `gmail.js --archive` removes it from the inbox, keeping it
+        in [Gmail]/All Mail - reversible and still searchable). Returns True on success, False on failure -
+        see ProviderBase.clear for why this is safe for the poller to call.
 
         Stays on REST (by RFC822 Message-ID) while the per-item reads use IMAP: REST label-removal archives
         predictably, whereas the Gmail-IMAP archive result depends on a per-account "when deleted" setting;
-        and it's one call per fyi/junk item, so it isn't the recurring-read volume the IMAP move targets."""
+        and it's one call per cleared item, so it isn't the recurring-read volume the IMAP move targets."""
         res = run_node([self.gmailjs, f"--archive={item['id']}"])
         return res.returncode == 0
 
-    def stable_id(self, item):
-        # Timestamp to the second so two messages from the same sender with the same opening subject in
-        # the same minute don't collide and silently drop one. Mirrors the outlook-graph scheme.
+    def conversation_key(self, item):
+        thread = item.get("threadId")
+        return f"{self.name}|{thread}" if thread else None
+
+    def _readable_id(self, item):
         digits = "".join(c for c in (item.get("received") or "") if c.isdigit())
         recv = f"{digits[:8]}-{digits[8:14]}"  # YYYYMMDD-HHMMSS
-        sender = slug((item.get("fromAddress") or item.get("from") or "").split("@")[0])
-        subj3 = slug("-".join((item.get("subject") or "").split()[:3]))
-        return f"{self.name}-{recv}-{sender}-{subj3}".strip("-")[:72]
+        return readable_id(self.name, recv, (item.get("fromAddress") or item.get("from") or "").split("@")[0],
+                           "-".join((item.get("subject") or "").split()[:3]))
+
+    def stable_id(self, item):
+        # Tagged with the Message-ID, as outlook-graph is: two messages can share sender, second and subject.
+        # A message without one is listed as `seq-<n>`, a position that shifts, so it tags with its IMAP uid.
+        key = item.get("id") or ""
+        return tagged_id(self._readable_id(item), item.get("uid") if key.startswith("seq-") else key)
+
+    def legacy_ids(self, item):
+        return (self._readable_id(item),)
 
     def capture(self, item, iid, runtime_dir):
         items_dir = os.path.join(runtime_dir, "items")
@@ -218,10 +229,15 @@ class Provider(ProviderBase):
         uid = item.get("uid")
         show = run_node([self.gmailjs, f"--show-imap={uid}"]) if uid else None
         body = show.stdout if (show and show.returncode == 0) else "(could not load body)"
+        att_dir = os.path.join(items_dir, f"{iid}.attachments")
+        images = parse_inline_images(body)
+        if uid and (parse_attachments(body) or images):
+            run_node([self.gmailjs, f"--save-attachments-imap={uid}", f"--out-dir={att_dir}"])
+        body = drop_look_line(body)
         web_link = self._web_link(message_id)
         with open(email_file, "w", encoding="utf-8") as f:
             f.write(f"# {item.get('subject')}\n\nFrom: {item.get('from')}\nReceived: {item.get('received')}\n"
-                    f"Link: {web_link}\nMessageId: {message_id}\n\n---\n\n{body}\n")
+                    f"Link: {web_link}\nMessageId: {message_id}\n\n---\n\n{body}\n{attachments_section(att_dir, images)}")
         record = {
             "id": iid, "source": self.name, "triage": item["_bucket"], "kind": item.get("_kind"),
             "triageReason": item.get("_triageReason"),

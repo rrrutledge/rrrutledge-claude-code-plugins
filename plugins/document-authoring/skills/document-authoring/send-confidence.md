@@ -1,35 +1,57 @@
-# Send-confidence: scoring an outward draft
+# Send-confidence: scoring a draft
 
-The stage gate scores every outward draft it lets through; the drafting session supplies the reviewer's rule coverage and uncertain spots at mint, below.
-The scorer estimates how likely the draft is to need a change before Russell sends it, from the aspects of uncertainty described in `send-confidence/uncertainty-aspects.md`: how well the writing rules cover it, how much of its content the ask left open, whether its facts are backed, what's at stake, and how familiar the recipient is.
-Stage 1 only measures: no draft is gated on its score, and no score reaches Russell in a reply - it only ever surfaces in the weekly rollup's trend.
-Everything here is fail-open: a failed judge call or a scorer exception never blocks staging or the review receipt.
-What happens once he sends or discards the draft is `learn-from-send.md`.
+The stage gate logs every written outward draft it lets through and scores each one that has no slot left for Russell to fill.
+A proposed reaction is scored by the script that proposes it (Reactions, below), and a pull request is scored as a code draft (Pull requests, below).
+For a written draft, the drafting session supplies the reviewer's rule coverage and uncertain spots at mint (The session's part, below).
+For a message, the scorer estimates how likely the draft is to need a change before Russell sends it, from the aspects of uncertainty described in `send-confidence/uncertainty-aspects.md`: how well the writing rules cover it, how much of its content the ask left open, whether its facts are backed, what's at stake, and how familiar the recipient is.
+A written draft's score reaches Russell only through the weekly rollup's trend.
+Scoring is fail-open: a failed judge call or a scorer exception never blocks staging or the review receipt.
+What happens once he sends or discards a written draft is `learn-from-send.md`.
+
+## Which sends go out on their own
+
+`RECORDS` in `send-confidence/send_confidence_model.py` is the one list of what send-confidence may release without Russell.
+An artifact on a record goes out when it still is what was scored and passes the auto-send test (**The model and its weekly refit**, below).
+The comment above the table says how to add work to it, and the `going out without Russell` comment in `send-confidence/send_confidence.py` holds the path every type of artifact takes.
 
 ## How the gate scores a draft
 
-The gate logs every stage it lets through and scores any draft whose content has no score yet, in a background process, so the stage goes through immediately.
-That process builds the whole context itself:
-
-- **From the stage command:** the channel, recipient, thread, and account.
-- **From the review receipt:** the final `writing-review` round's rule coverage rating and the spots the rules didn't settle.
-- **From the session transcript:** the ask (every message Russell or the seed typed), the inputs (the tool results the session saw), and the count of his turns after the first.
-- **From the send-confidence log:** familiarity, as the number of other sessions that staged a draft to the same recipient.
+For a written draft, the gate logs every stage it lets through and writes a scored row, in a background process, for any draft whose content has none yet, so the stage goes through immediately.
+`send-confidence/send_confidence.py`'s docstring holds what that process reads.
 
 The scored row's draft id stays in the log, so the session records the outcome by the staged body file, per `learn-from-send.md`.
-A script that sends from inside its own process, where no PreToolUse hook fires, hands its stage to the gate with `verify_gate.py stage <body-file> --meta <meta.json>`.
-The meta file carries the channel, recipient, and thread, plus the script's own ask and inputs in place of a transcript; the command scores before returning, so the script can record the outcome right after.
-The drainer's acknowledgement sweep does this for every ack.
-A message that reaches Russell through no stage command has nothing for the gate to see, so it goes unscored and has no row for `learn-from-send.md`'s outcome step to record against.
+A message that reaches Russell through no stage command has nothing for the gate to see, so it has no row for `learn-from-send.md`'s outcome step to record against.
+
+## Reactions
+
+A proposed emoji reaction on Slack or in the default Gmail mailbox is a draft too, with message type `reaction`, where a written draft has type `words`.
+The drainer's `reaction.py` stages it, since a reaction has no body file for the gate and no prose for a writing review (the REACTION-PROPOSAL section of the drainer's `providers/slack-provider.md` or `providers/gmail-provider.md` has the `propose` command, and its `engine/reaction-proposal.md` what follows it).
+In a named Gmail mailbox, the `gmail` skill's `gmail.js --react` stages a draft instead.
+Its kind is `reaction`, set by the stager rather than judged from text, and the snapshot names the emoji and the message it goes on.
+No judge runs, so the stage scores at once, and the auto-send verdict decides whether the reaction goes out or goes to Russell (the module docstring of `send-confidence/send_confidence_model.py` holds how it is reached).
+His answer is the outcome, one of three: approving the emoji as proposed counts as sent as-is, choosing a different emoji counts as a full edit labelled `different-emoji` with both emoji recorded, and declining is a discard.
+
+## Pull requests
+
+A pull request is a draft too, with message type `code`; the gate scores every PR a `gh pr create` opens, reading the ask from the session transcript, so a code review's mint takes no `--rule-coverage`.
+`send-confidence/code_confidence.py`'s docstring holds what it measures and where its log lives, and `send-confidence/code-aspects.md` holds the judge's scales.
+The same docstring holds what each PR outcome means, how it is decided, and what records it.
+
+## The model and its weekly refit
+
+`score` in `send-confidence/send_confidence_model.py` defines the fields of a scored row's `model` block and the auto-send test.
+The coefficient file that scores every message with no record of its own comes from the weekly refit, a plain-code job:
+
+```
+python "<this doc's folder>/../../send-confidence/refit.py" [--dry-run] [--json]
+```
+
+The refit needs PyMC (`pip install pymc`) and samples with nutpie when it's installed (`pip install nutpie`); scoring reads the file with plain arithmetic and needs nothing beyond Python.
+`refit.py`'s docstring holds the full run, and every run appends its record to `refit-runs.jsonl` in the send-confidence log directory for the weekly report.
 
 ## The session's part: rate coverage at mint
 
-The one input only the session holds is the reviewer's rule coverage rating and uncertain spots, so they ride on the mint that already ends the review loop:
-
-```
-python ~/.claude/plugins/cache/*/document-authoring/*/hooks/verify_gate.py mint <body-file> --rule-coverage <1-5> --uncertain-spots-file <file>
-```
-
-(run the newest cached copy if several exist).
+The one input only the session holds is the reviewer's rule coverage rating and uncertain spots, so they ride on the mint that already ends the review loop.
+Invoke `writing-review` for its step 6 mint command, and add `--rule-coverage <1-5> --uncertain-spots-file <file>` to it.
 `--rule-coverage` is the final round's rule coverage rating, and `--uncertain-spots-file` holds its list of spots the rules didn't settle (write the list to a file first).
 The gate reads both off the receipt when the draft is staged.

@@ -2,16 +2,18 @@
 
     job.json        written by the coordinator: {"job": name, "card_id": Trello card or "",
                     "resume_command": the schedule-resume.py line that brings the coordinator back,
-                    "sealed": false, "workers": []}; spawn-session.py --worker-of appends each worker
+                    "sealed": false, "workers": []}; ensure-session.py --worker-of appends each worker
                     to "workers" as {"short_id", "slug", "result"}
     <slug>.md       one result file per worker, led by a `status: done | failed` front-matter line
     .resume.lock    created exclusively by whichever worker resumes the coordinator
 
-Used by spawn-session.py (register a worker) and worker-done.py (check results, resume once).
+Used by ensure-session.py (register a worker) and worker-done.py (check results, resume once).
 """
 import json
 import os
 import re
+
+import bg_session
 
 JOB_FILE = "job.json"
 LOCK_FILE = ".resume.lock"
@@ -31,14 +33,6 @@ def read_job(folder):
         return json.load(f)
 
 
-def write_job(folder, job):
-    """Replace job.json atomically, so a reader never sees a half-written file."""
-    tmp = _job_path(folder) + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(job, f, indent=2)
-    os.replace(tmp, _job_path(folder))
-
-
 def unique_slug(job, title):
     """A slug for this worker that no earlier worker in the job already holds."""
     taken = {w["slug"] for w in job.get("workers", [])}
@@ -53,11 +47,17 @@ def result_path(folder, slug):
     return os.path.join(folder, f"{slug}.md")
 
 
+def update_job(folder, mutate):
+    """Apply `mutate` to job.json under session-mgr's records lock, so a worker registering and the
+    coordinator sealing, each from its own process, never lose each other's change. Raises when job.json
+    can't be read or written."""
+    if not bg_session.update_record(_job_path(folder), mutate, load=lambda path: read_job(folder)):
+        raise OSError(f"could not write {_job_path(folder)}")
+
+
 def register_worker(folder, slug, short_id):
-    job = read_job(folder)
-    job.setdefault("workers", []).append(
-        {"short_id": short_id, "slug": slug, "result": result_path(folder, slug)})
-    write_job(folder, job)
+    update_job(folder, lambda job: job.setdefault("workers", []).append(
+        {"short_id": short_id, "slug": slug, "result": result_path(folder, slug)}))
 
 
 def result_status(path):

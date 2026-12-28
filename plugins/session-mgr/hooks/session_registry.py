@@ -1,12 +1,11 @@
 import json
 import os
 import sys
-import time
 import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "skills", "resume-sessions", "scripts"))
-from bg_session import is_background_session, remember_account  # noqa: E402
+from bg_session import is_background_session, records_lock, remember_account, update_record  # noqa: E402
 
 REGISTRY_DIR = os.path.expanduser("~/.claude/session-mgr")
 REGISTRY_PATH = os.path.join(REGISTRY_DIR, "live-sessions.json")
@@ -22,31 +21,18 @@ def load_registry():
         return {}
 
 
-def save_registry(registry):
-    os.makedirs(REGISTRY_DIR, exist_ok=True)
-    tmp_path = REGISTRY_PATH + f".tmp.{os.getpid()}"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(registry, f, indent=2)
-    os.replace(tmp_path, REGISTRY_PATH)
-
-
 def update_registry(mutate):
-    for attempt in range(5):
-        registry = load_registry()
-        mutate(registry)
-        try:
-            save_registry(registry)
-            return
-        except OSError:
-            if attempt == 4:
-                raise
-            time.sleep(0.05)
+    """Apply `mutate` to the registry under session-mgr's records lock, so sessions starting and ending
+    together, and launchers writing beside them, never lose each other's entry. Raises when the
+    registry can't be written, since a session missing from it is invisible to find-orphans."""
+    if not update_record(REGISTRY_PATH, mutate):
+        raise OSError(f"could not write {REGISTRY_PATH}")
 
 
 def find_claude_ancestor_pid():
     """Walk this hook process's own ancestry to find the claude.exe PID that launched it.
     A bare `claude` launch (no --resume/--session-id) exposes its session id neither on its
-    command line nor — confirmed empirically — in its own process environment (Claude Code
+    command line nor - confirmed empirically - in its own process environment (Claude Code
     only passes CLAUDE_CODE_SESSION_ID to the child processes it spawns, e.g. this hook and
     the Bash tool, never setting it on itself). Recording the launching PID directly lets
     find-orphans.py confirm such a session is still alive by PID liveness instead, sidestepping
@@ -88,20 +74,22 @@ def main():
         def add(registry):
             registry[session_id] = {
                 "cwd": cwd,
-                "started_at": datetime.datetime.now().isoformat(),
+                "started_at": datetime.datetime.now().astimezone().isoformat(),
                 "pid": pid,
                 "host_pid": host_pid,
             }
-        update_registry(add)
-        # Every session, on every account, runs this hook - so recording its account here is how
-        # the launcher and crash detection learn which accounts to read sessions from.
-        remember_account(os.environ.get("CLAUDE_CONFIG_DIR"))
+        # One hold of the records lock covers both writes, so the hook waits on it at most once.
+        with records_lock():
+            update_registry(add)
+            # Every session, on every account, runs this hook - so recording its account here is how
+            # the launcher and crash detection learn which accounts to read sessions from.
+            remember_account(os.environ.get("CLAUDE_CONFIG_DIR"))
     elif event == "SessionEnd":
-        # How a session ends decides whether it stays resumable. A deliberate end — /exit, /clear,
-        # logout, or the plugin's own self_close primitive (end-session.py) — deregisters the
+        # How a session ends decides whether it stays resumable. A deliberate end - /exit, /clear,
+        # logout, or the plugin's own self_close primitive (end-session.py) - deregisters the
         # session, so it is done. A tab closed abruptly with the window/tab X instead reports
         # reason "other"; for a real user tab (one carrying a host_pid) the entry is LEFT in place
-        # so find-orphans resumes it — the user parked the tab and wants it back. A reason-"other"
+        # so find-orphans resumes it - the user parked the tab and wants it back. A reason-"other"
         # end with no host_pid is a background/ephemeral session and deregisters like any deliberate
         # close, so those are never resurrected.
         reason = payload.get("reason")
@@ -109,7 +97,7 @@ def main():
         def resolve(registry):
             entry = registry.get(session_id)
             if reason == "other" and entry and entry.get("host_pid"):
-                return  # abrupt close of a real tab — keep it as a resumable orphan
+                return  # abrupt close of a real tab - keep it as a resumable orphan
             registry.pop(session_id, None)
         update_registry(resolve)
 

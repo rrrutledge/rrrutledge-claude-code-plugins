@@ -1,20 +1,20 @@
 // Read / draft / clear personal Gmail (or Google Workspace) mail via the Gmail REST API over OAuth.
 //
-// Auth: a single OAuth token (shared with filters.js) authorizes every operation — see gmail-oauth.js
+// Auth: a single OAuth token (shared with filters.js) authorizes every operation - see gmail-oauth.js
 // for the client and gmail-auth.js for the one-time sign-in. Secrets are the OAuth client id/secret in
 // GMAIL_OAUTH_CLIENT_ID / GMAIL_OAUTH_CLIENT_SECRET; the token caches to ~/.claude/gmail/oauth-token.json
 // and auto-refreshes, so this runs silently after the first consent. The account is whatever that token
-// authorizes (read from the profile) — no address env var needed.
+// authorizes (read from the profile) - no address env var needed.
 //
-// Multiple accounts: pass --account=<name> to operate on a second mailbox (its own token file — see
+// Multiple accounts: pass --account=<name> to operate on a second mailbox (its own token file - see
 // gmail-oauth.js); no flag = the default account. Every run asserts the token still authorizes the mailbox
 // it was set up for, so an operation can't land on the wrong account.
 //
 // Signature: optionally set GMAIL_SIGNATURE_HTML in the environment (an HTML snippet, e.g.
-// "Name<br>Title<br><a href=\"...\">...</a>"). When set, --draft-new and --reply append it to every
+// "Name<br>Title<br><a href=\"...\">...</a>"). When set, --draft-new, --reply, and --reply-all append it to every
 // staged draft (after a blank line; before the quoted original on replies) so it isn't retyped by hand.
 // The signature is per-account: with --account=<name>, the env var read is GMAIL_SIGNATURE_HTML_<NAME>
-// (uppercased) instead, so a second mailbox never inherits the default account's signature — an unset
+// (uppercased) instead, so a second mailbox never inherits the default account's signature - an unset
 // per-account var means no signature, which is the right default for staging a draft in someone else's box.
 //
 // List inbox:    node gmail.js --list-inbox [--top=50] [--json]
@@ -30,16 +30,26 @@
 //                 stay on the REST/OAuth path above, since that's not what's quota-constrained.)
 // List sent:     node gmail.js --list-sent [--top=50] [--json]
 //                (sent mail, newest-first; same output format as --list-inbox)
+// Sent since:    node gmail.js --sent-since=<YYYY-MM-DD> [--json]
+//                (every message sent on or after that day, oldest first, with its Message-ID, thread id,
+//                 In-Reply-To / References chain, To and Cc addresses, send time, and plain-text body;
+//                 read-only - the send-confidence outcome sweep matches staged drafts against it. Runs
+//                 over IMAP, so it needs GMAIL_ADDRESS + GMAIL_APP_PASSWORD like --list-inbox-imap and
+//                 reads the default account only)
 // Search:        node gmail.js --search=<query> [--folder=all|inbox|sent] [--top=50] [--json]
-//                (search for messages matching query; --folder defaults to "all" (All Mail — everything
+//                (search for messages matching query; --folder defaults to "all" (All Mail - everything
 //                 except Spam/Trash); --query is Gmail's own search syntax, matching headers + body;
-//                 newest-first)
+//                 newest-first; a hit that is an unsent draft is tagged [DRAFT - NOT SENT], isDraft in --json)
 // Show one:      node gmail.js --show=<message-id>
 //                (<message-id> is the RFC822 Message-ID header, e.g. <abc@mail.gmail.com>; looked up
-//                 across All Mail, so it shows whether the message is still in the inbox or archived)
+//                 across All Mail, so it shows whether the message is still in the inbox or archived,
+//                 then in Spam and Trash when All Mail has no match;
+//                 an "Attachments:" header line names each file attachment when it carries any, and an
+//                 "Inline images:" line each image of 10 KB or more the body shows: those are part of the
+//                 message, so a reader saves them and looks at them)
 // Auth headers:  node gmail.js --auth=<message-id>
 //                (emits a JSON object with the message's envelope-authentication headers as Gmail
-//                 stamped them — the raw Authentication-Results value(s) and any Received-SPF value(s),
+//                 stamped them - the raw Authentication-Results value(s) and any Received-SPF value(s),
 //                 plus the From. This is the SPF/DKIM/DMARC provenance the spoofable From: line can't
 //                 give; the drainer's security screen reads it per item. Looked up in All Mail like --show.)
 // Show one (IMAP):  node gmail.js --show-imap=<uid>
@@ -55,47 +65,73 @@
 //                (every message in one thread, oldest first: Gmail id, Message-ID, from, fromMe, sent
 //                 time, isDraft. <threadId> is the hex `threadId` --list-inbox-imap returns per item.
 //                 Read-only; the drainer's acknowledgement sweep reads it.)
-// List drafts:   node gmail.js --list-drafts [--top=30]
-// Save attachments: node gmail.js --save-attachments=<message-id> [--out-dir=<dir>]
+// List drafts:   node gmail.js --list-drafts [--top=30] [--json]
+//                (each draft's subject, recipient, and draft-id)
+// Show a draft:  node gmail.js --show-draft=<draft-id> [--out-dir=<dir>]
+//                (one draft as it stands in Drafts, edits made in Gmail included: headers, each file it
+//                 carries, and the HTML body; --out-dir also saves those files there. Read-only.)
+// Save attachments: node gmail.js --save-attachments=<message-id> [--content-only] [--out-dir=<dir>] [--name=<substring>]
 //                (downloads every attachment on a message to <dir> (default: cwd); looked up in All Mail
-//                 like --show. Prints each saved filename + size. Attachments with no filename are named
-//                 "attachment-N".)
-// Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote]
+//                 like --show; --content-only saves what --show names, leaving out signature icons;
+//                 --name keeps only attachments whose filename contains the substring
+//                 (case-insensitive). Prints each saved path + size. Attachments with no filename are named
+//                 "attachment-N", with an extension when they are images.)
+// Save attachments (IMAP): node gmail.js --save-attachments-imap=<uid> [--out-dir=<dir>] [--name=<substring>]
+//                (same as --save-attachments --content-only, fetched over IMAP by INBOX UID like
+//                 --show-imap, off the REST quota; the drainer's capture saves each item's attachments
+//                 this way.)
+// Draft a reply: node gmail.js --reply|--reply-all --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"]
+//                (--reply goes to the sender of the message named, threading off it; on your own message, to
+//                 its To recipients. --reply-all goes to everyone and threads off the thread's newest
+//                 message; --exclude goes only with it. Both print the draft's `to:` and `cc:`.
+//                 --subject replaces the default "Re: <original subject>" with the given text, used
+//                 verbatim, to start a related topic from an old thread, e.g. "New topic (was: Old
+//                 subject)"; the draft still threads on the original message's thread id and headers.)
 //                (stages a DRAFT reply in the thread; never sends; replaces any prior draft on the same
-//                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail, then the
-//                 reply threads off the NEWEST non-draft, non-emoji-reaction message in that message's
+//                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail; --reply-all
+//                 then threads off the NEWEST non-draft, non-emoji-reaction message in that message's
 //                 thread (it prints which one: subject, sender, send time), so a stale id from a filtered
 //                 search is corrected; --exact-message threads off the given id as-is. A reply to the
 //                 user's own message keeps its recipients instead of self. --to overrides the computed recipient (for
 //                 threading off a no-reply relay whose real correspondent is in Reply-To, e.g. a Google
 //                 "shared a file" notification). --exclude=<addr[,addr]> removes those addresses from the
 //                 computed To and CC (case-insensitive, matched on the bare address), to reply-all
-//                 without someone. --body-file is Markdown — bold, links, lists all work;
+//                 without someone. --bcc=<addr[,addr]> puts those addresses on BCC and takes them off
+//                 To and CC; for an email hand-off, --to=<new contact> --bcc=<introducer>.
+//                 --body-file is Markdown - bold, links, lists all work;
 //                 HTML tags pass through. Appends GMAIL_SIGNATURE_HTML, if set, after the body and before
 //                 the quoted original. --no-quote suppresses the auto-appended quoted original (threading
 //                 still set), for an interleaved reply where --body-file supplies its own quote with
 //                 responses spliced between the sender's lines.)
-// Draft new:     node gmail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md [--cc=c@z] [--attach=a.pdf,b.png] [--inline=s1.png,s2.png]
-//                (stages a fresh DRAFT; never sends; prints a draft-id. --body-file is Markdown — bold,
+// Draft new:     node gmail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md [--cc=c@z] [--bcc=d@w] [--attach=a.pdf,b.png] [--inline=s1.png,s2.png]
+//                (stages a fresh DRAFT; never sends; prints a draft-id. --body-file is Markdown - bold,
 //                 links, lists all work; HTML tags pass through. Appends GMAIL_SIGNATURE_HTML, if set,
 //                 after the body.)
 //                (--attach takes one path or a comma-separated list; files ride along as attachments.
 //                 --inline takes image paths the same way but embeds them in the body via cid: references
 //                 (rendered after the body text), so they show inline instead of as a file list. Inline
 //                 images render at about half the message width by default; --inline-width=<css width>
-//                 overrides it. Both flags may be combined.)
+//                 overrides it. Both flags may be combined. An image in the body file whose source is
+//                 a local file - `![alt](photo.jpg)` or `<img src="photo.jpg" width="400">` - is embedded
+//                 inline at that spot instead (relative paths resolve against the body file's folder;
+//                 wrap a path with spaces in <>). --reply, --reply-all, and --draft-new print one
+//                 `attachment: <absolute path>` line per file after the draft-id, an inline image
+//                 marked `(inline)`.)
+// React:         node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>] [--json]
+//                (stages a Gmail emoji reaction as a DRAFT for --send-draft; never sends; default emoji 👍;
+//                 --exclude drops recipients; --json prints {draftId, from}. See react() below.)
 // Send a draft:  node gmail.js --send-draft --draft-id=<draft-id>
-//                (promotes one already-staged draft: sends it, then removes it from Drafts — Gmail files
-//                 the sent copy in Sent. The <draft-id> is what --reply / --draft-new printed when it
-//                 staged the draft; its last line is `sent-id: <Gmail id>` of the sent message. SENDS REAL MAIL — only invoke on Russ's explicit per-message say-so
-//                 after he has reviewed that exact draft.)
+//                (promotes one already-staged draft: sends it, then removes it from Drafts - Gmail files
+//                 the sent copy in Sent. The <draft-id> is what --reply / --reply-all / --draft-new printed when it
+//                 staged the draft; its last line is `sent-id: <Gmail id>` of the sent message. SENDS REAL MAIL - invoke only as the document-authoring
+//                 skill's "When a message sends" allows.)
 // Delete a draft: node gmail.js --delete-draft=<draft-id>
-//                (discards one staged draft that's no longer wanted — e.g. the outreach it belonged to
+//                (discards one staged draft that's no longer wanted - e.g. the outreach it belonged to
 //                 was abandoned. Removes it from Drafts entirely; drafts have no other home, so this isn't
-//                 recoverable the way --archive is. The <draft-id> is the same id --reply / --draft-new
+//                 recoverable the way --archive is. The <draft-id> is the same id --reply / --reply-all / --draft-new
 //                 printed when the draft was staged.)
 // Archive one:   node gmail.js --archive=<message-id>
-//                (removes the message from the inbox but keeps it in All Mail — the way mail is cleared)
+//                (removes the message from the inbox but keeps it in All Mail - the way mail is cleared)
 // Auth glance:   node gmail.js --check
 //                (signs in and reports the inbox count; non-zero exit on auth failure)
 
@@ -110,12 +146,17 @@ module.paths.push(path.join(os.homedir(), '.claude', 'gmail', 'node_modules'));
 const { google } = require('googleapis');
 const { simpleParser } = require('mailparser');
 const { marked } = require('marked');
+const { renderBody, slashImagePaths, embedLocalImages, htmlToPlainText } = require('./markdown-body');
+const { DRAFT_BANNER, renderDraft } = require('./draft-view');
+const { contentFiles, savedNames, headerLines } = require('./content-files');
 const MailComposer = require('nodemailer/lib/mail-composer');
 const addressparser = require('nodemailer/lib/addressparser');
 const { withImap, exitIfStillRunningAfter } = require('./imap-client');
 const { getAuthedClient, assertAccountEmail, signInCommand, ACCOUNT_NAME } = require('./gmail-oauth');
-const { excludeAddresses } = require('./recipients');
-const { pickLatest } = require('./threading');
+const { fromAccount, replyRecipients } = require('./recipients');
+const { isDraft, isReaction, pickLatest, unfoldThreadHeaders, isSingleEmoji } = require('./threading');
+const { pickTextPart, partAsMime } = require('./body-part');
+const { credential } = require('./credential-env');
 
 const USER_ID = 'me';
 let gmail; // the Gmail API client, built in main() after auth so a sign-in error is reported cleanly.
@@ -156,36 +197,6 @@ function withSignature(html) {
     : 'GMAIL_SIGNATURE_HTML';
   const sig = process.env[envVar];
   return sig ? `${html}<br><br>${sig}` : html;
-}
-
-// nodemailer's MailComposer auto-generates a plain-text alternative when a mail object carries only
-// `html`, and that auto-generated part has been observed to silently drop whole paragraphs on a body
-// containing a deeply nested quoted history (the common Outlook-style "From:/Date:/To:" chain embedded
-// as literal HTML inside a <blockquote>) - the HTML part staged correctly, but `--show` and any other
-// reader of `parsed.text` saw a truncated message. Deriving text explicitly from the same html string
-// this function already built removes the mismatch: both MIME parts trace back to one source.
-// A link keeps its URL in the text part as "text (url)", so a plain-text reader can still follow it;
-// a list item keeps a "- " marker so the list still reads as one.
-function htmlToPlainText(html) {
-  return (html || '')
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (m, href, inner) => {
-      const label = inner.replace(/<[^>]+>/g, '').trim();
-      return !label || label === href || /^mailto:/i.test(href) ? (label || href) : `${label} (${href})`;
-    })
-    .replace(/<li(\s[^>]*)?>/gi, '- ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|blockquote|li|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
 }
 
 const addr = (a) => a ? `${a.name || ''} <${a.address}>`.trim() : '?';
@@ -241,15 +252,16 @@ async function account() {
 }
 
 // Resolve an RFC822 Message-ID header to Gmail's internal message id (or null). Searches All Mail (every
-// label except Spam/Trash), so it finds a message whether it's in the inbox, archived, or sent.
-async function findMessageId(messageId) {
-  const q = `rfc822msgid:${stripId(messageId)}`;
+// label except Spam/Trash), so it finds a message whether it's in the inbox, archived, or sent; a `scope`
+// of 'in:anywhere' widens it to Spam and Trash.
+async function findMessageId(messageId, scope = '') {
+  const q = `${scope} rfc822msgid:${stripId(messageId)}`.trim();
   const r = await gmail.users.messages.list({ userId: USER_ID, q, maxResults: 5 });
   const msgs = r.data.messages || [];
   return msgs.length ? msgs[0].id : null;
 }
 
-// Fetch one message's raw RFC822 and parse it — reused by every path that needs the full body, headers,
+// Fetch one message's raw RFC822 and parse it - reused by every path that needs the full body, headers,
 // or attachments (--show, --auth, --reply, --save-attachments). Also returns the message's threadId and
 // labels so callers that need them (reply threading) don't refetch.
 async function getParsed(gmailId) {
@@ -258,7 +270,7 @@ async function getParsed(gmailId) {
   return { parsed, threadId: r.data.threadId, labelIds: r.data.labelIds || [], internalDate: r.data.internalDate };
 }
 
-// Bounded-concurrency map — the enumerate/search/list-drafts paths fetch per-message metadata, and a
+// Bounded-concurrency map - the enumerate/search/list-drafts paths fetch per-message metadata, and a
 // small pool keeps that fast without tripping Gmail's per-user rate limits. Preserves input order.
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -293,6 +305,7 @@ async function metaItem(gmailId, acct) {
   return {
     id: hdr(idx, 'message-id') || `gmail-${gmailId}`,
     uid: gmailId,
+    threadId: r.data.threadId || '',
     subject: decodeMimeWords(hdr(idx, 'subject')) || '(no subject)',
     from: fromList(fromAddrs),
     fromAddress: fromAddrs[0] ? fromAddrs[0].address : '',
@@ -300,13 +313,16 @@ async function metaItem(gmailId, acct) {
     toMe: toAddrs.some(a => (a.address || '').toLowerCase() === acct),
     received,
     isRead: !labelIds.includes('UNREAD'),
+    isDraft: isDraft(r.data),
   };
 }
+
+const draftTag = (m) => m.isDraft ? '[DRAFT - NOT SENT] ' : '';
 
 function printListing(items, header) {
   console.log(header);
   for (const m of items) {
-    console.log(`\n--- ${m.received.slice(0, 16)}  |  ${m.isRead ? 'read ' : 'UNREAD'} | ${m.subject}`);
+    console.log(`\n--- ${m.received.slice(0, 16)}  |  ${m.isRead ? 'read ' : 'UNREAD'} | ${draftTag(m)}${m.subject}`);
     console.log(`    from: ${m.from}`);
     console.log(`    id:   ${m.id}`);
   }
@@ -330,7 +346,7 @@ async function listFolder(labelId, name) {
 // handling live in imap-client.js.
 function withGmailImap(fn) {
   const user = process.env.GMAIL_ADDRESS;
-  const pass = process.env.GMAIL_APP_PASSWORD;
+  const pass = credential('GMAIL_APP_PASSWORD');
   if (!user || !pass) {
     throw new Error('IMAP operations require GMAIL_ADDRESS and GMAIL_APP_PASSWORD in the environment.');
   }
@@ -338,7 +354,7 @@ function withGmailImap(fn) {
 }
 
 // IMAP counterpart to listFolder() above - same output shape (id/uid/subject/from/fromAddress/fromMe/
-// toMe/received/isRead), fetched via imapflow with a Google App Password instead of the REST API, so
+// toMe/received/isRead/isDraft), fetched via imapflow with a Google App Password instead of the REST API, so
 // the drainer poller's recurring enumeration doesn't touch the Gmail API quota (see this file's header
 // comment for why). Envelope + flags only, no body fetch, to keep it cheap. GMAIL_ADDRESS stands in for
 // the account() lookup above since there's no OAuth profile to read the address from over IMAP.
@@ -367,6 +383,7 @@ async function listInboxImap() {
             toMe: (e.to || []).some(a => (a.address || '').toLowerCase() === acct),
             received: d.toISOString ? d.toISOString() : String(d),
             isRead: m.flags ? m.flags.has('\\Seen') : false,
+            isDraft: m.flags ? m.flags.has('\\Draft') : false,
           });
         }
         out.reverse(); // fetch() walks the sequence range oldest-first; REST's --list-inbox is newest-first.
@@ -415,23 +432,29 @@ async function search() {
 
 // The --show text dump (Subject/From/To/[Cc]/Date header lines, a blank line, then the body with its
 // quoted chain intact) from a parsed message. Factored out so the REST --show and the IMAP --show-imap
-// emit byte-identical output from the same parsed object.
-function renderShow(parsed) {
+// emit the same output from the same parsed object, apart from `saveFlag`, which names the transport's
+// own save command in the inline-images line. An unsent draft opens with DRAFT_BANNER.
+function renderShow(parsed, saveFlag, draft = false) {
   const lines = [
+    ...(draft ? [DRAFT_BANNER] : []),
     `Subject: ${parsed.subject || ''}`,
     `From: ${parsed.from ? parsed.from.text : ''}`,
     `To: ${parsed.to ? parsed.to.text : ''}`,
   ];
   if (parsed.cc) lines.push(`Cc: ${parsed.cc.text}`);
   lines.push(`Date: ${parsed.date ? parsed.date.toISOString() : ''}`);
-  lines.push('\n' + (parsed.text || clean(parsed.html) || '(no body)'));
+  const account = ACCOUNT_NAME ? ` --account=${ACCOUNT_NAME}` : '';
+  lines.push(...headerLines(parsed.attachments, `\`node gmail.js ${saveFlag}${account} --out-dir=<dir>\``));
+  // An HTML-only message renders as its plain text: the drainer's triage reads only a leading excerpt
+  // of this body, and an HTML body's leading excerpt is all <style>.
+  lines.push('\n' + (parsed.text || htmlToPlainText(parsed.html) || '(no body)'));
   return lines.join('\n');
 }
 
-// The --auth JSON object — the envelope-authentication headers Gmail stamped onto the message — from a
+// The --auth JSON object - the envelope-authentication headers Gmail stamped onto the message - from a
 // parsed message. Authentication-Results carries the SPF/DKIM/DMARC verdicts (and the domains that
 // actually authenticated); Received-SPF carries the SPF check on its own. Both can appear more than once
-// (each relay adds its own), so headerLines is read directly to keep every instance — the value is the
+// (each relay adds its own), so headerLines is read directly to keep every instance - the value is the
 // header line with its "Name:" prefix stripped. Interpretation lives in the drainer's Python adapters, so
 // this just exposes the raw values. Factored out so REST --auth and IMAP --auth-imap emit the same object.
 function renderAuth(parsed) {
@@ -466,24 +489,105 @@ async function thread() {
       from: fromList(fromAddrs),
       fromMe: !!(fromAddrs[0] && (fromAddrs[0].address || '').toLowerCase() === acct),
       sent: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : '',
-      isDraft: (m.labelIds || []).includes('DRAFT'),
+      isDraft: isDraft(m),
     };
   });
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
-  for (const m of out) console.log(`${m.sent.slice(0, 16)}  ${m.isDraft ? '[DRAFT] ' : ''}${m.from}`);
+  for (const m of out) console.log(`${m.sent.slice(0, 16)}  ${draftTag(m)}${m.from}`);
+}
+
+// Every message sent on or after a day, oldest first, with what a matcher needs to pair it with the draft
+// it came from: Message-ID, Gmail thread id, the In-Reply-To / References chain, To and Cc addresses, the
+// send time, and the plain-text body with its quoted original still attached. Read-only; the
+// send-confidence outcome sweep reads it. It reads every body in the window, so it runs over IMAP like
+// the poller's reads, off the REST quota a bulk body fetch would exhaust.
+//
+// It downloads each message's text part alone and leaves attachments on the server: a few weeks of sent
+// mail with screenshots and PDFs attached runs to hundreds of megabytes, minutes of transfer over one
+// connection where any Gmail stall would fail the whole read. A dropped connection is retried from the
+// start with a growing pause, since a rerun of the text-only read costs seconds.
+const SENT_SINCE_RETRY_DELAYS_MS = [5 * 1000, 20 * 1000];
+
+async function sentSince() {
+  const day = String(args['sent-since']);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('--sent-since takes a YYYY-MM-DD day');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const sent = await readSentSince(day);
+      sent.sort((a, b) => a.sent.localeCompare(b.sent));
+      if (args.json) { console.log(JSON.stringify(sent, null, 2)); return; }
+      console.log(`${sent.length} message(s) sent since ${day}, oldest first:`);
+      for (const m of sent) console.log(`\n--- ${m.sent.slice(0, 16)} | to ${m.to.join(', ')}\n    id: ${m.id}`);
+      return;
+    } catch (e) {
+      if (attempt >= SENT_SINCE_RETRY_DELAYS_MS.length || /GMAIL_APP_PASSWORD|no Sent mailbox/.test(e.message)) throw e;
+      console.error(`Sent-mail read failed (${e.message}); retrying in ${SENT_SINCE_RETRY_DELAYS_MS[attempt] / 1000}s.`);
+      await new Promise(resolve => setTimeout(resolve, SENT_SINCE_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
+// One pass over the Sent mailbox: headers and body structure for every message in a single fetch, then the
+// chosen text part of each, one fetch per distinct part number (Gmail fails a whole FETCH that names a part
+// some message lacks, so messages are grouped by the part they need).
+async function readSentSince(day) {
+  const since = new Date(`${day}T00:00:00Z`);
+  const addrs = (list) => (list || []).map(a => (a.address || '').toLowerCase()).filter(Boolean);
+  const sent = [];
+  await withGmailImap(async c => {
+    const box = (await c.list()).find(b => b.specialUse === '\\Sent');
+    if (!box) throw new Error('no Sent mailbox found over IMAP');
+    const lock = await c.getMailboxLock(box.path);
+    try {
+      const uids = await c.search({ since }, { uid: true });
+      if (!uids || !uids.length) return;
+      const byPart = new Map();
+      const query = { envelope: true, bodyStructure: true, internalDate: true, threadId: true, headers: ['references', 'in-reply-to'] };
+      for await (const m of c.fetch(uids, query, { uid: true })) {
+        const e = m.envelope || {};
+        const when = m.internalDate || e.date;
+        if (!when || when < since) continue; // IMAP SINCE is day-granular in server time
+        const hdrs = await simpleParser(m.headers || '');
+        const item = {
+          id: e.messageId || `uid-${m.uid}`,
+          threadId: m.threadId ? BigInt(m.threadId).toString(16) : '',
+          inReplyTo: hdrs.inReplyTo || e.inReplyTo || '', references: hdrs.references ? [].concat(hdrs.references) : [],
+          to: addrs(e.to), cc: addrs(e.cc),
+          sent: new Date(when).toISOString(), text: '',
+        };
+        sent.push(item);
+        const picked = pickTextPart(m.bodyStructure);
+        if (!picked) continue;
+        if (!byPart.has(picked.part)) byPart.set(picked.part, new Map());
+        byPart.get(picked.part).set(String(m.uid), { item, picked });
+      }
+      for (const [part, wanted] of byPart) {
+        for await (const m of c.fetch([...wanted.keys()], { bodyParts: [part] }, { uid: true })) {
+          const entry = wanted.get(String(m.uid));
+          const raw = m.bodyParts && (m.bodyParts.get(part) || [...m.bodyParts.values()][0]);
+          if (!entry || !raw) continue;
+          const parsed = await simpleParser(partAsMime(entry.picked, raw));
+          entry.item.text = entry.picked.type === 'text/plain' ? parsed.text || '' : htmlToPlainText(parsed.html || '');
+        }
+      }
+    } finally { lock.release(); }
+  });
+  return sent;
 }
 
 async function show() {
-  const gid = await findMessageId(args.show);
+  // A message only in Spam or Trash (a sign-in code Gmail filed as spam) is shown too; All Mail goes first
+  // so a live copy wins over a discarded duplicate.
+  const gid = await findMessageId(args.show) || await findMessageId(args.show, 'in:anywhere');
   if (!gid) { console.log('Message not found.'); return; }
-  const { parsed } = await getParsed(gid);
-  console.log(renderShow(parsed));
+  const { parsed, labelIds } = await getParsed(gid);
+  console.log(renderShow(parsed, "--save-attachments=<this message's id> --content-only", isDraft({ labelIds })));
 }
 
 async function showImap() {
   const parsed = await fetchImap(args['show-imap']);
   if (!parsed) throw new Error(`Message with UID ${args['show-imap']} not found in INBOX via IMAP.`);
-  console.log(renderShow(parsed));
+  console.log(renderShow(parsed, "--save-attachments-imap=<this message's UID>"));
 }
 
 async function auth() {
@@ -501,26 +605,45 @@ async function authImap() {
 }
 
 async function saveAttachments() {
-  const gid = await findMessageId(args['save-attachments']);
-  if (!gid) { console.log('Message not found in inbox or All Mail.'); return; }
+  // Spam and Trash too, as --show reads them: its inline-images line names this command.
+  const gid = await findMessageId(args['save-attachments']) || await findMessageId(args['save-attachments'], 'in:anywhere');
+  if (!gid) { console.log('Message not found.'); return; }
   const { parsed } = await getParsed(gid);
-  const atts = parsed.attachments || [];
+  const all = parsed.attachments || [];
+  writeAttachments(args['content-only'] ? contentFiles(all) : all);
+}
+
+async function saveAttachmentsImap() {
+  const parsed = await fetchImap(args['save-attachments-imap']);
+  if (!parsed) throw new Error(`Message with UID ${args['save-attachments-imap']} not found in INBOX via IMAP.`);
+  writeAttachments(contentFiles(parsed.attachments));
+}
+
+// Write attachments to --out-dir, shared by --save-attachments, --save-attachments-imap, and --show-draft
+// so all name files the same way. --name matches the sender's file name, which keeps every repeat of one,
+// or the name the file is saved under.
+function writeAttachments(atts) {
   if (!atts.length) { console.log('Message has no attachments.'); return; }
   const outDir = args['out-dir'] ? String(args['out-dir']) : process.cwd();
   fs.mkdirSync(outDir, { recursive: true });
+  const nameFilter = args.name ? String(args.name).toLowerCase() : null;
+  const names = savedNames(atts);
+  let saved = 0;
   atts.forEach((a, i) => {
-    const name = a.filename || `attachment-${i + 1}`;
-    const dest = path.join(outDir, name);
+    if (nameFilter && ![a.filename, names[i]].some(n => String(n || '').toLowerCase().includes(nameFilter))) return;
+    const dest = path.join(outDir, names[i]);
     fs.writeFileSync(dest, a.content);
+    saved++;
     console.log(`Saved ${dest} (${a.content.length} bytes, ${a.contentType || 'unknown type'})`);
   });
+  if (!saved) console.log(`No attachment name contains "${args.name}".`);
 }
 
 async function listDrafts() {
   const top = parseInt(args.top || '30', 10);
   const r = await gmail.users.drafts.list({ userId: USER_ID, maxResults: top });
   const drafts = r.data.drafts || [];
-  if (!drafts.length) { console.log('No drafts.'); return; }
+  if (!drafts.length) { console.log(args.json ? '[]' : 'No drafts.'); return; }
   const out = await mapLimit(drafts, 10, async (d) => {
     const g = await gmail.users.drafts.get({ userId: USER_ID, id: d.id, format: 'metadata' });
     const idx = indexHeaders(g.data.message && g.data.message.payload && g.data.message.payload.headers);
@@ -534,11 +657,29 @@ async function listDrafts() {
   });
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   console.log(`${out.length} draft(s):`);
-  for (const m of out) console.log(`\n--- ${m.subject}\n    to: ${m.to}`);
+  for (const m of out) console.log(`\n--- ${m.subject}\n    to: ${m.to}\n    draft-id: ${m.id}`);
+}
+
+async function showDraft() {
+  const draftId = args['show-draft'];
+  if (typeof draftId !== 'string') throw new Error('--show-draft requires =<draft-id>');
+  let raw;
+  try {
+    const r = await gmail.users.drafts.get({ userId: USER_ID, id: draftId, format: 'raw' });
+    raw = r.data.message.raw;
+  } catch (e) {
+    const status = e.code || (e.response && e.response.status);
+    if (status !== 404) throw e;
+    throw new Error(`No draft with id ${draftId} in Drafts (sent or deleted?). Run --list-drafts for the drafts there now.`);
+  }
+  // skipImageLinks keeps `cid:` references in the HTML; mailparser otherwise inlines each image as data.
+  const parsed = await simpleParser(Buffer.from(raw, 'base64url'), { skipImageLinks: true });
+  console.log(renderDraft(parsed));
+  if (args['out-dir'] && (parsed.attachments || []).length) writeAttachments(parsed.attachments);
 }
 
 function inlineList() {
-  // --inline=<path[,path]> — images embedded in the body via cid: references (see inlineImagesHtml),
+  // --inline=<path[,path]> - images embedded in the body via cid: references (see inlineImagesHtml),
   // so they render in-line where the reader is looking rather than as a file list at the bottom. Each
   // gets a stable index-based cid so attachments() and inlineImagesHtml() agree on the same reference.
   //
@@ -546,7 +687,7 @@ function inlineList() {
   // for the review-then-send-in-the-web-UI path: when someone opens an API-created draft in Gmail's
   // compose editor and clicks Send, Gmail re-serializes the whole message. With an arbitrary cid (and no
   // matching X-Attachment-Id, added in attachments()), that re-serialization blanks the image's
-  // Content-ID, demotes it from inline to a plain attachment, and orphans the <img> reference — so the
+  // Content-ID, demotes it from inline to a plain attachment, and orphans the <img> reference - so the
   // image renders in the draft but is broken in the Sent copy and for the recipient. Matching Gmail's
   // native ii_ + X-Attachment-Id shape makes the editor recognize the part as a real inline image and
   // preserve the cid link through send. Verified empirically against live Sent copies.
@@ -569,33 +710,56 @@ function inlineImagesHtml() {
   ).join('');
 }
 
-function attachments() {
-  // --attach=<path[,path]> — regular file attachments (comma-separated for several). --inline=<path[,path]>
-  // — images cid-embedded in the body instead. Both flags may be used together.
+function attachments(bodyImages) {
+  // --attach=<path[,path]> - regular file attachments (comma-separated for several). --inline=<path[,path]>
+  // - images cid-embedded after the body text; bodyImages - images the body file places itself (see
+  // renderBodyFile). All three may be used together.
   const regular = args.attach
     ? String(args.attach).split(',').map(s => s.trim()).filter(Boolean).map(p => ({ filename: path.basename(p), path: p }))
     : [];
   // X-Attachment-Id must equal the Content-ID (the cid) so Gmail's compose editor keeps the image inline
-  // when it re-serializes the message on send — see inlineList() for the full rationale.
-  const inline = inlineList().map(a => ({ ...a, contentDisposition: 'inline', headers: { 'X-Attachment-Id': a.cid } }));
+  // when it re-serializes the message on send - see inlineList() for the full rationale.
+  const inline = [...inlineList(), ...bodyImages]
+    .map(a => ({ ...a, contentDisposition: 'inline', headers: { 'X-Attachment-Id': a.cid } }));
   const all = [...regular, ...inline];
   return all.length ? all : undefined;
 }
 
-// Build the outgoing RFC822 MIME (a Buffer) with MailComposer — transport-independent; the Gmail API
+// One `attachment: <absolute path>` line per file a staged draft carries, an inline image marked
+// `(inline)`, so the session presenting the draft can send each file to Russ's device without
+// re-deriving the list.
+function printAttachmentLines(bodyImages) {
+  const inlineByPath = new Map();
+  for (const a of attachments(bodyImages) || []) {
+    const p = path.resolve(a.path);
+    inlineByPath.set(p, inlineByPath.get(p) || !!a.cid);
+  }
+  for (const [p, inline] of inlineByPath) console.log(`attachment: ${p}${inline ? ' (inline)' : ''}`);
+}
+
+// Render the --body-file Markdown to HTML, embedding each local image it places (`![alt](photo.jpg)` or
+// `<img src="photo.jpg">`) inline at that spot. A relative image path resolves against the body file's folder.
+function renderBodyFile() {
+  const md = fs.readFileSync(args['body-file'], 'utf8');
+  return embedLocalImages(renderBody(slashImagePaths(md), marked), path.dirname(args['body-file']));
+}
+
+// Build the outgoing RFC822 MIME (a Buffer) with MailComposer - transport-independent; the Gmail API
 // takes it base64url-encoded as the draft/message `raw`. htmlToPlainText supplies the text alternative;
 // In-Reply-To/References thread a reply.
-async function buildMime({ to, cc, subject, html, inReplyTo, references }) {
+async function buildMime({ to, cc, bcc, subject, html, inReplyTo, references, bodyImages }) {
   const styledHtml = withDefaultFont(html);
   const mail = {
-    from: await account(), to, cc, subject,
+    from: await account(), to, cc, bcc, subject,
     html: styledHtml,
     text: htmlToPlainText(styledHtml),
-    attachments: attachments(),
+    attachments: attachments(bodyImages),
     inReplyTo: inReplyTo ? `<${stripId(inReplyTo)}>` : undefined,
     references,
   };
-  return new MailComposer(mail).compile().build();
+  const node = new MailComposer(mail).compile();
+  node.keepBcc = true; // MailComposer leaves Bcc out of the built message; Gmail reads it from the draft.
+  return node.build();
 }
 
 // Create a draft from built MIME, threading it onto threadId when given so Gmail files it in the same
@@ -609,7 +773,7 @@ async function createDraft(rawBuffer, threadId) {
 
 async function dropDraftsInThread(threadId) {
   // Before staging a fresh reply, remove any prior draft on the same thread so only one draft per thread
-  // ever exists — kills the "opened the wrong (stale) draft" hazard. drafts.list carries each draft's
+  // ever exists - kills the "opened the wrong (stale) draft" hazard. drafts.list carries each draft's
   // message.threadId, so matching by thread is a single list call plus a delete per stale draft.
   if (!threadId) return 0;
   const r = await gmail.users.drafts.list({ userId: USER_ID, maxResults: 500 });
@@ -618,11 +782,96 @@ async function dropDraftsInThread(threadId) {
   return stale.length;
 }
 
+// Every address of the account: its primary one plus every send-as alias.
+async function sendAsAddresses(acct) {
+  const sendAs = (await gmail.users.settings.sendAs.list({ userId: USER_ID })).data.sendAs || [];
+  return { sendAs, own: new Set([acct, ...sendAs.map(s => (s.sendAsEmail || '').toLowerCase())]) };
+}
+
+// The account owner's display name, for a From line and the reaction fallback's "<name> reacted via Gmail".
+// The send-as setting's name is often blank (Gmail then uses the Google account's name, which the granted
+// scopes can't read), so the name on the newest sent message stands in, and the bare address after that.
+// `sendAs` is the account's send-as list.
+async function senderName(acct, sendAs) {
+  const setting = (sendAs.find(s => (s.sendAsEmail || '').toLowerCase() === acct) || {}).displayName;
+  if (setting) return setting;
+  const sent = await gmail.users.messages.list({ userId: USER_ID, labelIds: ['SENT'], maxResults: 10 });
+  for (const m of sent.data.messages || []) {
+    const r = await gmail.users.messages.get({ userId: USER_ID, id: m.id, format: 'metadata', metadataHeaders: ['From'] });
+    const from = parseAddrs(hdr(indexHeaders(r.data.payload && r.data.payload.headers), 'from'))[0];
+    // A message composed through the API carries the bare address as its name; skip those.
+    if (from && from.name && !from.name.includes('@') && from.address.toLowerCase() === acct) return from.name;
+  }
+  return acct;
+}
+
+// Stage a Gmail emoji reaction to one message as a draft, for --send-draft to send. A reaction is an
+// ordinary threaded reply whose multipart/alternative carries a text/vnd.google.email-reaction+json part
+// ({"emoji", "version": 1}) between a plain-text and an HTML fallback - the exact shape Gmail's own
+// reaction button sends. How each client shows it is in SKILL.md.
+// It reacts to the given message as-is, since the reaction belongs to that message, and leaves any other
+// draft on the thread alone, so a reply drafted alongside it survives.
+// It refuses the messages Gmail's own UI won't react to - one the account sent, a mailing-list message,
+// one the account got only by Bcc, one with more than 20 recipients - since there the fallback email
+// would land on everyone - and a message that is itself a reaction.
+// It sends from whichever of the account's addresses the message was sent to, as Gmail's own button does.
+async function react() {
+  if (typeof args.react !== 'string') throw new Error('--react requires =<message-id>');
+  const emoji = args.emoji === undefined ? '👍' : String(args.emoji);
+  if (!isSingleEmoji(emoji)) throw new Error(`--emoji must be exactly one emoji (got "${emoji}")`);
+  const gid = await findMessageId(args.react);
+  if (!gid) throw new Error('Message to react to not found in inbox or All Mail.');
+  const { parsed: orig, threadId } = await getParsed(gid);
+  const acct = await account();
+  const { sendAs, own } = await sendAsAddresses(acct);
+  if (fromAccount(orig, own)) throw new Error('That message is your own; Gmail reactions go on a message someone else sent.');
+  if (!orig.messageId) throw new Error('That message has no Message-ID, so a reaction has nothing to attach to.');
+  if (orig.headers.has('list-id')) throw new Error('That message came through a mailing list; Gmail does not take reactions on list mail.');
+  const origRecips = [...(orig.to ? orig.to.value : []), ...(orig.cc ? orig.cc.value : [])].map(a => (a.address || '').toLowerCase()).filter(Boolean);
+  if (!origRecips.some(a => own.has(a))) throw new Error('This account is not in that message\'s To or Cc (a Bcc or list copy), so Gmail does not take a reaction on it.');
+  if (new Set(origRecips).size > 20) throw new Error('That message has more than 20 recipients; Gmail does not take reactions on it.');
+  const full = await gmail.users.messages.get({ userId: USER_ID, id: gid, format: 'full' });
+  if (isReaction(full.data.payload)) throw new Error('That message is itself an emoji reaction; react to the message it answers instead.');
+  const me = origRecips.find(a => own.has(a));
+  const name = await senderName(me, sendAs);
+  const when = orig.date ? orig.date.toUTCString() : '';
+  const origFrom = orig.from ? orig.from.text : '';
+  const aboutUrl = 'https://www.google.com/gmail/about/';
+  const text = `${emoji}\n\n${name} reacted via Gmail\n<${aboutUrl}>\n\nOn ${when}, ${origFrom} wrote:\n\n` +
+    (orig.text || htmlToPlainText(orig.html)).trimEnd().split('\n').map(l => `> ${l}`).join('\n') + '\n';
+  const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const html = `<div><p style="font-size:50px;margin-top:0;margin-bottom:0">${escape(emoji)}</p>` +
+    `<p style="margin-top:10px;margin-bottom:0">${escape(name)} reacted via <a href="${aboutUrl}">Gmail</a></p></div>` +
+    `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On ${escape(when)}, ${escape(origFrom)} wrote:<br></div>` +
+    `<blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex">` +
+    `${orig.html || escape(orig.text || '').replace(/\n/g, '<br>')}</blockquote></div>`;
+  const { to, cc } = replyRecipients(orig, { own, exclude: args.exclude, reaction: true });
+  if (!to) throw new Error('--exclude removed the message\'s sender; a reaction goes to the person who wrote it.');
+  const subject = /^re:/i.test(orig.subject || '') ? orig.subject : `Re: ${orig.subject || ''}`;
+  const raw = await new MailComposer({
+    from: { name, address: me }, to, cc: cc || undefined, subject,
+    inReplyTo: `<${stripId(orig.messageId)}>`,
+    references: [orig.references, orig.messageId].flat().filter(Boolean).join(' '),
+    alternatives: [
+      { contentType: 'text/plain; charset=utf-8', content: text },
+      { contentType: 'text/vnd.google.email-reaction+json; charset=utf-8', content: JSON.stringify({ emoji, version: 1 }, null, 2) },
+      { contentType: 'text/html; charset=utf-8', content: html },
+    ],
+  }).compile().build();
+  const draftId = await createDraft(unfoldThreadHeaders(raw), threadId);
+  if (args.json) { console.log(JSON.stringify({ draftId, from: ((orig.from && orig.from.value[0].address) || '').toLowerCase() })); return; }
+  console.log(`Reaction ${emoji} staged in Drafts on "${clean(orig.subject).slice(0, 60)}" from ${origFrom}, to ${[to, cc].filter(Boolean).join(', ')}. Never sent.`);
+  console.log(`draft-id: ${draftId}`);
+}
+
 async function reply() {
   if (!args['message-id'] || !args['body-file']) {
-    throw new Error('--reply requires --message-id and --body-file');
+    throw new Error('--reply and --reply-all require --message-id and --body-file');
   }
-  const html = marked.parse(fs.readFileSync(args['body-file'], 'utf8'));
+  const all = !!args['reply-all'];
+  if (all && args.reply) throw new Error('--reply and --reply-all each choose the recipients; pass one');
+  if (!all && args.exclude) throw new Error('--exclude narrows a --reply-all');
+  const { html, inline: bodyImages } = renderBodyFile();
   let gid = await findMessageId(args['message-id']);
   if (!gid) throw new Error('Original message not found in inbox or All Mail.');
   const givenGid = gid;
@@ -631,7 +880,8 @@ async function reply() {
   const acct = await account();
   // Thread off the newest real message in the thread, not the id handed in: a correspondent-filtered search
   // hides later messages (including our own), so the given id is often stale. --exact-message keeps the given id.
-  if (!args['exact-message']) {
+  // --reply answers the message named, so it threads off that one.
+  if (!args['exact-message'] && all) {
     const t = await gmail.users.threads.get({ userId: USER_ID, id: threadId, format: 'full' });
     const latest = pickLatest(t.data.messages);
     if (latest && latest.id !== gid) {
@@ -650,58 +900,42 @@ async function reply() {
     `<blockquote style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">` +
     `${orig.html || (orig.text || '').replace(/\n/g, '<br>')}</blockquote>`;
   const refs = [orig.references, orig.messageId].flat().filter(Boolean).join(' ');
-  const subject = /^re:/i.test(orig.subject || '') ? orig.subject : `Re: ${orig.subject || ''}`;
+  const subject = args.subject ? String(args.subject) : /^re:/i.test(orig.subject || '') ? orig.subject : `Re: ${orig.subject || ''}`;
+  // Looked up before any earlier draft is deleted, so a failed lookup loses nothing.
+  const { own } = await sendAsAddresses(acct);
   const dropped = await dropDraftsInThread(threadId);
-  // Pick recipients by who wrote the message we're answering:
-  // - normal reply (someone else's message): To = its sender; CC = its other To+CC recipients.
-  // - follow-up to our OWN sent message (the most-recent message is ours): keep its recipients, so the
-  //   nudge goes to the people we wrote to (To/CC) rather than back to ourselves.
-  const fromSelf = orig.from && orig.from.value.some(
-    a => a.address && a.address.toLowerCase() === acct);
-  // When From is a relay/group address (e.g. a Google "shared a file" notification, or Google Groups'
-  // "'X' via <Group>" rewrite of an external sender), the real correspondent is usually in Reply-To -
-  // prefer it automatically. --to still overrides both, for the cases a Reply-To doesn't catch.
-  const to = args.to
-    ? args.to
-    : (fromSelf
-        ? (orig.to ? fromList(orig.to.value) : '')
-        : ((orig.replyTo && orig.replyTo.text) ? orig.replyTo.text : (orig.from ? orig.from.text : '')));
-  const ccSource = fromSelf
-    ? (orig.cc ? orig.cc.value : [])
-    : [...(orig.to ? orig.to.value : []), ...(orig.cc ? orig.cc.value : [])];
-  const allRecips = ccSource
-    .map(a => a.address).filter(a => a && a.toLowerCase() !== acct);
-  const ccList = args.cc
-    ? [...new Set([args.cc, ...allRecips])].join(', ')
-    : allRecips.join(', ');
-  // --exclude drops the listed addresses from the computed To and CC (a reply-all that leaves someone off).
-  const toFinal = args.exclude ? excludeAddresses(to, args.exclude) : to;
-  const ccFinal = args.exclude ? excludeAddresses(ccList, args.exclude) : ccList;
+  const { to: toFinal, cc: ccFinal } = replyRecipients(orig, {
+    own, to: args.to, cc: args.cc, bcc: args.bcc, exclude: args.exclude, senderOnly: !all,
+  });
   const raw = await buildMime({
-    to: toFinal, cc: ccFinal || undefined, subject, html: withSignature(html + inlineImagesHtml()) + (args['no-quote'] ? '' : quoted),
-    inReplyTo: orig.messageId, references: refs,
+    to: toFinal, cc: ccFinal || undefined, bcc: args.bcc, subject, html: withSignature(html + inlineImagesHtml()) + (args['no-quote'] ? '' : quoted),
+    inReplyTo: orig.messageId, references: refs, bodyImages,
   });
   const draftId = await createDraft(raw, threadId);
   const note = dropped ? ` (replaced ${dropped} prior draft on this thread)` : '';
   console.log(`Draft reply staged in Drafts (re: "${clean(subject).slice(0, 60)}")${note}. Review in Gmail; never sent.`);
   console.log(`draft-id: ${draftId}`);
+  console.log(`to: ${toFinal || '(none)'}`);
+  console.log(`cc: ${ccFinal || '(none)'}`);
+  printAttachmentLines(bodyImages);
 }
 
 async function draftNew() {
   if (!args.to || !args.subject || !args['body-file']) {
     throw new Error('--draft-new requires --to, --subject, and --body-file');
   }
-  const html = marked.parse(fs.readFileSync(args['body-file'], 'utf8'));
-  const raw = await buildMime({ to: args.to, cc: args.cc || undefined, subject: args.subject, html: withSignature(html + inlineImagesHtml()) });
+  const { html, inline: bodyImages } = renderBodyFile();
+  const raw = await buildMime({ to: args.to, cc: args.cc || undefined, bcc: args.bcc, subject: args.subject, html: withSignature(html + inlineImagesHtml()), bodyImages });
   const draftId = await createDraft(raw, null);
   console.log(`Draft staged in Drafts to ${args.to}. Review in Gmail; never sent.`);
   console.log(`draft-id: ${draftId}`);
+  printAttachmentLines(bodyImages);
 }
 
 async function sendDraft() {
   // Promote ONE staged draft to a real send: drafts.send transmits it and removes it from Drafts (Gmail
-  // files the sent copy in Sent). This is the only path that emits real mail — gated upstream on Russ's
-  // explicit per-message instruction after he reviewed this draft.
+  // files the sent copy in Sent). This is the only path that emits real mail; when it may run is the
+  // document-authoring skill's "When a message sends".
   if (!args['draft-id']) throw new Error('--send-draft requires --draft-id (the id printed when the draft was staged)');
   const draftId = String(args['draft-id']);
   let subject = '', rcpt = [];
@@ -709,7 +943,7 @@ async function sendDraft() {
     const g = await gmail.users.drafts.get({ userId: USER_ID, id: draftId, format: 'metadata' });
     const idx = indexHeaders(g.data.message && g.data.message.payload && g.data.message.payload.headers);
     subject = decodeMimeWords(hdr(idx, 'subject'));
-    rcpt = [...parseAddrs(hdrAll(idx, 'to')), ...parseAddrs(hdrAll(idx, 'cc'))].map(a => a.address).filter(Boolean);
+    rcpt = ['to', 'cc', 'bcc'].flatMap(h => parseAddrs(hdrAll(idx, h))).map(a => a.address).filter(Boolean);
   } catch (e) {
     throw new Error(`No draft with id ${draftId} in Drafts. Re-stage the draft and use the draft-id it prints. (${e.message})`);
   }
@@ -734,7 +968,7 @@ async function deleteDraft() {
 async function archive() {
   const gid = await findMessageId(args.archive);
   if (!gid) { console.log('Message not found (already cleared?).'); return; }
-  // Removing the INBOX label leaves the message in All Mail — Gmail's archive. Unlike Trash there's no
+  // Removing the INBOX label leaves the message in All Mail - Gmail's archive. Unlike Trash there's no
   // 30-day purge timer; the message just leaves the inbox. A no-op if it's already out of the inbox.
   await gmail.users.messages.modify({ userId: USER_ID, id: gid, requestBody: { removeLabelIds: ['INBOX'] } });
   console.log(`Archived (left the inbox, kept in All Mail) id ${stripId(args.archive).slice(0, 40)}.... Find it in All Mail or search.`);
@@ -747,14 +981,14 @@ async function check() {
 }
 
 // Surface API/auth failures with an actionable hint. An insufficient-scope or invalid-grant error means
-// the cached token predates a scope change (or was revoked) — the fix is re-running the one-time sign-in.
+// the cached token predates a scope change (or was revoked) - the fix is re-running the one-time sign-in.
 function describeError(e) {
   const data = e.response && e.response.data;
   let msg = e.message;
   if (data && data.error) msg = data.error.message || data.error_description || data.error || msg;
   const blob = `${msg} ${JSON.stringify(data || {})}`;
   if (/insufficient|scope|invalid_grant|unauthorized/i.test(blob) && !msg.includes('gmail-auth.js')) {
-    return `${msg} — sign in again, then retry: ${signInCommand()}`;
+    return `${msg} - sign in again, then retry: ${signInCommand()}`;
   }
   return msg;
 }
@@ -764,22 +998,30 @@ function describeError(e) {
 const IMAP_RUN_DEADLINE_MS = 75 * 1000;
 
 (async () => {
-  if (args['list-inbox-imap'] || args['show-imap'] || args['auth-imap']) {
+  // A valueless one would be ignored, leaving visible a person meant to be hidden or dropped.
+  for (const flag of ['bcc', 'exclude']) {
+    if ([true, ''].includes(args[flag])) throw new Error(`--${flag} requires =<addr[,addr]>`);
+  }
+  if (args['list-inbox-imap'] || args['show-imap'] ||args['auth-imap'] || args['save-attachments-imap']) {
     exitIfStillRunningAfter(IMAP_RUN_DEADLINE_MS, 'IMAP operation');
   }
   if (args['list-inbox-imap']) return await listInboxImap(); // IMAP paths below - no REST/OAuth client needed
   if (args['show-imap']) return await showImap();
   if (args['auth-imap']) return await authImap();
+  if (args['save-attachments-imap']) return await saveAttachmentsImap();
+  if (args['sent-since']) return await sentSince();
   const authClient = getAuthedClient();
   gmail = google.gmail({ version: 'v1', auth: authClient });
   await assertAccountEmail(authClient); // wrong-mailbox guard before any REST operation runs
   if (args['list-inbox']) return await listFolder('INBOX', 'INBOX');
   if (args['list-drafts']) return await listDrafts();
+  if (args['show-draft']) return await showDraft();
   if (args['save-attachments']) return await saveAttachments();
   if (args.show) return await show();
   if (args.auth) return await auth();
   if (args.thread) return await thread();
-  if (args.reply) return await reply();
+  if (args.reply || args['reply-all']) return await reply();
+  if (args.react) return await react();
   if (args['draft-new']) return await draftNew();
   if (args['send-draft']) return await sendDraft();
   if (args['delete-draft']) return await deleteDraft();
@@ -787,5 +1029,5 @@ const IMAP_RUN_DEADLINE_MS = 75 * 1000;
   if (args['list-sent']) return await listFolder('SENT', 'Sent Mail');
   if (args.search) return await search();
   if (args.check) return await check();
-  throw new Error('Specify --list-inbox, --list-inbox-imap, --list-sent, --search, --list-drafts, --save-attachments, --show, --show-imap, --auth, --auth-imap, --thread, --reply, --draft-new, --send-draft, --delete-draft, --archive, or --check');
+  throw new Error('Specify --list-inbox, --list-inbox-imap, --list-sent, --search, --list-drafts, --show-draft, --save-attachments, --save-attachments-imap, --show, --show-imap, --auth, --auth-imap, --thread, --reply, --reply-all, --react, --draft-new, --send-draft, --delete-draft, --archive, or --check');
 })().catch(e => { console.error('Error:', describeError(e)); process.exit(1); });

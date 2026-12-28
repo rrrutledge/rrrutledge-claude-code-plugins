@@ -1,4 +1,5 @@
-# install-schedule.ps1 - register (or remove) the ~5-min Scheduled Task that runs the keeper.
+# install-schedule.ps1 - register (or remove) the ~5-min Scheduled Task that starts the keeper and
+# restarts it whenever it has exited (it ignores a start while one is running).
 #
 # This is the ONLY PowerShell in the keeper, and you run it BY HAND once (not from a Claude session),
 # after the manual tryout is trusted. It registers a Windows Scheduled Task that runs the Python
@@ -26,27 +27,16 @@ if ($Remove) {
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-# Install the version-independent launcher to a STABLE path outside the versioned
-# plugin cache, then point the task at it. The launcher resolves whichever drainer
-# version is installed at run time, so routine plugin updates need no re-registration.
-$stableDir = Join-Path $env:USERPROFILE '.claude\drainer'
-if (-not (Test-Path $stableDir)) { New-Item -ItemType Directory -Path $stableDir -Force | Out-Null }
-$launcher = Join-Path $stableDir 'launch-drainer.py'
-Copy-Item -Path (Join-Path $scriptDir 'launch-drainer.py') -Destination $launcher -Force
-
-# Find pythonw.exe with full path (Task Scheduler doesn't inherit user PATH)
-$pythonw = & (Join-Path $scriptDir 'Find-Python.ps1') -Executable 'pythonw'
-
-# pythonw (no console) so the recurring cycle runs silently in the background -- no black window flash
-# every interval. Workers launch as headless background sessions, so nothing needs a console.
-$action = New-ScheduledTaskAction -Execute $pythonw `
-    -Argument ('"' + $launcher + '" --mode poller --repo "' + $RepoDir + '"')
+$action = & (Join-Path $scriptDir 'New-DrainerTaskAction.ps1') -Mode poller -RepoDir $RepoDir
 
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
     -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
 
+# Priority 4 is normal priority. A task with no priority set runs at 7 (below normal CPU, low I/O and
+# memory priority), which slowed dispatch passes to a crawl whenever another process held the disk.
+# Every process the keeper starts inherits its priority.
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable -MultipleInstances IgnoreNew
+    -StartWhenAvailable -MultipleInstances IgnoreNew -Priority 4
 
 # Run as Russell's interactive logon. Background worker sessions need no desktop; the interactive
 # logon is what runs the task under his user profile and credentials (his Claude login, plugin
@@ -55,8 +45,8 @@ $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" 
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
     -Principal $principal `
-    -Description "Drainer continuous keeper - one poller cycle every $IntervalMinutes min." `
+    -Description "Drainer continuous keeper - starts the keeper every $IntervalMinutes min if it is not running." `
     -Force | Out-Null
 
-Write-Host "Registered '$TaskName': python run-poller.py --repo $RepoDir every $IntervalMinutes min."
+Write-Host "Registered '$TaskName': starts the keeper (python run-poller.py --repo $RepoDir) every $IntervalMinutes min when it is not running."
 Write-Host "Remove with:  install-schedule.ps1 -RepoDir $RepoDir -Remove"

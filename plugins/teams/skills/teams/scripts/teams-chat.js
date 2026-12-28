@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// teams-chat.js — fast Microsoft Teams chat operations for the drainer teams provider.
+// teams-chat.js - fast Microsoft Teams chat operations for the drainer teams provider.
 //
 // Replaces slow browser automation (20–30 s hydrate + per-conversation open) with direct REST
 // calls to the Teams internal services that Teams web itself uses, hosted on the Teams web origin
@@ -7,7 +7,7 @@
 // become single ~1 s HTTP calls.
 //
 // WHY NOT MICROSOFT GRAPH: the current Teams web build (new Teams 2.0, teams.cloud.microsoft)
-// never calls graph.microsoft.com for chat — a live sniff presented no graph token. Chat runs on
+// never calls graph.microsoft.com for chat - a live sniff presented no graph token. Chat runs on
 // the Skype-spaces / IC3 services. We target those.
 //
 // TWO TOKENS (both sniffed from the live Teams web session over CDP, cached together in
@@ -18,29 +18,34 @@
 //     Teams UI shows), plus member names and the last-message preview. This is the source of
 //     truth for DMs / group chats / meeting chats.
 //   - aud=https://ic3.teams.office.com            -> the IC3 chat-service ("chatsvc"). Used to
-//     list CHANNELS (team threads), to read a conversation's messages, and to mark read.
+//     list CHANNELS (team threads), to read and send a conversation's messages, and to mark unread.
 //
-// IMPORTANT — isRead is NOT the same as IC3 consumptionhorizon. A chat can have its
+// IMPORTANT - isRead is NOT the same as IC3 consumptionhorizon. A chat can have its
 // consumptionhorizon caught up to the last message yet still be unread (isRead=false). So unread
 // detection for chats MUST use the aggregator's isRead, never the horizon.
 //
-// SEND: the `send` subcommand POSTs to the IC3 messages endpoint (same token as `messages`), so
-// sending is a one-liner: node teams-chat.js send <convId> "text". No mark-read: the aggregator's
-// isRead is not driven by any replayable HTTP call, so marking read stays browser-driven (the worker
-// opens the conversation via browser-chauffeur). See teams-provider.md § CLEAR.
+// SEND: the `send` subcommand POSTs the message in --body-file to the IC3 messages endpoint (same
+// token as `messages`), and to the aggregator when IC3 refuses. SENDS A REAL MESSAGE: gated by the
+// writing-review receipt on that file, and run only as the document-authoring skill's "When a message
+// sends" allows. The body comes from a file so the gate can read and receipt the text that goes out.
+// A plain body keeps its line breaks; --html posts the file as raw HTML.
+//
+// No mark-read: the aggregator's isRead is not driven by any replayable HTTP call, so marking read
+// stays browser-driven (the worker opens the conversation via browser-chauffeur). See
+// teams-provider.md § CLEAR.
 //
 // CONFIG (env vars; sensible defaults for Russell's setup):
-//   DRAINER_TEAMS_WATCHED_TEAM_ID    — the watched team's space id (threadProperties.spaceId / General id)
-//   DRAINER_TEAMS_WATCHED_TEAM_NAME  — display name for that team
-//   DRAINER_SELF_NAME                — your display name (labels 1:1/group chats by the other member[s])
+//   DRAINER_TEAMS_WATCHED_TEAM_ID - the watched team's space id (threadProperties.spaceId / General id)
+//   DRAINER_TEAMS_WATCHED_TEAM_NAME - display name for that team
+//   DRAINER_SELF_NAME - your display name (labels 1:1/group chats by the other member[s])
 //
-// REQUIREMENT: signed in to Teams web in the CDP browser (port 9222). The one-time sniff needs
-// `playwright` (the drainer adapter exports NODE_PATH=<repo>/node_modules so it resolves).
+// REQUIREMENT: signed in to Teams web in the CDP browser (port 9222). The one-time sniff
+// connects through browser-chauffeur's helpers, from that plugin's install.
 //
 // Usage:
 //   node teams-chat.js enumerate [--top 40] [--unread]  -> JSON array of conversations, newest-first
 //   node teams-chat.js messages <convId> [--top 20]     -> recent messages (newest-first)
-//   node teams-chat.js send <convId> <message> [--html] -> send a message to a conversation
+//   node teams-chat.js send <convId> --body-file <file> [--html] -> send a REAL message (see SEND)
 //   node teams-chat.js mark-unread --conversation-id <id> --message-id <id>  -> mark message (and after) unread
 //   node teams-chat.js token [--force]                  -> ensure/refresh cached tokens, print status
 
@@ -48,8 +53,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const https = require('https');
+const { parseArgs } = require('util');
 
-const CDP = 'http://localhost:9222';
 const REGION = 'amer'; // Russell's geo; the Teams services are region-routed.
 const ORIGIN = 'https://teams.cloud.microsoft';
 const IC3_BASE = `${ORIGIN}/api/chatsvc/${REGION}`;
@@ -61,7 +66,7 @@ const SNIFF_WAIT_MS = 45000;
 const EXPIRY_SKEW_S = 120;
 const SELF_NAME = process.env.DRAINER_SELF_NAME || 'Russell Rutledge';
 
-// Channel watching is scoped to ONE team — the only team whose channels the user cares about.
+// Channel watching is scoped to ONE team - the only team whose channels the user cares about.
 // Every other team's channels are intentionally ignored (the rest are noise). Channels within this
 // team are matched by their parent-team space id (threadProperties.spaceId), or the General channel
 // which IS the team space id itself. Overridable via env for other setups.
@@ -86,8 +91,11 @@ function readCachedTokens() {
 
 // --- Token sniff via CDP (grabs both ic3 + agg) ------------------------------
 async function sniffTokens() {
-  const { chromium } = require('playwright');
-  const browser = await chromium.connectOverCDP(CDP);
+  const { connectBrowser } = (() => {
+    try { return require('browser-chauffeur-helpers'); }
+    catch { return require(path.join(os.homedir(), '.claude', 'browser-chauffeur', 'node_modules', 'browser-chauffeur-helpers')); }
+  })();
+  const browser = await connectBrowser();
   const context = browser.contexts()[0];
   if (!context) { await browser.close().catch(() => {}); throw new Error('No CDP browser context (is Edge running on 9222?)'); }
 
@@ -142,9 +150,13 @@ async function sniffTokens() {
   return meta;
 }
 
+// Calls that run together share one sniff, since two connects waking tabs at once
+// would keep taking the front from each other.
+let sniffing = null;
 async function getTokens(force) {
   if (!force) { const c = readCachedTokens(); if (c) return c; }
-  return sniffTokens();
+  sniffing ||= sniffTokens().finally(() => { sniffing = null; });
+  return sniffing;
 }
 
 // --- REST helper -------------------------------------------------------------
@@ -232,7 +244,7 @@ async function fetchChats(top) {
 // list every team's channels: there is no clean REST signal for which arbitrary channel is unread
 // (that lives only in the fragile delta-sync /updates feed), and the user only cares about this one
 // team. Within it, unread = last message past the IC3 read horizon. Only channels with recent
-// activity appear (the IC3 conversation list is recency-bounded) — exactly what a drainer wants.
+// activity appear (the IC3 conversation list is recency-bounded) - exactly what a drainer wants.
 async function fetchWatchedChannels(top) {
   const res = await call('ic3', 'GET', `/v1/users/ME/conversations?view=msnp24Equivalent&pageSize=${top}&startTime=1`);
   if (res.status !== 200) throw new Error(`channels HTTP ${res.status}: ${res.body.slice(0, 400)}`);
@@ -288,7 +300,7 @@ async function cmdMessages(convId, top) {
   const value = JSON.parse(msgRes.body).messages || [];
   const kind = (convId.includes('@thread.skype') || convId.includes('@thread.tacv2')) ? 'channel' : 'chat';
 
-  // Parse the read watermark: consumptionhorizon is "<messageId>;<timestamp>;..." — take the first segment.
+  // Parse the read watermark: consumptionhorizon is "<messageId>;<timestamp>;..." - take the first segment.
   let lastReadId = null;
   if (convRes.status === 200) {
     try {
@@ -315,16 +327,16 @@ async function cmdMessages(convId, top) {
 }
 
 // NOTE: there is no REST `clear`/mark-read here. The aggregator's authoritative isRead is NOT driven
-// by any replayable HTTP call — the consumptionHorizon/consumptionhorizon PUTs return 200 but do not
+// by any replayable HTTP call - the consumptionHorizon/consumptionhorizon PUTs return 200 but do not
 // flip isRead (verified by round-trip), and opening the conversation in the UI flips it within ~5s
 // via a trouter/websocket signal we can't cleanly replay. So mark-read is browser-driven: the worker
 // opens the conversation in Teams web via browser-chauffeur (see teams-provider.md § CLEAR), which
-// marks it read exactly as a human would. Verify by re-running `enumerate` — the item leaves unread.
+// marks it read exactly as a human would. Verify by re-running `enumerate` - the item leaves unread.
 
 // Mark a specific message (and implicitly all subsequent messages) as unread by setting the IC3
 // lastMarkedUnreadMessageId property on the conversation. This is the same call Teams web makes when
 // the user right-clicks → Mark as unread. The aggregator's isRead flips to false within ~5s via the
-// same trouter/websocket signal that mark-read uses — so this is the REST-accessible inverse.
+// same trouter/websocket signal that mark-read uses - so this is the REST-accessible inverse.
 async function cmdMarkUnread(convId, messageId) {
   if (!convId || !messageId) throw new Error('mark-unread requires --conversation-id and --message-id');
   const res = await call(
@@ -338,10 +350,23 @@ async function cmdMarkUnread(convId, messageId) {
   process.stdout.write(`Marked unread from message ${messageId} in ${convId}\n`);
 }
 
-async function cmdSend(convId, text, isHtml) {
-  if (!convId) throw new Error('send requires a convId');
-  if (!text) throw new Error('send requires message text');
-  const content = isHtml ? text : `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`;
+// `send` takes exactly one conversation id, one --body-file, and optionally --html. Anything else is
+// refused, so the file the writing-review gate receipted is the whole message.
+function parseSendArgs(args) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true,
+    options: { 'body-file': { type: 'string', multiple: true }, html: { type: 'boolean' } } });
+  const files = values['body-file'] || [];
+  if (positionals.length !== 1 || positionals[0] !== args[0] || files.length !== 1 || !files[0]) {
+    throw new Error('usage: send <convId> --body-file <file> [--html] (the message text goes in the file)');
+  }
+  return { convId: positionals[0], bodyFile: files[0], isHtml: !!values.html };
+}
+
+async function cmdSend({ convId, bodyFile, isHtml }) {
+  const text = fs.readFileSync(bodyFile, 'utf8').replace(/\r\n?/g, '\n').trim();
+  if (!text) throw new Error(`send: --body-file ${bodyFile} is empty`);
+  const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const content = isHtml ? text : `<p>${escaped.replace(/\n/g, '<br>')}</p>`;
   const body = { content, messagetype: 'RichText/Html', contenttype: 'html' };
   let res = await call('ic3', 'POST', `/v1/users/ME/conversations/${enc(convId)}/messages`, body);
   if (res.status !== 200 && res.status !== 201) {
@@ -370,16 +395,11 @@ async function cmdToken(force) {
     switch (cmd) {
       case 'enumerate': await cmdEnumerate(parseInt(flag('--top') || '40', 10), has('--unread')); break;
       case 'messages': await cmdMessages(positional[0], parseInt(flag('--top') || '20', 10)); break;
-      case 'send': {
-        const convId = positional[0];
-        const convIdIdx = rest.findIndex(a => a === convId);
-        const msgText = rest.slice(convIdIdx + 1).filter(a => a !== '--html').join(' ');
-        await cmdSend(convId, msgText, has('--html')); break;
-      }
+      case 'send': await cmdSend(parseSendArgs(rest)); break;
       case 'mark-unread': await cmdMarkUnread(flag('--conversation-id'), flag('--message-id')); break;
       case 'token': await cmdToken(has('--force')); break;
       default:
-        process.stderr.write('Usage: teams-chat.js <enumerate [--unread]|messages <convId>|send <convId> <message> [--html]|mark-unread --conversation-id <id> --message-id <id>|token> [--top N] [--force]\n');
+        process.stderr.write('Usage: teams-chat.js <enumerate [--unread]|messages <convId>|send <convId> --body-file <file> [--html]|mark-unread --conversation-id <id> --message-id <id>|token> [--top N] [--force]\n');
         process.exit(1);
     }
   } catch (e) {

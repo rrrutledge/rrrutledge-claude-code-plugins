@@ -1,12 +1,14 @@
-"""Tests for the 48-hour acknowledgement sweep (scripts/ack_sweep.py): the business-hours clock, the
-eligibility vetoes, the live-thread verdict and the ack ledger, the once-a-day sweep that writes the due
-list, the review's re-check / send / skip / hand-done steps, the worker's ledger lookup, the reserved
-seen.json key, and the digest launcher starting the review only when something is due.
+"""Tests for the 48-hour acknowledgement sweep (scripts/ack_sweep.py): the eligibility vetoes, the
+live-thread verdict and the ack ledger, the once-a-day sweep that writes the due list, the review's
+re-check / send / skip / hand-done steps, the worker's ledger lookup, the reserved seen.json key, and the
+digest launcher starting the review only when something is due.
 
 Run directly:
     python plugins/drainer/tests/test_ack_sweep.py
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -19,7 +21,8 @@ SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
 
 import ack_sweep  # noqa: E402
-from provider_base import ProviderBase, load_seen, load_ack_ledger, received_dt  # noqa: E402
+import pending  # noqa: E402
+from provider_base import ProviderBase, ProviderError, draft_body, load_seen, load_ack_ledger, received_dt  # noqa: E402
 
 failures = []
 
@@ -37,29 +40,15 @@ def local(y, mo, d, h, mi=0):
     return datetime(y, mo, d, h, mi).astimezone()
 
 
-# 2026-10-16 is a Friday.
-FRI_9 = local(2026, 10, 16, 9)
-
-
-# --- the business-hours clock --------------------------------------------------------------------------
-print("business-hours clock")
-check("Friday 9am to Tuesday 9am is 48 business hours",
-      round(ack_sweep.business_hours_between(FRI_9, local(2026, 10, 20, 9)), 3), 48.0)
-check("Friday 9am to Monday 9am is only 24 (the weekend doesn't count)",
-      round(ack_sweep.business_hours_between(FRI_9, local(2026, 10, 19, 9)), 3), 24.0)
-check("a Saturday-to-Sunday span counts nothing",
-      ack_sweep.business_hours_between(local(2026, 10, 17, 8), local(2026, 10, 18, 20)), 0.0)
-check("Wednesday 9am to Friday 9am is 48",
-      round(ack_sweep.business_hours_between(local(2026, 10, 14, 9), FRI_9), 3), 48.0)
-check("an end before the start is zero", ack_sweep.business_hours_between(FRI_9, FRI_9 - timedelta(hours=1)), 0.0)
-
-
 # --- a fake source -----------------------------------------------------------------------------------------
-ack_sweep.CONVERSATIONS["demo"] = lambda it: it.get("conv")
+ack_sweep.SOURCES.add("demo")
 
 
 class Demo(ProviderBase):
     name = "demo"
+
+    def conversation_key(self, item):
+        return f"{self.name}|{item['conv']}" if item.get("conv") else None
 
     def __init__(self):
         self.thread_calls, self.threads, self.sent, self.cleared, self.listing = [], {}, [], [], []
@@ -77,9 +66,17 @@ class Demo(ProviderBase):
     def triage_text(self, item):
         return f"text of {item['_id']}"
 
-    def send_reply(self, item, body_file):
-        self.sent.append((item["_id"], body_file))
-        return {"draftId": f"d-{item['_id']}"}
+    def reply_target(self, item):
+        return {"message-id": item["_id"]}
+
+    draft_text = "Thanks for sending this - I'll take a look."
+    send_error = None
+
+    def send_reply(self, item, draft_id):
+        if self.send_error:
+            raise ProviderError(self.send_error)
+        self.sent.append((item["_id"], draft_id))
+        return {"draftId": draft_id, "text": self.draft_text}
 
     def clear(self, item):
         self.cleared.append(item["_id"])
@@ -136,7 +133,7 @@ def mine(dt, draft=False):
 empty = {"messages": [], "listUnsubscribe": False}
 check("no reply, no ledger entry: eligible", ack_sweep.thread_verdict(empty, clock, None), None)
 check("a reply from Russell after arrival rules it out",
-      ack_sweep.thread_verdict({"messages": [mine(OLD + timedelta(hours=3))]}, clock, None), "Russell already replied")
+      ack_sweep.thread_verdict({"messages": [mine(OLD + timedelta(hours=3))]}, clock, None), "Russell already answered")
 check("a staged draft from Russell is not a reply",
       ack_sweep.thread_verdict({"messages": [mine(OLD + timedelta(hours=3), draft=True)]}, clock, None), None)
 check("a reply from before the message arrived doesn't count",
@@ -151,6 +148,40 @@ check("a real reply after the ledger entry supersedes it, so a new wait can be a
 check("a skipped entry stays skipped with no reply since",
       ack_sweep.thread_verdict(empty, clock, {"status": "skipped", "at": sent_entry["at"]}),
       "already in the ack ledger (skipped)")
+
+
+def theirs(dt, reacted=False):
+    return {"fromMe": False, "sent": dt.astimezone(timezone.utc).isoformat(), "isDraft": False, "reactedByMe": reacted}
+
+
+QUESTION = OLD - timedelta(hours=1)
+SAM = OLD - timedelta(minutes=30)
+span_item = item("s", "c-s", OLD, fromId="U-PAT", unread=[
+    {"received": QUESTION.isoformat(), "fromId": "U-PAT"}, {"received": SAM.isoformat(), "fromId": "U-SAM"},
+    {"received": OLD.isoformat(), "fromId": "U-PAT"}])
+waiting = ack_sweep.waited_on(span_item)
+check("the messages waited on are the person's own in the span, not another poster's",
+      sorted(waiting), [QUESTION, OLD, OLD])
+check("Russell's reaction on the waiting message rules it out",
+      ack_sweep.thread_verdict({"messages": [theirs(OLD, reacted=True)]}, clock, None, waiting=waiting),
+      "Russell already answered")
+check("a reaction on the person's earlier message leaves the newer ask unanswered",
+      ack_sweep.thread_verdict({"messages": [theirs(QUESTION, reacted=True), theirs(OLD)]}, clock, None,
+                               waiting=waiting), None)
+check("a reaction on a message from before the span doesn't count",
+      ack_sweep.thread_verdict({"messages": [theirs(OLD - timedelta(days=2), reacted=True), theirs(OLD)]}, clock, None,
+                               waiting=waiting), None)
+check("nor one on another poster's message in the span",
+      ack_sweep.thread_verdict({"messages": [theirs(SAM, reacted=True), theirs(OLD)]}, clock - timedelta(hours=1),
+                               None, waiting=waiting), None)
+check("nor one on another person's later message in the channel",
+      ack_sweep.thread_verdict({"messages": [theirs(OLD), theirs(OLD + timedelta(hours=1), reacted=True)]}, clock,
+                               None, waiting=waiting), None)
+check("a reaction counts only on someone else's message, not on Russell's own",
+      ack_sweep.thread_verdict({"messages": [dict(mine(OLD - timedelta(days=1)), reactedByMe=True), theirs(OLD)]},
+                               clock, None, waiting=waiting), None)
+check("someone else's message with no reaction of his leaves it eligible",
+      ack_sweep.thread_verdict({"messages": [theirs(OLD)]}, clock, None, waiting=waiting), None)
 check("List-Unsubscribe rules a direct sender out",
       ack_sweep.thread_verdict({"messages": [], "listUnsubscribe": True}, clock, None), "bulk mail (List-Unsubscribe)")
 check("List-Unsubscribe on a relay notification (LinkedIn) doesn't",
@@ -184,8 +215,11 @@ check("the entry carries the link, wait, and send path",
 demo = Demo()
 rt = runtime()
 due = ack_sweep.sweep([item("old", "c-old", OLD, corr="pat@example.com")], {"demo": demo}, rt,
-                      {"pat@example.com"}, now=NOW)
-check("an item whose correspondent has a worker open gets no ack", due, [])
+                      {"pat@example.com": "Reply to Pat"}, now=NOW)
+check("an item whose person has a session open gets no ack", due, [])
+due = ack_sweep.sweep([item("old", "c-old", OLD)], {"demo": Demo()}, runtime(), {"demo|c-old": "Capture Rate next wave"},
+                      now=NOW)
+check("nor one whose conversation a handoff session holds", due, [])
 
 demo = Demo()
 rt = runtime()
@@ -206,6 +240,15 @@ check("a conversation Russell answered from his phone isn't proposed", due, [])
 
 demo = Demo()
 rt = runtime()
+demo.threads["c-thumbs"] = {"messages": [theirs(OLD, reacted=True)], "hasDraft": False, "listUnsubscribe": False,
+                            "link": ""}
+due = ack_sweep.sweep([item("t", "c-thumbs", OLD)], {"demo": demo}, rt, set(), now=NOW)
+check("a conversation Russell answered with a reaction isn't proposed", due, [])
+ack_sweep.sweep([item("t", "c-thumbs", OLD)], {"demo": demo}, rt, set(), now=NOW)
+check("and is remembered as answered, so the next sweep doesn't read its thread again", demo.thread_calls, ["t"])
+
+demo = Demo()
+rt = runtime()
 held = [item("p1", "c-a", OLD, corr="pat@example.com"),
         item("p2", "c-b", OLD + timedelta(hours=2), corr="pat@example.com")]
 due = ack_sweep.sweep(held, {"demo": demo}, rt, set(), now=NOW)
@@ -217,8 +260,59 @@ rt = runtime()
 held = [item("m1", "c-same", OLD), item("m2", "c-same", OLD + timedelta(days=1), corr="m1@example.com")]
 due = ack_sweep.sweep(held, {"demo": demo}, rt, set(), now=NOW)
 check("two waiting messages in one conversation make one entry", len(due), 1)
-check("it replies to the newest and clocks from the oldest",
-      (due[0]["itemId"], due[0]["clockStart"]), ("m2", OLD.astimezone(timezone.utc).isoformat()))
+check("it replies to the newest and clocks from the newest",
+      (due[0]["itemId"], due[0]["clockStart"]), ("m2", (OLD + timedelta(days=1)).astimezone(timezone.utc).isoformat()))
+
+demo = Demo()
+rt = runtime()
+held = [item("e1", "c-cc", OLD), item("e2", "c-cc", NEW, corr="other@example.com")]
+due = ack_sweep.sweep(held, {"demo": demo}, rt, set(), now=NOW)
+check("a newer reply-all from another recipient restarts an email thread's wait", due, [])
+
+# A Slack group DM, Wed 2026-10-28 to Sun 11-01: two status updates from the sender, another
+# participant's reply, a "done today", then the actual ask on Sunday. Russell never wrote in that span.
+group_span = [{"received": t} for t in ("2026-10-28T17:06:14Z", "2026-10-28T17:06:58Z", "2026-10-29T12:30:00Z",
+                                        "2026-10-29T14:39:49Z", "2026-11-01T13:06:58Z")]
+group = item("mpim", "c-mpim", datetime(2026, 11, 1, 13, 6, 58, tzinfo=timezone.utc), corr="slack|sender",
+             unread=group_span)
+check("a group DM clocks from the span's newest message, the Sunday ask",
+      ack_sweep.wait_started(group), datetime(2026, 11, 1, 13, 6, 58, tzinfo=timezone.utc))
+due = ack_sweep.sweep([group], {"demo": Demo()}, runtime(), set(), now=local(2026, 11, 2, 15))
+check("so it is not due the Monday after, though the span began the Wednesday before", due, [])
+due = ack_sweep.sweep([group], {"demo": Demo()}, runtime(), set(), now=local(2026, 11, 4, 8))
+check("it comes due 48 business hours after that ask (Wednesday morning)", [d["itemId"] for d in due], ["mpim"])
+
+
+def theirs(dt):
+    return {"fromMe": False, "sent": dt.astimezone(timezone.utc).isoformat(), "isDraft": False}
+
+
+# A chaser ("Russell, any update?") on Tuesday afternoon, two business days after the real ask.
+chase = item("chase", "c-chase", NEW, _chaser=True)
+chase_thread = {"messages": [theirs(OLD), theirs(NEW - timedelta(minutes=1))], "hasDraft": False,
+                "listUnsubscribe": False, "link": ""}
+check("a chaser steps the clock back to the message before it",
+      ack_sweep.wait_clock(chase, chase_thread), OLD.astimezone(timezone.utc))
+check("a message that moves things forward keeps its own time",
+      ack_sweep.wait_clock(dict(chase, _chaser=False), chase_thread), received_dt(chase))
+check("a chaser with nothing before it keeps its own time",
+      ack_sweep.wait_clock(chase, {"messages": []}), received_dt(chase))
+
+demo = Demo()
+demo.threads["c-chase"] = chase_thread
+due = ack_sweep.sweep([chase], {"demo": demo}, runtime(), set(), now=NOW)
+check("so a chaser doesn't restart the wait: the conversation is still due from the real ask",
+      [(d["itemId"], d["clockStart"]) for d in due], [("chase", OLD.astimezone(timezone.utc).isoformat())])
+
+demo = Demo()
+demo.threads["c-chase"] = dict(chase_thread, messages=[theirs(OLD), mine(OLD + timedelta(hours=2)),
+                                                       theirs(NEW - timedelta(minutes=1))])
+due = ack_sweep.sweep([chase], {"demo": demo}, runtime(), set(), now=NOW)
+check("a chaser pressing on a conversation Russell already answered gets no ack", due, [])
+
+demo = Demo()
+due = ack_sweep.sweep([dict(chase, _chaser=False)], {"demo": demo}, runtime(), set(), now=NOW)
+check("an under-threshold message that isn't a chaser never reads the thread", (due, demo.thread_calls), ([], []))
 
 demo = Demo()
 rt = runtime()
@@ -252,22 +346,40 @@ check("a corrupt seen.json reads as an empty ledger", load_ack_ledger(rt), {})
 # --- the review's re-check, send, skip, and hand-done ----------------------------------------------------
 print("\nreview")
 sent_outcomes = []
-ack_sweep.has_receipt = lambda body: "unreviewed" not in body
-ack_sweep.record_outcome = lambda *a: sent_outcomes.append(a) or "recorded"
-staged_calls = []
-ack_sweep.stage_for_scoring = lambda rt, entry, current, body, inputs, verb: (
-    staged_calls.append((body, inputs, verb, len(sent_outcomes))) or "staged")
 
 
-def review_for(due_entries, listing, opened=frozenset()):
+def fake_outcome(*args):
+    if "--sent-file" in args:
+        with open(args[args.index("--sent-file") + 1], encoding="utf-8") as f:
+            args += (f.read(),)
+    sent_outcomes.append(args)
+    return "recorded"
+
+
+ack_sweep.record_outcome = fake_outcome
+
+
+def review_for(due_entries, listing, opened=None):
     rt = runtime()
     with open(os.path.join(rt, ack_sweep.DUE_FILE), "w", encoding="utf-8") as f:
         json.dump({"due": due_entries}, f)
     demo = Demo()
     demo.listing = listing
     r = object.__new__(ack_sweep.Review)
-    r.runtime_dir, r.providers, r._listings, r._open = rt, {"demo": demo}, {}, set(opened)
+    r.runtime_dir, r.providers, r._listings, r._open, r._dispatched = rt, {"demo": demo}, {}, dict(opened or {}), None
     return r, demo
+
+
+def capture(rt, it, ts=None):
+    """Write a dispatched item's captured record the way the poller does: the adapter's fixed fields (`ts`, the
+    capture time, defaults to just after the item arrived) plus the `ackItem` the poller stamps at dispatch."""
+    os.makedirs(os.path.join(rt, "items"), exist_ok=True)
+    path = os.path.join(rt, "items", f"{it['_id']}.json")
+    ts = ts or received_dt(it) + timedelta(hours=1)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"id": it["_id"], "source": it["_source"], "triage": "needs-you", "ts": ts.isoformat(),
+                   "ackItem": it}, f)
+    return path
 
 
 def due_entry(it, covers=()):
@@ -284,24 +396,29 @@ check("a still-waiting item re-checks as eligible", (current and current["_id"],
 
 r, demo = review_for([due_entry(waiting)], [])
 check("an item gone from the source is dropped", r.recheck(r.entry("demo|c-w"))[1],
-      "no longer waiting (dispatched, handled, or read)")
+      "no longer waiting (handled, or read)")
 
-r, demo = review_for([due_entry(waiting)], [waiting], opened={"w@example.com"})
-check("an item whose person now has a worker open is dropped", r.recheck(r.entry("demo|c-w"))[1],
-      "a worker is already open for this person")
+r, demo = review_for([due_entry(waiting)], [waiting], opened={"w@example.com": "Reply to W"})
+check("an item whose person now has a session open is dropped", r.recheck(r.entry("demo|c-w"))[1],
+      "a session holds it now ('Reply to W')")
 
 r, demo = review_for([due_entry(waiting)], [waiting])
 demo.threads["c-w"] = {"messages": [mine(NOW - timedelta(minutes=10))], "listUnsubscribe": False}
-check("a reply Russell sent while reading drops the ack", r.recheck(r.entry("demo|c-w"))[1], "Russell already replied")
+check("a reply Russell sent while reading drops the ack", r.recheck(r.entry("demo|c-w"))[1], "Russell already answered")
 
-import contextlib  # noqa: E402
-import io  # noqa: E402
+newer = item("w2", "c-w", datetime.now(timezone.utc) - timedelta(hours=1), corr="w@example.com")
+r, demo = review_for([due_entry(waiting)], [waiting, newer])
+check("a newer message with no pending entry hasn't been judged, so the re-check drops the ack",
+      r.recheck(r.entry("demo|c-w"))[1], "a newer message isn't on the pending list (not judged yet, or held out this cycle)")
+pending.put(r.runtime_dir, newer)
+check("a message that arrived after the sweep restarts the wait, so the re-check drops the ack",
+      r.recheck(r.entry("demo|c-w"))[1].startswith("a newer message restarted the wait"), True)
 
 print("\ndaily sweep")
 
 
 def bare(iid, conv, received):
-    """An enumerated item as the source lists it: no verdict fields until the sweep reads the cache."""
+    """An enumerated item as the source lists it: no verdict fields until the sweep reads its pending entry."""
     it = item(iid, conv, received)
     for k in ("_bucket", "_sender", "_id", "_source"):
         it.pop(k)
@@ -309,24 +426,122 @@ def bare(iid, conv, received):
 
 
 r, demo = review_for([], [bare("judged", "c-j", OLD), bare("unjudged", "c-u", OLD), bare("done", "c-d", OLD),
-                          bare("bot", "c-b", OLD)])
-with open(os.path.join(r.runtime_dir, ack_sweep.VERDICTS_FILE), "w", encoding="utf-8") as f:
-    json.dump({"judged": {"triage": {"verdict": {"bucket": "needs-you", "sender": "person"}},
-                          "screen": {"verdict": {"flagged": False}}},
-               "done": {"triage": {"verdict": {"bucket": "needs-you", "sender": "person"}},
-                        "screen": {"verdict": {"flagged": False}}},
-               "bot": {"triage": {"verdict": {"bucket": "needs-you", "sender": "automated"}},
-                       "screen": {"verdict": {"flagged": False}}}}, f)
+                          bare("bot", "c-b", OLD), bare("flagged", "c-f", OLD), bare("legacy", "c-l", OLD)])
+for held in (item("judged", "c-j", OLD), item("done", "c-d", OLD), item("bot", "c-b", OLD, _sender="automated"),
+             item("flagged", "c-f", OLD, _screen={"flagged": True, "reason": "injection"}),
+             {k: v for k, v in item("legacy", "c-l", OLD).items() if k != "_sender"}):
+    pending.put(r.runtime_dir, held)
 with open(os.path.join(r.runtime_dir, "seen.json"), "w", encoding="utf-8") as f:
     json.dump({"demo": {"done": {"triage": "needs-you"}}}, f)
 due = ack_sweep.daily_sweep(r, now=NOW)
-check("the daily sweep acks only the judged, still-waiting person's item", [d["itemId"] for d in due], ["judged"])
+check("the daily sweep acks only the held, still-waiting person's item, judged days before it came due",
+      [d["itemId"] for d in due], ["judged"])
 check("it writes the due list", [d["itemId"] for d in ack_sweep.load_due(r.runtime_dir)], ["judged"])
 
 r, demo = review_for([], [bare("judged", "c-j", OLD)])
 r._open = None
-r.open_correspondents = lambda: None
+r.open_holders = lambda: None
 check("a failed open-worker scan finds nothing due", ack_sweep.daily_sweep(r, now=NOW), [])
+
+
+# --- items a worker already took ----------------------------------------------------------------------------
+# Justin's case: a worker took the item, recorded it seen and archived it, then handed the reply to another
+# session that sat on a draft for days. Nothing is in the listing or on the pending list any more.
+print("\ndispatched items")
+r, demo = review_for([], [])
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
+due = ack_sweep.daily_sweep(r, now=NOW)
+check("a dispatched item past 48 business hours whose worker has closed, with no reply from Russell, surfaces",
+      [d["itemId"] for d in due], ["taken"])
+
+r, demo = review_for([], [])
+capture(r.runtime_dir, item("answered", "c-answered", OLD, _kind="reply"))
+demo.threads["c-answered"] = {"messages": [mine(OLD + timedelta(hours=5))], "hasDraft": False,
+                              "listUnsubscribe": False, "link": ""}
+check("a dispatched item Russell replied to drops out", ack_sweep.daily_sweep(r, now=NOW), [])
+r._dispatched = None
+ack_sweep.daily_sweep(r, now=NOW)
+check("and its thread isn't read again for the same wait", demo.thread_calls, ["answered"])
+
+r, demo = review_for([], [], opened={"demo|c-parked": "Capture Rate next wave"})
+capture(r.runtime_dir, item("parked", "c-parked", OLD, _kind="work-then-reply"))
+due = ack_sweep.daily_sweep(r, now=NOW)
+check("a dispatched item past the threshold whose session is still open waits for that session", due, [])
+
+r, demo = review_for([], [])
+capture(r.runtime_dir, item("chore", "c-chore", OLD, _kind="work"))
+capture(r.runtime_dir, item("stale", "c-stale", OLD - timedelta(days=30), _kind="reply"))
+os.makedirs(os.path.join(r.runtime_dir, "items"), exist_ok=True)
+with open(os.path.join(r.runtime_dir, "items", "legacy.json"), "w", encoding="utf-8") as f:
+    json.dump({"id": "legacy", "source": "demo", "triage": "needs-you", "kind": "reply"}, f)
+refiled = capture(r.runtime_dir, item("refiled", "c-refiled", OLD, _kind="reply"))
+with open(refiled, encoding="utf-8") as f:
+    rec = json.load(f)
+with open(refiled, "w", encoding="utf-8") as f:
+    json.dump(dict(rec, triage="fyi"), f)
+check("a work item, one captured outside the lookback, one captured before the stamp, and one its worker "
+      "re-filed as needing no reply are not watched",
+      ack_sweep.daily_sweep(r, now=NOW), [])
+
+held_copy = item("both", "c-both", OLD, _kind="reply")
+r, demo = review_for([], [bare("both", "c-both", OLD)])
+pending.put(r.runtime_dir, held_copy)
+capture(r.runtime_dir, held_copy)
+check("an item both captured and still pending counts once", [d["itemId"] for d in ack_sweep.daily_sweep(r, now=NOW)],
+      ["both"])
+
+taken = item("taken", "c-taken", OLD, _kind="reply", _dispatched=True)
+r, demo = review_for([due_entry(taken)], [])
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
+current, reason, _ = r.recheck(r.entry("demo|c-taken"))
+check("the review re-checks a dispatched item from its captured record", (current and current["_id"], reason),
+      ("taken", None))
+BODY = os.path.join(tempfile.mkdtemp(), "ack.md")
+with open(BODY, "w", encoding="utf-8") as f:
+    f.write("Thanks, Justin - I'll take a look.\n")
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-taken", "D-taken", BODY)
+check("and sends its staged draft into the live thread", demo.sent, [("taken", "D-taken")])
+r, demo = review_for([due_entry(taken)], [], opened={"demo|c-taken": "Capture Rate next wave"})
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        ack_sweep.cmd_send(r, "demo|c-taken", "D-taken", BODY)
+    code = 0
+except SystemExit as e:
+    code = e.code
+check("send refuses a conversation a session now holds", (code, demo.sent), (3, []))
+
+r, demo = review_for([], [])
+capture(r.runtime_dir, item("moved", "c-moved", OLD, _kind="reply"))
+demo.threads["c-moved"] = {"messages": [theirs(OLD), mine(OLD + timedelta(hours=2)), theirs(OLD + timedelta(hours=3))],
+                           "hasDraft": False, "listUnsubscribe": False, "link": ""}
+check("a 'thanks' after Russell's reply doesn't reopen a conversation he answered", ack_sweep.daily_sweep(r, now=NOW), [])
+
+r, demo = review_for([], [])
+slack_rec = capture(r.runtime_dir, item("dm", "c-dm", OLD, _kind="reply"))
+with open(slack_rec, encoding="utf-8") as f:
+    rec = json.load(f)
+with open(slack_rec, "w", encoding="utf-8") as f:
+    json.dump(dict(rec, ts="1761690000.000100", ts_captured=rec["ts"]), f)
+check("a Slack record, whose ts is the message's own, is held to its capture time instead",
+      [d["itemId"] for d in ack_sweep.daily_sweep(r, now=NOW)], ["dm"])
+
+r, demo = review_for([], [])
+capture(r.runtime_dir, item("dark", "c-dark", OLD, _kind="reply"))
+
+
+def dark(limit):
+    raise ack_sweep.ProviderError("listing down")
+
+
+demo.enumerate = dark
+check("a source whose listing failed contributes no dispatched items", ack_sweep.daily_sweep(r, now=NOW), [])
+r, demo = review_for([due_entry(taken)], [])
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
+demo.threads["c-taken"] = {"messages": [mine(NOW - timedelta(minutes=5))], "listUnsubscribe": False}
+check("a dispatched item Russell answered after the sweep drops at re-check", r.recheck(r.entry("demo|c-taken"))[1],
+      "Russell already answered")
 
 r, demo = review_for([due_entry(waiting), due_entry(item("gone", "c-gone", OLD))], [waiting])
 buf = io.StringIO()
@@ -336,6 +551,53 @@ rows = json.loads(buf.getvalue())
 check("prepare marks the waiting entry ready and the vanished one dropped",
       [(row["key"], row["status"]) for row in rows], [("demo|c-w", "ready"), ("demo|c-gone", "dropped")])
 check("a ready row carries what the person said", rows[0]["message"], "text of w")
+check("and where a staged reply goes", rows[0]["replyTo"], {"message-id": "w"})
+
+spec = importlib.util.spec_from_file_location(
+    "slack_adapter", os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers", "slack-adapter.py"))
+slack_adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(slack_adapter)
+slack = object.__new__(slack_adapter.Provider)
+check("a Slack DM reply posts top-level", slack.reply_target({"channel": "D1", "ts": "1.0", "channelType": "im"}),
+      {"channel": "D1"})
+check("a Slack channel reply goes in the message's thread",
+      slack.reply_target({"channel": "C1", "ts": "1.0", "channelType": "channel"}), {"channel": "C1", "thread-ts": "1.0"})
+
+
+class Ran:
+    def __init__(self, code, out):
+        self.returncode, self.stdout, self.stderr = code, json.dumps(out), "boom"
+
+
+slack.slackjs, slack_calls = "slack.js", []
+
+
+def slack_runs(code, out):
+    slack_adapter.run_node = lambda cmd: slack_calls.append(cmd) or Ran(code, out)
+
+
+slack_runs(3, {"status": "sent", "draftDeleted": True, "text": "Thanks!", "channel": "D1", "ts": "2.0"})
+ref = slack.send_reply({"channel": "D1", "ts": "1.0", "channelType": "im"}, "Dr1")
+check("a Slack ack sends its staged draft, keeping the conversation unread",
+      slack_calls[-1][1:], ["--send-draft=Dr1", "--keep-unread", "--json", "--channel=D1"])
+check("a post whose read cursor couldn't be put back is sent, with a warning",
+      (ref["text"], "read cursor" in ref.get("warning", "")), ("Thanks!", True))
+slack_runs(2, {"status": "gone", "draftId": "Dr1"})
+try:
+    slack.send_reply({"channel": "D1", "ts": "1.0", "channelType": "im"}, "Dr1")
+    raised = False
+except ProviderError as e:
+    raised = "gone" in str(e)
+check("a draft no longer there is a failed send naming why", raised, True)
+
+slack_adapter.run_node = lambda cmd: Ran(0, [
+    {"isMe": False, "received": "2026-12-15T14:46:00Z", "reactions": [{"name": "+1", "mine": True}]},
+    {"isMe": False, "received": "2026-12-15T14:47:00Z", "reactions": [{"name": "eyes", "mine": False}]},
+    {"isMe": True, "received": "2026-12-14T10:00:00Z"},
+] if "--history" in cmd else {} if "--show" in cmd else [])
+check("the Slack thread read marks each message Russell reacted to",
+      [m["reactedByMe"] for m in slack.thread_state({"channel": "D1", "ts": "1.0", "channelType": "im"})["messages"]],
+      [True, False, False])
 
 body_dir = tempfile.mkdtemp()
 body = os.path.join(body_dir, "ack.md")
@@ -344,42 +606,59 @@ with open(body, "w", encoding="utf-8") as f:
 
 covered = item("w0", "c-w0", OLD)
 r, demo = review_for([due_entry(waiting, covers=[{"key": "demo|c-w0", "itemId": "w0", "subject": "x"}])], [waiting])
-try:
-    r_out = ack_sweep.cmd_send(r, "demo|c-w", body)
-except SystemExit as e:
-    r_out = e
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
 ledger = load_ack_ledger(r.runtime_dir)
-check("send goes through the source's send path", demo.sent, [("w", body)])
+check("send sends the staged draft by its id", demo.sent, [("w", "D1")])
 check("the ledger records the sent ack with its reference and text",
       (ledger["demo|c-w"]["status"], ledger["demo|c-w"]["ref"], ledger["demo|c-w"]["text"]),
-      ("sent", {"draftId": "d-w"}, "Thanks for sending this - I'll take a look."))
+      ("sent", {"draftId": "D1"}, "Thanks for sending this - I'll take a look."))
 check("the person's other waiting thread is written as covered", ledger["demo|c-w0"]["status"], "covered")
 check("the item itself is left alone (not cleared, not recorded seen)",
       (demo.cleared, load_seen(r.runtime_dir, "demo")), ([], {}))
-check("the send-confidence outcome is recorded as sent", sent_outcomes[-1][-2:], ("--sent-file", body))
-check("the ack is staged for scoring, with the message it answers, before the outcome",
-      staged_calls[-1], (body, "text of w", "send", len(sent_outcomes) - 1))
+check("the outcome compares the staged body with the text that went out",
+      (sent_outcomes[-1][:2], sent_outcomes[-1][-1]), (("--body-file", body), "Thanks for sending this - I'll take a look."))
 
 r, demo = review_for([due_entry(waiting)], [waiting])
-ack_sweep.cmd_send(r, "demo|c-w", body, handles=True)
+demo.draft_text = "Thanks so much for this - I'll dig in this week."
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
+check("a draft Russell edited is recorded as he sent it, so a worker still knows his ack",
+      (load_ack_ledger(r.runtime_dir)["demo|c-w"]["text"], sent_outcomes[-1][-1]),
+      ("Thanks so much for this - I'll dig in this week.",) * 2)
+
+r, demo = review_for([due_entry(waiting)], [waiting])
+demo.draft_text = ('<div dir="ltr">Thanks - I\'ll take a look.</div><br><div class="gmail_quote">'
+                   '<div dir="ltr" class="gmail_attr">On Mon, Dec 7, 2026 at 9:00 AM Dana &lt;d@x.test&gt; wrote:<br></div>'
+                   '<blockquote class="gmail_quote">the deck</blockquote></div>')
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
+check("an email's ledger text is the ack alone, without markup or the quoted original",
+      load_ack_ledger(r.runtime_dir)["demo|c-w"]["text"], "Thanks - I'll take a look.")
+
+r, demo = review_for([due_entry(waiting)], [waiting])
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body, handles=True)
 check("a reply that handles the item clears it", demo.cleared, ["w"])
 check("and records it seen so it never dispatches", "w" in load_seen(r.runtime_dir, "demo"), True)
 check("and never reaches the ledger", load_ack_ledger(r.runtime_dir), {})
 
-unreviewed = os.path.join(body_dir, "unreviewed.md")
-with open(unreviewed, "w", encoding="utf-8") as f:
-    f.write("hi")
 r, demo = review_for([due_entry(waiting)], [waiting])
+demo.send_error = "draft D1 is gone"
+buf = io.StringIO()
 try:
-    ack_sweep.cmd_send(r, "demo|c-w", unreviewed)
-    refused = False
-except SystemExit:
-    refused = True
-check("a body with no review receipt is refused before anything is sent", (refused, demo.sent), (True, []))
+    with contextlib.redirect_stdout(buf):
+        ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
+    code = 0
+except SystemExit as e:
+    code = e.code
+check("a draft that can't be sent exits 3 with the reason and writes no ledger",
+      (code, json.loads(buf.getvalue())["reason"], load_ack_ledger(r.runtime_dir)), (3, "draft D1 is gone", {}))
 
 r, demo = review_for([due_entry(waiting)], [])
 try:
-    ack_sweep.cmd_send(r, "demo|c-w", body)
+    with contextlib.redirect_stdout(io.StringIO()):
+        ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
     code = 0
 except SystemExit as e:
     code = e.code
@@ -387,7 +666,7 @@ check("the pre-send re-check stops a send for an item no longer waiting", (code,
 
 r, demo = review_for([dict(due_entry(waiting), sendPath="by-hand")], [waiting])
 try:
-    ack_sweep.cmd_send(r, "demo|c-w", body)
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
     refused = False
 except SystemExit:
     refused = True
@@ -396,12 +675,120 @@ ack_sweep.cmd_hand_done(r, "demo|c-w")
 check("hand-done records it sent by hand", load_ack_ledger(r.runtime_dir)["demo|c-w"]["ref"], {"byHand": True})
 
 r, demo = review_for([due_entry(waiting)], [waiting])
+ack_sweep.cmd_hand_done(r, "demo|c-w", body)
+check("hand-done with the sent text records it, so a worker can tell the ack from a real reply",
+      load_ack_ledger(r.runtime_dir)["demo|c-w"]["text"], "Thanks for sending this - I'll take a look.")
+
+r, demo = review_for([due_entry(waiting)], [waiting])
 ack_sweep.cmd_skip(r, "demo|c-w", body)
 check("skip writes a skipped ledger entry", load_ack_ledger(r.runtime_dir)["demo|c-w"]["status"], "skipped")
 check("and records the draft as discarded and moot", ("--moot" in sent_outcomes[-1], "--discarded" in sent_outcomes[-1]),
       (True, True))
-check("and stages the skipped draft for scoring before that outcome",
-      staged_calls[-1][::2], (body, "skip"))
+
+check("a draft read's body is what follows its header block",
+      draft_body("*** DRAFT - NOT SENT ***\r\nSubject: Re: x\r\nTo: a@b\r\n\r\n<p>Thanks</p>\n\nmore"),
+      "<p>Thanks</p>\n\nmore")
+
+
+# --- a forwarded copy is answered from the mailbox it was forwarded from -----------------------------------
+print("\nforwarded copies")
+
+
+class Origin(Demo):
+    """The mailbox that auto-forwarded a copy to the demo source (ISC Gmail, forwarding to Outlook)."""
+    name = "origin"
+
+    def __init__(self, held=None):
+        super().__init__()
+        self.held, self.lookups = held or {}, []
+
+    def find_message(self, message_id):
+        self.lookups.append(message_id)
+        return self.held.get(message_id)
+
+
+ack_sweep.SOURCES.add("origin")
+KING_ID = "<king@example.cn>"
+fwd = item("fwd", "c-fwd", OLD)
+original = {"_id": "orig", "conv": "c-orig", "id": KING_ID}
+
+
+def forwarded_demo():
+    demo = Demo()
+    demo.threads["c-fwd"] = {"messages": [], "hasDraft": False, "listUnsubscribe": False, "link": "https://x/c-fwd",
+                             "forwarded": True, "rfc822MessageId": KING_ID}
+    return demo
+
+
+origin = Origin({KING_ID: original})
+due = ack_sweep.sweep([fwd], {"demo": forwarded_demo(), "origin": origin}, runtime(), set(), now=NOW)
+check("a forwarded copy is looked up in the other mailbox by its Message-ID", origin.lookups, [KING_ID])
+check("and its due entry links to the original's thread", [d["link"] for d in due], ["https://x/c-orig"])
+
+origin = Origin({KING_ID: original})
+origin.threads["c-orig"] = {"messages": [mine(OLD + timedelta(hours=1))], "hasDraft": False,
+                            "listUnsubscribe": False, "link": ""}
+due = ack_sweep.sweep([fwd], {"demo": forwarded_demo(), "origin": origin}, runtime(), set(), now=NOW)
+check("a reply Russell sent from the original mailbox counts as an answer", due, [])
+
+due = ack_sweep.sweep([fwd], {"demo": forwarded_demo(), "origin": Origin()}, runtime(), set(), now=NOW)
+check("a copy forwarded from a mailbox no loaded source holds is answered here",
+      [(d["itemId"], d["link"]) for d in due], [("fwd", "https://x/c-fwd")])
+
+
+class Failing(Origin):
+    def find_message(self, message_id):
+        raise ack_sweep.ProviderError("token expired")
+
+
+due = ack_sweep.sweep([fwd], {"demo": forwarded_demo(), "bad": Failing(), "origin": Origin({KING_ID: original})},
+                      runtime(), set(), now=NOW)
+check("one mailbox's failed lookup doesn't stop another from finding the original", [d["link"] for d in due],
+      ["https://x/c-orig"])
+due = ack_sweep.sweep([fwd], {"demo": forwarded_demo(), "bad": Failing()}, runtime(), set(), now=NOW)
+check("a forwarded copy whose lookup failed with no original found gets no ack", due, [])
+
+origin = Origin({KING_ID: original})
+ack_sweep.sweep([item("plain", "c-plain", OLD)], {"demo": Demo(), "origin": origin}, runtime(), set(), now=NOW)
+check("a copy that wasn't forwarded never searches another mailbox", origin.lookups, [])
+
+r, demo = review_for([due_entry(fwd)], [fwd])
+demo.threads = forwarded_demo().threads
+origin = Origin({KING_ID: original})
+r.providers["origin"] = origin
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    ack_sweep.cmd_prepare(r)
+row = json.loads(buf.getvalue())[0]
+check("prepare names the mailbox the reply goes out from, and the original's message to reply to",
+      (row["repliesFrom"], row["replyTo"]), ("origin", {"message-id": "orig"}))
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-fwd", "D-orig", body)
+check("the ack goes out from the original mailbox, not the forwarded copy's", (origin.sent, demo.sent),
+      ([("orig", "D-orig")], []))
+ledger = load_ack_ledger(r.runtime_dir)
+check("the ledger records it under both copies' conversations",
+      (ledger["demo|c-fwd"]["ref"], ledger["origin|c-orig"]["itemId"]), ({"draftId": "D-orig"}, "orig"))
+
+r, demo = review_for([due_entry(fwd)], [fwd])
+demo.threads = forwarded_demo().threads
+r.providers["origin"] = Origin({KING_ID: original})
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_hand_done(r, "demo|c-fwd", body)
+ledger = load_ack_ledger(r.runtime_dir)
+check("a forwarded copy Russell answered himself is recorded under both conversations",
+      (ledger["demo|c-fwd"]["text"], ledger["origin|c-orig"]["text"]),
+      ("Thanks for sending this - I'll take a look.",) * 2)
+
+r, demo = review_for([due_entry(fwd)], [fwd])
+demo.threads = forwarded_demo().threads
+origin = Origin({KING_ID: original})
+r.providers["origin"] = origin
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-fwd", "D-orig", body, handles=True)
+check("a reply that handles a forwarded copy clears both copies", (demo.cleared, origin.cleared), (["fwd"], ["orig"]))
+check("and records both seen", ("fwd" in load_seen(r.runtime_dir, "demo"), "orig" in load_seen(r.runtime_dir, "origin")),
+      (True, True))
 
 
 # --- the worker's ledger lookup ----------------------------------------------------------------------------
@@ -419,8 +806,8 @@ spec = importlib.util.spec_from_file_location("run_digest", os.path.join(SCRIPTS
 digest = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(digest)
 launches = []
-digest.spawn_bg = lambda seed, model, cwd, name, **kw: launches.append(name) or "bg-1"
-digest.write_receipt = lambda prompt_file, bg_id: bg_id
+digest.opening.modes_on = lambda: []  # never this machine's own modes
+digest.ensure_session = lambda name, **kw: launches.append(name) or ("bg-1", "bg-1")
 rt = runtime()
 check("nothing due: no review session",
       (digest.launch_ack_review(rt, "R", {"digest_model": "m"}, sweep=lambda repo: []), launches), (None, []))

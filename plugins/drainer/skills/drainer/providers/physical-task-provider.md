@@ -42,9 +42,8 @@ Each task carries its due day as its `received` date (local midnight), so the po
 **Prefer the longest task that fits.**
 When several tasks due the same day are eligible at once, a long gap shouldn't get spent on a short task while a longer one could have used it - `enumerate` returns them longest-duration-first, and the dispatch order keeps that order for items with the same date, so it picks the task that best uses the room available.
 
-**Only one physical task is ever open at a time.**
-Russell can only be doing one physical-world thing at once, so even when several tasks are simultaneously eligible, the adapter's `correspondent` returns the same constant identity for every one of them - the poller's ordinary same-correspondent hold (built for "don't dispatch two items from the same person at once") then keeps every task but the first-picked out of dispatch until that one's worker session closes.
-A held task simply re-enumerates next cycle, same as one still waiting on its gap.
+**Only one physical task is ever open at a time** - the adapter holds by correspondent on a single shared identity (its `correspondent()` comment says why).
+A held task waits on the pending list for a later dispatch pass; one still waiting on its gap is not listed until the gap opens.
 
 Every task is estimated at about an hour, even one that might genuinely take two or three, since Russell can always make an hour of progress on it and doesn't need to wait for a rarer multi-hour gap.
 That's *why* `lookahead_hours` defaults short (see Config): the gap check never needs to see further ahead than the longest task plus its buffer.
@@ -86,7 +85,7 @@ If it errors with "Not signed in" or an auth error, do the `ms-graph` one-time s
 - `url` - the event's Outlook `webLink`, so Russell can open the actual calendar item if he wants to.
 
 ## Why this item bypassed the usual triage judgment
-`run-poller.py` routes every `physical-task` item straight to `needs-you`/`work`, the same deterministic shortcut it uses for a started Trello card or an orphaned session - never through the AI triage call.
+Every `physical-task` item is `needs-you`/`work` by rule, with no AI triage call (`run-poller.py`'s pre-triage rules).
 There's nothing to judge: the adapter's `enumerate` already established the task is queued AND a real gap for it exists right now, and that combination is definitionally "go do this."
 A physical task is never `fyi` or `junk` - there's no inbound noise to distinguish it from, only Russell's own to-dos.
 
@@ -104,7 +103,7 @@ Here it doesn't - the task is physical, so **Russell** does it, and your job is 
    If the item has a `repeatAfter`, say so as you close out ("this'll come back in about a week") - the Finished step queues that next one automatically (see REPEAT-AFTER-COMPLETION).
    If he says now isn't actually a good moment after all before step 3 ever ran (interrupted, the gap turned out to be needed for something else), leave the event exactly as it is, still queued, so it naturally comes back the next time a real gap opens.
    If step 3 already ran and then something interrupted him, still finish it (CLEAR "finished" now) rather than leaving a started-but-never-finished record sitting on the calendar.
-5. **Close out per the standard rules** (`../engine/worker-core.md` §6's close conditions) - this session stays open exactly as long as any other needs-you session would: until his part is genuinely done.
+5. **Close out per the standard rules** (`../engine/worker-core.md` §6b) - this session stays open exactly as long as any other needs-you session would.
 
 ## CLEAR
 Two ordinary-flow steps plus a recurring-only backlog sweep - everything acts on `eventId` from CAPTURE, and **nothing here ever deletes or archives the task itself**:

@@ -102,26 +102,26 @@ def main():
     _auto_update()
     install_path = resolve_install_path()
     if not install_path:
-        sys.stderr.write("drainer launcher: could not resolve an installed drainer version\n")
+        print("drainer launcher: could not resolve an installed drainer version", file=sys.stderr)
         return 2
 
     script = "run-digest.py" if args.mode == "digest" else "run-poller.py"
     target = os.path.join(install_path, "skills", "drainer", "scripts", script)
     if not os.path.isfile(target):
-        sys.stderr.write("drainer launcher: %s not found\n" % target)
+        print("drainer launcher: %s not found" % target, file=sys.stderr)
         return 3
 
     if args.print_target:
         print(target)
         return 0
 
-    # Reuse the interpreter the task launched us with (python vs pythonw), so the
-    # poller stays console-less and the digest keeps its visible behavior.
-    # The poller and everything it spawns — worker sessions and the digest — run under
+    # Reuse the interpreter the task launched us with, so a run under pythonw (the
+    # scheduled tasks) stays window-less and a run by hand under python prints.
+    # The poller and everything it spawns - worker sessions and the digest - run under
     # Russell's main account, so a worker session he opens (and drives from his phone's
     # Remote Control) is on the same account his phone is signed into. Only the
     # headless triage call moves to a background account, and it does that itself
-    # via the drainer.local.md `background_config_dir` knob (run-poller.py scopes
+    # via the drainer.local.md `background_config_dir` knob (headless.py scopes
     # CLAUDE_CONFIG_DIR to just that one call), so nothing is set process-wide here.
     cmd = [sys.executable, target, "--repo", args.repo, *passthrough]
     return subprocess.run(cmd).returncode

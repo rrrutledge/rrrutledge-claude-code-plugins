@@ -1,6 +1,6 @@
 ---
 skill: trello-outreach
-description: The outreach-funnel process layer over Trello - when and why to open, advance, dedupe, and route cards across the outreach boards, plus the board registry and initiative model. The Trello API mechanics (card/comment/label/checklist CRUD, the client library) are the separate `trello` skill.
+description: "Outreach funnel over Trello. Use to open, advance, dedupe, or route outreach cards, or look up boards and initiatives."
 instructions: |-
   ## Trello outreach
 
@@ -45,7 +45,7 @@ instructions: |-
     next Start date. The existing card is the source of truth and carries the entity's whole history - keep
     it there.
   - **A step that blocks the rest of an existing card's process is that card's next step, not a new card.**
-    When the larger goal can't move until the step is done, record the step as the card's next step (in the description and a dated comment) and set the card's Start to when the step should be checked.
+    When the larger goal can't move until the step is done, record the step as the card's next step (in the description and a dated comment) and set the card's Start to that step's day under the `trello` skill's Start test ("Ending a card").
     A step that doesn't block the rest of the parent, or a separate deliverable, still gets its own card.
   - **Nothing matches → create on the entity's OWN board.** A sponsor/company or its contact belongs on
     that campaign's outreach board (match by the registry `purpose`/`initiative`), not as a generic
@@ -59,30 +59,51 @@ instructions: |-
 
   ---
 
+  ## Keep a tracked card current with what only Russell can see
+
+  A card's comments are the only record of a channel the pod can't read: LinkedIn, and anything Russell brings in himself by a screenshot, pasted text, or his own account of what happened.
+  When Russell gives the state of a card-tracked contact or task through one of those, add it to the card as a dated comment in the turn he gives it, in the shape the drainer's trello provider gives in "Cache back to the card".
+  A channel the pod reads - email, Slack, Teams - is its own record: before acting on the card, search that channel for anything newer than the card's last comment, the way that provider's CAPTURE re-reads a card's thread.
+  When a LinkedIn notification shows a message the comments don't account for, ask Russell what the thread now says and whether he has already answered, with the conversation's link per the LinkedIn ban, and record his answer the same way.
+
+  ---
+
   ## Two card types on the Job Search Outreach board
 
   The Job Search Outreach board (`phRXnOvf`) holds two kinds of card, and keeping them separate is what
   keeps each follow-up reliably scheduled - a card carries one Start date, so it tracks exactly one clock.
 
-  - **Application card** - one target role. It carries no future Start: it stays startable-now until the
-    application is in, is finished in a single session, then moves to Finished / Abandoned and rests. Every
-    wait a role seems to need - a referrer's name, a recruiter who has gone quiet - is really a wait on a
-    person, so that clock lives on the person's card, never the role card. Created by the job-board poller
+  - **Application card** - one target role.
+    While referral asks for the role are out, it is ⛔ Blocked on the asked contacts' person cards, named on its `Blocked-by:` line (the `trello` skill's "Blocked cards"), as the job-search initiative sets out.
+    Otherwise it stays startable-now until the
+    application is in, is finished in a single session, then moves by the `trello` skill's Start test
+    ("Ending a card").
+    It goes to Applied while a step remains, and to Finished otherwise.
+    Every other wait a role seems to need - a referrer's
+    name, a recruiter who has gone quiet - is really a wait on a person, so while that person is a primary follow-up, that clock lives on
+    their card. Created by the job-board poller
     (always in `Identified`, always wearing a `P1`/`P2`/`P3` fit label) or by the apply-for-job flow. It
     never wears the `👤 Contact` label.
-  - **Person follow-up card** - one network contact. Its Start tracks the follow-up cadence with that one
-    person (the nudge cadence in the CLEAR guidance). One card per contact, reused across every role they
-    help with - a referrer who spans four applications is one card, not four, the same way the referrers
-    list compounds. It wears the **`👤 Contact`** label and never a `P1`/`P2`/`P3` label.
+  - **Person follow-up card** - one network contact, and only while following up with them moves the
+    work (the job-search initiative's "A person card only while following up with them moves the work"). Its Start tracks the follow-up cadence with that one person (the nudge
+    cadence in the CLEAR guidance). One card per contact, reused across every role they help with - a
+    referrer who spans four applications is one card, not four, the same way the referrers list
+    compounds. It wears the **`👤 Contact`** label and never a `P1`/`P2`/`P3` label.
 
-  **Outreach for a role lives on the contact's person card, linked to the application card.** When a
+  **Outreach for a role lives on the contact's person card, linked to the application card, while the contact is a primary follow-up.** When a
   warm intro for a role goes to a contact, open or update that contact's person card (search first, per
-  above), set its Start to the follow-up cadence, and link the two by URL - the application card names the
-  contacts helping it, the person card names the role(s) it's helping. Bundling several contacts' threads
-  onto one application card is what drops follow-ups: four contacts are four clocks, and a card's one Start
-  can hold only one. Every contact you reach gets their own person card, even a single cold ask you
-  expect nothing back from - reaching out to someone starts their follow-up clock, and a card is where
-  that clock lives so the follow-up can never be dropped.
+  above), set its Start to the follow-up cadence (business day 4 for a role-specific referral ask, counted per
+  the job-search initiative's 0 / 4 / 6 business-day schedule), and link the two.
+  The application card names the contact's person card as **Application card** above describes, and the person card names the role(s) it's helping by URL.
+  Bundling several primary contacts' threads
+  onto one application card is what drops follow-ups: four primary contacts are four clocks, and a card's one Start
+  can hold only one. Every contact you ask gets their own person card, even a single cold ask you
+  expect nothing back from - an ask starts their follow-up clock, and a card is where that clock lives
+  so the follow-up can never be dropped.
+  When the `trello` skill's Start test ("Ending a card") finds no follow-up Russell will send, the card finishes.
+  When the contact stops being the primary follow-up, the job-search
+  initiative's "A person card only while following up with them moves the work" says how the card folds
+  into the role card; "Everyone who helped on a role hears how it went" covers the updates they are owed.
 
   **Person cards lead the queue.** A `👤 Contact` card is worked ahead of the inbox and every application
   tier, so following up with an existing contact always beats starting or chasing an application. That

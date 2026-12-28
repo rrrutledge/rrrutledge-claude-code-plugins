@@ -3,18 +3,19 @@
 Shared by every source (Outlook, Teams, Trello, …).
 Classification is identical across sources - only the *mechanics* of enumerating/capturing/clearing differ (those live in each provider doc).
 Classify by THIS file; don't restate the buckets elsewhere.
-This file ONLY classifies - what the loop DOES with each bucket (own worker vs digest) lives in the driver and SKILL.
+This file ONLY classifies - what the poller DOES with each bucket (own worker vs digest) lives in `engine/poller-core.md` step 5.
 
 ## The question
 
-For every inbound item ask: **is there something for Russell to do?**
+For every inbound item ask: **is there something to do - for Russell, or for the pod working on his behalf?**
 If there is, now is the time - do it immediately, or kick it off in a worker session.
-Everything Russell is going to do, he does right now.
+Everything Russell is going to do, he does right now, and the pod does every step it can carry out for him.
+When the item implies work of any kind, that work is something to do.
 
 Answer it by **reading the item as Russell would** - the world-knowledge below tells you who he is, the people and organizations he's tied to, and the systems he acts in, so you can judge the item the way he would on reading it.
 That knowledge informs your judgment.
 The cases it lists are illustrations of the one question - when an item fits no listed case, reason from the question anyway.
-A novel item with no rule to its name is still decided by "would Russell act on this?".
+A novel item with no rule to its name is still decided by the question above.
 Never drop an item to junk merely because nothing here named it.
 
 Answering that is the whole of triage, and the answer is one of four buckets - two when there's something to do, two when there isn't.
@@ -30,7 +31,7 @@ Whether a sign-in exists doesn't decide it here.
 
 **Then, for the content in front of you, there's something to do when:**
 
-- it's **an action Russell himself would take** - not what the sender wants him to do, but what he'd decide to act on: a reply to write, a form to return, a survey to fill, an RSVP, a decision to make, work to kick off (code, a doc, a ticket, a lookup, a system update…), or delegating it to the team.
+- it's **an action Russell or the pod would take** - not what the sender wants him to do, but what he'd decide to act on: a reply to write, a form to return, a survey to fill, an RSVP, a decision to make, work to kick off (code, a doc, a ticket, a lookup, a system update…), or delegating it to the team.
   A training deadline he'd complete is an action; a security alert for a failed login he already knows about is not - reading it changes nothing he'd do.
   An **automated notification that something he owns is broken or failing** - a failed build or CI run on a repo he maintains, a monitor/health alert on a service he runs, a **service/integration notice that something he (or an organization he runs) configured has stopped working or needs reconnecting** (a dropped integration, disconnected social accounts, an expired connection, e.g. a Hootsuite "social networks disconnected" notice), a job-failure or broken-link report - is work to do (go fix it), the same as any other work he'd kick off; a passing, routine, subscription-digest, or already-known-good status is not.
   A **CI or Actions FAILURE on a pull request he authored** is his to fix (go fix the failure): the failure itself is the signal, and it stays needs-you even when the same repo's routine success notices and subscription mail are fyi/junk; use the failure-vs-success distinction, not the repo, to sort GitHub notification mail.
@@ -50,12 +51,13 @@ Whether a sign-in exists doesn't decide it here.
 - **someone reaches out on a human level** - a personal, individually-written note, not a corporate/automated/mass announcement.
   Replying *is* the thing to do even when it asks nothing explicitly: acknowledging that he got it and appreciates it counts.
   The personal tone is the signal; the warmth of what they shared is the reason to write back.
-  **Treat a 1:1 direct message from a real person as this case by default** - exactly two participants, Russell and the other person; a private one-on-one DM is personal outreach, so it's **needs-you** (hint: "reply") even when it's just a short remark or a closing "sounds good"; the minimum action is a quick acknowledgment or 👍 reaction on their message.
-  **This default does not extend to a group DM** (three or more participants) - a closing remark or agreement there may be aimed at someone else in the thread, not Russell, so treat it as fyi unless it names Russell directly or leaves an actual open ask.
-  A group or meeting message that names Russell directly counts the same as the 1:1 case; only automated, mass, or not-aimed-at-him chatter (including a closing remark addressed to someone else in a group thread) stays fyi.
+  **Treat a 1:1 direct message from a real person as this case by default** - exactly two participants, Russell and the other person; a private one-on-one DM is personal outreach, so it's **needs-you** (hint: "reply") even when it's just a short remark or a closing "sounds good"; the minimum action is an acknowledgment.
+  **This default does not extend to a group DM** (three or more participants) - a closing remark or agreement there may be aimed at someone else in the thread, not Russell, so treat it as fyi unless it says something to Russell; judge any ask in it by "Whose question it is", below.
+  A group or meeting message aimed at Russell counts the same as the 1:1 case, its asks judged by "Whose question it is"; only automated, mass, or not-aimed-at-him chatter (including a closing remark addressed to someone else in a group thread) stays fyi.
   A periodic **mass update from someone he personally supports or follows** - a newsletter written to a whole list rather than one-to-one - is still **needs-you (reply)** when the relationship is personal; the mass-newsletter format is not a reason to demote it to fyi.
-  And even when the mail is **business and the ball is technically in the other person's court** - they said they'd get back to him, they answered his question, a thread has wound down - a real person who addressed him individually gets a short relationship-maintaining acknowledgment ("thanks", "that makes sense", "let me know what you find"): keeping the relationship warm is the reason, so these lean **needs-you (reply)**, kept to a sentence or two with no manufactured new ask.
-  Skip only a thread already closed with a mutual thank-you, pure automation, or mail where he's cc/info and someone else owns the reply.
+  And even when the mail is **business and the ball is technically in the other person's court** - they said they'd get back to him, they answered his question, a thread has wound down - a real person who addressed him individually gets an acknowledgment: keeping the relationship warm is the reason, so these lean **needs-you (reply)**, with no manufactured new ask.
+  The triage reason states what the person said; the drafting worker chooses the acknowledgment's form per `message-rules`.
+  Skip only a thread already closed with a mutual thank-you, pure automation, or a message that is someone else's to answer ("Whose question it is", below).
 - a **dated to-do** becomes startable - a Trello tracker or outreach card, any dated item, the moment its Start date arrives or passes.
   The Start date IS the queue: a started item is the action surfacing on the day it was scheduled for.
 - a **moderation queue he owns has items about to auto-discard** - a "moderator's spam report" or held-message digest for a group he moderates - is **needs-you**: the held messages auto-discard as spam unless he acts, so the task is to skim the held list and approve any that aren't actually spam before the window closes (and once that window has passed there's nothing to do).
@@ -68,12 +70,19 @@ Whether a sign-in exists doesn't decide it here.
   - a **pure memo** - a fact, a link, or a reminder he only wants to keep and re-read, with nothing to act on - is **fyi**.
     When it's genuinely unclear whether the note asks for an action, lean **needs-you** (the standing "unsure → act" tie-breaker below): a false needs-you costs one worker session, a false fyi leaves a directive sitting untouched until the digest.
 
+**Whose question it is.**
+An ask belongs to whoever holds the answer - the person whose own details, decision, or work it concerns - wherever To, Cc, or the greeting puts Russell.
+An ask is his when he holds any part of the answer, or when it asks him to get it.
+When every ask in a message is someone else's and Russell is on it for visibility, he owes no reply, even where the pod could look the answer up.
+Such a message is **needs-you** (hint "work") when the outcome matters enough that he'd make sure they answer, with a reason that names who holds the answer and gives the task as tracking their answer, and **fyi** otherwise.
+
 **When there is something to do, it's one of two buckets:**
 
-- **needs-you** - Russell acts on it now, in its own worker session.
-  This is the default for anything he'd do.
+- **needs-you** - it gets acted on now, in a worker session, by Russell or by the pod for him.
+  This is the default for anything either would do.
   It's ONE bucket on purpose; don't split reply-vs-work here.
-  Record a hint: **"reply" / "work" / "work-then-reply"**.
+  Record a hint: **"reply"** when a message is the whole response (an answer, an acknowledgment), **"work"** when the action is the whole of it, and **"work-then-reply"** when the sender asks for something the pod can carry out itself (the asks `worker-core.md` step 3 covers) and a reply then reports it done.
+  The verdict's reason (the item's `triageReason`) names that ask as the worker's task ("fill the sender's form, then reply done"), because the worker carries it out itself (`worker-core.md` step 3).
 - **auto-handle** - the narrow case where a **standing rule fully decides** the action: the same answer every time, no judgment left.
   Claude does it autonomously and reports it in the digest instead of waiting on Russell.
   These standing rules are defined per source, in `providers/<source>-provider.md` under its **AUTO-HANDLE** section (the poller surfaces them at triage time so the match can be made here); pick this bucket **only** when one of those rules plainly matches - it says exactly what to do and under what condition.
@@ -81,7 +90,7 @@ Whether a sign-in exists doesn't decide it here.
 
 **When there's nothing to do, it's one of the other two:**
 
-- **fyi** - Russell may want to know, but there's nothing to act on; no worker opens and the digest surfaces it.
+- **fyi** - Russell may want to know, but there's nothing for him or the pod to act on; no worker opens and the digest surfaces it.
   Common cases that land here:
   - **Delivery-failure bounces** (MAILER-DAEMON / Postmaster) - **needs-you** when someone Russell was actually trying to reach didn't get it: a primary **To** recipient, especially a lone address (e.g. a Google Docs comment bounced from `comments-noreply@docs.google.com`), which he now has to deliver another way. fyi when the failed address wasn't the real target - a CC, or one of many on a mailing list - so the message still reached who it was for.
   - **Completed-event notices** - an automated notification that something already finished (a token regenerated, a password changed, a setting updated, a sign-in confirmed, a new device or app or passkey added, a payment method changed); reading it changes nothing Russell would do.
@@ -95,14 +104,16 @@ Whether a sign-in exists doesn't decide it here.
     The narrow fyi case is only the action that *literally cannot be started* - sign-and-mail-back a paper form, pick something up in person, be present somewhere.
     Where a tracked action then lives - a task calendar for step-away work he must do himself, a tracker card for anything AI can do or drive alongside him - is machine config (the host's `context.md` and provider docs), not a triage call.
 - **junk** - not even worth surfacing: automated noise, pure marketing, cold newsletters (a sender Russell has no relationship with), generic marketplace promo with no one asking anything (deals, "items you might like", price-drop alerts; but a real member *question* relayed from a buyer/seller is needs-you, see the envelope note in the action bullets above), passing or duplicate automated status churn (an automated *something-you-own-is-broken/failing* alert is needs-you, see the action bullet above), chatter not aimed at the user.
-  Junk is also a signal to stop it arriving again; *how* to stop it is provider mechanics - each provider's **JUNK-LEARNING** section owns the remediation (unsubscribe → source-app notification settings → inbox rule, in that order).
+  Junk is also a signal to stop it arriving again; *how* to stop it is provider mechanics - each provider's **JUNK-LEARNING** section owns the remediation and its order.
 
 **Transactional and automated notifications - the litmus is news vs. confirmation.**
 The whole family of automated transactional mail - login codes, magic links, password resets, receipts, order and payment confirmations, shipping and delivery notices, subscription and billing notices, routine autopay, account-and-agreement updates - is **junk** when reading it changes nothing: it only confirms something he already knew or set up, or runs automatically.
 It rises to **fyi** when it's genuinely new to him - the outcome of a request he was waiting on, or something he had no other way to learn.
 It's **needs-you** when the text names a step he'd take - a renewal or expiration deadline, documents queued for his review, an application to finish, an access request only he can grant - and the action in the text decides, not the sender: an automated, no-reply, or marketing-styled sender never demotes a named action, even a platform that also floods him with junk.
 Mail about a **financial account he actually holds** (a card, a retirement plan, a bank account) is servicing, not junk - read what it asks: names an action he'd take (activate a card, set up or re-enroll autopay, complete a form) → **needs-you**; an informational account notice (a statement ready, a fee or plan change, miles about to expire, a terms update) → **fyi**; a genuine cross-sell (a sale, a "financial refresher" workshop pitch, a new-product promo) → **junk**.
-An **access or approval request only he can grant** - someone asking to open a document he owns (a Google Drive / Docs / Sheets share request), an app asking him to authorize a connection - names an action only he can take, so it is **needs-you** however automated the no-reply sender; a repeated identical request from the same person stays needs-you.
+An **access or approval request only he can grant** - someone asking to open a document he owns (a Google Drive / Docs / Sheets share request), an app asking him to authorize a connection - names an action only he can take, so it is **needs-you** however automated the no-reply sender.
+A notice that only points at a console where the request waits is also a pointer (§2b).
+A repeated identical request from the same person stays needs-you.
 
 **Phishing is junk with a sharper disposition - mark it.**
 Mail that isn't merely unwanted but *deceptive* - a spoofed or lookalike sender domain (a throwaway domain dressed up as a real brand, e.g. a "CarShield" ad from `info@nvr.nivobuscaf.com`), a credential-harvest or fake-account-alert lure, a payment or gift-card scam - is still **junk**, but stamp its `kind` as **`phishing`**.
@@ -134,9 +145,24 @@ It feeds the once-a-day 48-hour acknowledgement sweep, which acks only a real pe
 
 When it's genuinely unclear, use `person`: an extra ack to a machine is cheaper than a real person left waiting with no word.
 
+## The chaser test - `chaser` on every item
+
+Every verdict also records whether the item's newest message moved the conversation forward.
+It feeds the 48-hour acknowledgement sweep, which counts the wait from the conversation's newest message that isn't Russell's; a chaser leaves the wait where it was.
+
+- **`chaser: true`** - the newest message carries nothing beyond a request that Russell answer what the conversation already holds.
+- **`chaser: false`** - it carries any content of its own that the conversation didn't already hold.
+  A message that both nudges and adds something new is `false`.
+
+A Slack item whose preview spans several messages carries its newest one as `newestMessage`; judge that message.
+When it's genuinely unclear, use `false`.
+
 ## Tie-breakers
 - **auto-handle** is never a tie-breaker default: pick it ONLY when a provider AUTO-HANDLE rule clearly matches.
   Any doubt that the rule applies → fall back to **needs-you** (let Russell decide).
   Better to ask once than to auto-act on something that wasn't actually a standing decision.
 - Unsure whether there's something to do → treat it as **needs-you** (prefer acting).
+  An item whose text you couldn't read (an empty body, or one that is only HTML markup with no readable text) counts as unsure.
+  An `Inline images:` line, or an image on the `Attachments:` line, names a picture you can't see that is part of the message.
+  When what the sender is saying or asking can't be settled from the text alone, the item counts as unread, so also unsure; when the text carries the whole message, judge by the text.
 - Nothing to do, unsure between **fyi** and **junk** → **fyi** (prefer keeping eyes on it).

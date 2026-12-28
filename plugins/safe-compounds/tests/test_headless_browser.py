@@ -2,6 +2,7 @@
 handling of a quoted executable path that contains spaces."""
 import os
 import sys
+import tempfile
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(TESTS_DIR)
@@ -63,8 +64,20 @@ class TestHeadlessBrowser:
                f'--print-to-pdf="{OUT}" "{PAGE}?print=1"')
         assert is_headless_browser_safe(seg) is True
 
+    def test_chrome_pdf_with_first_run_flags_approved(self):
+        chrome = '"/c/Program Files/Google/Chrome/Application/chrome.exe"'
+        seg = (f'{chrome} --headless=new --disable-gpu --no-first-run --no-default-browser-check '
+               f'--user-data-dir="C:/Users/russe/docs/Election 2026/.tmp/chrome-pdf-profile" '
+               f'--no-pdf-header-footer --print-to-pdf="{OUT}" "{PAGE}"')
+        assert is_headless_browser_safe(seg) is True
+
     def test_no_page_prompts(self):
         assert is_headless_browser_safe(f'{EDGE} --headless --screenshot="{OUT}"') is False
 
     def test_other_program_not_matched(self):
         assert is_headless_browser_safe('notepad --headless x') is False
+
+    def test_profile_under_a_temp_variable_approved(self, monkeypatch):
+        monkeypatch.setenv('SCRATCH', tempfile.gettempdir().replace('\\', '/'))
+        seg = f'{EDGE} --headless --user-data-dir="$SCRATCH/p" --screenshot="{OUT}" "{PAGE}"'
+        assert is_headless_browser_safe(seg) is True

@@ -1,0 +1,306 @@
+{
+  "glab mr note draft publish": {
+    "program": "glab",
+    "words": ["mr", "note", "draft", "publish"],
+    "options": {"-R": "value", "--repo": "value"},
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "glab mr approve": {
+    "program": "glab",
+    "words": ["mr", "approve"],
+    "options": {"-R": "value", "--repo": "value", "-s": "value", "--sha": "value"},
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "glab ci retry": {
+    "program": "glab",
+    "words": ["ci", "retry"],
+    "options": {"-R": "value", "--repo": "value", "-p": "value", "--pipeline-id": "value"},
+    "required_positionals": 1,
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "id_options": ["-p", "--pipeline-id"],
+    "tier": "standard"
+  },
+  "gh pr comment": {
+    "program": "gh",
+    "words": ["pr", "comment"],
+    "global_options": ["-R", "--repo"],
+    "options": {"-R": "value", "--repo": "value", "-b": "value", "--body": "value",
+                "-F": "value", "--body-file": "value", "--edit-last": "switch"},
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "body_file_options": ["-F", "--body-file"],
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "gh pr review": {
+    "program": "gh",
+    "words": ["pr", "review"],
+    "global_options": ["-R", "--repo"],
+    "options": {"-R": "value", "--repo": "value", "-b": "value", "--body": "value",
+                "-F": "value", "--body-file": "value", "-a": "switch", "--approve": "switch",
+                "-c": "switch", "--comment": "switch", "-r": "switch", "--request-changes": "switch"},
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "body_file_options": ["-F", "--body-file"],
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "gh issue comment": {
+    "program": "gh",
+    "words": ["issue", "comment"],
+    "global_options": ["-R", "--repo"],
+    "options": {"-R": "value", "--repo": "value", "-b": "value", "--body": "value",
+                "-F": "value", "--body-file": "value", "--edit-last": "switch"},
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "body_file_options": ["-F", "--body-file"],
+    "required_positionals": 1,
+    "tier": "standard"
+  },
+  "glab mr note create": {
+    "program": "glab",
+    "words": ["mr", "note", "create"],
+    "options": {"-R": "value", "--repo": "value", "-m": "value", "--message": "value", "--reply": "value",
+                "--file": "value", "--line": "value", "--old-line": "value", "--internal": "switch",
+                "--unique": "switch"},
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "body_options": ["-m", "--message"],
+    "id_options": ["--reply"],
+    "refuse_quick_actions": true,
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "glab mr note update": {
+    "program": "glab",
+    "words": ["mr", "note", "update"],
+    "options": {"-R": "value", "--repo": "value", "-m": "value", "--message": "value"},
+    "required_positionals": 2,
+    "max_positionals": 2,
+    "id_positionals": [1],
+    "target_options": ["-R", "--repo"],
+    "body_options": ["-m", "--message"],
+    "refuse_quick_actions": true,
+    "tier": "standard"
+  },
+  "glab issue note": {
+    "program": "glab",
+    "words": ["issue", "note"],
+    "options": {"-R": "value", "--repo": "value", "-m": "value", "--message": "value", "--internal": "switch"},
+    "max_positionals": 1,
+    "required_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "body_options": ["-m", "--message"],
+    "refuse_quick_actions": true,
+    "tier": "standard"
+  },
+  "gh api POST repos/<repo>/pulls/<number>/comments": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/pulls/<number>/comments"},
+    "tier": "standard"
+  },
+  "gh api POST repos/<repo>/pulls/<number>/comments/<id>/replies": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/pulls/<number>/comments/<id>/replies"},
+    "tier": "standard"
+  },
+  "gh api PATCH repos/<repo>/pulls/comments/<id>": {
+    "program": "gh",
+    "api": {"methods": ["PATCH"], "path": "repos/<repo>/pulls/comments/<id>"},
+    "tier": "standard"
+  },
+  "gh api PATCH repos/<repo>/issues/comments/<id>": {
+    "program": "gh",
+    "api": {"methods": ["PATCH"], "path": "repos/<repo>/issues/comments/<id>"},
+    "tier": "standard"
+  },
+  "gh api POST repos/<repo>/pulls/<number>/reviews": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/pulls/<number>/reviews"},
+    "tier": "standard"
+  },
+  "gh api POST repos/<repo>/pulls/<number>/reviews/<id>/events": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/pulls/<number>/reviews/<id>/events"},
+    "tier": "standard"
+  },
+  "gh api PUT repos/<repo>/pulls/<number>/reviews/<id>": {
+    "program": "gh",
+    "api": {"methods": ["PUT"], "path": "repos/<repo>/pulls/<number>/reviews/<id>"},
+    "tier": "standard"
+  },
+  "gh api DELETE repos/<repo>/branches/<ref>/protection<rest>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/branches/<ref>/protection<rest>"},
+    "tier": "strict"
+  },
+  "gh api DELETE repos/<repo>/labels/<name>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/labels/<name>"},
+    "tier": "strict"
+  },
+  "gh api DELETE repos/<repo>/milestones/<number>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/milestones/<number>"},
+    "tier": "strict"
+  },
+  "git push --delete": {
+    "program": "git",
+    "spec_form": ["push", "--delete"],
+    "tier": "strict"
+  },
+  "gh api DELETE repos/<repo>/git/refs/heads/<ref>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/git/refs/heads/<ref>"},
+    "tier": "strict"
+  },
+  "gh api DELETE repos/<repo>/git/refs/tags/<ref>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/git/refs/tags/<ref>"},
+    "tier": "strict"
+  },
+  "gh api DELETE orgs/<org>/teams/<name>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "orgs/<org>/teams/<name>"},
+    "tier": "strict"
+  },
+  "gh api DELETE orgs/<org>/teams/<name>/memberships/<user>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "orgs/<org>/teams/<name>/memberships/<user>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/labels/<name>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/labels/<name>"},
+    "tier": "strict"
+  },
+  "glab api DELETE groups/<org>/labels/<name>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "groups/<org>/labels/<name>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/milestones/<number>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/milestones/<number>"},
+    "tier": "strict"
+  },
+  "glab api DELETE groups/<org>/milestones/<number>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "groups/<org>/milestones/<number>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/repository/branches/<ref>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/repository/branches/<ref>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/protected_branches/<ref>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/protected_branches/<ref>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/repository/tags/<ref>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/repository/tags/<ref>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/protected_tags/<ref>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/protected_tags/<ref>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/issues/<number>/award_emoji/<id>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/issues/<number>/award_emoji/<id>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/merge_requests/<number>/award_emoji/<id>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/merge_requests/<number>/award_emoji/<id>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/issues/<number>/links/<id>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/issues/<number>/links/<id>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/merge_requests/<number>/blocks/<id>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/merge_requests/<number>/blocks/<id>"},
+    "tier": "strict"
+  },
+  "gh api PATCH repos/<repo>/git/refs/heads/<ref>": {
+    "program": "gh",
+    "api": {"methods": ["PATCH"], "path": "repos/<repo>/git/refs/heads/<ref>"},
+    "fields": {"sha": "id"},
+    "tier": "strict"
+  },
+  "gh api POST repos/<repo>/branches/<ref>/rename": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/branches/<ref>/rename"},
+    "fields": {"new_name": "name"},
+    "tier": "strict"
+  },
+  "gh api PUT repos/<repo>/pulls/<number>/merge": {
+    "program": "gh",
+    "api": {"methods": ["PUT"], "path": "repos/<repo>/pulls/<number>/merge"},
+    "tier": "standard"
+  },
+  "gh api PUT repos/<repo>/pulls/<number>/update-branch": {
+    "program": "gh",
+    "api": {"methods": ["PUT"], "path": "repos/<repo>/pulls/<number>/update-branch"},
+    "tier": "standard"
+  },
+  "glab api PUT projects/<repo>/merge_requests/<number>/merge": {
+    "program": "glab",
+    "api": {"methods": ["PUT"], "path": "projects/<repo>/merge_requests/<number>/merge"},
+    "fields": {"sha": "text", "squash": "text", "should_remove_source_branch": "text"},
+    "tier": "standard"
+  },
+  "glab api POST projects/<repo>/jobs/<number>/play": {
+    "program": "glab",
+    "api": {"methods": ["POST"], "path": "projects/<repo>/jobs/<number>/play"},
+    "tier": "standard"
+  },
+  "glab api POST projects/<repo>/merge_requests/<number>/pipelines": {
+    "program": "glab",
+    "api": {"methods": ["POST"], "path": "projects/<repo>/merge_requests/<number>/pipelines"},
+    "tier": "standard"
+  },
+  "winget install": {
+    "program": "winget",
+    "words": ["install"],
+    "options": {"--id": "value", "--exact": "switch", "--silent": "switch",
+                "--accept-package-agreements": "switch", "--accept-source-agreements": "switch",
+                "--disable-interactivity": "switch"},
+    "target_options": ["--id"],
+    "target_kind": "name",
+    "required_options": ["--id", "--exact"],
+    "tier": "standard"
+  },
+  "Google Drive share_file": {
+    "tool": "mcp__claude_ai_Google_Drive__share_file",
+    "fields": {"fileId": "id", "emailAddress": "email", "chatSpaceId": "name", "permissionId": "name",
+               "role": "text", "expirationTime": "text"},
+    "email_by_name": true,
+    "tier": "standard"
+  },
+  "google calendar delete_event": {
+    "tool": "mcp__claude_ai_Google_Calendar__delete_event",
+    "fields": {"eventId": "id", "calendarId": "text"},
+    "fixed_fields": {"notificationLevel": "NONE"},
+    "tier": "strict"
+  },
+  "curl POST unsubscribe": {
+    "program": "curl",
+    "post_url_path": "unsubscribe",
+    "tier": "standard"
+  }
+}

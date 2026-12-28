@@ -34,8 +34,10 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 - **`token_cache`** (optional) - path to the OAuth token-cache JSON (holds the rotating refresh token + the last access token).
   Defaults to `<runtime_dir>/zoom-tokens.json`.
   Point it at an existing Zoom token file to share auth with another Zoom tool on the machine (they must share ONE cache - Zoom rotates the refresh token on every refresh, so two independent caches would invalidate each other).
-- **`lookback_hours`** (default 48) - how far back each poll looks.
-  Bounds the API cost; older summaries are assumed already captured (seen-state dedups anyway).
+- **`lookback_hours`** (default 48) - how far behind the last finished meeting walk each walk reaches for new meetings, so a stretch with no finished walk (the poller down, Zoom rate-limiting) is covered once walks finish again.
+  It bounds the API cost of discovery only.
+  A meeting whose finalized summary the adapter has cached keeps offering its items past the window until each is recorded (see the adapter's summary-cache comment).
+  To recover meetings from further back, set `walked_to` in `<runtime_dir>/zoom-walk-state.json` to that time plus `lookback_hours` (ISO, with its UTC offset); the next walk reaches back to that time, and their unrecorded items come through the normal path.
 - **`cooldown_minutes`** (default 30) - once a summary has generated, it is treated as **final** only after its `summary_last_modified_time` has been quiet this long, so a summary Zoom is still editing isn't frozen mid-write.
   A summary counts as generated once its `next_steps` are present: Zoom omits that key while AI Companion is still working (the shell it returns has no recap and no `next_steps`) and includes it once done, so a summary whose `next_steps` have not arrived is skipped and re-fetched next cycle rather than cached - the recap is never captured ahead of the action items that belong with it.
   An empty `next_steps` list, from a meeting with genuinely no action items, counts as present and done.
@@ -81,6 +83,5 @@ N/A - these are AI-curated meeting action items, not inbound noise.
 There's **no Zoom thread to reply into** - a Zoom action item is a commitment whose channel is whatever the action implies, not Zoom.
 Most action items are **work** (prepare, check, build) or an **outbound message**.
 When the action is a reply/outbound message, draft it through the **`message-draft`** skill in the channel the action implies (e.g. `outlook` / `gmail` for email, `slack` / `teams` when the action names that surface).
-Draft-only; never send.
+Sending follows worker-core's "Sending".
 Before writing the body, follow the pre-draft step in `email-base.md`.
-A reply is warranted only after any underlying **work** is done - draft about the outcome, not a promise.

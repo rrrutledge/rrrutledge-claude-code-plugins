@@ -12,7 +12,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 ## Config (in `.claude/drainer.local.md` → `providers.teams`)
 No config block - `teams: {}`.
 Behavior is tuned by environment variables read by the `teams` skill: `DRAINER_TEAMS_WATCHED_TEAM_ID` / `DRAINER_TEAMS_WATCHED_TEAM_NAME` (only this team's channels surface) and `DRAINER_SELF_NAME` (labels 1:1/group chats by the other member[s]).
-Tokens are sniffed from the live Teams web session and cached at `~/.claude/drainer/teams-ic3-token.json`; the one-time sniff needs `playwright` (resolved from the home repo's `node_modules`).
+Tokens are sniffed from the live Teams web session and cached at `~/.claude/drainer/teams-ic3-token.json`; the one-time sniff needs browser-chauffeur's install.
 
 The `teams` `teams-chat.js` lives at `<teams-skill>/scripts/teams-chat.js` - run it with `node`.
 
@@ -55,15 +55,14 @@ Classify as **needs-you (work)** and follow these steps in order:
 3. **Extract Russell's action items.**
    Regardless of who organized, scan the AI notes for action items assigned to Russell.
    Each action item becomes a separate needs-you item: write a new `items/<recording-id>-ai<N>.json` + `items/<recording-id>-ai<N>.msg.md` for each (using the meeting name + action-item text as subject/body, `source: "teams"`, `triage: "needs-you"`, `kind: "work"`).
-   The poller's next cycle picks these up and spawns worker sessions for them.
+   The next feed cycle picks these up and a dispatch pass opens worker sessions for them.
 
 4. **No notes or no action items.**
    If AI notes don't exist or none are assigned to Russell (and Russell is not the organizer), the recording is **fyi** - route it to the digest queue and close up.
 
 ## WEEK-IN-REVIEW ANNOUNCEMENTS
 A team Week-in-Review announcement post (the weekly post linking to that week's R&D Weekly Confluence page) is a container pointing to a report worth analyzing - **needs-you (work)**.
-The work: run the `week-in-review-analyzer` skill on the linked Confluence page and present its opportunity table.
-The worker opens the linked doc, runs the analyzer, and surfaces the result; there's no reply to send.
+The work: run the `week-in-review-analyzer` skill on the linked Confluence page when this machine has it (it ships outside this marketplace), otherwise open the page and analyze it yourself, and present its opportunity table; there's no reply to send.
 
 ## CAPTURE (needs-you)
 The adapter writes these; documented here so the worker can rely on the shape:
@@ -79,6 +78,7 @@ The adapter writes these; documented here so the worker can rely on the shape:
 
 ## MULTI-MESSAGE THREADS (group and meeting chats)
 
+How the unread messages become distinct asks, and when the item may clear, is `../engine/chat-span.md`.
 The `.msg.md` file tags each message with `[NEW]` (unread, after the IC3 consumption horizon) or `[context]` (already seen).
 When tags are present:
 
@@ -111,8 +111,10 @@ Before clicking the conversation, check for messages newer than `firstUnreadMess
 
 Skip step 4 if no newer messages were found - the clear was clean.
 
-If the underlying WORK isn't finished (you only drafted a reply), do NOT clear - leave the conversation unread and write a "paused" note instead.
-This is worker-core §2d's clear-as-soon-as-scope-is-accounted-for principle, same as every other source - it just lands this late here because a Teams item's full scope (how many distinct asks the unread messages hold, per MULTI-MESSAGE THREADS above) isn't knowable until they're all read, and marking read is all-or-nothing across the whole conversation.
+If the underlying WORK isn't finished (a reply is drafted but the work it reports isn't done, so worker-core §2d's bar isn't met), do NOT clear - leave the conversation unread and write a "paused" note instead.
+When to clear is `../engine/chat-span.md`.
+
+The poller marks a Teams fyi/junk item read at triage through a batch worker running this same CLEAR (`../engine/poller-core.md` step 5); a needs-you item's worker runs it itself.
 
 ## JUNK-LEARNING
 None.
@@ -120,5 +122,4 @@ Teams junk is just cleared (marked read) - the user manages their own Teams mute
 
 ## DRAFT-MODE
 `message-draft` skill, `teams` mode (browser composer - owns the voice + composer mechanics + the footgun rules).
-Only the read mechanics use the REST script; drafting stays in the browser.
 Before writing the body, follow the pre-draft step in `email-base.md`.

@@ -1,9 +1,10 @@
 // Shared Microsoft Graph client for a PERSONAL Microsoft account, built on the official
-// libraries — @azure/msal-node (auth + token cache) and @microsoft/microsoft-graph-client
+// libraries - @azure/msal-node (auth + token cache) and @microsoft/microsoft-graph-client
 // (request builder). MSAL owns the refresh token internally and silently renews access
 // tokens; there is no manual refresh-token handling here.
 //
-// Secrets come from env vars (never a file): GRAPH_CLIENT_ID, GRAPH_CLIENT_SECRET.
+// Secrets come from env vars (never a file): GRAPH_CLIENT_ID, GRAPH_CLIENT_SECRET, read registry-first
+// through credential-env.js so a rotated secret is seen without a restart.
 // The MSAL token cache persists to ~/.claude/ms-graph/token-cache.json (machine-local).
 //
 //   const { getGraphClient, getToken } = require('./graph-client');
@@ -16,12 +17,13 @@ const DEP_HOME = path.join(os.homedir(), '.claude', 'ms-graph');
 
 const msal = require('@azure/msal-node');
 const { Client } = require('@microsoft/microsoft-graph-client');
+const { credential } = require('./credential-env');
 
 const CACHE_PATH = path.join(DEP_HOME, 'token-cache.json');
 const AUTHORITY = 'https://login.microsoftonline.com/consumers'; // personal accounts only
 const REDIRECT_URI = 'http://localhost:8080/callback';
-// Resource scopes only — MSAL adds openid/profile/offline_access automatically.
-const SCOPES = ['User.Read', 'Mail.ReadWrite', 'Mail.Send', 'Calendars.ReadWrite', 'MailboxSettings.ReadWrite', 'Contacts.ReadWrite', 'Files.Read'];
+// Resource scopes only - MSAL adds openid/profile/offline_access automatically.
+const SCOPES = ['User.Read', 'Mail.ReadWrite', 'Mail.Send', 'Calendars.ReadWrite', 'MailboxSettings.ReadWrite', 'Contacts.ReadWrite', 'Files.Read', 'Notes.Read'];
 
 const cachePlugin = {
   beforeCacheAccess: async (ctx) => {
@@ -36,8 +38,8 @@ const cachePlugin = {
 };
 
 function buildApp() {
-  const clientId = process.env.GRAPH_CLIENT_ID;
-  const clientSecret = process.env.GRAPH_CLIENT_SECRET;
+  const clientId = credential('GRAPH_CLIENT_ID');
+  const clientSecret = credential('GRAPH_CLIENT_SECRET');
   if (!clientId) throw new Error('GRAPH_CLIENT_ID env var not set');
   if (!clientSecret) throw new Error('GRAPH_CLIENT_SECRET env var not set');
   return new msal.ConfidentialClientApplication({

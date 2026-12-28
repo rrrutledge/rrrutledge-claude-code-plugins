@@ -23,6 +23,7 @@ def _isolated_send_confidence(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
     monkeypatch.delenv("SEND_CONFIDENCE_AUTO", raising=False)
     monkeypatch.delenv("SEND_CONFIDENCE_AUTO_DELAY", raising=False)
+    monkeypatch.setenv("SEND_CONFIDENCE_SPAWN", "off")
 
 
 def run(args, stdin=None, cwd=None, receipt_dir=None):
@@ -108,10 +109,20 @@ def test_ms_graph_body_file_gated(tmp_path):
     assert decision(r.stdout) == "DENY"
 
 
-def test_ms_rest_json_space_form_gated(tmp_path):
+@pytest.mark.parametrize("script", ["gmail.js", "mail.js"])
+def test_reply_all_gated(tmp_path, script):
+    receipts = str(tmp_path / "receipts")
+    write_body(tmp_path, "r.md", "Some real prose here.")
+    r = run([], stdin=bash_payload(f"node {script} --reply-all --message-id=X --body-file=r.md"),
+            cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+
+
+@pytest.mark.parametrize("verb", ["create-reply-all", "create-reply"])
+def test_ms_rest_json_space_form_gated(tmp_path, verb):
     receipts = str(tmp_path / "receipts")
     write_body(tmp_path, "d.json", '{"comment": "<p>reply prose</p>"}')
-    r = run([], stdin=bash_payload("node outlook-mail.js create-reply MSGID --json d.json"),
+    r = run([], stdin=bash_payload(f"node outlook-mail.js {verb} MSGID --json d.json"),
             cwd=str(tmp_path), receipt_dir=receipts)
     assert decision(r.stdout) == "DENY"
 
@@ -155,6 +166,32 @@ def test_slack_list_drafts_not_gated(tmp_path):
     r = run([], stdin=bash_payload("node slack.js --list-drafts --channel=DAQPLK5PD"),
             cwd=str(tmp_path), receipt_dir=receipts)
     assert decision(r.stdout) != "DENY"
+
+
+def test_slack_send_draft_not_gated(tmp_path):
+    """--send-draft sends a draft --create-draft already gated, like gmail.js --send-draft."""
+    receipts = str(tmp_path / "receipts")
+    r = run([], stdin=bash_payload("node slack.js --send-draft=Dr0CRA0BP71C --keep-unread --json"),
+            cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) != "DENY"
+
+
+@pytest.mark.parametrize("flag", ["--body-file dm.md", "--body-file=dm.md"])
+def test_teams_send_needs_a_receipt(tmp_path, flag):
+    receipts = str(tmp_path / "receipts")
+    body = write_body(tmp_path, "dm.md", "Theo - can you take a look at the pattern?")
+    command = f"node teams-chat.js send 19:abc@thread.v2 {flag}"
+    r = run([], stdin=bash_payload(command), cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+    run(["mint", str(body)], receipt_dir=receipts)
+    r = run([], stdin=bash_payload(command), cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) == "DEFER"
+
+
+def test_teams_read_not_gated(tmp_path):
+    r = run([], stdin=bash_payload("node teams-chat.js messages 19:abc@thread.v2 --top 20"),
+            cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
+    assert decision(r.stdout) == "DEFER"
 
 
 # --- things that must NOT be gated ---
@@ -257,8 +294,8 @@ def test_grep_mentioning_script_not_gated(tmp_path):
 
 def test_browser_composer_with_body_file_gated(tmp_path):
     receipts = str(tmp_path / "receipts")
-    write_body(tmp_path, "slack-body.md", "Hey folks - here is the update.")
-    r = run([], stdin=bash_payload("node .tmp/compose-slack.js --cdp-port=9222 --body-file=slack-body.md"),
+    write_body(tmp_path, "teams-body.md", "Hey folks - here is the update.")
+    r = run([], stdin=bash_payload("node .tmp/compose-teams.js --cdp-port=9222 --body-file=teams-body.md"),
             cwd=str(tmp_path), receipt_dir=receipts)
     assert decision(r.stdout) == "DENY"
 
@@ -344,6 +381,41 @@ def test_pr_create_after_mint_passes(tmp_path):
     assert decision(r.stdout) == "DEFER"
 
 
+def post_payload(command, stdout):
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                       "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False},
+                       "session_id": "sess-1"})
+
+
+def test_post_hook_stages_an_opened_pr_as_a_code_draft(tmp_path):
+    url = "https://github.com/Owner/Repo/pull/7"
+    r = run(["post"], stdin=post_payload("gh pr create --base main --title T --body B", url + "\n"))
+    assert r.returncode == 0 and r.stdout == ""
+    data = tmp_path / "sc-data"
+    (log,) = list(data.glob("code-log-*.jsonl"))
+    staged = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+    assert staged["event"] == "staged" and staged["message_type"] == "code"
+    assert (staged["url"], staged["session_id"]) == (url, "sess-1")
+    assert not list(data.glob("log-*.jsonl"))
+
+
+@pytest.mark.parametrize("command,stdout", [
+    ("gh pr create --base main", "pull request create failed: no commits\n"),
+    ("gh pr view 7", "https://github.com/o/r/pull/7\n"),
+    ("echo 'gh pr create' https://github.com/o/r/pull/7", "https://github.com/o/r/pull/7\n"),
+    ("gh pr create --base main && gh pr list", "https://github.com/o/r/pull/7\nhttps://github.com/o/r/pull/5\n"),
+])
+def test_post_hook_records_only_a_pr_that_opened(tmp_path, command, stdout):
+    r = run(["post"], stdin=post_payload(command, stdout))
+    assert r.returncode == 0 and r.stdout == ""
+    assert not list((tmp_path / "sc-data").glob("code-log-*.jsonl"))
+
+
+def test_post_hook_survives_a_malformed_payload():
+    r = run(["post"], stdin="not json")
+    assert r.returncode == 0 and r.stdout == ""
+
+
 def test_pr_create_reblocks_after_edit(tmp_path):
     receipts = str(tmp_path / "receipts")
     repo = make_repo(tmp_path)
@@ -421,13 +493,238 @@ def test_pr_create_repo_flag_no_remote_defers(tmp_path):
     assert decision(r.stdout) == "DEFER"
 
 
-def test_pr_create_code_only_defers(tmp_path):
+def test_pr_create_unreviewed_code_blocked(tmp_path):
     receipts = str(tmp_path / "receipts")
     repo = make_repo(tmp_path)
     commit_file(repo, "src/app.py", "print('hi')\n")
     r = run([], stdin=bash_payload("gh pr create --base main"),
             cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+    assert "src/app.py" in r.stdout
+    assert "pr-code-review" in r.stdout
+    assert "mint --kind code" in r.stdout
+
+
+def test_pr_create_after_code_mint_passes(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    code = commit_file(repo, "src/app.py", "print('hi')\n")
+    run(["mint", "--kind", "code", str(code)], receipt_dir=receipts)
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
     assert decision(r.stdout) == "DEFER"
+
+
+def test_prose_receipt_does_not_satisfy_code_gate(tmp_path):
+    # A writing-review of a script's docstrings is not a code review of its logic.
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    code = commit_file(repo, "src/app.py", "print('hi')\n")
+    run(["mint", str(code)], receipt_dir=receipts)
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+
+
+def test_code_mint_keeps_prior_prose_kind(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    body = write_body(tmp_path, "tool.py", "def f():\n    return 1\n")
+    run(["mint", str(body)], receipt_dir=receipts)
+    run(["mint", "--kind", "code", str(body)], receipt_dir=receipts)
+    receipt = read_receipt_for_test(receipts, body)
+    assert receipt["kinds"] == ["code", "prose"]
+
+
+def test_legacy_receipt_without_kinds_counts_as_prose(tmp_path):
+    receipts = tmp_path / "receipts"
+    receipts.mkdir()
+    body = write_body(tmp_path, "reply.md", "Confirmed - see you Tuesday.")
+    h = content_hash_for_test(normalized_text_for_test(body))
+    (receipts / f"{h}.json").write_text(json.dumps({"sha256": h}), encoding="utf-8")
+    r = run(["check", str(body)], receipt_dir=str(receipts))
+    assert r.returncode == 0
+
+
+def test_pr_create_mixed_diff_lists_both_kinds_in_one_denial(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "docs/guide.md", "# Guide\n\nUnreviewed prose.\n")
+    commit_file(repo, "src/app.py", "print('hi')\n")
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+    assert "docs/guide.md" in r.stdout and "src/app.py" in r.stdout
+
+
+def test_mint_several_code_files_at_once(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    a = commit_file(repo, "src/a.py", "A = 1\n")
+    b = commit_file(repo, "src/b.js", "export const b = 2;\n")
+    r = run(["mint", "--kind", "code", str(a), str(b)], receipt_dir=receipts)
+    assert r.returncode == 0
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DEFER"
+
+
+def test_mint_rejects_unknown_kind(tmp_path):
+    body = write_body(tmp_path, "a.py", "A = 1\n")
+    r = run(["mint", "--kind", "config", str(body)], receipt_dir=str(tmp_path / "receipts"))
+    assert r.returncode == 2
+
+
+@pytest.mark.parametrize("relpath,text", [
+    ("config/settings.json", '{"a": 1}\n'),
+    ("package-lock.json", '{"lockfileVersion": 3}\n'),
+    ("ci/workflow.yml", "on: push\n"),
+    ("src/gen.py", "# @generated by protoc\nX = 1\n"),
+    ("src/gen.go", "// Code generated by mockgen. DO NOT EDIT.\npackage x\n"),
+    ("notes.txt", "Plain notes.\n"),
+])
+def test_pr_create_non_code_files_not_gated(tmp_path, relpath, text):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, relpath, text)
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DEFER"
+
+
+def test_pr_create_extensionless_shebang_script_is_code(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "bin/tool", "#!/usr/bin/env bash\necho hi\n")
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+    assert "bin/tool" in r.stdout
+
+
+def test_pr_create_tmp_code_not_gated(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, ".tmp/scratch.py", "print('scratch')\n")
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DEFER"
+
+
+def test_pending_lists_unreviewed_by_kind(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "docs/guide.md", "# Guide\n\nUnreviewed prose.\n")
+    code = commit_file(repo, "src/app.py", "print('hi')\n")
+    r = run(["pending", "--base", "main"], cwd=str(repo), receipt_dir=receipts)
+    assert r.returncode == 1
+    lines = r.stdout.splitlines()
+    assert any(l.startswith("prose: ") and l.endswith("/docs/guide.md") for l in lines)
+    code_line = next(l for l in lines if l.startswith("code: "))
+    assert code_line.endswith("/src/app.py")
+    # pending prints paths mint can take as-is, from any cwd.
+    run(["mint", "--kind", "code", code_line[len("code: "):]], receipt_dir=receipts)
+    r = run(["pending", "--base", "main"], cwd=str(repo), receipt_dir=receipts)
+    assert "src/app.py" not in r.stdout
+
+
+def test_pr_create_head_flag_gates_named_branch(tmp_path):
+    # `--head feature` from a checkout sitting on main still opens a PR of feature's commits.
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "src/app.py", "print('hi')\n")
+    git(str(repo), "checkout", "-q", "main")
+    r = run([], stdin=bash_payload("gh pr create --head feature --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+    assert "src/app.py" in r.stdout
+
+
+def test_hand_written_do_not_edit_comment_is_still_code(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "src/trust.py", "# Do not edit this set without updating tests\nX = 1\n")
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+
+
+def test_head_flag_mints_from_the_branch_worktree(tmp_path):
+    # The branch is checked out in another worktree; the block message names files there,
+    # so minting exactly what it prints lets the PR through.
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "src/app.py", "print('hi')\n")
+    git(str(repo), "checkout", "-q", "main")
+    wt = tmp_path / "wt"
+    git(str(repo), "worktree", "add", "-q", str(wt), "feature")
+    r = run(["pending", "--head", "feature", "--base", "main"], cwd=str(repo),
+            receipt_dir=receipts)
+    path = r.stdout.strip()[len("code: "):]
+    assert os.path.isfile(path) and "wt" in path
+    run(["mint", "--kind", "code", path], receipt_dir=receipts)
+    r = run([], stdin=bash_payload("gh pr create --head feature --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DEFER"
+
+
+def test_writes_generated_output_comment_is_still_code(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "src/gen_config.py",
+                "# Writes generated config - do not edit the output by hand\nX = 1\n")
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+
+
+def test_unshowable_file_is_skipped_rest_still_gated(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    (tmp_path / "subsrc").mkdir()
+    sub = make_repo(tmp_path / "subsrc")
+    git(str(repo), "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "vendor/sub")
+    git(str(repo), "commit", "-qm", "add submodule")
+    commit_file(repo, "src/app.py", "print('hi')\n")
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+    assert "src/app.py" in r.stdout
+
+
+def test_mint_pending_code_mints_only_pending_code(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "docs/guide.md", "# Guide\n\nUnreviewed prose.\n")
+    commit_file(repo, "src/a.py", "A = 1\n")
+    commit_file(repo, "src/b.py", "B = 2\n")
+    r = run(["mint", "--kind", "code", "--pending", "--base", "main"], cwd=str(repo),
+            receipt_dir=receipts)
+    assert r.returncode == 0
+    r = run(["pending", "--base", "main"], cwd=str(repo), receipt_dir=receipts)
+    assert "code:" not in r.stdout
+    assert "docs/guide.md" in r.stdout
+
+
+def test_mint_kind_without_value_fails(tmp_path):
+    body = write_body(tmp_path, "a.py", "A = 1\n")
+    r = run(["mint", str(body), "--kind"], receipt_dir=str(tmp_path / "receipts"))
+    assert r.returncode == 2
+
+
+def test_makefile_is_code(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    commit_file(repo, "Makefile", "all:\n\techo hi\n")
+    r = run([], stdin=bash_payload("gh pr create --base main"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+
+
+def test_pending_clean_branch_exits_zero(tmp_path):
+    repo = make_repo(tmp_path)
+    commit_file(repo, "config/settings.json", '{"a": 1}\n')
+    r = run(["pending", "--base", "main"], cwd=str(repo), receipt_dir=str(tmp_path / "r"))
+    assert r.returncode == 0 and r.stdout.strip() == ""
 
 
 def test_pr_create_tmp_markdown_not_gated(tmp_path):
@@ -572,7 +869,7 @@ def test_mint_ignores_score_context_and_still_mints(tmp_path):
     body = write_body(tmp_path, "reply.md", "Confirmed - see you Tuesday at 2pm.")
     r = run(["mint", str(body), "--score-context", str(tmp_path / "ctx.json")], receipt_dir=receipts)
     assert r.returncode == 0
-    assert "writing-review receipt minted" in r.stdout
+    assert "prose review receipt minted" in r.stdout
     assert "--score-context is ignored" in r.stderr
     assert not (tmp_path / "sc-data").exists()
     read_receipt_for_test(receipts, body)
@@ -695,33 +992,6 @@ def test_stage_scores_with_receipt_coverage_and_transcript(tmp_path):
     assert scored["turns_before_draft"] == 0
 
 
-def test_stage_mode_scores_before_returning(tmp_path):
-    receipts = str(tmp_path / "receipts")
-    body = write_body(tmp_path, "ack.md", "Thanks for sending this - I'll take a look.")
-    run(["mint", str(body), "--rule-coverage", "3"], receipt_dir=receipts)
-    meta = tmp_path / "meta.json"
-    meta.write_text(json.dumps({"channel": "slack", "recipient": "C1", "thread_ref": "i1",
-                                "stage_kind": "draft", "script": "ack_sweep.py", "verb": "send",
-                                "ask": "Acknowledge it.", "inputs": "Here is the deck."}), encoding="utf-8")
-    r = run(["stage", str(body), "--meta", str(meta)], receipt_dir=receipts)
-    assert r.returncode == 0
-    assert "send-confidence: staged" in r.stdout
-    staged = sc_events(tmp_path, "staged")
-    assert [(s["channel"], s["script"]) for s in staged] == [("slack", "ack_sweep.py")]
-    scored = sc_events(tmp_path, "scored")
-    assert len(scored) == 1 and scored[0]["factors"]["rule_coverage"] == 50
-
-
-def test_stage_mode_never_fails_the_caller(tmp_path):
-    r = run(["stage", str(tmp_path / "missing.md"), "--meta", str(tmp_path / "nope.json")],
-            receipt_dir=str(tmp_path / "receipts"))
-    assert r.returncode == 0
-    body = write_body(tmp_path, "ack.md", "Thanks - on it.")
-    r = run(["stage", str(body), "--meta", str(tmp_path / "nope.json")], receipt_dir=str(tmp_path / "receipts"))
-    assert r.returncode == 0
-    assert "not staged" in r.stderr
-
-
 def test_denied_stage_logs_nothing(tmp_path):
     write_body(tmp_path, "reply.md", "Unreviewed text.")
     r = run([], stdin=stage_payload("node gmail.js --reply --message-id=X --body-file=reply.md"),
@@ -741,10 +1011,20 @@ def test_slack_send_is_a_direct_send_stage(tmp_path):
     assert sc_events(tmp_path, "scored")[0]["stage_kind"] == "send"
 
 
+def test_teams_send_is_a_direct_send_stage(tmp_path):
+    minted_body(tmp_path, "msg.md", "Shipped - the fix is live now.")
+    r = run([], stdin=stage_payload("node teams-chat.js send 19:abc@thread.v2 --body-file msg.md"),
+            cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
+    assert decision(r.stdout) == "DEFER"
+    s = sc_events(tmp_path, "staged")[0]
+    assert (s["channel"], s["recipient"], s["stage_kind"]) == ("teams", "19:abc@thread.v2", "send")
+    assert wait_for(lambda: sc_events(tmp_path, "scored"))
+
+
 def test_outlook_work_reply_reads_recipient_and_scores_the_body(tmp_path):
     payload = {"comment": "<p>Happy to join on Thursday.</p>", "to": ["pat@corp.com"]}
     minted_body(tmp_path, "reply.json", json.dumps(payload))
-    r = run([], stdin=stage_payload("node outlook-mail.js create-reply AAMk123 --json reply.json"),
+    r = run([], stdin=stage_payload("node outlook-mail.js create-reply-all AAMk123 --json reply.json"),
             cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
     assert decision(r.stdout) == "DEFER"
     s = sc_events(tmp_path, "staged")[0]
@@ -795,3 +1075,224 @@ def test_unwritable_log_still_passes_the_stage(tmp_path, monkeypatch):
             cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
     assert r.returncode == 0
     assert decision(r.stdout) == "DEFER"
+
+
+# --- a direct send posts only text the gate has checked ---
+
+SEND = "node slack.js --send --channel=D1 --body-file="
+
+
+def gate(tmp_path, command, cwd=None, payload_cwd=None):
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+    if payload_cwd:
+        payload["cwd"] = str(payload_cwd)
+    r = run([], stdin=json.dumps(payload), cwd=str(cwd or tmp_path),
+            receipt_dir=str(tmp_path / "receipts"))
+    return decision(r.stdout), r.stdout
+
+
+def test_send_tilde_path_is_blocked(tmp_path):
+    # bash expands `~` in `--body-file ~/x` but not in `--body-file=~/x`, so the gate can't
+    # know which file the send reads.
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "~/msg.md")[0] == "DENY"
+    assert gate(tmp_path, "node slack.js --send --channel=D1 --body-file ~/msg.md")[0] == "DENY"
+
+
+def test_send_variable_path_is_blocked_with_the_fix(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    verdict, out = gate(tmp_path, "F=msg.md; " + SEND + "$F")
+    assert verdict == "DENY"
+    assert "literal path" in out
+
+
+@pytest.mark.skipif(os.name != "nt", reason="MSYS drive paths exist only on Windows")
+def test_send_msys_drive_path_is_resolved(tmp_path):
+    body = write_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    drive, rest = os.path.splitdrive(str(body))
+    msys = "/" + drive[0].lower() + rest.replace("\\", "/")
+    assert gate(tmp_path, SEND + msys)[0] == "DENY"
+    run(["mint", str(body)], receipt_dir=str(tmp_path / "receipts"))
+    assert gate(tmp_path, SEND + msys)[0] == "DEFER"
+
+
+def test_send_with_glued_semicolon_is_gated(tmp_path):
+    write_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "msg.md; echo done")[0] == "DENY"
+    assert gate(tmp_path, SEND + "msg.md;")[0] == "DENY"
+
+
+def test_send_after_cd_is_blocked(tmp_path):
+    (tmp_path / "sub").mkdir()
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    write_body(tmp_path / "sub", "msg.md", "Unreviewed other text.")
+    verdict, out = gate(tmp_path, "cd sub && " + SEND + "msg.md")
+    assert verdict == "DENY"
+    assert "its own Bash command" in out
+
+
+def test_send_after_file_rewrite_in_same_command_is_blocked(tmp_path):
+    minted_body(tmp_path, "reviewed.md", "Theo - the fix is live.")
+    write_body(tmp_path, "new.md", "Unreviewed replacement text.")
+    assert gate(tmp_path, "cp new.md reviewed.md && " + SEND + "reviewed.md")[0] == "DENY"
+
+
+def test_send_with_command_substitution_is_blocked(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "msg.md --channel=$(cp new.md msg.md)")[0] == "DENY"
+
+
+def test_send_of_missing_file_is_blocked(tmp_path):
+    assert gate(tmp_path, SEND + "nope.md")[0] == "DENY"
+
+
+def test_second_send_in_one_command_is_blocked(tmp_path):
+    minted_body(tmp_path, "a.md", "Theo - the fix is live.")
+    write_body(tmp_path, "b.md", "Unreviewed second message.")
+    assert gate(tmp_path, SEND + "a.md && " + SEND + "b.md")[0] == "DENY"
+
+
+def test_send_self_after_another_command_is_blocked(tmp_path):
+    minted_body(tmp_path, "s.md", "A note to myself with words.")
+    assert gate(tmp_path, "echo hi\nnode mail.js --send-self --subject=N --body-file=s.md")[0] == "DENY"
+
+
+def test_send_after_commented_line_is_blocked(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, "cp new.md msg.md # prep\n" + SEND + "msg.md")[0] == "DENY"
+
+
+def test_send_to_hash_channel_is_gated(tmp_path):
+    write_body(tmp_path, "msg.md", "Unreviewed text.")
+    assert gate(tmp_path, "node slack.js --send --channel=#general --body-file=msg.md")[0] == "DENY"
+
+
+@pytest.mark.parametrize("joiner", [" & ", " | ", " && "])
+def test_send_with_command_after_it_is_blocked(tmp_path, joiner):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "msg.md" + joiner + "cp new.md msg.md")[0] == "DENY"
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'cp new.md msg.md; " + SEND + "msg.md'",
+    "eval '" + SEND + "msg.md'",
+    SEND + "msg.md --thread-ts=$'a\\'b'",
+])
+def test_send_the_parse_cannot_reach_is_blocked(tmp_path, command):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, command)[0] == "DENY"
+
+
+@pytest.mark.parametrize("command", [
+    "node slack.js --create-draft --send --channel=D1 --body-file=$F",
+    "node slack.js --send=1 --channel=D1 --body-file=new.md",
+    "node mail.js --send-self=1 --subject=x --body-file=new.md",
+    "node teams-chat.js send 19:abc --body-file <(cat new.md)",
+    "node slack.js --send --channel=D1 --body-file=<(cat new.md)",
+    "eval cp new.md msg.md\\; " + SEND + "msg.md",
+    "bash -lc 'cp new.md msg.md; " + SEND + "msg.md'",
+    "node slack.js --send --channel=D1 '#note' --body-file=new.md",
+])
+def test_send_review_round_two_gaps_are_blocked(tmp_path, command):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    write_body(tmp_path, "new.md", "Unreviewed replacement text.")
+    assert gate(tmp_path, command)[0] == "DENY"
+
+
+@pytest.mark.parametrize("command", [
+    'echo "' + SEND + 'new.md" | bash',
+    'bash <<< "' + SEND + 'new.md"',
+    'cmd /C "' + SEND + 'new.md"',
+    "node -p \"require('child_process').execSync('" + SEND + "new.md')\"",
+    "node Slack.JS --send --channel=D1 --body-file=new.md",
+])
+def test_send_review_round_three_gaps_are_blocked(tmp_path, command):
+    write_body(tmp_path, "new.md", "Unreviewed replacement text.")
+    assert gate(tmp_path, command)[0] == "DENY"
+
+
+@pytest.mark.parametrize("command", [
+    'grep -c "slack.js --send" SKILL.md',
+    'python .tmp/probe.py "slack.js --send"',
+])
+def test_mentioning_a_send_without_running_one_defers(tmp_path, command):
+    assert gate(tmp_path, command)[0] == "DEFER"
+
+
+def test_quoted_hash_word_does_not_hide_a_draft(tmp_path):
+    write_body(tmp_path, "new.md", "Unreviewed draft text.")
+    cmd = 'node gmail.js --draft-new --to=x --subject "#1 update" --body-file=new.md'
+    assert gate(tmp_path, cmd)[0] == "DENY"
+
+
+def test_send_with_body_flag_twice_is_blocked(tmp_path):
+    minted_body(tmp_path, "a.md", "Theo - the fix is live.")
+    write_body(tmp_path, "b.md", "Unreviewed text.")
+    assert gate(tmp_path, SEND + "a.md --body-file=b.md")[0] == "DENY"
+
+
+def test_unreviewed_send_is_told_it_posts(tmp_path):
+    write_body(tmp_path, "msg.md", "Unreviewed text.")
+    verdict, out = gate(tmp_path, SEND + "msg.md")
+    assert verdict == "DENY"
+    assert "posts a message directly" in out
+
+
+def test_quoted_send_mention_in_other_command_defers(tmp_path):
+    assert gate(tmp_path, 'git commit -m "gate slack.js --send better"')[0] == "DEFER"
+
+
+TEAMS_SEND = "node teams-chat.js send 19:abc@thread.v2 --body-file "
+
+
+@pytest.mark.parametrize("command", [
+    "cp new.md msg.md && " + TEAMS_SEND + "msg.md",
+    TEAMS_SEND + "msg.md && " + TEAMS_SEND + "other.md",
+    TEAMS_SEND + "~/msg.md",
+    TEAMS_SEND + "$F",
+    "bash -c '" + TEAMS_SEND + "msg.md'",
+])
+def test_teams_send_holes_are_blocked(tmp_path, command):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, command)[0] == "DENY"
+
+
+def test_reviewed_teams_send_on_its_own_passes(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, TEAMS_SEND + "msg.md;")[0] == "DEFER"
+
+
+def test_send_resolves_relative_path_against_payload_cwd(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    write_body(sub, "msg.md", "Unreviewed text in the shell's directory.")
+    minted_body(tmp_path, "msg.md", "Reviewed text in the hook's directory.")
+    assert gate(tmp_path, SEND + "msg.md", payload_cwd=sub)[0] == "DENY"
+
+
+def test_reviewed_send_on_its_own_passes(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "msg.md 2>&1")[0] == "DEFER"
+
+
+def test_every_draft_stage_in_one_command_is_gated(tmp_path):
+    minted_body(tmp_path, "a.md", "A reviewed reply.")
+    write_body(tmp_path, "b.md", "An unreviewed reply.")
+    cmd = ("node gmail.js --reply --message-id=X --body-file=a.md && "
+           "node gmail.js --reply --message-id=Y --body-file=b.md")
+    assert gate(tmp_path, cmd)[0] == "DENY"
+
+
+def test_every_passed_draft_stage_is_logged(tmp_path):
+    minted_body(tmp_path, "a.md", "A reviewed reply.")
+    minted_body(tmp_path, "b.md", "Another reviewed reply.")
+    cmd = ("node gmail.js --reply --message-id=X --body-file=a.md && "
+           "node gmail.js --reply --message-id=Y --body-file=b.md")
+    assert gate(tmp_path, cmd)[0] == "DEFER"
+    assert sorted(s["thread_ref"] for s in sc_events(tmp_path, "staged")) == ["X", "Y"]
+
+
+def test_draft_with_unresolvable_path_fails_open(tmp_path):
+    # A draft that slips past lands in front of Russell unsent, so the gate keeps its
+    # fail-open stance there rather than blocking a stage it cannot read.
+    assert gate(tmp_path, "cd sub && node gmail.js --reply --message-id=X --body-file=$F")[0] == "DEFER"

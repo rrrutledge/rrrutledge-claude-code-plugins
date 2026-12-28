@@ -1,12 +1,12 @@
-"""Tests for providers/zoom-adapter.py's summary-finality logic — the next_steps-presence signal that keeps
+"""Tests for providers/zoom-adapter.py's summary-finality logic - the next_steps-presence signal that keeps
 a meeting's action items from being dropped when its recap is read before the action items land.
 
-The bug this guards against: the adapter used to freeze a summary as final as soon as it had any content
-and had been quiet for the cooldown, so a read that saw a recap with no next_steps yet cached the recap
-and never re-fetched — the action items, added later, were lost for good once the meeting aged out.
+The behavior guarded against: freezing a summary as final as soon as it has any content and has been
+quiet for the cooldown, so a read that sees a recap with no next_steps yet caches the recap and never
+re-fetches - the action items, added later, are lost for good once the meeting ages out.
 
-The fix keys on a concrete Zoom signal (verified against a month of real meetings): Zoom omits the
-`next_steps` key entirely while a summary is still generating and includes it — as a populated list — once
+The adapter instead keys on a concrete Zoom signal (verified against a month of real meetings): Zoom omits the
+`next_steps` key entirely while a summary is still generating and includes it - as a populated list - once
 generation finishes, never as a stray empty list. So the presence of `next_steps` is the "done" signal; a
 summary whose `next_steps` is absent is still generating and is re-fetched, not frozen.
 
@@ -51,7 +51,7 @@ failures = []
 
 def check(name, condition, detail=""):
     status = "PASS" if condition else "FAIL"
-    print(f"  {status}: {name}" + (f" — {detail}" if detail and not condition else ""))
+    print(f"  {status}: {name}" + (f" - {detail}" if detail and not condition else ""))
     if not condition:
         failures.append(name)
 
@@ -128,7 +128,7 @@ def test_summary_generated_helper():
 
 
 def test_recap_before_next_steps_is_not_frozen():
-    print("test: a summary read before next_steps land does NOT freeze — the action items surface later")
+    print("test: a summary read before next_steps land does NOT freeze - the action items surface later")
     now = datetime.now(timezone.utc)
     rt = tempfile.mkdtemp()
     fake = FakeZoom(iso(now - timedelta(hours=3)), [
@@ -144,7 +144,7 @@ def test_recap_before_next_steps_is_not_frozen():
 
     second = p.enumerate(100)
     action = [it for it in second if it.get("kind") == "action-item"]
-    check("cycle 2 surfaces all 6 owner action items once next_steps arrive (the bug is fixed)",
+    check("cycle 2 surfaces all 6 owner action items once next_steps arrive",
           len(action) == 6, kinds(second))
     check("cycle 2 emits the recap alongside them",
           any(it.get("kind") == "recap" for it in second), kinds(second))
@@ -155,7 +155,7 @@ def test_recap_without_next_steps_key_never_freezes():
     print("test: even a recap present WITHOUT a next_steps key is treated as still-generating, not final")
     now = datetime.now(timezone.utc)
     rt = tempfile.mkdtemp()
-    # A hypothetical Zoom state the survey never actually produced — a recap but no next_steps key. The gate
+    # A hypothetical Zoom state the survey never actually produced - a recap but no next_steps key. The gate
     # must still wait: presence of next_steps, not of the recap, is the done signal.
     recap_only = {"summary_overview": "recap only",
                   "summary_last_modified_time": iso(now - timedelta(hours=1)),
@@ -172,7 +172,7 @@ def test_recap_without_next_steps_key_never_freezes():
 
 
 def test_generated_summary_freezes_and_serves_from_cache():
-    print("test: the healthy path — a generated summary is captured and then served from cache")
+    print("test: the healthy path - a generated summary is captured and then served from cache")
     now = datetime.now(timezone.utc)
     rt = tempfile.mkdtemp()
     fake = FakeZoom(iso(now - timedelta(hours=3)),
@@ -219,7 +219,179 @@ def test_cached_shell_is_refetched():
           len([it for it in items if it.get("kind") == "action-item"]) == 6, kinds(items))
 
 
+def write_seen(runtime_dir, ids):
+    import json
+    with open(os.path.join(runtime_dir, "seen.json"), "w", encoding="utf-8") as f:
+        json.dump({"zoom": {i: {"triage": "needs-you"} for i in ids}}, f)
+
+
+def test_aged_out_meeting_keeps_offering_unrecorded_items():
+    print("test: a meeting past the lookback window keeps offering its unrecorded items until all are recorded")
+    now = datetime.now(timezone.utc)
+    rt = tempfile.mkdtemp()
+    fake = FakeZoom(iso(now - timedelta(hours=3)), [(200, generated("recap", OWNER_STEPS + OTHER_STEPS))])
+    p = make_provider(rt, fake)
+    first = p.enumerate(100)
+    check("the in-window cycle offers the recap and 6 action items", len(first) == 7, kinds(first))
+
+    p.lookback_hours = 1  # the meeting has now aged out of the window
+    ids = [p.stable_id(it) for it in first]
+    write_seen(rt, ids[:3])
+    later = p.enumerate(100)
+    check("the aged-out meeting still offers the 4 items not yet recorded",
+          sorted(p.stable_id(it) for it in later) == sorted(ids[3:]), kinds(later))
+    check("it is served from the cache, with no new summary fetch", fake.summary_calls == 1, fake.summary_calls)
+    check("the meeting stays cached", UUID in p._load_summary_cache())
+
+    write_seen(rt, ids)
+    done = p.enumerate(100)
+    check("once every item is recorded the meeting offers nothing", done == [], kinds(done))
+    check("and leaves the cache", UUID not in p._load_summary_cache())
+
+
+def test_failed_owner_lookup_fails_the_listing():
+    print("test: a cycle whose owner-name lookup failed fails its listing, leaving cache and pending list alone")
+    from provider_base import ProviderError
+    now = datetime.now(timezone.utc)
+    rt = tempfile.mkdtemp()
+    fake = FakeZoom(iso(now - timedelta(hours=3)), [(200, generated("recap", OWNER_STEPS))])
+    p = make_provider(rt, fake)
+    first = p.enumerate(100)
+    write_seen(rt, [p.stable_id(first[0])])  # only the recap is recorded
+    p.lookback_hours = 1
+    p.owner_names = []  # fall back to /users/me, which the fake answers 404
+    try:
+        p.enumerate(100)
+        check("the listing raises ProviderError", False)
+    except ProviderError:
+        check("the listing raises ProviderError", True)
+    check("the meeting stays cached", UUID in p._load_summary_cache())
+    p.owner_names = list(OWNER)
+    later = p.enumerate(100)
+    check("once names resolve, its 6 waiting action items are offered", len(later) == 6, kinds(later))
+
+
+def test_rate_limited_walk_is_walked_again():
+    print("test: a walk that met a 429 is not marked complete, so the next cycle walks from the same point")
+    now = datetime.now(timezone.utc)
+    rt = tempfile.mkdtemp()
+    fake = FakeZoom(iso(now - timedelta(days=30)), [(429, {}), (200, generated("recap", OWNER_STEPS))])
+    p = make_provider(rt, fake)
+    anchor = now - timedelta(days=31)
+    set_walked_to(rt, anchor)
+    check("the rate-limited walk offers nothing", p.enumerate(100) == [])
+    check("its attempt is recorded, so the throttle still spaces the walks",
+          os.path.exists(os.path.join(rt, "zoom-poll-state.json")))
+    retry = datetime.fromisoformat(fake.start_time.replace("Z", "+00:00")) + timedelta(hours=p.lookback_hours)
+    check("and the anchor moves only up to the failed meeting, so the next walk still reaches it",
+          anchor < p._walked_to() == retry, p._walked_to())
+    items = p.enumerate(100)
+    check("the next walk reaches the meeting again and offers its 7 items", len(items) == 7, kinds(items))
+    check("and, finished, moves the anchor to now", (now - p._walked_to()).total_seconds() < 60, p._walked_to())
+
+
+def test_legacy_entry_without_instance_ages_out():
+    print("test: an aged-out entry cached by an older build (no instance) is dropped, not crashed on")
+    now = datetime.now(timezone.utc)
+    rt = tempfile.mkdtemp()
+    p = make_provider(rt, FakeZoom(iso(now - timedelta(hours=3)), [(200, generated("recap", OWNER_STEPS))]))
+    p._save_summary_cache({"old-uuid": {"cached_at": iso(now), "summary": generated("old", OWNER_STEPS)}})
+    items = p.enumerate(100)
+    check("only the in-window meeting is offered", len(items) == 7, kinds(items))
+    check("the legacy entry is dropped", "old-uuid" not in p._load_summary_cache())
+
+
+def set_walked_to(runtime_dir, when):
+    import json
+    with open(os.path.join(runtime_dir, "zoom-walk-state.json"), "w", encoding="utf-8") as f:
+        json.dump({"walked_to": when.isoformat()}, f)
+
+
+def test_walk_reaches_back_from_the_last_walk():
+    print("test: the walk reaches lookback_hours behind the last finished walk, so an outage or a")
+    print("      hand-set earlier walked_to recovers meetings older than the window")
+    now = datetime.now(timezone.utc)
+    rt = tempfile.mkdtemp()
+    fake = FakeZoom(iso(now - timedelta(days=30)), [(200, generated("recap", OWNER_STEPS))])
+    p = make_provider(rt, fake)
+    check("a walk from now does not reach the 30-day-old meeting", p.enumerate(100) == [])
+
+    set_walked_to(rt, now - timedelta(days=31))
+    items = p.enumerate(100)
+    check("a walk after a 31-day gap offers its recap and 6 action items", len(items) == 7, kinds(items))
+    check("dated at the meeting, so they rank among the oldest",
+          all(it.get("received") == fake.start_time for it in items))
+    check("the walk records its own time, so the next one starts from now",
+          (now - p._walked_to()).total_seconds() < 60, p._walked_to())
+    again = p.enumerate(100)
+    check("the meeting, now outside the walk, keeps offering its unrecorded items from the cache",
+          len(again) == 7 and fake.summary_calls == 1, (kinds(again), fake.summary_calls))
+
+
+def test_throttled_cycle_skips_its_listing():
+    print("test: a cycle inside poll_interval_minutes raises ListingSkipped, never an empty listing")
+    from provider_base import ListingSkipped
+    now = datetime.now(timezone.utc)
+    rt = tempfile.mkdtemp()
+    fake = FakeZoom(iso(now - timedelta(hours=3)), [(200, generated("recap", OWNER_STEPS))])
+    p = make_provider(rt, fake)
+    p.poll_interval_minutes = 20
+
+    first = p.enumerate(100)
+    check("the first cycle lists the meeting", len(first) == 7, kinds(first))
+    try:
+        second = p.enumerate(100)
+        check("the throttled cycle raises ListingSkipped", False, f"returned {kinds(second)}")
+    except ListingSkipped as e:
+        check("the throttled cycle raises ListingSkipped, kind 'skipped'", e.kind == "skipped", e.kind)
+    check("a skipped cycle makes no Zoom call", fake.summary_calls == 1, fake.summary_calls)
+
+    import pending
+    for it in first[:3]:
+        pending.put(rt, {**it, "_id": p.stable_id(it), "_source": "zoom"})
+    s = p.pending_summary(exclude_ids={p.stable_id(first[0])})
+    check("the digest's backlog count reads a skipped source off the pending list, less what's recorded",
+          s["count"] == 2, s)
+
+
+def test_subclass_swaps_discovery_and_fetch():
+    print("test: a renamed subclass overriding discovery and fetch keeps its own config block and state files")
+    now = datetime.now(timezone.utc)
+    repo, rt = tempfile.mkdtemp(), tempfile.mkdtemp()
+    os.makedirs(os.path.join(repo, ".claude"))
+    with open(os.path.join(repo, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
+        f.write("providers:\n  zoom:\n    lookback_hours: 1\n  other-host:\n    lookback_hours: 72\n")
+
+    class OtherHost(adapter_mod.Provider):
+        name = "other-host"
+
+        def _collect_instances(self, from_ts, to_ts):
+            return [{"uuid": UUID, "topic": TOPIC, "start_time": iso(now - timedelta(hours=3))}]
+
+        def _fetch_summary(self, inst):
+            return 200, generated("recap", OWNER_STEPS)
+
+    p = OtherHost()
+    p.configure({"runtime_dir": rt, "repo": repo})
+    p.owner_names = list(OWNER)
+    check("reads its own config block", p.lookback_hours == 72, p.lookback_hours)
+    items = p.enumerate(100)
+    check("offers the recap and 6 action items through the inherited walk", len(items) == 7, kinds(items))
+    check("ids carry its name", all(p.stable_id(it).startswith("other-host-") for it in items))
+    check("state files carry its name",
+          {"other-host-walk-state.json", "other-host-summary-cache.json"} <= set(os.listdir(rt))
+          and not any(n.startswith("zoom-") and n != "zoom-tokens.json" for n in os.listdir(rt)),
+          os.listdir(rt))
+
+
 if __name__ == "__main__":
+    test_subclass_swaps_discovery_and_fetch()
+    test_throttled_cycle_skips_its_listing()
+    test_aged_out_meeting_keeps_offering_unrecorded_items()
+    test_failed_owner_lookup_fails_the_listing()
+    test_rate_limited_walk_is_walked_again()
+    test_legacy_entry_without_instance_ages_out()
+    test_walk_reaches_back_from_the_last_walk()
     test_summary_generated_helper()
     test_recap_before_next_steps_is_not_frozen()
     test_recap_without_next_steps_key_never_freezes()

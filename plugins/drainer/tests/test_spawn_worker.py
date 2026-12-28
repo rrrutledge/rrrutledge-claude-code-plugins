@@ -1,5 +1,6 @@
-"""Regression test for spawn_worker: it writes the whole seed prompt (ending on the repo-tracked-config line)
-and the summary file, and hands the worker to spawn_bg as a headless `claude --bg` session, recording the
+"""Regression test for spawn_worker: it writes the whole seed prompt (the repo-tracked-config line, then the
+before-you-start section) and the summary file, and hands the worker to the shared launch as a headless
+`claude --bg` session, recording the
 session's id (the full guid when resolvable, else the short id) in the per-item receipt, without raising. A stray leading `+` on the last `f.write(`
 argument once made every worker spawn crash with a TypeError.
 
@@ -37,7 +38,7 @@ bg_session = sys.modules["bg_session"]  # session-mgr's launcher, loaded by prov
 GUID = "abc123ef-1111-2222-3333-444455556666"
 
 
-def spawn(triage, config_repo, bg_id="abc123ef", agents=()):
+def spawn(triage, config_repo, bg_id="abc123ef", agents=(), kind=None):
     """Run spawn_worker against a temp runtime dir with spawn_bg captured and `claude agents` stubbed
     to `agents` (so the receipt is deterministic and no real claude runs); return
     (error, prompt, summary_exists, calls, receipt)."""
@@ -47,7 +48,7 @@ def spawn(triage, config_repo, bg_id="abc123ef", agents=()):
         calls.append({"seed": seed, "model": model, "cwd": cwd, "name": name, "scratch_only": scratch_only})
         return bg_id
 
-    poller.spawn_bg = fake_spawn_bg
+    bg_session.spawn_bg = fake_spawn_bg  # what the shared launch calls
     bg_session.claude_agents = lambda: list(agents)
     with tempfile.TemporaryDirectory() as tmp:
         runtime = os.path.join(tmp, "runtime")
@@ -55,12 +56,12 @@ def spawn(triage, config_repo, bg_id="abc123ef", agents=()):
         os.makedirs(local_dir)
         json_file = os.path.join(tmp, "item.json")
         with open(json_file, "w", encoding="utf-8") as f:
-            json.dump({"id": "x1", "source": "trello", "subject": "Jordan Avery", "triage": triage}, f)
+            json.dump({"id": "x1", "source": "trello", "subject": "Jordan Avery", "triage": triage, "kind": kind}, f)
         error = None
         try:
             poller.spawn_worker("item-x1", json_file, tmp, runtime, "sonnet", local_dir, config_repo,
                                 {"_source": "trello", "subject": "Jordan Avery"})
-        except Exception as e:  # the regression under test: any exception here aborts the whole poll cycle
+        except Exception as e:  # the regression under test: any exception here aborts the whole dispatch pass
             error = e
         prompt_file = os.path.join(runtime, "seeds", "item-x1.prompt.txt")
         prompt = open(prompt_file, encoding="utf-8").read() if os.path.exists(prompt_file) else ""
@@ -74,8 +75,10 @@ for triage in ("needs-you", "auto-handle"):
     print(f"\nspawn_worker ({triage}) writes the full seed, the summary, and spawns a headless worker")
     error, prompt, summary_exists, calls, receipt = spawn(triage, "C:/cfg/repo")
     check("does not raise", error, None)
-    check("prompt ends with the repo-tracked config line",
-          prompt.endswith("from the merged-main config repo `C:/cfg/repo`.\n"), True)
+    check("the repo-tracked config line comes right before the before-you-start section",
+          "from the merged-main config repo `C:/cfg/repo`.\n\n\n---\n\n" + bg_session.DUPLICATE_CHECK_HEADING in prompt,
+          True)
+    check("prompt ends with the before-you-start section", prompt.rstrip().endswith(bg_session.STATUS_CHECK), True)
     check("prompt names the repo-tracked config", "Read repo-tracked drainer config" in prompt, True)
     check("summary file exists", summary_exists, True)
     check("spawn_bg called once", len(calls), 1)
@@ -94,6 +97,13 @@ error, prompt, summary_exists, calls, receipt = spawn(
     "needs-you", "C:/cfg/repo", agents=[{"kind": "background", "id": "abc123ef", "sessionId": GUID}])
 check("does not raise", error, None)
 check("receipt holds the full guid", receipt, GUID)
+
+print("\nspawn_worker tells a work-then-reply worker to do the ask before drafting")
+error, prompt, summary_exists, calls, receipt = spawn("needs-you", "C:/cfg/repo", kind="work-then-reply")
+check("does not raise", error, None)
+check("seed names the do-the-ask-first step", "carry the ask out yourself first" in prompt, True)
+error, prompt, summary_exists, calls, receipt = spawn("needs-you", "C:/cfg/repo", kind="reply")
+check("a reply item's seed omits it", "carry the ask out yourself first" in prompt, False)
 
 print("\nspawn_worker leaves no receipt when the headless launch returns no id")
 error, prompt, summary_exists, calls, receipt = spawn("needs-you", "C:/cfg/repo", bg_id=None)

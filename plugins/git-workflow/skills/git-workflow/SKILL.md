@@ -1,59 +1,105 @@
 ---
 name: git-workflow
-description: Russell's git/GitHub workflow rules - branching from main, when PRs merge, closing PRs and branch cleanup, code review timing, repo deletion, gh CLI usage, PR link formatting. Use whenever creating a branch/commit/PR, merging, closing, or reviewing a PR, or doing any other git/gh operation.
+description: "Russell's git and GitHub rules. Use for any branch, commit, PR, merge, review, or other git/gh operation."
 ---
 
 # git-workflow
 
-## Before opening a PR - read the target repo's own CLAUDE.md and CONTRIBUTING.md
-Every repo can carry its own contribution rules on top of everything in this skill - a required screenshot, a local build/test step, a specific PR template.
-Read that repo's own `CLAUDE.md`, `CONTRIBUTING.md`, and any `.github/PULL_REQUEST_TEMPLATE*` before opening a PR there, every time, even in a repo worked in before - a rule can be added after the last visit.
+## Before opening a PR - read the target repo's own contribution rules
+Every repo can carry its own contribution rules on top of everything in this skill - a required screenshot, a local build/test step, a style rule, a specific PR template.
+The **repo's rule files** are its `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, and PR template (`.github/PULL_REQUEST_TEMPLATE*`, or `.gitlab/merge_request_templates/` on GitLab).
+Read them before opening a PR there, every time, even in a repo worked in before - a rule can be added after the last visit.
 Match their PR template if one exists.
 
-**This is a hard gate, and `gh pr create` is the gate.**
-Before any `gh pr create`, list every PR requirement found in the files read above.
-A `CLAUDE.md` already loaded in context counts - re-read it for PR rules, since any of the three files can hold a requirement the other two lack.
+**This is a hard requirement before every `gh pr create`, and every `glab mr create` on GitLab.**
+Before either command, list every PR requirement and every style rule found in the repo's rule files, and check the diff against each style rule.
+A `CLAUDE.md` already loaded in context counts - re-read it for PR rules, since any one of the files can hold a rule the others lack.
 Complete each requirement first, or open the PR as a draft with each undone requirement named as pending in the description.
 A leftover step listed in the summary does not satisfy a requirement; only completing it, or naming it as pending in a draft PR's description, does.
 
 **When the work targets a repo other than the session's working directory, root the session in that repo's own checkout.**
 This is the case whenever a session started in one repo picks up a task that turns out to need changes in another.
-Claude Code auto-loads `CLAUDE.md` only from the session's own working-directory tree, so a session editing a different repo never sees that repo's rules on its own - and `CONTRIBUTING.md` and the PR template never auto-load even when the working directory is the repo.
-Launch a fresh session (the handoff-launcher pattern) whose cwd is that repo's local checkout - its `~/Dev` clone, or one made per "Writing files to other repos" below - and write the seed so it tells the new session to read that repo's `CONTRIBUTING.md` and any `.github/PULL_REQUEST_TEMPLATE*`, so the reminder rides in with the launch rather than depending on memory.
+Claude Code auto-loads `CLAUDE.md` only from the session's own working-directory tree, so a session editing a different repo never sees that repo's rules on its own - and the other rule files never auto-load even when the working directory is the repo.
+Launch a fresh session (the handoff-launcher pattern) whose cwd is that repo's `~/Dev` checkout, per "Writing files to other repos" below, and write the seed so it tells the new session to read the repo's rule files, so the reminder rides in with the launch rather than depending on memory.
 
-## Shipped prose in the diff takes the writing flow before the PR opens
-Before opening any PR, check whether the diff changes prose that ships in Russell's voice; `writing-flow` defines what counts.
-When it does, run that flow's review step first - a cold, independent `writing-review` pass - then open the PR.
-The PR-opening command is that flow's gate.
+## Every claim in the description holds at the PR's head
+A reviewer checks the description against the diff, so before opening or updating a PR, check each claim in its description against the code and the latest run.
+A claim that something was tested names the test in the diff, or says the run was a one-off and why its test stays out.
+A stated result names every condition it depends on.
+A reply to a review comment takes the same check.
+
+## Try it before Russell reviews it
+Run what you built for real before handing it to Russell for review, and report what that run showed.
+A script that drives a live site gets run against that site, read-only runs included.
+The rules on irreversible actions, gates only Russell can clear, and standing bans apply to the trial: take it as far as they allow, and say what is left untried.
+
+## Everything in the diff is reviewed before the PR opens
+A code change's design takes the `design-review` skill when its branch is cut, before the first line of code.
+A PR exists for Russell to read as a human, so every review runs on the branch's committed work before `gh pr create`.
+Shipped prose takes `writing-flow`'s Review step, a cold `writing-review` pass; code takes the `pr-code-review` skill.
+`gh pr create` is the gate for both; `writing-review`'s **The stage gate** covers how it works.
+That gate reads GitHub PRs, so on GitLab the session runs both reviews itself before `glab mr create`.
 
 ## Auto Branch/Commit/PR
 **HARD RULE: Never push directly to main. All changes go through a PR - no exceptions.**
 
-**Russell decides when every PR merges** - by doing it himself or by saying to.
-Create the branch/commit/PR, hand Russell the link, and wait.
-Drive the work right up to "PR is open and green," then stop.
-If review surfaces changes, push follow-up commits to the same branch.
+**Russell decides when every PR merges** - by doing it himself, by saying to, or by approving a kind of PR to merge once its score passes a test (`document-authoring`'s `send-confidence.md`, **Which sends go out on their own**).
+Create the branch/commit/PR, and drive the work right up to "PR is open and green."
+Open the PR once every part of the work is done: side jobs finished, reviews run, commits squashed.
+Then, on a finished GitHub PR he hasn't ruled on, run this as a background command; the score decides, so run it whatever the PR changes:
 
-**Each round of review feedback gets its own commit - never amend or squash rounds together, and don't force-push across them.**
-When Russell reviews a PR and asks for changes, make that round's changes a new commit and push it normally, so he can review just that round's diff instead of re-reading the whole PR each time.
+```
+python "<writing-flow base directory>/../../send-confidence/code_confidence.py" auto-merge --pr <n>
+```
+
+`<writing-flow base directory>` is the folder the `document-authoring:writing-flow` skill names when it loads; load that skill first if this session has not.
+
+When it prints `WAITS`, hand Russell the link and wait.
+Otherwise it shipped the PR with the `ship-plugin` skill's script, so handle its output by that skill, from step 2 on.
+
+**Each round of review feedback is exactly one pushed commit, holding everything changed since Russell last gave feedback.**
+A round is the span between two of Russell's turns, so the `/commit/<sha>` link handed back for a round shows the whole round and nothing else.
+This holds for PR branches and plan branches alike.
+He reviews just that round's diff instead of re-reading the whole PR each time.
+So an open PR gets another pushed commit only in response to one of his turns: a message he types, an answer he picks in a question dialog, or a comment or review he leaves on the PR.
+The one other commit is the base-branch merge made while shipping the PR.
+Anything that comes up in your own turn - a slip you spot, a late fact from another session, a build you broke - stays local: the reply says what it changes, that it isn't on the PR yet, that `ship it` includes it, and that the Merge button leaves it out.
+It goes out as part of the round his next turn starts, squashed with that round's work, or re-committed with `git commit --amend --no-edit` when there is none.
+When he says ship it, re-commit a held commit that way, push it, then run the `ship-plugin` skill.
+When he asked for the change in another session, the commit message quotes him on its own line, `Russell asked: "<his words>"`, three words or more, exactly as he wrote them.
+Run `git push` as its own command.
+Analysis and review agents run on the uncommitted working tree, or on local commits squashed per the last line of this block.
 **Never force-push - fix pushed work with a new commit on top.**
 History cleanliness doesn't matter, so a mistake in pushed work gets a follow-up commit (a corrective commit or a revert) pushed normally, not an amend or rebase followed by `--force`.
-Amending is fine only for your own most-recent commit before it has been pushed.
+On an open PR that commit waits for Russell's next turn, as above.
+Amending and squashing are fine for local commits that have not been pushed yet; squash them into the round's one commit before the push.
 The safe-compounds hook blocks every force push (`--force`, `-f`, `--force-with-lease`, `+ref`) with this same instruction.
+
+**A reviewer's optional suggestion is decided when it arrives.**
+Take it when it fits what the PR already changes and costs less there than in a PR of its own; otherwise name it as a follow-up.
+The reply says which, and tells the reviewer what they don't already know from their own comment.
+
+**Comments from a reviewer other than Russell end in learning.**
+Once they are answered, run `pr-code-review`'s **When a reviewer finds what the review passed**.
 
 **Closing a PR without merging it (superseded, duplicate, abandoned experiment): use `gh pr close <n> --delete-branch` as one command.**
 GitHub's repo-level "auto-delete branch on merge" setting only fires on merge, never on close, so a closed PR's branch needs explicit cleanup.
 `gh pr close --delete-branch` deletes it via the GitHub API as part of the close and is already on the trusted `gh pr` allowlist regardless of flags - it never prompts for approval.
-A separate `git push origin --delete <branch>` (or `git push origin :<branch>`) after the fact is also auto-approved when the branch is not main/master/the default branch and still exists locally, because pushing the local branch again undoes it.
-A delete of a branch with no local copy still prompts.
 
-**Run `/code-review` only when Russell asks for it** - it's token-heavy, so it's opt-in.
-When he does request a review, run it on the local branch diff, apply the findings that make sense, and report what it found and fixed.
-If a PR is already open when a review is requested, push the fixes as follow-up commits to the same branch.
+**A change that needs a refactor ships as two stacked PRs: the refactor first, then the behavior change.**
+The refactor PR reshapes the existing code, keeps behavior as it is, and is complete: every place the behavior change will reach already calls the one shared function or reads the one source, and gets the result it gets today.
+A place whose result the behavior PR will change moves onto the shared code in the refactor PR too: that code holds the difference between today's results, listing the places that get each one when it has to, and the behavior PR removes it there.
+The behavior PR branches from the refactor's branch, takes that branch as its base, and makes its change once, in the shared place; its other edits are the ones the shared place can't carry.
+Each diff then shows Russell one thing: the first how the code is now arranged, the second what it now does.
+When a new design brings a refactor to a PR that is already open, cut the refactor's branch from main, merge it into the open PR's branch with `git merge --no-commit` so the merge and the round's other work are one commit, and make it that PR's base with `gh pr edit <n> --base <refactor branch>`.
+Hand him both links in the same reply, refactor first.
+
+When Russell asks for a further review on a PR that is already open, run `pr-code-review` on its branch and push the fixes as that round's one commit to the same branch.
 
 **Always branch new work from main.**
 Before creating a branch, check `git status` - if HEAD is not on main, create a worktree from main.
 Branching from a feature branch silently inherits its unmerged commits into the new PR.
+The behavior PR of a refactor stack (above) is the one branch cut from a feature branch, since the refactor's commits are the base it builds on.
 
 ```bash
 git worktree add .claude/worktrees/<name> -b <branch-name> main
@@ -78,23 +124,22 @@ git worktree add .claude/worktrees/<name> -b <branch-name> main
 - **Review requested first** - Russell said "let me review first" or similar
 - **More work is coming** - the conversation suggests it
 
-**After user merges:**
-- **Sync main automatically** - `git checkout main && git pull`
+**Merging and syncing main run through the `ship-plugin` skill, in any repo.**
+Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 
 ## GitHub
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).
-- **Use native `gh` subcommands; when no subcommand exists, reach for a native path rather than `gh api`.**
-  `gh pr`, `gh issue`, `gh repo`, `gh run`, and the like are pre-approved by the hook and run without prompting.
-  A write through `gh api` (POST/PUT/PATCH/DELETE) is flagged as dangerous and interrupts Russell for manual approval every time, which breaks the flow - so route around it.
-  When a task has no `gh` subcommand, pick the native alternative that keeps moving: push a GitHub Actions workflow to do the job in CI, toggle the setting in the repo's Settings UI via browser-chauffeur, or clone-and-push for file changes (see below).
-  Reserve `gh api` for read-only lookups that genuinely have no CLI equivalent.
+- **Reach for the built-in `gh` subcommand first, then git, then `gh api`.**
+  A subcommand has a fixed shape that the safe-compounds hook and Russell can both read at a glance.
+  Change another repo's files with git, per "Writing files to other repos" below.
+  `gh api` covers whatever neither one does.
 - **GitHub Pages - enable once in the Settings UI, then let a workflow deploy.**
   The first-time enablement can't be done from CI: a workflow's ephemeral `GITHUB_TOKEN` gets `Resource not accessible by integration` when it tries to create the Pages site (even with `actions/configure-pages` `enablement: true`).
   So enable it by hand once - Settings → Pages → Source: GitHub Actions, via browser-chauffeur on the repo's settings page - then a committed Pages workflow (`actions/configure-pages` + `actions/upload-pages-artifact` + `actions/deploy-pages`) redeploys on every push to `main`.
   Watch the deploy with `gh run watch`.
-- **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, clone (or sparse-checkout) that repo to `.tmp/`, make changes with normal file tools, commit, and push - rather than using `gh api` to PUT file contents directly.
-  Check first whether the repo is already checked out under `~/Dev/`; if so, work there directly.
-  For a contribution the repo's maintainers will review, see "Before opening a PR" above.
+- **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, do it in a session rooted in that repo's checkout under `~/Dev/`, per "Before opening a PR" above.
+  Use the existing checkout when there is one; otherwise clone the repo to `~/Dev/<owner>/<repo>` before launching that session.
+  In that session, branch per "Always branch new work from main" above, then make changes with normal file tools, commit, and push.
 - **PR links point to the Files Changed tab**: When sharing a PR URL, always append `/changes` (e.g., `https://github.com/owner/repo/pull/123/changes`).
 - **PR links use the PR's own owner/repo.**
   That repo is often not the session's own: a triage session routinely discusses PRs from other orgs' repos, so the working directory is no guide to where a PR lives.

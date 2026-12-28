@@ -5,7 +5,7 @@ When the account can't serve a call, the CLI still returns a normal `--output-fo
 `result` text is a fixed refusal message (`You've hit your weekly limit · resets Sep 17, 5pm
 (America/Chicago)`, or `Failed to authenticate: OAuth session expired and could not be refreshed`) with
 `is_error` set, instead of a model reply. Pure functions only - no state, no I/O - so the poller's
-circuit breaker (run-poller.py) and its tests share one detector.
+circuit breaker (headless.py) and its tests share one detector.
 """
 import json
 import re

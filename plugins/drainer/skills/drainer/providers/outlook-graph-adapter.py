@@ -1,13 +1,12 @@
-"""outlook-graph poller adapter — Microsoft Graph mail via the ms-graph skill's mail.js.
+"""outlook-graph poller adapter - Microsoft Graph mail via the ms-graph skill's mail.js.
 
 All outlook-graph mechanics live HERE, alongside the prose contract in
 `outlook-graph-provider.md`: locating mail.js, the `--list-inbox --json` enumerate, the Graph id
 scheme, and the captured item shape. The poller (`scripts/run-poller.py`) loads this adapter
-dynamically and drives it through the `ProviderBase` interface — it contains no Outlook specifics.
+dynamically and drives it through the `ProviderBase` interface - it contains no Outlook specifics.
 """
 import json
 import os
-import re
 import sys
 from datetime import datetime, timezone
 
@@ -15,12 +14,14 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import (ProviderBase, ProviderError, run_node, slug, find_skill_script,  # noqa: E402
-                           node_failure_kind, parse_email_auth)
+from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
+                           node_failure_kind, parse_email_auth, parse_attachments, parse_inline_images,
+                           drop_look_line, attachments_section, draft_body)
 
 
 class Provider(ProviderBase):
     name = "outlook-graph"
+    _shows = None  # message id -> `--show` output, filled by triage_text
 
     def __init__(self):
         self.mailjs = self._find_mail_js()
@@ -44,7 +45,7 @@ class Provider(ProviderBase):
     def _own_outbound_reply(m):
         """True for a message Russell sent to other people that surfaced back in his inbox (a reply
         threaded into the conversation, e.g. his "RE: Travel plans" to a family member). That is his own outbound
-        side, not inbound mail to triage — dropping it here keeps his replies out of the queue. A genuine
+        side, not inbound mail to triage - dropping it here keeps his replies out of the queue. A genuine
         self-note (he is a recipient, so `toMe` is set) is preserved: it's a task he captured for himself.
         `fromMe`/`toMe` come from mail.js, which resolves the mailbox owner's own address."""
         return bool(m.get("fromMe")) and not bool(m.get("toMe"))
@@ -79,6 +80,24 @@ class Provider(ProviderBase):
         return parse_email_auth(data.get("fromAddress") or item.get("fromAddress"),
                                 data.get("authenticationResults"), data.get("receivedSpf"))
 
+    def triage_text(self, item):
+        """The preview triage reads, headed by the message's `Attachments:` and `Inline images:` lines, so
+        triage sees what a reader sees on opening the message. Each message takes its own `--show`: the
+        listing flags file attachments alone, and says nothing about an image the body shows."""
+        preview = item.get("preview") or ""
+        # The content hash, triage, and the screen each ask within one cycle, so one read serves all three.
+        if self._shows is None:
+            self._shows = {}
+        text = self._shows.get(item["id"])
+        if text is None:
+            show = run_node([self.mailjs, f"--show={item['id']}"])
+            if show.returncode != 0:
+                return preview
+            text = self._shows[item["id"]] = show.stdout
+        found = (("Attachments", parse_attachments(text)), ("Inline images", parse_inline_images(text)))
+        lines = [f"{label}: {' | '.join(names)}" for label, names in found if names]
+        return "\n".join(lines) + f"\n\n{preview}" if lines else preview
+
     def _fetch_body(self, item):
         """The message body, for relay-correspondent extraction when a relay's name isn't already in the
         subject/preview. Only reached for a recognized relay sender whose cheap fields missed, so this
@@ -88,7 +107,8 @@ class Provider(ProviderBase):
 
     def thread_state(self, item):
         """The conversation's messages across every folder (Russell's sent replies and any staged draft
-        included), plus whether the item carries a List-Unsubscribe header."""
+        included), plus whether the item carries a List-Unsubscribe header, its RFC822 Message-ID, and
+        whether another mailbox auto-forwarded it here (`forwarded`, from Gmail's X-Forwarded-For)."""
         res = run_node([self.mailjs, f"--thread={item.get('conversationId')}", "--json"])
         if res.returncode != 0:
             return None
@@ -96,46 +116,58 @@ class Provider(ProviderBase):
             msgs = json.loads(res.stdout or "[]")
         except ValueError:
             return None
-        unsub = False
+        headers = {}
         message_id = item.get("id") or item.get("messageId")
         if message_id:
             auth = run_node([self.mailjs, f"--auth={message_id}"])
             if auth.returncode != 0:
                 return None
             try:
-                unsub = bool(json.loads(auth.stdout or "{}").get("listUnsubscribe"))
+                headers = json.loads(auth.stdout or "{}")
             except ValueError:
                 return None
         return {"messages": msgs, "hasDraft": any(m.get("isDraft") for m in msgs),
-                "listUnsubscribe": unsub, "link": item.get("webLink") or item.get("url") or ""}
+                "listUnsubscribe": bool(headers.get("listUnsubscribe")),
+                "rfc822MessageId": headers.get("internetMessageId") or "",
+                "forwarded": bool(headers.get("forwardedFor")),
+                "link": item.get("webLink") or item.get("url") or ""}
 
-    def send_reply(self, item, body_file):
-        """Stage a reply-all draft in the thread, then send exactly that draft."""
-        message_id = item.get("id") or item.get("messageId")
-        staged = run_node([self.mailjs, "--reply", f"--message-id={message_id}", f"--body-file={body_file}"])
-        m = re.search(r"^draft-id: (\S+)", staged.stdout or "", re.MULTILINE)
-        if staged.returncode != 0 or not m:
-            raise ProviderError(f"outlook-graph reply draft failed: {(staged.stderr or staged.stdout).strip()[:300]}")
-        sent = run_node([self.mailjs, "--send-draft", f"--message-id={m.group(1)}"])
+    def send_reply(self, item, draft_id):
+        """Read the staged draft as it stands, then send it."""
+        shown = run_node([self.mailjs, f"--show={draft_id}", "--html"])
+        if shown.returncode != 0:
+            raise ProviderError(f"outlook-graph draft read failed: {shown.stderr.strip()[:300]}")
+        if not (shown.stdout or "").startswith("*** DRAFT"):
+            raise ProviderError(f"outlook-graph message {draft_id} is no longer a draft (sent already?)")
+        sent = run_node([self.mailjs, "--send-draft", f"--message-id={draft_id}"])
         if sent.returncode != 0:
             raise ProviderError(f"outlook-graph reply send failed: {sent.stderr.strip()[:300]}")
-        return {"draftId": m.group(1), "conversationId": item.get("conversationId")}
+        return {"draftId": draft_id, "conversationId": item.get("conversationId"),
+                "text": draft_body(shown.stdout)}
 
     def clear(self, item):
-        """Archive an fyi/junk message at triage time (the provider CLEAR: `mail.js --delete` moves it to
-        Archive, reversible and still searchable). Returns True on success, False on failure - see
-        ProviderBase.clear for why the poller can call this without risk of losing the item."""
+        """Archive a message (the provider CLEAR: `mail.js --delete` moves it to Archive, reversible and
+        still searchable). Returns True on success, False on failure - see ProviderBase.clear for why the
+        poller can call this without risk of losing the item."""
         res = run_node([self.mailjs, f"--delete={item['id']}"])
         return res.returncode == 0
 
-    def stable_id(self, item):
-        # Timestamp to the second (plus ms when Graph supplies them) so two messages from the same
-        # sender with the same opening subject in the same minute don't collide and silently drop one.
+    def conversation_key(self, item):
+        conversation = item.get("conversationId")
+        return f"{self.name}|{conversation}" if conversation else None
+
+    def _readable_id(self, item):
         digits = "".join(c for c in (item.get("received") or "") if c.isdigit())
         recv = f"{digits[:8]}-{digits[8:14]}{digits[14:17]}"  # YYYYMMDD-HHMMSS(ms)
-        sender = slug((item.get("fromAddress") or item.get("from") or "").split("@")[0])
-        subj3 = slug("-".join((item.get("subject") or "").split()[:3]))
-        return f"{self.name}-{recv}-{sender}-{subj3}".strip("-")[:72]
+        return readable_id(self.name, recv, (item.get("fromAddress") or item.get("from") or "").split("@")[0],
+                           "-".join((item.get("subject") or "").split()[:3]))
+
+    def stable_id(self, item):
+        # Tagged with the Graph message id: two messages can share sender, second and subject.
+        return tagged_id(self._readable_id(item), item.get("id"))
+
+    def legacy_ids(self, item):
+        return (self._readable_id(item),)
 
     def capture(self, item, iid, runtime_dir):
         items_dir = os.path.join(runtime_dir, "items")
@@ -143,9 +175,15 @@ class Provider(ProviderBase):
         email_file = os.path.join(items_dir, f"{iid}.email.md")
         show = run_node([self.mailjs, f"--show={item['id']}"])
         body = show.stdout if show.returncode == 0 else "(could not load body)"
+        att_dir = os.path.join(items_dir, f"{iid}.attachments")
+        images = parse_inline_images(body)
+        if parse_attachments(body) or images:
+            run_node([self.mailjs, f"--get-attachments={item['id']}", "--content-only", f"--out-dir={att_dir}"])
+        body = drop_look_line(body)
         with open(email_file, "w", encoding="utf-8") as f:
             f.write(f"# {item.get('subject')}\n\nFrom: {item.get('from')}\nReceived: {item.get('received')}\n"
-                    f"Link: {item.get('webLink')}\nMessageId: {item['id']}\n\n---\n\n{body}\n")
+                    f"Link: {item.get('webLink')}\nMessageId: {item['id']}\n\n---\n\n{body}\n"
+                    f"{attachments_section(att_dir, images)}")
         record = {
             "id": iid, "source": self.name, "triage": item["_bucket"], "kind": item.get("_kind"),
             "triageReason": item.get("_triageReason"),

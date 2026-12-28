@@ -2,7 +2,18 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Write|Edit|PowerShell|mcp__.*|EnterWorktree|ExitWorktree",
+        "matcher": "Bash|Write|Edit|PowerShell|mcp__.*|EnterWorktree|ExitWorktree|TaskStop",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PLUGIN_ROOT}/hook.py\""
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "Bash|Write|Edit|PowerShell|mcp__.*|EnterWorktree|ExitWorktree|TaskStop",
         "hooks": [
           {
             "type": "command",

@@ -1,0 +1,48 @@
+name: safe-compounds-test
+
+# Reports on every pull request, so main's ruleset can require it: a workflow that a `paths` filter
+# skips never reports. One job, so the check is pending from the start and nothing merges ahead of the tests.
+# version-bump.yml pushes to main without a pull request, so it reports this check on its own commit.
+on:
+  pull_request:
+  # Two pull requests can each pass alone and fail together.
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  safe-compounds-test:
+    runs-on: windows-latest
+    # The rule proposer tests each batch on a throwaway branch and reads this job's result itself.
+    # Counting that run as passed keeps GitHub from mailing about a batch it goes on to drop,
+    # or about a failed setup step, after which it tries the batch again.
+    continue-on-error: ${{ startsWith(github.ref_name, 'safe-compounds-learned-test-') }}
+    steps:
+      # The tests load other plugins' scripts, so only Markdown outside safe-compounds is sure to leave them alone.
+      - name: Does this pull request change only Markdown outside safe-compounds?
+        id: files
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.number }}/files
+        run: |
+          files=$(gh api --paginate "$FILES" --jq '.[] | .filename, (.previous_filename // empty)')
+          if ! grep -E '^plugins/safe-compounds/' <<< "$files" && ! grep -vE '\.md$' <<< "$files"; then
+            echo skip=true >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !steps.files.outputs.skip }}
+        uses: actions/checkout@v4
+      - if: ${{ !steps.files.outputs.skip }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: ${{ !steps.files.outputs.skip }}
+        run: pip install pytest pytest-xdist
+      - if: ${{ !steps.files.outputs.skip }}
+        run: python -m pytest plugins/safe-compounds -n auto

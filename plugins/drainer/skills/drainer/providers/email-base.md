@@ -1,7 +1,7 @@
 # email-base - shared logic for all email providers
 
 All email providers (gmail, outlook-graph, outlook-rest) inherit these rules.
-Each provider's own file covers only the provider-specific bits: CONFIG, AUTH-GLANCE, SITUATIONAL-CHECK mechanism, CLEAR, JUNK-LEARNING step 3, and DRAFT-MODE CLI commands.
+Each provider's own file covers only the provider-specific bits: CONFIG, AUTH-GLANCE, SITUATIONAL-CHECK mechanism, CLEAR, JUNK-LEARNING step 1's rule mechanics, and DRAFT-MODE CLI commands.
 Everything here applies as-is.
 
 ---
@@ -9,11 +9,13 @@ Everything here applies as-is.
 ## CAPTURE shape (shared convention)
 
 Every email provider writes two files per dispatched item:
-- `items/<id>.email.md` - header block (From, Received, Link, MessageId) + full body text.
+- `items/<id>.email.md` - header block (From, Received, Link, MessageId) + full body text, ending with an `## Attachments` section when the message carries files or shows inline images: each one saved under `items/<id>.attachments/`, with its text and, for a PDF or .docx, the link targets behind its words (a source link is often only a link) when it has extractable text, so reading the email reads its attachments.
+  Images are read by opening them, per worker-core §2 "Look at every image a message shows".
+  The outlook-rest capture has no `## Attachments` section.
 - `items/<id>.json` - `{ "id","source","triage","kind","from","subject","received","snippet","url",` `"messageId","correspondent","emailFile","ts" }`.
 
 `messageId` is the **load-bearing field** - the worker needs it for the reply draft and for CLEAR.
-`correspondent` is written for the poller's dispatch step, not the worker (which never reads it); its purpose lives in `poller-core.md`.
+`correspondent` is written for the poller and the acknowledgement sweep, not the worker (which never reads it); its purpose lives in `poller-core.md` "Correspondent identity".
 Its exact format varies by provider (RFC822 Message-ID for Gmail; opaque API id for Graph/REST), but the field name is always `messageId` and it is always present.
 
 ---
@@ -25,10 +27,8 @@ The captured item is the inbound message at capture time; the conversation may h
 1. **Read the full thread** using your provider's thread-fetch mechanism (see your provider file).
    Cover both directions - messages FROM the contact AND the user's own sent replies.
    Paginate fully; don't stop at the first page.
-2. **If the user's most recent message on the thread is already a reply to this sender** → the item is done.
-   Close it without a new draft.
-   A message the ack ledger lists as a sent acknowledgement is not that reply; check the ledger first, per worker-core §2 "An acknowledgement is not a reply".
-3. **Check for an existing draft** using your provider's draft-list command, to avoid staging a duplicate if a prior session already started one.
+2. **Apply worker-core §2's done test** to what the thread shows: the user already replied (an acknowledgement doesn't count, per "An acknowledgement is not a reply").
+3. **Check for an existing draft** (worker-core step 4) with your provider's draft-list command.
 
 ---
 
@@ -56,28 +56,27 @@ These are the most-missed rules, restated so they ride in with this page:
 
 Invoke the `document-authoring` skill (call the Skill tool to load it) and follow its mandatory **Read → Write → Verify → Stage → Learn** drafting loop for this message - not just the Read step.
 Verify in that loop dispatches an independent review before the draft is staged, so nothing extra is needed here to get that check; skipping straight to composing from the Read section alone, without carrying the draft through Verify, is what lets a rule slip through uncaught.
-The stage command enforces this: your provider's `--reply` / `--draft-new` / `create-reply` refuses to stage the body file until Verify has minted its review receipt (see `writing-review`'s **The stage gate**), so a skipped review surfaces as a block naming the fix, not a silent leak to Russell.
+The stage command enforces this: your provider's reply or new-draft command refuses to stage the body file until Verify has minted its review receipt (see `writing-review`'s **The stage gate**), so a skipped review surfaces as a block naming the fix, not a silent leak to Russell.
 
 ### After composing
 
-- Learning from the send still applies: after the user sends, run the document-authoring skill's Learn step (`learn-from-send.md`).
-- Write the body as an HTML file, then create the draft via your provider's CLI - **never sent** from inside the worker.
+- Write the body as an HTML file, then create the draft via your provider's CLI.
   Show the draft text in your reply so the user can review it.
-- The user edits + sends themselves.
-  Never auto-send; sending is gated behind an explicit OK in the top-level interactive session.
+- Sending follows worker-core's "Sending"; learning from the send follows worker-core §5.
 
 ### Reply vs fresh note
 
 Pick the mode by who the message goes to:
 
-- **Reply-all on the thread** (responding to inbound mail): use your provider's `--reply` command.
-  Always reply-all (not plain reply) to preserve every original To+CC recipient.
+- **Reply-all on the thread** (responding to inbound mail): use your provider's reply-all command.
+  Reply-all keeps every original To+CC recipient; the next two bullets cover replying to fewer.
   Include the quoted original below the new text.
-  Thread off the **most recent real message in the thread** - pass *its* `messageId`, even if that last message is one the user sent - so the reply lands where the conversation actually stands.
-  An auto-generated message is never that target: an out-of-office or automatic reply, a meeting accept/decline, a read or delivery receipt.
-  Skip past it to the newest message a person actually wrote.
-  An auto-reply carries the "Automatic reply:" subject and only its sender, so threading on it drops the real subject line and every other recipient.
-- **Fresh 1:1 (or small-group) note** (e.g. an outreach nudge to a single contact - do NOT reply-all a group thread to single someone out): use your provider's `--draft-new` / create-draft command with explicit To/Subject/CC.
+  Pass the `messageId` of the message worker-core §2 says to thread off (the newest real message, even one the user sent).
+- **Plain reply** (the message is meant for one sender alone): use your provider's plain reply command with that sender's `messageId`.
+  It stays in the conversation.
+- **Reply to some of the thread's people** (any other smaller set): use the reply-all command with `--exclude=<every other address>`, so the reply stays in the conversation, where Russell and the acknowledgement sweep both see it.
+- **Fresh note on a new topic** (no thread to answer): use your provider's `--draft-new` / create-draft command with explicit To/Subject/CC.
+  It starts a new conversation.
 
 ---
 

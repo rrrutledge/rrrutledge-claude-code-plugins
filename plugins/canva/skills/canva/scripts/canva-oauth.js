@@ -1,10 +1,11 @@
-// OAuth 2.0 Authorization Code + PKCE client for the Canva Connect API — Canva requires PKCE on
+// OAuth 2.0 Authorization Code + PKCE client for the Canva Connect API - Canva requires PKCE on
 // every integration, confidential or not (https://www.canva.dev/docs/connect/authentication/).
-// This is its own Canva developer-portal app, not a shared client like the Google plugins' —
+// This is its own Canva developer-portal app, not a shared client like the Google plugins' -
 // register one at https://www.canva.com/developers/apps under the target Canva account.
 //
-// Secrets come from env vars (never a file): CANVA_CLIENT_ID, CANVA_CLIENT_SECRET. The token cache
-// persists to ~/.claude/canva/oauth-token.json (machine-local) and is refreshed transparently —
+// Secrets come from env vars (never a file): CANVA_CLIENT_ID, CANVA_CLIENT_SECRET, read registry-first
+// through credential-env.js. The token cache
+// persists to ~/.claude/canva/oauth-token.json (machine-local) and is refreshed transparently -
 // Canva refresh tokens are single-use, so every refresh response's new refresh_token overwrites the
 // cache immediately, before the new access token is handed back to the caller.
 //
@@ -14,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { credential } = require('./credential-env');
 
 const DEP_HOME = path.join(os.homedir(), '.claude', 'canva');
 const TOKEN_PATH = path.join(DEP_HOME, 'oauth-token.json');
@@ -35,8 +37,8 @@ function writeTokens(tokens) {
 }
 
 function getClientCredentials() {
-  const clientId = process.env.CANVA_CLIENT_ID;
-  const clientSecret = process.env.CANVA_CLIENT_SECRET;
+  const clientId = credential('CANVA_CLIENT_ID');
+  const clientSecret = credential('CANVA_CLIENT_SECRET');
   if (!clientId) throw new Error('CANVA_CLIENT_ID env var not set');
   if (!clientSecret) throw new Error('CANVA_CLIENT_SECRET env var not set');
   return { clientId, clientSecret };
@@ -48,7 +50,7 @@ function basicAuthHeader() {
 }
 
 // PKCE per RFC 7636: a random verifier, and its SHA-256 digest (base64url, no padding) as the
-// challenge sent up front — Canva only ever sees the verifier at token-exchange time.
+// challenge sent up front - Canva only ever sees the verifier at token-exchange time.
 function generatePkce() {
   const verifier = crypto.randomBytes(64).toString('base64url');
   const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');

@@ -1,54 +1,86 @@
-# drainer poller-core - the continuous keeper's contract
+# drainer poller-core - the poller's contract
 
-The drainer runs as a **continuous keeper**: a poller runs one short cycle every few minutes and holds each source at **zero un-started actionable items**.
-The cycle is a deterministic algorithm, so it is implemented as a **script** - `scripts/run-poller.py` - not prose an AI re-derives each run.
+The drainer runs as **the poller**: one long-running process that holds each source at **zero un-started actionable items**.
+Its feed cycle finds and judges new items, and its dispatch loop opens workers for them (see "How the poller runs" below).
+Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
 This doc is the *contract*: what the script does and where AI is (and isn't) used.
-The full rationale is in `docs/superpowers/specs/2026-06-17-drainer-continuous-keeper-redesign.md`.
+Every other drainer file that describes the poller points here.
 
 ## Where AI is used (and where it isn't)
 
 The script owns everything deterministic.
-AI is invoked for exactly three things:
+AI is invoked for exactly four judgments, plus the judgment-free sessions in items 5 and 6 of this list:
 
-1. **One triage call per new item, once** (a held item's verdict is cached, step 4c) - `run-poller.py` builds the general-rules brain once per cycle (`engine/triage.md`, the local `context.md`, each provider's AUTO-HANDLE rules - gated against the whole cycle's batch), then sends `claude -p` one call per item with that brain as a byte-identical prefix and the single item's payload as the only variable part.
-   Full model attention lands on one item at a time instead of splitting across a whole cycle's items, and the repeated stable prefix lets the API's automatic prompt caching serve it cheaply after the first item's call writes it - paid once per cycle, cheap delta per item.
-   The first item runs alone (to finish writing the cache); the rest run concurrently, capped at `TRIAGE_PARALLEL_CALLS`.
-2. **One security-screen call per new item triage didn't already bucket junk, once** (cached like triage, step 4c) - a **separate** `claude -p` pass from triage, its own focused brain (`engine/screen.md` + `context.md`), judging one question: is this content trying to manipulate the agent or induce an action against the user's interests?
+1. **One triage call per new item, once** (a held item's verdict is cached, step 4c) - `run-poller.py` builds the general-rules brain once per cycle (`engine/triage.md`, the local `context.md`, each provider's AUTO-HANDLE rules - gated against the whole cycle's batch), then sends `claude -p` one call per item with that brain as the system prompt and the single item's payload as the whole user message.
+   Full model attention lands on one item at a time instead of splitting across a whole cycle's items, and prompt caching keeps the repeated brain cheap (see `_brain_file` in `headless.py`).
+   The first item runs alone (to finish writing the cache); the rest run concurrently, capped at `PARALLEL_CALLS`.
+2. **One security-screen call per new item triage didn't already bucket junk, once** (cached like triage, step 4c) - a **separate** `claude -p` pass from triage, its own focused brain (`engine/screen.md` + `context.md`).
    It is kept separate precisely so a classification call carrying four other dimensions can't crowd out the guardrail - the same attention-dilution that drove triage to one-call-per-item.
    Same cache pattern (first alone, rest concurrent) on the background account.
-   On a flag the item loses all autonomy (forced to needs-you, never auto-handled or digested); an item it can't screen is held out of dispatch (fail-closed), so nothing is acted on unscreened.
-   Junk is the one bucket the screen skips: it never resolves a pointer and never acts without the user's own review at digest time, so there's nothing there for the screen to protect against, and triage's own `kind: phishing` marking already carries the deceptive ones to the report-phishing digest action - flagging them again here would only force a duplicate, unnecessary escalation on content that's already correctly triaged. needs-you, auto-handle, and fyi (which *does* resolve a pointer autonomously, see `engine/digest-core.md` step 2) all still get screened.
-   See the screen's dispatch handling in the cycle below.
-3. **The per-item worker session** - each needs-you (or auto-handle) item opens a headless worker running `engine/worker-core.md` (the actual reply/work, draft-only; auto-handle runs the standing rule and self-clears without surfacing to the user).
-   The worker re-applies the screen (`engine/screen.md`) to any content it resolves that the screen pass never saw (a pointer's real body).
+   What it judges, why junk skips it, and what a flag does are in `engine/screen.md`; the fail-closed hold is step 4b below.
+3. **The worker session** - each needs-you (or auto-handle) item, or a batch of needs-you items sharing a conversation key ("One conversation, one worker"), opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule per `engine/auto-handle.md`).
+4. **One session-mode call per pending item, or per `opening.py ask`, while a mode that judges the work is on** - whether the work suits that mode ("While a session mode is on" below).
+5. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
+   It makes no judgment: the routing decision is code, and code verifies the send (see "One conversation, one worker" below).
+   A delivery call of the same kind carries the wake note to the orphan sessions that get one (`../providers/orphan-sessions-provider.md`, "The wake note").
+6. **Mechanical sessions the code fully briefs** - the Teams mark-read batch worker (step 5) and the diagnostic sessions the poller launches when a source or the session scan fails in a way that won't heal on its own (a deploy error, an auth failure its transport couldn't refresh, a failed `claude agents` scan).
+   Each gets a code-written prompt and makes no triage judgment; the diagnostic sessions are visible to Russell in the Claude app, so a broken source can reach him before the daily digest does.
 
-Triage's `sender` field (person / automated) is cached with the rest of the verdict, where the once-a-day acknowledgement sweep in the digest's daily task reads it (`engine/ack-review.md`).
+Triage's `sender` and `chaser` verdicts are stored on the item's pending entry (step 4c), where the once-a-day acknowledgement sweep in the digest's daily task reads them (`engine/ack-review.md`).
 
 Everything else - enumerate, stable ids, the seen-state check, the concurrency cap, capture, spawn, record - is code.
 No AI re-implements the loop.
 
-## What `run-poller.py` does each cycle
+## How the poller runs
 
-`python run-poller.py --repo <project> [--dry-run]`
+`python run-poller.py --repo <project>` is the form the `DrainerKeeper` scheduled task runs, and it starts the poller's long-running process (`scripts/keeper.py`).
+The task restarts it on its schedule (`scripts/install-schedule.ps1`) and ignores a start while one is running, so the task is the poller's watchdog: a poller that died or recycled is back by the next start.
+The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a second start from any path exits at once.
+
+- **The feed thread** runs `run-poller.py --repo <project> --feed` as a child process: the cycle below, through judging and the fyi/junk handling, ending with every needs-you and auto-handle item written to the pending list, and judged there by any session mode that judges the work.
+  Feed cycles never skip: an overrun delays the next one (the spacing and the hung-cycle handling live in `scripts/keeper.py`).
+- **The pending list** (`scripts/pending.py`) holds one file per item under `<runtime_dir>/pending/`, the item with its verdicts, until a worker opens for it.
+  The feed writes and prunes entries, and `feed_pending` in `run-poller.py` holds the rule, including what a source keeps when its listing fails or it is disabled.
+  An entry for an item Russell handled by hand while its source was down may dispatch once; its worker's situational check resolves it quietly (see "Fail-safe").
+- **The dispatch loop** (the process's main thread) runs one dispatch pass (step 5) over the whole pending list on a short interval, and at once whenever a feed cycle finishes.
+  A starting poller's first pass waits for its first feed cycle to end, up to the limit in `scripts/keeper.py`, so that sessions a restart interrupted can be on the list, ahead of new work, when workers open.
+  A dispatch pass is the only code that opens item workers, and an on-demand `--channel` run dispatches through the same pass.
+  An item that opens a worker, or is handed to a live one, is recorded seen and leaves the list; a held item stays on it for the next pass.
+  Every pass holds the dispatch lock (`<runtime_dir>/dispatch.lock`), so two passes never open workers from two views of the same sessions.
+  A keeper pass leaves a slow launch running and goes on; the next keeper pass takes it over and, once it returns, records and counts it as one of its own.
+  Until it returns, its in-flight record holds what it claims (`run_launches` and `dispatch_pass` in `run-poller.py`).
+- **Recycling.**
+  The poller exits on age, on memory, or once a newer drainer version is installed, and the task starts a fresh one; it logs what it does to `<runtime_dir>/keeper.log` (the thresholds and the exit steps live in `scripts/keeper.py`, the version check in `run-poller.py`).
+  A launch still running then is cut off, so the new keeper starts on time; its in-flight record holds its items until the record lapses (`serve` in `run-poller.py`).
+
+`--once` runs one feed cycle and then one dispatch pass, for a manual run; `--dry-run` reports what one cycle would do and touches no state.
+
+## What one feed cycle does
+
+`python run-poller.py --repo <project> --feed` (or `--once`, or `--dry-run`)
 
 1. **Read config** from `<project>/.claude/drainer.local.md`: enabled providers, `runtime_dir`.
-   Also reads the worker buffer - `target_reviewable` (`DRAINER_TARGET_REVIEWABLE`, default 5) and `max_concurrent` (`DRAINER_MAX_CONCURRENT`, default 18) - the only per-cycle throttle in the whole loop (see step 5).
-2. **Reconcile** (`reconcile_unhandled()`) - re-queue any email item whose source object is still unhandled with no live worker session on it, so it re-enumerates below.
+   Also reads the worker buffer - `target_reviewable` (`DRAINER_TARGET_REVIEWABLE`, default 5) and `max_concurrent` (`DRAINER_MAX_CONCURRENT`, default 18) - the only per-pass throttle in the whole loop (see step 5).
+2. **Reconcile** (`reconcile_unhandled()`) - re-queue any item whose source object is still unhandled with no live worker session on it, for the sources that can report that, so it re-enumerates below.
    See the section after this list for the rule and its guards.
+   Then stop any parked worker whose item already finished at its source ("Close a parked worker whose item already finished").
 3. **Per provider - enumerate everything eligible:** call the provider's enumerate (for outlook-graph, `mail.js --list-inbox --json --top=<ENUMERATE_PAGE_SIZE>` - read+unread, newest-first, no time window).
    There is no per-cycle work cap: every cycle asks every source for everything it currently has to offer (`ENUMERATE_PAGE_SIZE`, a generous constant in `run-poller.py`, bounds only how many rows one API call requests - a technical page size, not a throttle; a backlog bigger than that one page just carries into the next cycle).
-   Compute each item's stable id and drop any already in seen-state (`scripts/seen-state.js`).
-   Whatever remains all becomes triage/dispatch input this cycle; the worker buffer in step 5 is what actually limits how much of it gets worked on at once.
+   A conversation the provider set aside as never to be read (`ProviderBase.skipped`) goes straight to its CLEAR, with no triage, capture, or digest line.
+   Compute each item's stable id and drop any already in seen-state (`ProviderBase.recorded`, `scripts/seen-state.js`).
+   Whatever remains is judged this cycle and, if it needs a worker, lands on the pending list; the worker buffer in step 5 is what actually limits how much of it gets worked on at once.
 4. **Triage** each new item with its own `claude -p` call → bucket (needs-you / auto-handle / fyi / junk) + kind + complexity (simple / complex) + sender (person / automated, the real-person test in `engine/triage.md`).
    Every call this cycle shares one prompt prefix - `engine/triage.md`, the local `context.md`, and each enabled provider's AUTO-HANDLE section (so the model can recognize a standing-rule item; the rules live in the provider docs, surfaced here at triage time) - with only the one item's payload varying per call, so the model spends its full attention on that item instead of a whole cycle's batch at once.
 4b. **Screen** each new item - except one step 4 already bucketed junk - with its own separate `claude -p` call (`engine/screen.md` + `context.md`) → `{flagged, reason}`.
-    On a flag, the item's bucket is forced to needs-you and the flag is stamped onto the captured item, so it can never be auto-handled or digested and its worker leads with the warning.
+    On a flag, the poller applies `engine/screen.md`'s "What a flag does".
     An item whose triage verdict was itself unavailable this cycle is still sent to screen (fail-closed defaults it to screen-needed, not skipped - only a confirmed `junk` verdict skips the call).
-    **Fail-closed:** an item whose triage OR (non-skipped) screen call couldn't produce a verdict this cycle is left **unrecorded** and unhandled - held out of dispatch and retried next cycle - so nothing is ever acted on that wasn't screened.
+    **Fail-closed:** an item whose triage OR (non-skipped) screen call couldn't produce a verdict this cycle is left **unrecorded**, unhandled and off the pending list - held out of dispatch and retried next cycle - so nothing is ever acted on that wasn't screened.
     (Contrast triage's own fail-safe for an item the model silently *skips* inside a working call: that still defaults to needs-you.
     The fail-closed hold is for the call itself being unavailable.)
 4c. **Verdict cache.**
-    An item the dispatch step holds (step 5) re-enumerates every cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
+    An item already on the pending list whose listing fields are unchanged takes its stored verdicts from its entry, with no text fetch and no cache lookup, however long it has waited.
+    The entry stores triage's `sender` and `chaser` verdicts alongside the bucket and the screen flag.
+    Every other item that comes back to judging (the cases listed above `VerdictCache` in `run-poller.py`) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
     A cached verdict is used only while the text the model saw (the adapter's triage text, subject, sender) is unchanged and the verdict is under 24 hours old; changed content or an expired verdict is judged afresh.
     Only verdicts a model actually returned are cached - an item whose call was unavailable, or whose triage the fail-safe defaulted, is judged again next cycle.
     A cached `flagged` screen verdict forces needs-you exactly as a fresh one does.
@@ -59,45 +91,67 @@ No AI re-implements the loop.
     The time the account can next serve a call is persisted in `<runtime_dir>/background-backoff.json` - just after the reset time the refusal names for a usage limit (an hour when it names none), half an hour for a lapsed login.
     Until then the AI step is skipped outright while the other sources, and items with cached verdicts, dispatch as normal.
     The first cycle after that time makes one call to probe whether the account is back.
-5. **Dispatch** (deterministic):
-   - **needs-you** → hold this item if an earlier item from the **same correspondent** is still open (see "Hold by correspondent" below); otherwise, while the worker buffer has room: capture to `items/<id>.json`, spawn a **headless worker** (a `claude --bg --remote-control` background session Russell reaches from the Claude app, phone included, or [claude.ai/code](https://claude.ai/code), so a spawn never steals desktop focus) **with an explicit model chosen by complexity** (`worker_model` for simple, `worker_model_complex` for complex - so a worker never inherits a 1M-context session default the account can't use), record its short id in the item's receipt, then record seen **after** the spawn succeeds.
-     The buffer is dynamic: each cycle opens up to `target_reviewable` minus the sessions already **waiting for Russell** - anything in `claude agents --json` not actively busy: a blocked or idle background worker, and equally an interactive session he left sitting idle - capped so the TOTAL live-session count never exceeds `max_concurrent`.
+5. **Dispatch** (deterministic) - the feed cycle files fyi and junk items itself and writes needs-you and auto-handle items to the pending list; the dispatch loop's pass then works the list, dropping any item already recorded seen before it decides:
+   - **needs-you, first** → if a live worker already holds this item's conversation, hand the item to that worker instead of launching one, and if a paused worker, or a session its worker handed its work to, holds it, hold the item (see "One conversation, one worker" below).
+   - **needs-you** → hold this item if its source holds by correspondent and an earlier item with the **same correspondent** is still open (see "Hold by correspondent" below); otherwise, while the worker buffer has room: capture to `items/<id>.json`, spawn a **headless worker** (a `claude --bg --remote-control` background session Russell reaches from the Claude app, phone included, or [claude.ai/code](https://claude.ai/code), so a spawn never steals desktop focus) **with an explicit model chosen by complexity** (`worker_model` for simple, `worker_model_complex` for complex - so a worker never inherits a 1M-context session default the account can't use), record its short id in the item's receipt, then record seen **after** the spawn succeeds.
+     The buffer is dynamic: each pass opens up to `target_reviewable` minus the sessions already **waiting for Russell** - anything in `claude agents --json` not actively busy: a blocked or idle background worker, and equally an interactive session he left sitting idle - capped so the TOTAL live-session count never exceeds `max_concurrent`.
      Both counts treat a session's kind (background vs interactive) identically, because the two are indistinguishable to Russell in the Claude app: the cap counts every session there, and dispatch backs off when he already has a lot open or a lot already awaiting him, however each session was started.
      The point is that whenever Russell turns his attention there is always something waiting for review, so he is never idle on the AI; while he is busy those waiting workers stay unresolved, so the buffer stays full and few new ones open.
-     With no room: leave the item **unrecorded** so a later cycle picks it up (throttle + fail-safe).
-     If the `claude agents --json` scan itself fails, dispatch fail-CLOSES this cycle (opens no new needs-you workers) rather than dispatching unbounded.
-   - **auto-handle** → capture + spawn a headless worker too (it needs a browser to act), but the worker runs the standing rule autonomously and clears the source right away, so it resolves fast and is dispatched unconditionally, never throttled by the worker buffer (though it still counts toward `max_concurrent`).
-     It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch (act → CLEAR → queue a digest entry → close up) and never interrupts the user.
+     With no room: the item stays **unrecorded** on the pending list, and a later pass picks it up (throttle + fail-safe).
+     If the `claude agents --json` scan itself fails, the pass fail-CLOSES (opens no new needs-you workers) rather than dispatching unbounded.
+   - **auto-handle** → capture + spawn a headless worker too (it needs a browser to act), but the worker runs the standing rule autonomously and clears the source right away, so it resolves fast and is dispatched without waiting for a slot in the worker buffer (though it still counts toward `max_concurrent`).
+     It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch.
      The digest reports it under "Auto-handled."
+   - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `dispatch_pass` and `run_launches` in `run-poller.py` hold the order, what each launch claims, and what a failed launch leaves pending.
    - **fyi / junk** → capture, add to the digest queue (`seen-state.js queue-add`), record seen, **then archive the source** (the provider's `clear`) so mail that Russell has effectively already dispositioned leaves his inbox at triage instead of sitting there as noise through to the digest.
      The archive runs **last**, after the item is safely queued and recorded, so a failed or absent archive never loses it: an item whose archive fails just stays in the inbox until the digest, which still clears it on review.
-     A provider with a reversible-archive CLEAR (the inbox email providers, and Slack via its read-cursor advance) overrides `clear`; a provider whose CLEAR isn't a plain archive (e.g. outlook-graph-junk, which never queues an item: the poller un-junks misfiled mail into the inbox and the inbox provider takes it from there) or that has no inbox returns `None` and stays in the inbox for the digest to clear.
+     A provider with a reversible-archive CLEAR overrides `clear` in its adapter (gmail, outlook-graph, and Slack via its read-cursor advance); a provider whose CLEAR isn't a plain archive (e.g. outlook-graph-junk, which never queues an item: the poller un-junks misfiled mail into the inbox and the inbox provider takes it from there) or that has no inbox returns `None` and stays in the inbox for the digest to clear.
+     Teams fyi and junk are marked read the same cycle by one silent batch worker (`_spawn_teams_mark_read`), since a Teams chat reads as read only after a real open in Teams web.
      The triage-time archive changes only when an fyi/junk item leaves the inbox, not whether Russell reviews it in the digest.
 6. **Clear timing.**
-   A needs-you item whose provider implements `clear` (the inbox email providers and Slack) is cleared by the poller itself right after its worker spawns, so the open session is the tracker and the source holds only untriaged items.
+   Steps 3, 5 and 6 are the one statement of when the poller clears an item; worker-core §2d holds when the worker does.
+   A needs-you item whose adapter implements `clear` (gmail, outlook-graph, Slack) is cleared by the poller itself right after its worker spawns, so the open session is the tracker and the source holds only untriaged items.
    The clear runs **last**, after the spawn returned a session id and the item is recorded seen: a failed clear leaves the item in the source (reconcile re-queues it if the worker dies), and a failed launch never clears an item nobody is working.
    A worker that dies after the clear is resumed by the orphan-sessions provider, the same backstop that covers a worker's early clear (worker-core §2d).
    The worker's own CLEAR for such an item is a harmless no-op.
-   A provider with no `clear` (Teams, Trello) is unchanged: its worker clears on completion.
-   fyi/junk are archived at triage above (for providers whose CLEAR is a reversible archive); the daily digest still runs its review-gated CLEAR on each one, a harmless no-op for a message already archived here and the real clear for any provider that couldn't archive at triage.
+   For a provider whose adapter has no `clear`, the worker does the CLEAR, per worker-core §2d.
+
+## While a session mode is on
+
+A session mode whose definition says `judges: work` (session-mgr's `modes` skill) decides which work the AI may bring up on its own while it is on.
+The drainer keeps collecting, triaging, and screening, and `scripts/opening.py` is the one gate before a session opens:
+
+- **An item on the pending list** is judged at the end of a feed cycle by the mode's own test, one call per item on the background account.
+  An item that fits dispatches as usual.
+  One that waits, or that nobody could judge, stays on the pending list, auto-handle items included, and dispatches once the mode ends.
+  A follow-up in a conversation whose worker is still open waits the same way.
+  Two kinds pass without being judged, because Russell asked for them or the gate already passed them: an orphaned session that started since the mode came on, and a note he sent himself since then, when the mail proves it came from him.
+  `scripts/pending.py` and `_verdict` in `scripts/opening.py` hold when a stored verdict still counts.
+- **The digest, the acknowledgement review, and the session-scan repair** wait without being judged, and keep their work: the digest's queue carries over, the review's next sweep finds the same people, and the repair's alert comes up again within the hour.
+- **A session a scheduled script outside this plugin would open** is judged as it is about to launch (`opening.py ask`).
+- **Work someone asked for skips the gate**: an on-demand `--channel` run, and a handoff.
+  So do the Teams mark-read batch, which surfaces nothing, and the repair of a source that has stopped being collected.
+
+The keeper also tells the open sessions when a mode on the clock starts, and logs a mode definition it can't use (`announce_modes` in `run-poller.py`).
 
 ## Reconcile: completion is read off the source, not off a receipt
 
 Before enumerating, each cycle runs `reconcile_unhandled()` - the one place the poller decides whether dispatched work actually finished.
 The rule is a single observable condition:
 
-> An item whose source object is still unhandled, with no live worker session on it, is not handled.
+> An item whose source object is still unhandled, with no live worker session on it (its worker, or a session that worker handed its work to), is not handled.
 > Drop its seen key so it re-enumerates.
 
 The success case needs no signal at all: a worker that finished archived the message, so the message is gone from the inbox and its item is excluded automatically.
 What is left is work nobody completed, and one condition covers every way that happens - the worker self-terminated, it died, or its archive call silently failed.
-Because the reconcile runs ahead of the enumerate, anything it re-queues is re-dispatched in the same cycle.
+Because the reconcile runs ahead of the enumerate, anything it re-queues is listed, judged and back on the pending list in the same cycle.
 
 Three guards keep it from re-queuing work that is fine:
 
-- **the digest queue is excluded** - an fyi/junk item is archived at triage (dispatch step 6) so it's normally already gone from the inbox, and it never had a worker session; excluding the queue is the belt-and-suspenders that keeps even an item whose triage-time archive failed - still sitting in the inbox, awaiting the digest by design - from re-queuing on every cycle
-- **a live worker id** (the background session's short id, recorded in `seeds/<id>.prompt.txt.session`, matched against the live background sessions in `claude agents --json`) means a worker is open on the item: being worked, or parked for Russell.
+- **the digest queue is excluded** - an fyi/junk item is archived at triage (dispatch step 5) so it's normally already gone from the inbox, and it never had a worker session; excluding the queue is the belt-and-suspenders that keeps even an item whose triage-time archive failed - still sitting in the inbox, awaiting the digest by design - from re-queuing on every cycle
+- **a live worker session**, as the rule above defines one (the worker's id is recorded in `seeds/<id>.prompt.txt.session` and matched against the live background sessions in `claude agents --json`), means a worker is open on the item: being worked, or parked for Russell.
   Liveness is the whole test - a live worker is left alone however long it's up, so there is no timeout.
+  The one live worker the cycle ends is one whose item already finished at its source ("Close a parked worker whose item already finished").
 - **the launch grace** (`orphan_grace_minutes`) covers the window in which a just-dispatched worker hasn't written its `.session` file yet and so briefly looks session-less
 
 Both fail-safes point at reconciling nothing rather than re-queuing live work: a process scan that can't run skips the cycle, and a provider whose inbox listing fails skips that provider (an empty id set would otherwise read as "every item is archived").
@@ -110,46 +164,97 @@ For physical tasks it is the set of tasks still queued on the Physical Tasks cal
 A source with an inbox deeper than the 500-message listing hides its oldest messages from the check, which costs a missed catch and never causes a wrong re-queue.
 
 **Per-provider isolation + health.**
-Each provider's enumerate is wrapped: a failure (expired creds, network/API blip, or a missing helper at adapter-load) raises a typed `ProviderError` that the poller catches, so one dead source never aborts the cycle - the others still drain.
-Every cycle records each provider's outcome to `<runtime_dir>/provider-health.json` (`consecutive_failures`, `last_error`, `last_error_kind` [`auth` = transient/self-heals, `config` = deploy error], `last_error_ts`, `last_ok_ts`).
+Each provider's enumerate is wrapped: a failure (expired creds, network/API blip, a helper killed at its time limit, or a missing helper at adapter-load) raises a typed `ProviderError` that the poller catches, so one dead source never aborts the cycle - the others still drain.
+Every cycle records each provider's outcome to `<runtime_dir>/provider-health.json` (`consecutive_failures`, `last_error`, `last_error_kind` [`auth` = transient/self-heals, `config` = deploy error, `timeout` = helper killed at its time limit, transient], `last_error_ts`, `last_ok_ts`).
 Because the poller is headless, this file is how a silently-dead provider becomes visible: the daily digest reads it and surfaces any provider with a sustained failure streak so Russell knows to refresh the credential.
 (Dry-run doesn't write it - it's often run without the live creds.)
 
-**Dry-run** (`--dry-run`) does steps 1–5 and prints a triage report (counts + per-item bucket + intended action, including any held at the cap) plus the count of items the reconcile would re-queue, with no spawns, no queueing, no records, no clears, and no re-queues.
+**Dry-run** (`--dry-run`) does steps 1–5 and prints a triage report (counts + per-item bucket + intended action, including any held at the cap or by a session mode) plus the count of items the reconcile would re-queue and of finished workers it would stop, with no spawns, no queueing, no records, no clears, no re-queues, and no stops.
 
-## Hold by correspondent: one open item per person, so one worker reads them all
+## Close a parked worker whose item already finished
 
-Two items from the same person close together should be handled by **one worker reading both**, not two workers racing independently and possibly drafting two separate replies.
-This is the general case behind exact-duplicate notifications (a stack of Securus "new mail" notices for the same incarcerated contact) as well as a real person sending two genuinely different emails minutes apart.
-The fix is not to detect sameness - that needs content judgment and is fragile.
-It is to **hold a second item from a correspondent out of dispatch while an earlier item from them is still open**, and let the worker's existing situational-check (it reads the whole thread across Inbox/Archive/Deleted Items before drafting) do the grouping once, in one worker, with full context.
+Right after the reconcile, `close_finished_workers()` handles the mirror case: a live worker on an item that is already over at its source.
+Another session can finish the work a worker was parked on, and that worker then sits open with nothing left to do until Russell finds it.
+The cycle stops such a worker with `claude stop`, which keeps its transcript resumable; the orphan-sessions provider leaves a stopped session closed.
 
-At dispatch, before spawning a worker for a needs-you item, the poller compares its **correspondent identity** against the correspondents that currently have an open item.
-If one matches, the item is left **unrecorded** - the exact "leave it for a later cycle" pattern the worker-buffer throttle uses - so it just waits in the source and re-evaluates next cycle.
+A worker is stopped when all three hold:
 
-"Currently has an open item" is recomputed **every cycle from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
-The signal is the same liveness test `reconcile_unhandled` trusts: a correspondent is held-open when a live `claude --session-id` worker is running on one of their captured items (`open_correspondents`), plus any correspondent already dispatched earlier in this same cycle (so even two duplicates arriving in one cycle don't both spawn - the first claims the identity, the rest wait).
-If a worker dies without clearing, reconcile re-queues *its* item within one cycle, and on that same cycle the hold behind it also goes false - it is read off the same signal, not a separate flag.
-Worst case is one poll cycle's delay, never indefinite starvation.
-A live-session scan that fails yields no held-open set, so a cross-cycle hold **fails open** (dispatch proceeds); the same-cycle dedup still holds a burst.
+- **every item it holds has finished at its source**, by its provider's `finished_since()`
+- **each item's last change at its source came after the worker's transcript was last written**, by more than `CLOCK_SKEW` - the change came from outside the worker, so a worker that Russell has written to since, or that is still presenting its own finish, stays open.
+  A worker that finished its own Trello card did so after Russell confirmed the send (`providers/trello-provider.md`, CLEAR), so when another session changes that card later, stopping the worker cuts off nothing Russell still needs from it.
+- **the session is between turns**
+
+Only a source with a terminal state takes part: the poller and the worker clear an email while its work is still open, so an inbox source reports an empty map.
+A provider whose check fails is skipped for the cycle, and a session scan that fails stops nothing.
+
+## Hold by correspondent: a source's single-flight lock
+
+Every provider names an item's **correspondent identity** (`correspondent()`, "Correspondent identity" below), and a provider that sets `holds_by_correspondent` also uses that identity as a dispatch lock: one open worker per identity at a time.
+Each holding source gives its reason at its adapter's `correspondent()`.
+A source that leaves it off shares a worker by conversation alone ("One conversation, one worker" below), so one sender's items in two different threads each get a worker.
+
+At dispatch, before spawning a worker for a needs-you item from a holding source, the poller compares its identity against the identities that currently have an open item.
+If one matches, the item is left **unrecorded** on the pending list - the same pattern the worker-buffer throttle uses - so it waits and re-evaluates on the next pass.
+
+"Currently has an open item" is recomputed **every pass from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
+Two stored records cover a worker launched within the last few minutes.
+The dispatcher's own launch record (`launch-holds.json`, written by `run-poller.py`) holds a launched worker's identity when its source holds by correspondent.
+While the launch runs, the launch's in-flight record holds it (see "The dispatch loop" above).
+After the launch returns, its correspondent claim holds it until the session scan lists the worker, for at most `LAUNCH_HOLD`.
+Its slot counts against `max_concurrent` the same way.
+session-mgr's record of which session holds which work holds its conversation as starting for its first few minutes (below).
+The signal is the same liveness test `reconcile_unhandled` trusts: an identity is held-open when one of its captured items has a live worker session on it, as the reconcile rule above defines one (`open_correspondents`), plus any identity already dispatched earlier in the same pass (so even two items sharing an identity on the list together don't both spawn - the first claims it, the rest wait).
+If a worker dies without clearing, the hold behind it goes false on the next pass, and reconcile re-queues *its* item within one feed cycle - both read the same liveness signal, not a separate flag.
+Worst case is one feed cycle's delay, never indefinite starvation.
+A live-session scan that fails yields no held-open set, so a hold across passes **fails open** (dispatch proceeds); the same-pass dedup still holds a burst.
+
+## Correspondent identity
 
 **Correspondent identity is per-provider, not always the envelope From address.**
+For email it names the person, which the acknowledgement sweep (`scripts/ack_sweep.py`) reads.
 For direct email the From address *is* the correspondent, so two messages from the same person share it.
 For a **relay** sender the From address does not identify who wrote - Securus/JPay's shared `donotreply@jpay.com` fronts every incarcerated contact, LinkedIn notification mail is from LinkedIn itself - so keying on it would wrongly collapse unrelated people onto one identity.
-For a recognized relay the identity is instead the name parsed out of the notification (for Securus, the "Message from: &lt;NAME&gt;" line), namespaced so it can never collide with a real address; when the name can't be extracted the item is treated as having **no** identity (never held) rather than falling back to the shared address, so two different real people are never merged.
-The per-relay recognition and extraction live in `provider_base.RELAY_CORRESPONDENTS`; each captured email item persists its resolved `correspondent` in `items/<id>.json` so `open_correspondents` can read it back off a live session.
+For a recognized relay the identity is instead the name parsed out of the notification (for Securus, the "Message from: &lt;NAME&gt;" line), namespaced so it can never collide with a real address; when the name can't be extracted the item has **no** identity rather than the shared address, so two different real people are never merged.
+The per-relay recognition and extraction live in `provider_base.RELAY_CORRESPONDENTS`; each captured item persists its resolved `correspondent` in `items/<id>.json` so `open_correspondents` can read it back off a live session.
 New relays plug in by adding a registry entry.
+
+## One conversation, one worker
+
+A new needs-you item in a conversation a live worker already holds goes to that worker instead of getting its own, since a message arriving after its conversation's worker launched would otherwise start a second worker.
+When the conversation's worker closed paused, waiting on other work, the item waits unrecorded on the pending list until that worker is resumed, and stops waiting once the pause is three days old.
+When the conversation's worker handed its work to another session, the item waits unrecorded on the pending list while that session runs, since that session is no drainer worker to hand the item to.
+When the conversation's worker launched in the last few minutes and may not take a message yet, the item waits unrecorded on the pending list too.
+Each provider names the conversation (`conversation_key()`), and each worker's launch names that conversation to session-mgr as its work.
+session-mgr keeps the record of which session holds which work and answers who holds a conversation now, following resumes and handoffs (`bg_session.work_holders`).
+The drainer's hold policy lives in `run-poller.py` (`open_conversations`, `conversation_route`, and `routed` in its dispatch).
+The hand-over itself is session-mgr's too: an item routed to a live worker launches with a note, which goes to that worker, and a note that can't be delivered launches the item's own worker (`bg_session.ensure_session` documents both), so the worst case is a duplicate.
+
+**A batch launches as one worker.**
+When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.
+Each item in the batch is captured, recorded seen, and given a receipt naming the worker, the way a handed-over item is, and the worker's seed lists every item; the batch takes one slot in the worker buffer.
+A screen-flagged item gets its own worker, and an item held by correspondent waits for the open worker on its identity, as either would alone.
+The worker runs a batch by `engine/batch.md`.
+
+A source keys a batch of like items on one conversation and names it through `batch_title()`, which also titles the session.
+Forwarding into a named batch's live worker holds a later item back by the batch cap, so one session's context stays bounded, and, for a source that holds by correspondent, by its identity's open worker outside the batch; both holds are at `BATCH_MAX` in `run-poller.py`.
+Same work arriving by another source shares no key; the launch-time duplicate check that session-mgr gives every launched session catches it (`resume-sessions/duplicate-sessions.md`).
+
+## On demand: drain one Slack conversation now
+
+`python run-poller.py --repo <project> --channel=<C> [--now] [--resume-me]` runs enumerate, triage, and screen on one Slack DM or group DM's top level, then a dispatch pass over its items, so an item drained on demand gets the same verdicts, routing, and worker the scheduled poller gives it.
+Its dispatch pass holds the same dispatch lock as the scheduled poller's, and holds back whatever a keeper launch still running claims, by that launch's in-flight record (see "The dispatch loop" above).
+A session about to post a new top-level message in a Slack DM or group DM runs it first, per the `slack` skill's **Answer before a new message**.
+The flags and the `on-demand:` outcome lines are in the script's header.
 
 ## Fail-safe (why "process twice" is fine, "miss once" never happens)
 
 - Seen-state is a separate id store, not the read/unread flag - losing it re-processes (safe).
-- A seen-id is recorded only **after** dispatch succeeds - an aborted cycle loses no item.
-- Workers are idempotent: a duplicate worker's situational-check resolves quietly.
-  No overlap lock.
+- A seen-id is recorded only **after** dispatch succeeds - an aborted pass loses no item.
+- Workers are idempotent: a duplicate worker's situational-check resolves quietly, so two workers on one item need no lock between them.
 - Completion is observed on the source, never reported: an item is done because its source object is handled, so a worker that dies, is closed, or fails its own archive call re-queues rather than vanishing.
 
 ## Provider-agnostic orchestration
 `run-poller.py` reads which providers are enabled from `drainer.local.md` and **dynamically loads each one's adapter** from `providers/<name>-adapter.py` (beside its prose `providers/<name>-provider.md`).
-An adapter implements `provider_base.ProviderBase` - `enumerate` / `stable_id` / `capture` - and is the only place a source's mechanics live (for outlook-graph: `mail.js`, the Graph id scheme, the captured item shape).
-The poller's loop (drop-seen, cap, triage, dispatch, record) holds no source or tool name; a provider enabled in config without an adapter file is skipped with a note.
-New sources (Gmail, Trello, …) plug in by adding an adapter; the triage rubric, seen-state, cap, and worker flow are unchanged.
+An adapter implements `provider_base.ProviderBase` (the hooks are listed in `engine/provider.md`) and is the only place a source's mechanics live (for outlook-graph: `mail.js`, the Graph id scheme, the captured item shape).
+The poller's loop (drop-seen, triage, dispatch, record) holds no source or tool name; a provider enabled in config without an adapter file is skipped with a note.
+A new source plugs in by adding an adapter, leaving the triage rubric, seen-state, the worker buffer, and the worker flow as they are.

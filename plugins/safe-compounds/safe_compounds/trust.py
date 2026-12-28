@@ -1,14 +1,19 @@
 """The set of trusted command names.
 
 Built from a hardcoded base (TRUSTED_COMMANDS + SHELL_BUILTINS), the user's
-settings.json allow list, and the machine-local learned store. Tests pin the
-set exactly via SAFE_COMPOUNDS_TRUSTED_JSON.
+config, and the settings.json allow list. Tests pin the set exactly via
+SAFE_COMPOUNDS_TRUSTED_JSON.
+
+A name here approves the command whatever its arguments, unless a checker in
+approve.py or the program's rule runs first, so a program belongs in TRUSTED_COMMANDS only when every
+form of it is read-only or surely reversible; a program safe in only some forms
+gets a rule instead, where the README's "Rule or code" section puts it. The AI never adds names: its
+verdict on an unknown program covers one command (commands.is_unknown_command_safe).
 """
 import json
 import os
 import re
 
-from .learned import learned_commands
 from .shell import ASSIGNMENT_ONLY
 
 SHELL_BUILTINS = {
@@ -16,29 +21,28 @@ SHELL_BUILTINS = {
 }
 
 TRUSTED_COMMANDS = {
-    'awk',
-    'base32', 'base64', 'basename', 'bc', 'bq',
-    'cal', 'cat', 'cd', 'claude', 'clip', 'cmp', 'column', 'comm', 'command', 'credential', 'cut', 'cygpath',
-    'date', 'decktape', 'df', 'diff', 'dirname', 'docker', 'du',
-    'echo', 'env', 'exec', 'expand', 'explorer', 'export', 'expr',
-    'factor', 'file', 'find', 'findstr', 'fmt', 'fold', 'free', 'fsutil',
-    'gcloud', 'getconf', 'gh', 'git', 'grep', 'groups', 'grype',
-    'head', 'hexdump', 'hostname',
-    'iconv', 'id', 'identify',
+    'base32', 'base64', 'basename', 'bc',
+    'cal', 'cat', 'cd', 'clip', 'cmp', 'column', 'comm', 'compgen', 'cut', 'cygpath',
+    'df', 'diff', 'dir', 'dirname', 'disown', 'du',
+    'echo', 'exit', 'expand', 'explorer', 'export', 'expr',
+    'factor', 'ffprobe', 'fg', 'file', 'findstr', 'fmt', 'fold', 'free',
+    'getconf', 'gh', 'git', 'grep', 'groups',
+    'head', 'hexdump',
+    'id', 'identify',
     'jobs', 'join', 'jq',
-    'kill', 'kubectl',
     'less', 'locale', 'logname', 'look', 'ls', 'lsof',
-    'md5sum', 'mkdir', 'more',
-    'nc', 'netstat', 'nl', 'npm', 'nproc', 'numfmt', 'nvm',
+    'md5sum', 'more',
+    'netstat', 'nl', 'npm', 'nproc', 'nslookup', 'numfmt', 'nvm',
     'od',
-    'pandoc', 'paste', 'pg_isready', 'pip', 'pnpm', 'printenv', 'ps', 'psql', 'pwd',
-    'Read', 'readlink', 'realpath', 'rev', 'rm', 'rmdir',
-    'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'snyk', 'sort', 'source', 'stat', 'strings', 'systeminfo',
-    'tac', 'tail', 'tasklist', 'tee', 'test', 'timeout', 'touch', 'tr', 'tree', 'trivy', 'tty', 'type',
-    'uname', 'unexpand', 'uniq', 'unzip', 'uptime', 'users',
+    'paste', 'pdffonts', 'pdfinfo', 'pg_isready', 'ping', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
+    # pyflakes takes only -h, -V and paths, and parses what it reads without running it.
+    'pyflakes',
+    'Read', 'readlink', 'realpath', 'rev', 'rmdir',
+    'seq', 'set', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'stat', 'strings', 'systeminfo',
+    'tac', 'tail', 'tasklist', 'test', 'touch', 'tr', 'tree', 'tty', 'type',
+    'uname', 'unexpand', 'uptime', 'users',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',
-    'xargs', 'xxd',
-    'yarn', 'yes', 'yt-dlp',
+    'yarn', 'yes',
 }
 
 
@@ -63,7 +67,7 @@ def get_trusted():
     """Return the full trusted command set (plus the assignment sentinel).
 
     When SAFE_COMPOUNDS_TRUSTED_JSON points at a JSON list, that list is used
-    verbatim instead of the live sources — this is how tests pin behavior.
+    verbatim instead of the live sources - this is how tests pin behavior.
     """
     override = os.environ.get('SAFE_COMPOUNDS_TRUSTED_JSON')
     if override:
@@ -76,4 +80,4 @@ def get_trusted():
     from . import config
     configured = set(config.get_config().get('trusted_commands', []))
     return (SHELL_BUILTINS | TRUSTED_COMMANDS | configured
-            | load_trusted_from_settings() | learned_commands() | {ASSIGNMENT_ONLY})
+            | load_trusted_from_settings() | {ASSIGNMENT_ONLY})

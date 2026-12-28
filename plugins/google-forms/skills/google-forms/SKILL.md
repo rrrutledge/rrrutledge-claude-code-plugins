@@ -1,6 +1,6 @@
 ---
 name: google-forms
-description: Create a Google Form via the Forms API - no browser. Create the form, lay out instruction sections, and add short-answer questions programmatically. Reuses the gmail plugin's OAuth client with a separate token scoped to the forms.body API. A file-upload question is the one item the Forms API can't create; the skill guides the single manual step to add it. Use when building a Google Form for intake or a survey instead of clicking through the Forms UI.
+description: "Create a Google Form via the API. Use when building an intake form or survey."
 ---
 
 # Google Forms - Programmatic Form Creation via the Forms API

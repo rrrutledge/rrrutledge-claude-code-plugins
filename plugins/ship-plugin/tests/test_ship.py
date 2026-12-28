@@ -11,6 +11,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,14 +24,23 @@ ship = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ship)
 
 ORIGIN = 'https://github.com/rrrutledge/rrrutledge-claude-code-plugins.git'
+COMPARE = f'repos/{ship.GH_REPO}/compare/main...headsha'
 
 
 def done(stdout='', returncode=0, stderr=''):
     return subprocess.CompletedProcess([], returncode, stdout, stderr)
 
 
+def checkout(slug, **urls):
+    """Script lines for a main checkout at /r whose remotes have these URLs and for which gh picks
+    `slug`."""
+    return [(['gh', 'repo', 'view', '--json', 'nameWithOwner'], done(json.dumps({'nameWithOwner': slug}))),
+            (['git', 'remote', 'get-url'], lambda cmd: done(urls[cmd[-1]])),
+            (['git', 'remote'], done('\n'.join(urls)))]
+
+
 def pr_data(state='OPEN', draft=False, merge_sha=None):
-    return {'number': 7, 'title': 'fix a thing', 'state': state, 'isDraft': draft,
+    return {'number': 7, 'url': 'https://github.com/o/r/pull/7', 'title': 'fix a thing', 'state': state, 'isDraft': draft,
             'headRefName': 'feature', 'headRefOid': 'headsha', 'baseRefName': 'main',
             'mergeCommit': {'oid': merge_sha} if merge_sha else None,
             'files': [{'path': 'plugins/drainer/x.md'}]}
@@ -43,9 +53,11 @@ class FakeRun:
     def __init__(self, script):
         self.script = script
         self.calls = []
+        self.envs = []
 
-    def __call__(self, cmd, cwd=None):
+    def __call__(self, cmd, cwd=None, timeout=None, env=None):
         self.calls.append((cmd, cwd))
+        self.envs.append((cmd, env))
         for prefix, result in self.script:
             if cmd[:len(prefix)] == prefix:
                 if isinstance(result, list):
@@ -59,8 +71,10 @@ class FakeRun:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self._saved = {k: getattr(ship, k) for k in ('run', 'CACHE', 'INSTALLED', 'HOME', 'POLL_SECONDS')}
+        self._saved = {k: getattr(ship, k) for k in ('run', 'CACHE', 'INSTALLED', 'HOME', 'PLUGINS_HOME', 'POLL_SECONDS', 'GH_REPO', 'account_dirs')}
+        ship.account_dirs = lambda: [None]
         self.tmp = Path(tempfile.mkdtemp())
+        ship.PLUGINS_HOME = self.tmp / 'plugins_home'
         ship.CACHE = self.tmp / 'cache'
         ship.INSTALLED = self.tmp / 'installed_plugins.json'
         ship.HOME = self.tmp / 'home'
@@ -95,11 +109,15 @@ class VersionOrdering(Base):
 
 
 class WhereTheSessionIs(Base):
-    def test_origin_forms(self):
+    def test_url_forms(self):
         for url in (ORIGIN + '\n', 'git@github.com:rrrutledge/rrrutledge-claude-code-plugins.git',
                     'https://github.com/RRRutledge/rrrutledge-claude-code-plugins'):
-            self.assertTrue(ship.origin_is_this_repo(url), url)
-        self.assertFalse(ship.origin_is_this_repo('https://github.com/someone/rrrutledge-claude-code-plugins-fork'))
+            self.assertEqual(ship.url_slug(url), ship.PLUGINS_REPO, url)
+        for url in ('git@github-alias:someone/fork.git', 'https://user@github.com/someone/fork/',
+                    'ssh://git@ssh.github.com:443/someone/fork'):
+            self.assertEqual(ship.url_slug(url), 'someone/fork', url)
+        for url in ('C:\\remotes\\app', ''):
+            self.assertIsNone(ship.url_slug(url), url)
 
     def test_worktree_entries(self):
         porcelain = ('worktree C:/repo\nHEAD abc\nbranch refs/heads/main\n\n'
@@ -111,24 +129,52 @@ class WhereTheSessionIs(Base):
                           {'path': 'C:/detached', 'branch': None}])
 
     def test_resolves_main_checkout_from_a_worktree(self):
-        self.fake([(['git', 'worktree'], done('worktree /r\n\nworktree /r/.claude/worktrees/w\n')),
-                   (['git', '-C', '/r', 'remote'], done(ORIGIN))])
-        self.assertEqual(ship.resolve_repo(None), Path('/r'))
+        fake = self.fake([(['git', 'worktree'], done('worktree /r\n\nworktree /r/.claude/worktrees/w\n'))]
+                         + checkout('RRRutledge/rrrutledge-claude-code-plugins', origin=ORIGIN))
+        self.assertEqual(ship.resolve_repo(None), (Path('/r'), ship.PLUGINS_REPO, 'origin'))
+        self.assertEqual(fake.calls[1][1], '/r')
 
-    def test_other_repo_is_refused(self):
+    def test_explicit_repo_resolves(self):
+        fake = self.fake([(['git', '-C', '/x', 'worktree'], done('worktree /r\n'))]
+                         + checkout('someone/else', origin='https://github.com/someone/else.git'))
+        self.assertEqual(ship.resolve_repo('/x'), (Path('/r'), 'someone/else', 'origin'))
+        self.assertTrue(fake.ran(['git', '-C', '/x', 'worktree', 'list']))
+
+    def test_the_remote_is_the_one_naming_ghs_repo(self):
+        self.fake([(['git', 'worktree'], done('worktree /r\n'))]
+                  + checkout('org/app', origin='git@github.com:me/app.git', upstream='https://github.com/org/app'))
+        self.assertEqual(ship.resolve_repo(None), (Path('/r'), 'org/app', 'upstream'))
+
+    def test_gh_failing_to_pick_a_repo_stops(self):
         self.fake([(['git', 'worktree'], done('worktree /r\n')),
-                   (['git', '-C', '/r', 'remote'], done('https://github.com/someone/else.git'))])
-        self.assertIsNone(ship.resolve_repo(None))
+                   (['gh', 'repo', 'view'], done(returncode=1, stderr='no git remotes found'))])
+        with self.assertRaises(ship.ShipError) as e:
+            ship.resolve_repo(None)
+        self.assertIn('no git remotes found', str(e.exception))
+
+    def test_no_remote_naming_ghs_repo_stops(self):
+        self.fake([(['git', 'worktree'], done('worktree /r\n'))]
+                  + checkout('org/app', origin='https://github.com/me/app'))
+        with self.assertRaises(ship.ShipError):
+            ship.resolve_repo(None)
+
+    def worktree_of(self, *commons):
+        """`commons` answers `--git-common-dir` in call order: the session's directory, then the repo."""
+        self.fake([(['git', 'rev-parse', '--path-format=absolute', '--git-dir'], done(commons[0] + '/worktrees/w')),
+                   (['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], [done(c) for c in commons]),
+                   (['git', 'rev-parse', '--abbrev-ref'], done('feature'))])
 
     def test_linked_worktree_branch(self):
-        self.fake([(['git', 'rev-parse', '--path-format=absolute', '--git-dir'], done('/r/.git/worktrees/w')),
-                   (['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], done('/r/.git')),
-                   (['git', 'rev-parse', '--abbrev-ref'], done('feature'))])
-        self.assertEqual(ship.linked_worktree_branch(), 'feature')
+        self.worktree_of('/r/.git')
+        self.assertEqual(ship.linked_worktree_branch('/r'), 'feature')
+
+    def test_worktree_of_another_repo_does_not_count(self):
+        self.worktree_of('/other/.git', '/r/.git')
+        self.assertIsNone(ship.linked_worktree_branch('/r'))
 
     def test_main_checkout_is_not_a_linked_worktree(self):
         self.fake([(['git', 'rev-parse', '--path-format=absolute'], done('/r/.git'))])
-        self.assertIsNone(ship.linked_worktree_branch())
+        self.assertIsNone(ship.linked_worktree_branch('/r'))
 
     def test_require_pushed(self):
         self.fake([(['git', 'status'], done(' M x.py'))])
@@ -144,35 +190,78 @@ class WhereTheSessionIs(Base):
 class BeforeTheMerge(Base):
     def test_no_checks_reported_counts_as_green(self):
         self.fake([(['gh', 'pr', 'checks'], done(returncode=1, stderr="no checks reported on the 'feature' branch"))])
-        self.assertEqual(ship.checks_settled(pr_data()), [])
+        self.assertEqual(ship.checks_settled(pr_data(), set()), [])
+
+    def test_required_check_that_has_not_reported_is_waited_for(self):
+        other, tests = {'name': 'other', 'bucket': 'pass'}, {'name': 'tests', 'bucket': 'pass'}
+        self.fake([(['gh', 'pr', 'checks'], [done(returncode=1, stderr='no checks reported'),
+                                             done(json.dumps([other])), done(json.dumps([other, tests]))])])
+        self.assertEqual([ship.checks_settled(pr_data(), {'tests'}) for _ in range(3)], [None, None, []])
+
+    def test_failed_check_is_named_before_a_required_one_reports(self):
+        self.fake([(['gh', 'pr', 'checks'], done(json.dumps([{'name': 'lint', 'bucket': 'fail'}])))])
+        self.assertEqual(ship.checks_settled(pr_data(), {'tests'}), ['lint'])
+
+    def test_required_checks_come_from_the_base_branch_rules(self):
+        rules = [{'type': 'deletion'},
+                 {'type': 'required_status_checks', 'parameters': {'required_status_checks': [{'context': 'tests'}]}}]
+        self.fake([(['gh', 'api', f'repos/{ship.GH_REPO}/rules/branches/main'], done(json.dumps(rules)))])
+        self.assertEqual(ship.required_checks('main'), {'tests'})
+
+    def test_only_a_plan_without_rulesets_reads_as_requiring_nothing(self):
+        self.fake([(['gh', 'api'], [done('{"message": "Upgrade to GitHub Pro"}', returncode=1),
+                                    done(returncode=1, stderr='gh: Bad Gateway (HTTP 502)')])])
+        self.assertEqual(ship.required_checks('main'), set())
+        with self.assertRaises(ship.ShipError):
+            ship.required_checks('main')
+
+    def test_admin_skips_the_wait_for_a_required_check(self):
+        fake = self.fake([(['gh', 'api', COMPARE], done(json.dumps({'behind_by': 0}))),
+                          (['gh', 'pr', 'checks'], done(returncode=1, stderr='no checks reported'))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ship.make_mergeable(pr_data(), admin=True)
+        self.assertFalse(fake.ran(['gh', 'api', f'repos/{ship.GH_REPO}/rules/branches/main']))
 
     def test_pending_then_failed_checks(self):
         self.fake([(['gh', 'pr', 'checks'], [done(json.dumps([{'name': 'a', 'bucket': 'pending'}])),
                                               done(json.dumps([{'name': 'a', 'bucket': 'fail'},
                                                                {'name': 'b', 'bucket': 'pass'}]))])])
-        self.assertEqual(ship.wait_for(lambda: ship.checks_settled(pr_data()), 60, 'checks'), ['a'])
+        self.assertEqual(ship.wait_for(lambda: ship.checks_settled(pr_data(), set()), 60, 'checks'), ['a'])
 
     def test_draft_and_behind_branch_are_fixed_up(self):
-        fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 3}))),
+        fake = self.fake([(['gh', 'api', COMPARE], done(json.dumps({'behind_by': 3}))),
                           (['gh', 'pr', 'checks'], done('[]'))])
         with contextlib.redirect_stdout(io.StringIO()):
-            ship.make_mergeable(pr_data(draft=True))
+            ship.make_mergeable(pr_data(draft=True), admin=False)
         self.assertTrue(fake.ran(['gh', 'pr', 'ready', '7']))
         self.assertTrue(fake.ran(['gh', 'pr', 'update-branch', '7']))
 
     def test_up_to_date_branch_is_left_alone(self):
-        fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 0}))),
+        fake = self.fake([(['gh', 'api', COMPARE], done(json.dumps({'behind_by': 0}))),
                           (['gh', 'pr', 'checks'], done('[]'))])
         with contextlib.redirect_stdout(io.StringIO()):
-            ship.make_mergeable(pr_data())
+            ship.make_mergeable(pr_data(), admin=False)
         self.assertFalse(fake.ran(['gh', 'pr', 'update-branch']))
         self.assertFalse(fake.ran(['gh', 'pr', 'ready']))
+
+    def test_behind_check_compares_the_head_commit_so_a_fork_branch_resolves(self):
+        fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 0})))])
+        ship.behind_by(dict(pr_data(), isCrossRepository=True))
+        self.assertEqual(fake.ran(['gh', 'api'])[0][2], f'repos/{ship.GH_REPO}/compare/main...headsha')
+
+    def test_workflows_awaiting_approval_stop_the_ship(self):
+        fake = self.fake([(['gh', 'run', 'list'], done(json.dumps([{'workflowName': 'ci'}])))])
+        with self.assertRaises(ship.ShipError) as e:
+            ship.make_mergeable(pr_data(), admin=False)
+        self.assertIn('approval', str(e.exception))
+        self.assertIn('headsha', fake.ran(['gh', 'run', 'list'])[0])
+        self.assertFalse(fake.ran(['gh', 'pr', 'update-branch']))
 
     def test_conflicting_update_stops(self):
         self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 1}))),
                    (['gh', 'pr', 'update-branch'], done(returncode=1, stderr='merge conflict'))])
         with self.assertRaises(ship.ShipError) as e:
-            ship.make_mergeable(pr_data())
+            ship.make_mergeable(pr_data(), admin=False)
         self.assertIn('conflicts', str(e.exception))
 
     def test_merge_falls_back_to_auto(self):
@@ -181,6 +270,20 @@ class BeforeTheMerge(Base):
         with contextlib.redirect_stdout(io.StringIO()):
             ship.merge(pr_data(), admin=False)
         self.assertEqual(fake.ran(['gh', 'pr', 'merge'])[-1][-1], '--auto')
+
+    def test_merge_uses_a_method_the_repo_allows(self):
+        fake = self.fake([(['gh', 'repo', 'view'], done(json.dumps({'squashMergeAllowed': False,
+                                                                     'mergeCommitAllowed': True})))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ship.merge(pr_data(), admin=False)
+        self.assertEqual(fake.ran(['gh', 'pr', 'merge'])[0][-1], '--merge')
+
+    def test_merge_prefers_the_viewer_default_method(self):
+        fake = self.fake([(['gh', 'repo', 'view'], done(json.dumps({'viewerDefaultMergeMethod': 'REBASE',
+                                                                     'squashMergeAllowed': True})))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ship.merge(pr_data(), admin=False)
+        self.assertEqual(fake.ran(['gh', 'pr', 'merge'])[0][-1], '--rebase')
 
     def test_merge_refused_entirely(self):
         self.fake([(['gh', 'pr', 'merge'], done(returncode=1, stderr='not mergeable'))])
@@ -208,12 +311,46 @@ class AfterTheMerge(Base):
         files = ['plugins/a/x.md', 'plugins/b/c/d.py', 'plugins/a/y.md', 'README.md', 'plugins/top.md']
         self.assertEqual(ship.plugins_touched(files), ['a', 'b'])
 
-    def test_pull_stops_at_first_failure(self):
-        fake = self.fake([(['git', 'checkout'], done(returncode=1, stderr='error: local changes'))])
+    def test_sync_pulls_in_the_checkout_that_holds_the_base(self):
+        porcelain = 'worktree /r\nbranch refs/heads/wip\n\nworktree /r/m\nbranch refs/heads/main\n'
+        fake = self.fake([(['git', 'worktree', 'list'], done(porcelain))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ship.sync_base(Path('/r'), 'main', 'origin', 'feature')
+        self.assertEqual([c for c in fake.calls if c[0][1] == 'pull'],
+                         [(['git', 'pull', '--ff-only', 'origin', 'main'], '/r/m')])
+        self.assertFalse(fake.ran(['git', 'checkout']))
+
+    def test_sync_with_no_checkout_on_base_moves_the_ref_alone(self):
+        fake = self.fake([(['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/wip\n'))])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ship.sync_base(Path('/r'), 'main', 'origin', 'feature')
+        self.assertTrue(fake.ran(['git', 'fetch', 'origin', 'main:main']))
+        self.assertFalse(fake.ran(['git', 'pull']))
+        self.assertIn('only the branch moved', out.getvalue())
+
+    def test_sync_moves_a_clean_main_checkout_off_the_merged_branch(self):
+        fake = self.fake([(['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/feature\n'))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            holder = ship.sync_base(Path('/r'), 'main', 'origin', 'feature')
+        self.assertEqual(holder, '/r')
+        self.assertTrue(fake.ran(['git', 'checkout', 'main']))
+        self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
+
+    def test_sync_leaves_a_dirty_main_checkout_on_the_merged_branch(self):
+        fake = self.fake([(['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/feature\n')),
+                          (['git', 'status'], done(' M wip.py'))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ship.sync_base(Path('/r'), 'main', 'origin', 'feature')
+        self.assertFalse(fake.ran(['git', 'checkout']))
+        self.assertTrue(fake.ran(['git', 'fetch', 'origin', 'main:main']))
+
+    def test_sync_refused_by_local_changes_stops(self):
+        self.fake([(['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/main\n')),
+                   (['git', 'pull'], done(returncode=1, stderr='error: Your local changes would be overwritten'))])
         with self.assertRaises(ship.ShipError) as e:
-            ship.pull_main(Path('/r'))
+            ship.sync_base(Path('/r'), 'main', 'origin', 'feature')
         self.assertIn('local changes', str(e.exception))
-        self.assertEqual([c[0][1] for c in fake.calls], ['fetch', 'checkout'])
 
     def test_clean_up_keeps_a_dirty_worktree_and_removes_a_clean_one(self):
         porcelain = ('worktree /r\nbranch refs/heads/main\n\nworktree /r/w1\nbranch refs/heads/feature\n\n'
@@ -222,41 +359,110 @@ class AfterTheMerge(Base):
                           (['git', '-C', '/r/w1', 'status'], done(' M dirty')),
                           (['git', 'rev-parse', '--verify'], done('sha'))])
         with contextlib.redirect_stdout(io.StringIO()):
-            ship.clean_up_local(Path('/r'), 'feature')
+            ship.clean_up_local(Path('/r'), 'origin', 'feature', 7, 'headsha', 'main')
         self.assertEqual(fake.ran(['git', 'worktree', 'remove']), [['git', 'worktree', 'remove', '/r/w2']])
+        self.assertFalse(fake.ran(['git', 'branch', '-D', 'feature']))
+
+    def test_clean_up_deletes_the_branch_once_its_worktrees_are_gone(self):
+        porcelain = 'worktree /r\nbranch refs/heads/main\n\nworktree /r/w1\nbranch refs/heads/feature\n'
+        fake = self.fake([(['git', 'worktree', 'list'], done(porcelain)),
+                          (['git', '-C', '/r/w1', 'status'], done('')),
+                          (['git', 'rev-parse', '--verify'], done('sha')),
+                          (['git', 'rev-list'], done('0'))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ship.clean_up_local(Path('/r'), 'origin', 'feature', 7, 'headsha', 'main')
         self.assertTrue(fake.ran(['git', 'branch', '-D', 'feature']))
+
+    def test_clean_up_keeps_a_branch_holding_a_commit_the_pr_did_not_merge(self):
+        fake = self.fake([(['git', 'rev-parse', '--verify'], done('sha')),
+                          (['git', 'cat-file'], done(returncode=1)),
+                          (['git', 'rev-list'], done('1'))])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ship.clean_up_local(Path('/r'), 'origin', 'feature', 7, 'headsha', 'main')
+        self.assertTrue(fake.ran(['git', 'fetch', 'origin', 'pull/7/head']))
+        self.assertFalse(fake.ran(['git', 'branch', '-D']))
+        self.assertIn('did not merge', out.getvalue())
+
+
+class HeldCommit(Base):
+    def test_a_commit_held_back_from_the_pr_stops_the_merge(self):
+        porcelain = 'worktree /r\nbranch refs/heads/main\n'
+        fake = self.fake([(['git', 'worktree', 'list'], done(porcelain)),
+                          (['git', 'rev-list'], done('1')),
+                          (['gh', 'pr', 'view'], done(json.dumps(pr_data())))]
+                         + checkout('o/r', origin='https://github.com/o/r.git'))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ship.main(['--pr', '7'])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn('not on the PR', out.getvalue())
+        self.assertFalse(fake.ran(['gh', 'pr', 'merge']))
 
 
 class WholeChain(Base):
-    def chain(self, view_answers, in_worktree):
+    def chain(self, view_answers, in_worktree, origin=ORIGIN):
         rev_parse = (['git', 'rev-parse', '--path-format=absolute'],
                      (lambda cmd: done('/r/.git/worktrees/w' if '--git-dir' in cmd else '/r/.git'))
                      if in_worktree else done('/r/.git'))
+        slug = ship.url_slug(origin)
         return self.fake([
             (['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/main\n')),
-            (['git', '-C', '/r', 'remote'], done(ORIGIN)),
+            *checkout(slug, origin=origin),
             rev_parse,
             (['git', 'rev-parse', '--abbrev-ref'], done('feature')),
             (['git', 'rev-parse', 'HEAD'], done('headsha')),
             (['gh', 'pr', 'view'], view_answers),
-            (['gh', 'api', 'repos/rrrutledge/rrrutledge-claude-code-plugins/compare/main...feature'],
-             done('{"behind_by": 0}')),
+            (['gh', 'api', f'repos/{slug}/compare/main...headsha'], done('{"behind_by": 0}')),
             (['gh', 'pr', 'checks'], done('[]')),
-            (['gh', 'run', 'list'], done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
+            (['gh', 'run', 'list', '--commit'], done('[]')),
+            (['gh', 'run', 'list'],done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
         ])
 
-    def run_ship(self):
+    def run_ship(self, argv=('--pr', '7')):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = ship.main(['--pr', '7'])
+            code = ship.main(list(argv))
         return code, out.getvalue()
+
+    def test_repo_without_pr_stops_before_any_lookup(self):
+        fake = self.chain([done(json.dumps(pr_data()))], in_worktree=False)
+        code, out = self.run_ship(['--repo', '/r'])
+        self.assertEqual(code, 1, out)
+        self.assertIn('--repo needs --pr', out)
+        self.assertFalse(fake.ran(['gh']))
+
+    def test_fork_pr_leaves_same_named_branches_alone(self):
+        merged = dict(pr_data('MERGED', merge_sha='m1'), isCrossRepository=True)
+        fake = self.chain([done(json.dumps(merged))], in_worktree=False, origin='https://github.com/someone/app')
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertFalse(fake.ran(['gh', 'api', '-X', 'DELETE']))
+        self.assertFalse(fake.ran(['git', 'branch', '-D']))
+
+    def test_plugins_pr_into_another_base_skips_the_rollout(self):
+        merged = dict(pr_data('MERGED', merge_sha='m1'), baseRefName='stack')
+        fake = self.chain([done(json.dumps(merged))], in_worktree=False)
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertFalse(fake.ran(['gh', 'run', 'list']))
+        self.assertFalse(fake.ran(['claude']))
+        self.assertTrue(fake.ran(['git', 'fetch', 'origin', 'stack:stack']))
+
+    def test_plugins_main_checkout_off_main_is_an_error(self):
+        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        fake.script.insert(0, (['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/wip\n')))
+        code, out = self.run_ship()
+        self.assertEqual(code, 1, out)
+        self.assertIn('is not on main', out)
 
     def test_from_a_worktree_it_merges_then_stops_for_exit_worktree(self):
         fake = self.chain([done(json.dumps(pr_data())), done(json.dumps(pr_data('MERGED', merge_sha='m1')))],
                           in_worktree=True)
         code, out = self.run_ship()
         self.assertEqual(code, ship.EXIT_WORKTREE, out)
-        self.assertIn('EXIT_WORKTREE remove', out)
+        self.assertIn('EXIT_WORKTREE keep', out)
         self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7']))
         self.assertFalse(fake.ran(['git', 'pull']))
 
@@ -268,6 +474,75 @@ class WholeChain(Base):
         self.assertFalse(fake.ran(['gh', 'pr', 'merge']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
         self.assertIn('live: after a restart', out)
+
+    def cached_outcome_script(self):
+        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
+        script = ship.CACHE / 'document-authoring' / '1.0.0' / 'send-confidence' / 'code_confidence.py'
+        script.parent.mkdir(parents=True)
+        script.write_text('')
+        return script
+
+    def test_merged_pr_records_its_outcome_once_it_merges(self):
+        script = self.cached_outcome_script()
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        fake.script.insert(0, ([sys.executable, str(script)], done('outcome: changed (judge)\n', stderr='a warning')))
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fake.ran([sys.executable])[0][2:], ['outcome', '--url', pr_data()['url']])
+        self.assertIn('outcome: changed (judge)', out)
+
+    def test_outcome_failure_is_a_note_and_the_ship_goes_on(self):
+        self.cached_outcome_script()
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        fake.script.insert(0, ([sys.executable], done(stderr='Traceback\nImportError: x', returncode=1)))
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertIn('note: outcome not recorded (ImportError: x)', out)
+        self.assertIn('live: after a restart', out)
+
+    def test_a_hung_outcome_times_out_into_a_note(self):
+        self.cached_outcome_script()
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+
+        def hang(cmd):
+            raise subprocess.TimeoutExpired(cmd, ship.OUTCOME_TIMEOUT)
+
+        fake.script.insert(0, ([sys.executable], hang))
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertIn('note: outcome not recorded (timed out', out)
+
+    def rollout_output(self, *scopes):
+        records = [{'scope': s} for s in scopes]
+        ship.INSTALLED.write_text(json.dumps({'plugins': {f'drainer@{ship.MARKETPLACE}': records}}), encoding='utf-8')
+        self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_plugin_updated_only_for_projects_gets_one_note(self):
+        self.assertEqual(self.rollout_output('local', 'project').count('note: drainer'), 1)
+
+    def test_plugin_with_a_user_install_gets_no_project_note(self):
+        self.assertNotIn('note: drainer', self.rollout_output('project', 'user'))
+
+    def test_other_repo_merges_and_syncs_main_without_the_plugin_rollout(self):
+        fake = self.chain([done(json.dumps(pr_data())), done(json.dumps(pr_data('MERGED', merge_sha='m1')))],
+                          in_worktree=False, origin='git@github.com:someone/app.git')
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7', '--repo', 'someone/app']))
+        self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
+        self.assertFalse(fake.ran(['gh', 'run', 'list', '--repo']))
+        self.assertFalse(fake.ran(['claude']))
+        self.assertNotIn('plugins:', out)
+
+    def test_worktree_rerun_line_names_the_repo(self):
+        self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=True,
+                   origin='https://github.com/someone/app')
+        code, out = self.run_ship()
+        self.assertEqual(code, ship.EXIT_WORKTREE, out)
+        self.assertIn('--pr 7 --repo', out)
 
 
 class Sync(Base):
@@ -291,6 +566,26 @@ class Sync(Base):
         self.assertEqual(rows, [('a', 'local', 'ok'), ('gone', 'user', 'skipped (not in marketplace)')])
         self.assertTrue(fake.ran(['claude', 'plugin', 'update', f'a@{m}', '--scope', 'local']))
 
+    def test_sync_skips_scopes_already_at_the_marketplace_version(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'user', 'version': '1.0.0'}],
+                              f'b@{m}': [{'scope': 'user', 'version': '1.0.0'}]})
+        for name, version in (('a', '1.0.0'), ('b', '1.1.0')):
+            manifest = ship.PLUGINS_HOME / 'marketplaces' / m / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({'version': version}))
+        fake = self.fake([])
+        rows = ship.sync()
+        self.assertEqual(rows, [('b', 'user', 'ok')])
+        self.assertFalse(fake.ran(['claude', 'plugin', 'update', f'a@{m}']))
+
+    def test_sync_skips_an_install_record_for_another_directory(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'project'}]})
+        self.fake([(['claude', 'plugin', 'update', f'a@{m}'],
+                    done(returncode=1, stderr='Plugin "a" is not installed at scope project (C:\\x)'))])
+        self.assertEqual(ship.sync(), [('a', 'project', 'skipped (no install record for this directory)')])
+
     def test_sync_runs_post_step_only_for_updated_plugin(self):
         m = ship.MARKETPLACE
         self.write_installed({f'drainer@{m}': [{'scope': 'user'}]})
@@ -302,6 +597,62 @@ class Sync(Base):
         rows = ship.sync()
         self.assertIn(('drainer', 'launcher', 'ok'), rows)
         self.assertEqual((ship.HOME / '.claude' / 'drainer' / 'launch-drainer.py').read_text(), 'new')
+
+    def test_sync_updates_each_account_from_its_own_install_list(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'user'}]})
+        backup = self.tmp / '.claude-backup'
+        (backup / 'plugins').mkdir(parents=True)
+        (backup / 'plugins' / 'installed_plugins.json').write_text(
+            json.dumps({'plugins': {f'b@{m}': [{'scope': 'user'}]}}), encoding='utf-8')
+        ship.account_dirs = lambda: [None, str(backup)]
+        fake = self.fake([])
+        self.assertEqual(ship.sync(), [('a', 'user', 'ok'), ('b', 'user in .claude-backup', 'ok')])
+        accounts = [(c[3], env.get('CLAUDE_CONFIG_DIR')) for c, env in fake.envs if c[:3] == ['claude', 'plugin', 'update']]
+        self.assertEqual(accounts, [(f'a@{m}', None), (f'b@{m}', str(backup))])
+
+    def test_post_step_reads_the_cache_of_the_account_that_updated(self):
+        m = ship.MARKETPLACE
+        backup = self.tmp / '.claude-backup'
+        cached = backup / 'plugins' / 'cache' / m / 'drainer' / '2.0.0' / 'skills' / 'drainer' / 'scripts'
+        cached.mkdir(parents=True)
+        (cached / 'launch-drainer.py').write_text('backup')
+        (backup / 'plugins' / 'installed_plugins.json').write_text(
+            json.dumps({'plugins': {f'drainer@{m}': [{'scope': 'user'}]}}), encoding='utf-8')
+        self.write_installed({})
+        (ship.HOME / '.claude' / 'drainer').mkdir(parents=True)
+        ship.account_dirs = lambda: [None, str(backup)]
+        self.fake([])
+        self.assertIn(('drainer', 'launcher', 'ok'), ship.sync())
+
+    def test_an_account_with_the_marketplace_and_nothing_installed_is_refreshed(self):
+        self.write_installed({})
+        backup = self.tmp / '.claude-backup'
+        (backup / 'plugins').mkdir(parents=True)
+        (backup / 'plugins' / 'installed_plugins.json').write_text('{}', encoding='utf-8')
+        (backup / 'plugins' / 'known_marketplaces.json').write_text(
+            json.dumps({ship.MARKETPLACE: {}}), encoding='utf-8')
+        ship.account_dirs = lambda: [None, str(backup)]
+        fake = self.fake([])
+        ship.sync()
+        self.assertEqual(len(fake.ran(['claude', 'plugin', 'marketplace', 'update'])), 2)
+
+    def test_one_accounts_broken_install_list_leaves_the_others_synced(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'user'}]})
+        backup = self.tmp / '.claude-backup'
+        (backup / 'plugins').mkdir(parents=True)
+        (backup / 'plugins' / 'installed_plugins.json').write_text('{', encoding='utf-8')
+        ship.account_dirs = lambda: [None, str(backup)]
+        self.fake([])
+        rows = ship.sync()
+        self.assertEqual(rows[0], ('a', 'user', 'ok'))
+        self.assertTrue(rows[1][2].startswith('ERR'))
+
+    def test_sync_only_exits_1_on_an_err_row(self):
+        self.fake([(['git'], done(returncode=1))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ship.main(['--sync-only']), 1)
 
     def test_missing_installed_file_is_an_error_row(self):
         self.assertTrue(ship.sync()[0][2].startswith('ERR'))
@@ -326,6 +677,27 @@ class Sync(Base):
         rows = ship.ensure_checkout_node_deps(repo)
         self.assertEqual(rows, [('rooted', 'checkout-deps', 'ok')])
         self.assertEqual(installed, [repo / 'plugins' / 'rooted'])
+
+
+class NonAsciiOutput(Base):
+    def test_emoji_title_prints_under_a_cp1252_stdout(self):
+        title = 'drainer: \U0001f4b0 Money label'
+        data = dict(pr_data(state='CLOSED'), title=title)
+        self.fake([(['git', '-C', 'unused', 'worktree'], done('worktree /r\n')),
+                   *checkout(ship.PLUGINS_REPO, origin=ORIGIN),
+                   (['gh', 'pr', 'view'], done(json.dumps(data)))])
+        raw = io.BytesIO()
+        saved = ship.sys.stdout, ship.sys.stderr
+        ship.sys.stdout = io.TextIOWrapper(raw, encoding='cp1252', errors='strict')
+        ship.sys.stderr = io.TextIOWrapper(io.BytesIO(), encoding='cp1252', errors='strict')
+        try:
+            code = ship.main(['--pr', '7', '--repo', 'unused'])
+            ship.sys.stdout.flush()
+            printed = raw.getvalue().decode('utf-8')
+        finally:
+            ship.sys.stdout, ship.sys.stderr = saved
+        self.assertEqual(code, 1)
+        self.assertIn(title, printed)
 
 
 if __name__ == '__main__':

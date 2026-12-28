@@ -3,49 +3,49 @@
 Two independent paths can auto-allow a call:
 
 1. A *saved* workflow (`tool_input.name` referencing a fixed, previously
-   authored script — built-in or from `.claude/workflows/`) is blanket-trusted
+   authored script - built-in or from `.claude/workflows/`) is blanket-trusted
    the same way `trusted_script_dirs` trusts a directory's contents rather than
    re-inspecting every run, via `workflow_blanket_names` in config. An
    inline/dynamic script's own self-declared `meta.name` is never consulted for
-   this path — nothing in that text is proof of what the script actually does.
+   this path - nothing in that text is proof of what the script actually does.
 
 2. An inline/dynamic `script` (or a `scriptPath` file) is read and sent to
    `scripts.ask_ai_about_workflow_script`, mirroring the existing node/python
    file-script AI check. A workflow script has no filesystem/network access of
-   its own — its only real-world effect is the prompts it hands to `agent()`,
+   its own - its only real-world effect is the prompts it hands to `agent()`,
    and once the call is approved every subagent it spawns runs unattended with
    full tool access. So the check reads those prompts and applies the same
    read-only-or-reversible standard used everywhere else in this hook.
 """
+import os
+
 from . import config
 from .log import log_debug
 from .paths import read_script_file, resolve_against_cwd
 from .scripts import ask_ai_about_workflow_script
 
-# Mirrors scripts.py's block-reason handshake: an AI verdict of DANGEROUS turns
-# the silent prompt into an actionable block. Reset at the start of every hook
-# invocation by hook.py.
-_last_block_reason = None
+# Mirrors scripts.py's unsafe-reason note: an AI verdict of DANGEROUS prompts the
+# user, and hook.py hands Claude this reason alongside the prompt.
+# Reset at the start of every hook invocation by hook.py.
+_last_unsafe_reason = None
 
 
-def reset_block_reason():
-    global _last_block_reason
-    _last_block_reason = None
+def reset_unsafe_reason():
+    global _last_unsafe_reason
+    _last_unsafe_reason = None
 
 
-def get_block_reason():
-    return _last_block_reason
+def get_unsafe_reason():
+    return _last_unsafe_reason
 
 
-def _record_block(reason):
-    global _last_block_reason
+def _record_unsafe(reason):
+    global _last_unsafe_reason
     detail = f': {reason}' if reason else ''
-    _last_block_reason = (
-        f'BLOCKED: this Workflow script was judged unsafe to auto-run{detail}. '
-        'Rewrite the agent() prompts so they only read, investigate, and return data — '
-        'no writes, commits, pushes, posts, or sends. If it is legitimately privileged, '
-        'save it under .claude/workflows/ and add its name to the safe-compounds '
-        '"workflow_blanket_names" config instead of broadening the inline script.'
+    _last_unsafe_reason = (
+        f'safe-compounds: this Workflow script was judged unsafe to auto-run{detail}, so the '
+        'normal permission flow decides it. If the user declines it, rewrite the agent() prompts so they '
+        'only read, investigate, and return data.'
     )
 
 
@@ -63,7 +63,7 @@ def classify_workflow_tool(tool_input):
     script = tool_input.get('script')
     script_path = tool_input.get('scriptPath')
     if not script and script_path:
-        script = read_script_file(script_path)
+        script = read_script_file(os.path.expandvars(os.path.expanduser(script_path)))
         if script is None:
             log_debug(f"Workflow: scriptPath not readable ({resolve_against_cwd(script_path)}), prompting")
             return False
@@ -74,7 +74,7 @@ def classify_workflow_tool(tool_input):
 
     verdict, reason = ask_ai_about_workflow_script(script)
     if verdict is False:
-        _record_block(reason)
+        _record_unsafe(reason)
         log_debug(f"Workflow inline script: AI judged unsafe: {reason}")
         return False
     if verdict is True:

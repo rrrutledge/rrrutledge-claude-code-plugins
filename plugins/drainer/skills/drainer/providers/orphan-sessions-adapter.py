@@ -1,4 +1,4 @@
-"""orphan-sessions poller adapter — crash-recovered Claude Code sessions, highest priority.
+"""orphan-sessions poller adapter - crash-recovered Claude Code sessions.
 
 A thin ProviderBase wrapper, same shape as every other drainer provider, but around
 something session-mgr already owns rather than an external service: the live-session
@@ -8,25 +8,29 @@ plugin's find-orphans.py (the same version-pinned resolver pattern the drainer's
 close-session.py already uses to reach session-mgr's end-session.py) rather than
 re-implementing any registry/liveness logic here.
 
-Unlike every other source, this one has no draft/reply/CLEAR cycle — resuming the session
+Unlike every other source, this one has no draft/reply/CLEAR cycle - resuming the session
 itself, in the background, IS the whole action. See orphan-sessions-provider.md for the (empty)
 worker-facing contract, and run-poller.py for the dedicated spawn_resume() dispatch path and the
 deterministic pre-triage bypass (this source never reaches the AI triage call).
 
-id scheme: `orphan-<session_id>-<slug(started_at)>` — see stable_id() for why started_at
-(not just session_id) is baked into the id. No body file — capture() writes only
+id scheme: `orphan-<session_id>-<slug(ended_at or started_at)>` - see stable_id() for why that
+stamp (not just session_id) is baked into the id. No body file - capture() writes only
 `<id>.json`.
 """
 import json
 import os
-import subprocess
 import sys
 from datetime import datetime, timezone
 
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, ProviderError, slug  # noqa: E402
+from provider_base import (  # noqa: E402
+    NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, orphan_session_name, run_subprocess_bounded, slug)
+
+# The scan waits on `claude agents` once per account and on respawn/stop calls of up to 60s each,
+# so its own bounds exceed any short limit; this covers them.
+SCAN_TIMEOUT_SECONDS = NODE_TIMEOUT_SECONDS
 
 _REL_FIND_ORPHANS = os.path.join("skills", "resume-sessions", "scripts", "find-orphans.py")
 
@@ -39,7 +43,7 @@ def _parse_version(name):
 
 
 def _find_orphans_script():
-    """Locate the newest INSTALLED session-mgr plugin's find-orphans.py — same version-sort
+    """Locate the newest INSTALLED session-mgr plugin's find-orphans.py - same version-sort
     resolver pattern as the drainer's close-session.py, so this adapter is never tied to a
     floating working-clone branch of session-mgr. Falls back to the working-clone path when
     no installed copy exists yet (a fresh dev machine)."""
@@ -67,12 +71,15 @@ class Provider(ProviderBase):
     def enumerate(self, limit):
         script = _find_orphans_script()
         try:
-            result = subprocess.run(
-                [sys.executable, script], capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as e:
+            result = run_subprocess_bounded(
+                [sys.executable, script], timeout=SCAN_TIMEOUT_SECONDS, creationflags=NO_WINDOW)
+        except OSError as e:
             raise ProviderError(f"orphan-sessions: failed running find-orphans.py: {e}",
                                 kind="auth")
+        if getattr(result, "timed_out", False):
+            raise ProviderError(
+                f"orphan-sessions: find-orphans.py timed out after {SCAN_TIMEOUT_SECONDS}s",
+                kind="timeout")
         if result.returncode != 0:
             raise ProviderError(
                 f"orphan-sessions: find-orphans.py exited {result.returncode}: "
@@ -89,10 +96,10 @@ class Provider(ProviderBase):
                 "cwd": o.get("cwd"),
                 "started_at": o.get("started_at"),
                 "ended_at": o.get("ended_at"),
-                # Orders MULTIPLE simultaneous orphans against each other (most recently
-                # ended first) within run-poller.py's dedicated orphan-dispatch pass —
-                # cross-source priority is enforced structurally there (orphans dispatch
-                # before the rest of needs-you), not by this timestamp.
+                "waiting": o.get("waiting"),
+                # Orders orphans against each other (most recently ended first) and decides
+                # which ones are recent enough to lead the needs-you queue - see order_needs
+                # in run-poller.py.
                 "received": o.get("ended_at") or o.get("started_at") or "",
             })
         return items
@@ -101,12 +108,16 @@ class Provider(ProviderBase):
         # Baking a timestamp into the id (not just session_id) means a session already
         # auto-resumed once, that later ends AGAIN, gets a fresh id the second time, so it
         # resurfaces as a new item instead of staying permanently seen after the first resume.
-        # A background session the service retired carries ended_at - its retirement time, which
-        # advances each time the service retires it again. Any other session carries only started_at,
+        # A session found through its job record carries ended_at - when the service last touched the
+        # job, which advances each time the session ends again. Any other session carries only started_at,
         # which SessionStart advances when the resume re-registers it. Same idiom the trello
         # adapter uses baking a card's go-live date into its id.
         stamp = slug(item.get("ended_at") or item.get("started_at"), 32) or "unknown"
         return f"orphan-{item.get('session_id')}-{stamp}"
+
+    def triage_text(self, item):
+        """The session's own name, for a mode's check (opening.py): triage never runs on this source."""
+        return orphan_session_name(item.get("session_id")) or ""
 
     def capture(self, item, iid, runtime_dir):
         items_dir = os.path.join(runtime_dir, "items")

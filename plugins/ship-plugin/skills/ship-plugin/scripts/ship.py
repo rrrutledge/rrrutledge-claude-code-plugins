@@ -1,39 +1,64 @@
 #!/usr/bin/env python
-"""Merge a rrrutledge-claude-code-plugins PR and roll it out to this machine's Claude Code plugin cache.
+"""Merge a PR in any GitHub repo and sync that repo's main checkout; for the plugins repo, also roll the
+change out to this machine's Claude Code plugin cache.
 
 This is the whole ship-plugin chain; its SKILL.md covers the two calls a script can't make for itself.
 Every step checks the PR's current state first, so rerunning after any stop resumes where it left off.
 
-  1. Resolve the PR (`--pr`, else the open PR for the current branch) and print its title and the
-     plugins it touches.
+  1. Resolve the PR (`--pr`, else the open PR for the current branch) and print its title and, in the
+     plugins repo, the plugins it touches.
   2. If the session sits in a worktree on the PR's branch, require it clean and pushed, since the
-     worktree is discarded after the merge.
-  3. Mark a draft ready, merge `main` into the branch on GitHub if it's behind, and wait for checks.
-  4. Squash-merge (falling back to `--auto` when branch protection holds it), wait for the merge, and
-     delete the remote branch.
-  5. From inside a worktree, stop with exit code 3 and an `EXIT_WORKTREE` line: the pull writes to the
-     main checkout, which a worktree-isolated session leaves to be rerun from there. The line says
-     `remove` when the worktree is on the merged branch and `keep` when it's on any other branch.
-  6. Remove any other clean worktree on the merged branch and the local branch itself.
-  7. Wait for the version-bump run on the merge commit, then fast-forward `main` in the main checkout.
-  8. Refresh the marketplace and `claude plugin update` every installed plugin at its recorded scope,
-     then run the plugin-specific post-steps (Node deps, browser-chauffeur shim, drainer launcher) and
-     install Node dependencies in the local clone, where the drainer hands workers their skill paths.
-  9. Print each touched plugin's new version and how the change goes live.
+     worktree is discarded after the merge. From anywhere, stop when the local branch holds commits
+     the PR lacks.
+  3. Mark a draft ready, stop if workflows on the head commit are waiting for approval (a fork PR's
+     can be), merge the base branch into the PR branch on GitHub if it's behind, and wait for checks.
+  4. Merge by the repo's default method for the viewer, else the first it allows of squash, merge
+     commit, and rebase (falling back to `--auto` when branch protection holds it), wait for the merge,
+     record the PR's ship-confidence outcome - whether Russell asked for any change before it merged -
+     with document-authoring's `code_confidence.py outcome` from the plugin cache (printing its
+     `outcome:` line, or a `note:` when it isn't cached, gives no such line, or times out; recording the outcome
+     never stops the ship), and delete the remote branch.
+  5. From inside a worktree of the PR's repo, stop with exit code 3 and an `EXIT_WORKTREE` line: the
+     sync writes to the main checkout, which a worktree-isolated session leaves to be rerun from there.
+     The line is always `keep`: the session leaves without deleting anything, and step 8 removes the
+     worktree.
+  6. In the plugins repo, for a PR into `main`, wait for the version-bump run on the merge commit
+     (steps 6 and 9 run for a PR into `main` alone, since the bump and the marketplace follow `main`).
+  7. Fast-forward the base branch, fast-forward only, so uncommitted work stays in place: pull in the
+     checkout that has the base branch checked out (git refuses, and this stops, if the pull would
+     touch a file with local changes), or move the branch ref alone when no checkout has it. A clean
+     main checkout still on the merged branch switches to the base branch first.
+  8. Remove each clean worktree on the merged branch and the local branch itself, keeping a branch that
+     holds commits the merged PR lacks. Steps 4 and 8 delete
+     branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
+     match an unrelated branch here.
+  9. In the plugins repo, for every Claude account on this machine (the main one and each
+     CLAUDE_CONFIG_DIR one session-mgr knows), refresh the marketplace and `claude plugin update` each
+     plugin that account has installed, at its recorded scope whose installed version differs from the marketplace's (a scope whose records
+     all hold the current version is skipped, since each update costs a CLI start; an update refused
+     because the install record belongs to another directory is skipped), then run the plugin-specific post-steps (Node deps, browser-chauffeur shim,
+     drainer launcher) and install Node dependencies in the local clone, where the drainer hands
+     workers their skill paths. Print each touched plugin's new version and how the change goes live.
+     A main checkout on another branch is an `ERR` that skips the clone's Node install, since its files
+     predate the merge.
 
 Usage:
   python ship.py [--pr <n>] [--repo <path>] [--admin]   the whole chain
-  python ship.py --sync-only                             step 8 alone
+  python ship.py --sync-only                             step 9 alone
 
-`--admin` passes through to `gh pr merge` to override branch protection.
-The repo is `--repo` if given, else the main checkout of the git repo holding the current directory,
-provided its origin is this repo.
+`--admin` passes through to `gh pr merge` to override branch protection, and skips the wait for a required
+check that has yet to report.
+The repo is the main checkout of `--repo` if given, else of the git repo holding the current directory.
+`--repo` takes `--pr` with it, since the open PR for the current branch belongs to the current
+directory's repo.
 
 Exit codes: 0 shipped, 1 a line starting `ERR` needs attention, 3 `EXIT_WORKTREE` (see step 5).
 """
 import argparse
+import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,7 +66,8 @@ import time
 from pathlib import Path
 
 MARKETPLACE = 'rrrutledge-claude-code-plugins'
-GH_REPO = 'rrrutledge/rrrutledge-claude-code-plugins'
+PLUGINS_REPO = 'rrrutledge/rrrutledge-claude-code-plugins'
+GH_REPO = PLUGINS_REPO  # the PR's repo; ship() sets it from the checkout's origin
 BUMP_WORKFLOW = 'version-bump.yml'
 HOME = Path.home()
 PLUGINS_HOME = HOME / '.claude' / 'plugins'
@@ -51,17 +77,19 @@ POLL_SECONDS = 10
 CHECKS_TIMEOUT = 30 * 60
 MERGE_TIMEOUT = 30 * 60
 BUMP_TIMEOUT = 10 * 60
+OUTCOME_TIMEOUT = 3 * 60
 EXIT_WORKTREE = 3
-PR_FIELDS = 'number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeCommit,files'
+PR_FIELDS = 'number,url,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
 
 
 class ShipError(Exception):
     """A stop that needs attention; its message is printed after `ERR: `."""
 
 
-def run(cmd, cwd=None):
+def run(cmd, cwd=None, timeout=None, env=None):
     # gh and git emit UTF-8 (PR bodies carry emoji); the Windows default code page would fail to decode it.
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                          timeout=timeout, env=env)
 
 
 def last_line(r):
@@ -92,11 +120,12 @@ def newest_version_dir(base):
     return max(versions, key=lambda p: version_key(p.name)) if versions else None
 
 
-def newest_cached_file(plugin, relative):
-    """The copy of `relative` inside the newest cached version of `plugin` that has one, or None."""
-    base = CACHE / plugin
-    hits = [p for p in base.glob('*/' + relative)] if base.exists() else []
-    return max(hits, key=lambda p: version_key(p.relative_to(base).parts[0])) if hits else None
+def newest_cached_file(plugin, relative, caches=()):
+    """The copy of `relative` inside the newest cached version of `plugin` that has one, or None. Looks
+    in `caches`, else in the main account's cache."""
+    hits = [(version_key(p.relative_to(cache / plugin).parts[0]), p)
+            for cache in caches or [CACHE] for p in (cache / plugin).glob('*/' + relative)]
+    return max(hits, key=lambda hit: hit[0])[1] if hits else None
 
 
 def wait_for(probe, timeout, what):
@@ -113,11 +142,10 @@ def wait_for(probe, timeout, what):
 
 # --- where the session is ---------------------------------------------------------------------------
 
-def origin_is_this_repo(url):
-    url = url.strip().lower()
-    if url.endswith('.git'):
-        url = url[:-4]
-    return url.endswith('/' + GH_REPO) or url.endswith(':' + GH_REPO)
+def url_slug(url):
+    """`owner/repo` (lowercased) from the last two path segments of a remote URL, else None."""
+    m = re.search(r'[:/]([^/:@]+)/([^/:]+?)(?:\.git)?/*$', url.strip().lower())
+    return f'{m.group(1)}/{m.group(2)}' if m else None
 
 
 def worktree_entries(porcelain):
@@ -132,22 +160,37 @@ def worktree_entries(porcelain):
 
 
 def resolve_repo(explicit):
-    if explicit:
-        return Path(explicit)
-    entries = worktree_entries(git('worktree', 'list', '--porcelain') or '')
+    """(main checkout path, GitHub `owner/repo`, remote name) for `explicit` or the current directory.
+    gh picks the repo, the same way it picks the current branch's PR (its `set-default` choice, else its
+    own remote order), so the PR number and the merge target always agree; the remote is the one whose
+    URL names that repo. Raises when gh can't pick one or no remote names it."""
+    entries = worktree_entries(git(*(['-C', explicit] if explicit else []), 'worktree', 'list', '--porcelain') or '')
     if not entries:
-        return None
+        raise ShipError('run from a checkout of the PR\'s GitHub repo, or pass --repo <path>')
     path = entries[0]['path']
-    origin = git('-C', path, 'remote', 'get-url', 'origin')
-    return Path(path) if origin and origin_is_this_repo(origin) else None
+    r = run(['gh', 'repo', 'view', '--json', 'nameWithOwner'], cwd=path)
+    if r.returncode != 0:
+        raise ShipError(f'finding the GitHub repo of {path}: {last_line(r)}')
+    slug = json.loads(r.stdout)['nameWithOwner'].lower()
+    for remote in (git('remote', cwd=path) or '').split():
+        if url_slug(git('remote', 'get-url', remote, cwd=path) or '') == slug:
+            return Path(path), slug, remote
+    raise ShipError(f'no remote of {path} points at {slug}')
 
 
-def linked_worktree_branch():
-    """The current branch when the working directory is a linked worktree (not the main checkout), else
-    None."""
+def common_dir(cwd=None):
+    d = git('rev-parse', '--path-format=absolute', '--git-common-dir', cwd=cwd)
+    return os.path.normcase(os.path.realpath(d)) if d else None
+
+
+def linked_worktree_branch(repo):
+    """The current branch when the working directory is a linked worktree of `repo` (not its main
+    checkout), else None. A worktree of some other repo is never removed by the ship, so it is None too."""
     git_dir = git('rev-parse', '--path-format=absolute', '--git-dir')
-    common = git('rev-parse', '--path-format=absolute', '--git-common-dir')
-    if not git_dir or not common or Path(git_dir) == Path(common):
+    common = common_dir()
+    if not git_dir or not common or os.path.normcase(os.path.realpath(git_dir)) == common:
+        return None
+    if common != common_dir(str(repo)):
         return None
     return git('rev-parse', '--abbrev-ref', 'HEAD')
 
@@ -177,53 +220,95 @@ def plugins_touched(files):
 
 
 def behind_by(pr):
-    r = run(['gh', 'api', f'repos/{GH_REPO}/compare/{pr["baseRefName"]}...{pr["headRefName"]}'])
+    # The head commit resolves in the PR's repo even when its branch lives on a fork; the branch name doesn't.
+    r = run(['gh', 'api', f'repos/{GH_REPO}/compare/{pr["baseRefName"]}...{pr["headRefOid"]}'])
     if r.returncode != 0:
         raise ShipError(f'comparing the branch with {pr["baseRefName"]}: {last_line(r)}')
     return json.loads(r.stdout).get('behind_by', 0)
 
 
-def checks_settled(pr):
-    """Probe: None while any check is pending; [] when all passed or there are none; else the names of
-    failed checks."""
+def required_checks(branch):
+    """Names of the checks the rulesets on `branch` require; empty for a private repo on a free plan, which
+    has no rulesets."""
+    r = run(['gh', 'api', f'repos/{GH_REPO}/rules/branches/{branch}'])
+    if r.returncode != 0:
+        if 'Upgrade to GitHub' in (r.stderr or '') + (r.stdout or ''):
+            return set()
+        raise ShipError(f'reading the checks {branch} requires: {last_line(r)}')
+    return {c['context'] for rule in json.loads(r.stdout or '[]') if rule['type'] == 'required_status_checks'
+            for c in rule['parameters']['required_status_checks']}
+
+
+def checks_settled(pr, required):
+    """Probe: None while any check is pending; the names of failed checks; None while one named in
+    `required` has yet to report; [] when all passed or there are none."""
     r = run(['gh', 'pr', 'checks', str(pr['number']), '--repo', GH_REPO, '--json', 'name,bucket'])
     if 'no checks reported' in (r.stderr or '') + (r.stdout or ''):
-        return []
-    try:
-        checks = json.loads(r.stdout or '[]')
-    except ValueError:
-        return None
+        checks = []
+    else:
+        try:
+            checks = json.loads(r.stdout or '[]')
+        except ValueError:
+            return None
     if any(c.get('bucket') == 'pending' for c in checks):
         return None
-    return [c['name'] for c in checks if c.get('bucket') in ('fail', 'cancel')]
+    failed = [c['name'] for c in checks if c.get('bucket') in ('fail', 'cancel')]
+    if not failed and required - {c['name'] for c in checks}:
+        return None
+    return failed
 
 
-def make_mergeable(pr):
+def make_mergeable(pr, admin):
     n = str(pr['number'])
     if pr.get('isDraft'):
         r = run(['gh', 'pr', 'ready', n, '--repo', GH_REPO])
         if r.returncode != 0:
             raise ShipError(f'marking ready: {last_line(r)}')
         print('ready: marked the draft ready for review')
+    # A fork PR's workflows can be held for a maintainer's approval, and `gh pr checks` reports none of them.
+    if gh_json('run', 'list', '--commit', pr['headRefOid'], '--status', 'action_required', '--json', 'workflowName'):
+        raise ShipError('workflows are waiting for approval on the PR page, so checks have not run - '
+                        'approve them there, then rerun')
     behind = behind_by(pr)
     if behind:
         r = run(['gh', 'pr', 'update-branch', n, '--repo', GH_REPO])
         if r.returncode != 0:
             raise ShipError(f'merging {pr["baseRefName"]} into the branch failed ({last_line(r)}) - '
-                            'resolve the conflicts in the branch, push, and rerun')
+                            'update the branch, resolving any conflicts, then rerun')
         print(f'updated: merged {behind} new {pr["baseRefName"]} commit(s) into the branch')
         time.sleep(POLL_SECONDS)
-    failed = wait_for(lambda: checks_settled(pr), CHECKS_TIMEOUT, 'checks')
+    # `--admin` overrides the ruleset, so a required check that never reports can't hold up the merge.
+    required = set() if admin else required_checks(pr['baseRefName'])
+    what = f'checks (required: {", ".join(sorted(required))})' if required else 'checks'
+    failed = wait_for(lambda: checks_settled(pr, required), CHECKS_TIMEOUT, what)
     if failed:
         raise ShipError(f'checks failed: {", ".join(failed)}')
     print('checks: green')
 
 
+def merge_method():
+    """The method the GitHub UI would default to, else the first the repo allows of squash, merge
+    commit, and rebase."""
+    r = run(['gh', 'repo', 'view', GH_REPO, '--json',
+             'viewerDefaultMergeMethod,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed'])
+    if r.returncode != 0:
+        raise ShipError(f'reading the repo\'s allowed merge methods: {last_line(r)}')
+    allowed = json.loads(r.stdout or '{}')
+    default = (allowed.get('viewerDefaultMergeMethod') or '').lower()
+    if default in ('squash', 'merge', 'rebase'):
+        return default
+    for key, method in (('squashMergeAllowed', 'squash'), ('mergeCommitAllowed', 'merge'), ('rebaseMergeAllowed', 'rebase')):
+        if allowed.get(key):
+            return method
+    return 'squash'
+
+
 def merge(pr, admin):
-    base = ['gh', 'pr', 'merge', str(pr['number']), '--repo', GH_REPO, '--squash']
+    method = merge_method()
+    base = ['gh', 'pr', 'merge', str(pr['number']), '--repo', GH_REPO, f'--{method}']
     r = run(base + (['--admin'] if admin else []))
     if r.returncode == 0:
-        print('merge: squash-merged')
+        print(f'merge: {method}-merged')
         return
     first = last_line(r)
     r = run(base + ['--auto'])
@@ -240,22 +325,58 @@ def merged_pr(number):
     return data if data.get('state') == 'MERGED' and data.get('mergeCommit') else None
 
 
+def record_outcome(url):
+    """Record the merged PR's ship-confidence outcome (docstring step 4)."""
+    script = newest_cached_file('document-authoring', 'send-confidence/code_confidence.py')
+    if not script:
+        print('note: outcome not recorded (document-authoring is not in the plugin cache)')
+        return
+    try:
+        r = run([sys.executable, str(script), 'outcome', '--url', url], timeout=OUTCOME_TIMEOUT)
+        line = next((l for l in (r.stdout or '').splitlines() if l.startswith('outcome:')), None) or last_line(r)
+    except subprocess.TimeoutExpired:
+        line = f'timed out after {OUTCOME_TIMEOUT}s'
+    print(line if line.startswith('outcome:') else f'note: outcome not recorded ({line})')
+
+
 def delete_remote_branch(branch):
     run(['gh', 'api', '-X', 'DELETE', f'repos/{GH_REPO}/git/refs/heads/{branch}'])
 
 
-def clean_up_local(repo, branch):
+def unmerged_commits(repo, remote, branch, number, head, base):
+    """How many non-merge commits local `branch` holds that neither the PR's `head` nor its `base` has,
+    such as one held back for Russell's next turn; None when it can't be told."""
+    if git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)) is None:
+        return 0
+    if git('cat-file', '-e', f'{head}^{{commit}}', cwd=str(repo)) is None:
+        git('fetch', remote, f'pull/{number}/head', cwd=str(repo))
+    count = git('rev-list', '--count', '--no-merges', f'refs/heads/{branch}', f'^{head}',
+                f'^refs/remotes/{remote}/{base}', cwd=str(repo))
+    return None if count is None else int(count or 0)
+
+
+def clean_up_local(repo, remote, branch, number, head, base):
     """Remove each clean worktree still on the merged branch, then the local branch. A worktree with
-    changes in it stays, and is reported."""
+    changes in it stays, and is reported, as does a branch with commits the PR didn't merge."""
+    ahead = unmerged_commits(repo, remote, branch, number, head, base)
+    kept = False
     for entry in worktree_entries(git('worktree', 'list', '--porcelain', cwd=str(repo)) or '')[1:]:
         if entry['branch'] != branch:
             continue
         if git('-C', entry['path'], 'status', '--porcelain'):
             print(f'kept: worktree {entry["path"]} has uncommitted changes')
+            kept = True
         elif git('worktree', 'remove', entry['path'], cwd=str(repo)) is not None:
             print(f'removed: worktree {entry["path"]}')
-    if git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)):
-        git('branch', '-D', branch, cwd=str(repo))
+        else:
+            print(f'kept: worktree {entry["path"]} could not be removed')
+            kept = True
+    if ahead != 0:
+        why = 'could not be compared with the PR' if ahead is None else f'has {ahead} commit(s) that did not merge'
+        print(f'kept: local branch {branch} {why}')
+    elif not kept and git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)):
+        if git('branch', '-D', branch, cwd=str(repo)) is None:
+            print(f'kept: local branch {branch} could not be deleted')
 
 
 def bump_run(sha):
@@ -270,19 +391,29 @@ def bump_run(sha):
     return runs[0].get('conclusion') or 'unknown'
 
 
-def pull_main(repo):
-    for cmd in (['fetch', 'origin'], ['checkout', 'main'], ['pull', '--ff-only', 'origin', 'main']):
-        r = run(['git', *cmd], cwd=str(repo))
-        if r.returncode != 0:
-            raise ShipError(f'pulling main in {repo}: git {" ".join(cmd)}: {last_line(r)}')
-    print(f'pulled: main in {repo}')
+def sync_base(repo, base, remote, merged):
+    """Fast-forward `base` without disturbing uncommitted work: pull in the checkout that has it checked
+    out, or move the branch ref alone when none does. A clean main checkout still on the `merged` branch
+    switches to `base` first, since that branch's work now lives in `base`. Returns the path of the
+    checkout on `base`, or None."""
+    entries = worktree_entries(git('worktree', 'list', '--porcelain', cwd=str(repo)) or '')
+    holder = next((e['path'] for e in entries if e['branch'] == base), None)
+    if (not holder and entries and entries[0]['branch'] == merged and not git('status', '--porcelain', cwd=str(repo))
+            and git('checkout', base, cwd=str(repo)) is not None):
+        holder = entries[0]['path']
+    cmd = ['pull', '--ff-only', remote, base] if holder else ['fetch', remote, f'{base}:{base}']
+    r = run(['git', *cmd], cwd=holder or str(repo))
+    if r.returncode != 0:
+        raise ShipError(f'syncing {base} in {holder or repo}: git {" ".join(cmd)}: {last_line(r)}')
+    print(f'pulled: {base} in {holder or repo}' + ('' if holder else ' (no checkout is on it, so only the branch moved)'))
+    return holder
 
 
-def plugin_version(repo, name):
+def plugin_version(repo, base, name):
     try:
-        return json.loads((repo / 'plugins' / name / '.claude-plugin' / 'plugin.json')
-                          .read_text(encoding='utf-8')).get('version')
-    except (OSError, ValueError):
+        return json.loads(git('show', f'{base}:plugins/{name}/.claude-plugin/plugin.json', cwd=str(repo))
+                          or '').get('version')
+    except ValueError:
         return None
 
 
@@ -296,6 +427,30 @@ def installed_targets(data):
             continue
         for scope in sorted({rec.get('scope', 'user') for rec in records}):
             out.append((key, key.split('@', 1)[0], scope))
+    return out
+
+
+def marketplace_version(name, plugins_home):
+    """The version of `name` in the refreshed local marketplace clone, or None when it can't be read."""
+    manifest = plugins_home / 'marketplaces' / MARKETPLACE / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+    try:
+        return json.loads(manifest.read_text(encoding='utf-8')).get('version')
+    except (OSError, ValueError):
+        return None
+
+
+def current_scopes(data, plugins_home):
+    """{(qualified key, scope)} whose every install record already holds the marketplace's version, so
+    updating that scope would change nothing. A record without a version, or a plugin whose marketplace
+    version can't be read, is never current."""
+    out = set()
+    for key, records in data.get('plugins', {}).items():
+        if not key.endswith('@' + MARKETPLACE):
+            continue
+        wanted = marketplace_version(key.split('@', 1)[0], plugins_home)
+        for scope in {rec.get('scope', 'user') for rec in records}:
+            if wanted and all(rec.get('version') == wanted for rec in records if rec.get('scope', 'user') == scope):
+                out.add((key, scope))
     return out
 
 
@@ -328,7 +483,7 @@ def npm_install(cwd):
     return r.returncode == 0, last_line(r)
 
 
-def ensure_node_deps(name):
+def ensure_node_deps(name, cache):
     """Install the Node dependencies of a freshly updated plugin, since the cache update lays down new
     source but never runs the skill's install step - without this, a bump that touched a dependency
     leaves the tool dying with `Cannot find module`.
@@ -336,7 +491,7 @@ def ensure_node_deps(name):
     A package.json with a setup.js beside it bootstraps its own per-user store, so setup.js runs; one
     without resolves deps by Node's upward node_modules walk, so npm install runs there.
     Both are idempotent. Returns a short status, or None when the plugin declares no Node deps."""
-    cache_dir = newest_version_dir(CACHE / name)
+    cache_dir = newest_version_dir(cache / name)
     if not cache_dir:
         return None
     statuses = []
@@ -369,22 +524,22 @@ def ensure_checkout_node_deps(repo):
     return rows
 
 
-def browser_chauffeur_reshim():
+def browser_chauffeur_reshim(caches):
     """browser-chauffeur's scripts resolve helpers through a shim that hardcodes a version path, so re-run
     the newest cached setup.js to re-point it at the new version."""
-    setup = newest_cached_file('browser-chauffeur', 'skills/browser-chauffeur/templates/setup.js')
+    setup = newest_cached_file('browser-chauffeur', 'skills/browser-chauffeur/templates/setup.js', caches)
     if not setup:
         return None
     r = run(['node', str(setup)])
     return 'ok' if r.returncode == 0 else 'ERR (re-run browser-chauffeur setup.js manually)'
 
 
-def drainer_redeploy_launcher():
+def drainer_redeploy_launcher(caches):
     """The drainer's scheduled task runs a version-independent copy of launch-drainer.py in
     ~/.claude/drainer/, so re-copy the newest cached launcher there. Skipped when the drainer isn't set
     up on this machine."""
     stable_dir = HOME / '.claude' / 'drainer'
-    launcher = newest_cached_file('drainer', 'skills/drainer/scripts/launch-drainer.py')
+    launcher = newest_cached_file('drainer', 'skills/drainer/scripts/launch-drainer.py', caches)
     if not stable_dir.exists() or not launcher:
         return None
     try:
@@ -400,30 +555,91 @@ POST_STEPS = {
 }
 
 
-def sync():
-    """Refresh the marketplace and update every installed plugin from it at its recorded scope. Returns
-    (plugin, scope-or-step, status) rows."""
-    if not INSTALLED.exists():
-        return [('-', '-', f'ERR: no installed_plugins.json at {INSTALLED}')]
-    r = run(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE])
-    rows = [] if r.returncode == 0 else [('marketplace', '-', f'ERR: {last_line(r)}')]
+def account_dirs():
+    """Every Claude account's config dir, None for the main one first, from session-mgr's list of
+    accounts. Without session-mgr, the main account and the one this process runs under."""
+    script = newest_cached_file('session-mgr', 'skills/resume-sessions/scripts/bg_session.py')
+    if script:
+        spec = importlib.util.spec_from_file_location('bg_session', script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.account_config_dirs()
+    current = os.environ.get('CLAUDE_CONFIG_DIR')
+    return [None, current] if current and Path(current).resolve() != (HOME / '.claude').resolve() else [None]
+
+
+def account_env(config_dir):
+    env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CONFIG_DIR'}
+    if config_dir:
+        env['CLAUDE_CONFIG_DIR'] = config_dir
+    return env
+
+
+def has_marketplace(plugins_home):
+    try:
+        known = json.loads((plugins_home / 'known_marketplaces.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    return MARKETPLACE in known
+
+
+def sync_account(config_dir):
+    """Refresh the marketplace and update every plugin one account has installed from it, at its recorded
+    scope. Returns (rows, names updated, that account's cache of the marketplace)."""
+    plugins_home = Path(config_dir) / 'plugins' if config_dir else PLUGINS_HOME
+    installed = plugins_home / 'installed_plugins.json' if config_dir else INSTALLED
+    cache = plugins_home / 'cache' / MARKETPLACE if config_dir else CACHE
+    where = f' in {Path(config_dir).name}' if config_dir else ''
+    if not installed.exists():
+        rows = [] if config_dir else [('-', '-', f'ERR: no installed_plugins.json at {installed}')]
+        return rows, set(), cache
+    data = json.loads(installed.read_text(encoding='utf-8'))
+    if config_dir and not installed_targets(data) and not has_marketplace(plugins_home):
+        return [], set(), cache
+    env = account_env(config_dir)
+    r = run(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE], env=env)
+    rows = [] if r.returncode == 0 else [('marketplace', f'-{where}', f'ERR: {last_line(r)}')]
     updated = set()
-    for key, name, scope in installed_targets(json.loads(INSTALLED.read_text(encoding='utf-8'))):
-        r = run(['claude', 'plugin', 'update', key, '--scope', scope])
+    data = json.loads(installed.read_text(encoding='utf-8'))
+    current = current_scopes(data, plugins_home)
+    for key, name, scope in installed_targets(data):
+        if (key, scope) in current:
+            continue
+        r = run(['claude', 'plugin', 'update', key, '--scope', scope], env=env)
         note = last_line(r)
         if r.returncode != 0 and 'not found' in note.lower():
-            rows.append((name, scope, 'skipped (not in marketplace)'))
+            rows.append((name, scope + where, 'skipped (not in marketplace)'))
+            continue
+        if r.returncode != 0 and 'is not installed at scope' in note.lower():
+            rows.append((name, scope + where, 'skipped (no install record for this directory)'))
             continue
         if r.returncode == 0:
             updated.add(name)
-        rows.append((name, scope, 'ok' if r.returncode == 0 else f'ERR: {note}'))
+        rows.append((name, scope + where, 'ok' if r.returncode == 0 else f'ERR: {note}'))
     for name in sorted(updated):
-        deps = ensure_node_deps(name)
+        deps = ensure_node_deps(name, cache)
         if deps:
-            rows.append((name, 'node-deps', deps))
+            rows.append((name, f'node-deps{where}', deps))
+    return rows, updated, cache
+
+
+def sync():
+    """Sync every account's plugins, then run the machine-wide post-steps once for each plugin any of
+    them updated. Returns (plugin, scope-or-step, status) rows."""
+    rows, updated, caches = [], set(), []
+    for config_dir in account_dirs():
+        try:
+            account_rows, names, cache = sync_account(config_dir)
+        except (OSError, ValueError) as e:
+            rows.append(('-', f'in {Path(config_dir or HOME / ".claude").name}', f'ERR: {e}'))
+            continue
+        rows += account_rows
+        updated |= names
+        caches.append(cache)
+    for name in sorted(updated):
         if name in POST_STEPS:
             label, step = POST_STEPS[name]
-            status = step()
+            status = step(caches)
             if status:
                 rows.append((name, label, status))
     return rows
@@ -433,65 +649,107 @@ def print_sync(rows):
     for name, scope, status in rows:
         print(f'{status}: {name} [{scope}]')
     if not rows:
-        print(f'no plugins installed from {MARKETPLACE}')
+        print(f'nothing to update: every plugin installed from {MARKETPLACE} is at its marketplace version')
 
 
 # --- entry point ------------------------------------------------------------------------------------
 
 def ship(number, repo_arg, admin):
-    repo = resolve_repo(repo_arg)
-    if not repo:
-        raise ShipError(f'run from a checkout of {GH_REPO}, or pass --repo <path>')
+    global GH_REPO
+    if repo_arg and number is None:
+        raise ShipError('--repo needs --pr, since the open PR for the current branch is in this directory\'s repo')
+    repo, slug, remote = resolve_repo(repo_arg)
+    GH_REPO = slug
+    is_plugins = slug == PLUGINS_REPO
     pr = resolve_pr(number)
-    touched = plugins_touched([f['path'] for f in pr.get('files', [])])
+    touched = plugins_touched([f['path'] for f in pr.get('files', [])]) if is_plugins else []
     print(f'PR #{pr["number"]}: {pr["title"]}')
-    print(f'plugins: {", ".join(touched) or "none"}')
-    in_worktree = linked_worktree_branch()
+    if is_plugins:
+        print(f'plugins: {", ".join(touched) or "none"}')
+    in_worktree = linked_worktree_branch(repo)
+    # A fork PR's head branch lives in the fork, so a same-named branch here is someone else's.
+    own_branch = not pr.get('isCrossRepository')
 
     if pr['state'] == 'OPEN':
         if in_worktree == pr['headRefName']:
             require_pushed(pr)
-        make_mergeable(pr)
+        if own_branch:
+            held = unmerged_commits(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'],
+                                    pr['baseRefName'])
+            if held is None:
+                print(f'note: could not check local branch {pr["headRefName"]} for commits the PR lacks')
+            elif held:
+                raise ShipError(f'local branch {pr["headRefName"]} has {held} commit(s) that are not on the '
+                                'PR - push them, then rerun')
+        make_mergeable(pr, admin)
         merge(pr, admin)
     elif pr['state'] == 'CLOSED':
         raise ShipError(f'PR #{pr["number"]} was closed without merging')
     pr = wait_for(lambda: merged_pr(pr['number']), MERGE_TIMEOUT, 'the merge')
     print(f'merged: as {pr["mergeCommit"]["oid"][:7]}')
-    delete_remote_branch(pr['headRefName'])
+    record_outcome(pr['url'])
+    if own_branch:
+        delete_remote_branch(pr['headRefName'])
 
     if in_worktree:
-        action = 'remove' if in_worktree == pr['headRefName'] else 'keep'
-        print(f'EXIT_WORKTREE {action}')
-        print(f'then rerun: python "{os.path.abspath(__file__)}" --pr {pr["number"]}')
+        print('EXIT_WORKTREE keep')
+        print(f'then rerun: python "{os.path.abspath(__file__)}" --pr {pr["number"]} --repo "{repo}"')
         return EXIT_WORKTREE
 
-    clean_up_local(repo, pr['headRefName'])
-    conclusion = wait_for(lambda: bump_run(pr['mergeCommit']['oid']), BUMP_TIMEOUT, 'the version-bump run')
-    if conclusion != 'success':
-        print(f'ERR: version-bump run concluded {conclusion} - the version may not have moved')
-    pull_main(repo)
-    rows = sync() + ensure_checkout_node_deps(repo)
+    base = pr['baseRefName']
+    rollout = is_plugins and base == 'main'
+    conclusion = 'success'
+    if rollout:
+        conclusion = wait_for(lambda: bump_run(pr['mergeCommit']['oid']), BUMP_TIMEOUT, 'the version-bump run')
+        if conclusion != 'success':
+            print(f'ERR: version-bump run concluded {conclusion} - the version may not have moved')
+    holder = sync_base(repo, base, remote, pr['headRefName'] if own_branch else None)
+    if own_branch:
+        clean_up_local(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'], base)
+    if not rollout:
+        return 0
+    # The drainer hands workers skill paths in the main checkout, so its files must be the merged ones.
+    off_base = not holder or Path(holder) != repo
+    if off_base:
+        print(f'ERR: the main checkout {repo} is not on {base}, so its files predate the merge - '
+              f'check out {base} there, then run --sync-only')
+    rows = sync() + ([] if off_base else ensure_checkout_node_deps(repo))
     print_sync(rows)
     for name in touched:
-        print(f'version: {name} {plugin_version(repo, name) or "unknown"}')
+        print(f'version: {name} {plugin_version(repo, base, name) or "unknown"}')
     print('live: after a restart of Claude Code or /reload-plugins')
-    for name, scope, status in rows:
-        if name in touched and scope in ('local', 'project') and status == 'ok':
-            print(f'note: {name} is {scope}-scoped, so it takes effect only in that project')
-    return 1 if conclusion != 'success' or any(s.startswith('ERR') for _, _, s in rows) else 0
+    updated = {(name, scope) for name, scope, status in rows if status == 'ok'}
+    for name in touched:
+        for where in sorted({''.join(scope.partition(' in ')[1:]) for _, scope in updated}):
+            if (name, 'user' + where) not in updated and updated & {(name, 'local' + where), (name, 'project' + where)}:
+                print(f'note: {name} updated only for individual projects{where}, so it takes effect only in those')
+    return 1 if conclusion != 'success' or off_base or any(s.startswith('ERR') for _, _, s in rows) else 0
+
+
+def utf8_output():
+    """A PR title or commit message can hold any character, but a Windows console or pipe defaults to a
+    legacy code page that cannot print an emoji, so write UTF-8 and replace what still cannot encode."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace')
 
 
 def main(argv=None):
+    utf8_output()
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('--pr', type=int, help='PR number (default: the open PR for the current branch)')
-    p.add_argument('--repo', help='path to a checkout of the plugins repo (default: from cwd)')
+    p.add_argument('--repo', help="path to a checkout of the PR's repo (default: from cwd)")
     p.add_argument('--admin', action='store_true', help='override branch protection when merging')
     p.add_argument('--sync-only', action='store_true', help='only refresh the plugin cache')
     args = p.parse_args(argv)
     if args.sync_only:
-        repo = resolve_repo(args.repo)
-        print_sync(sync() + (ensure_checkout_node_deps(repo) if repo else []))
-        return 0
+        try:
+            repo, slug, _ = resolve_repo(args.repo)
+        except ShipError:
+            repo = slug = None
+        rows = sync() + (ensure_checkout_node_deps(repo) if slug == PLUGINS_REPO else [])
+        print_sync(rows)
+        return 1 if any(s.startswith('ERR') for _, _, s in rows) else 0
     try:
         return ship(args.pr, args.repo, args.admin)
     except ShipError as e:

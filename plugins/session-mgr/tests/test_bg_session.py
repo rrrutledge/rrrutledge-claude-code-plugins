@@ -1,12 +1,13 @@
-"""Test for scripts/bg_session.py (the one session launcher) and spawn-session.py (its CLI).
+"""Test for scripts/bg_session.py (the one session launcher) and ensure-session.py (its CLI).
 
-Every subprocess call is stubbed (bg_session.run_bounded, shutil.which), the registry read is
+Every subprocess call but git's is stubbed (bg_session.run_bounded, shutil.which), the registry read is
 stubbed (bg_session._user_env), and the Claude accounts are fake dirs in a temp dir, so no real
 claude ever launches and no real account is read.
 Run directly: python plugins/session-mgr/tests/test_bg_session.py
 """
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -19,12 +20,15 @@ SCRIPTS = os.path.abspath(os.path.join(HERE, "..", "skills", "resume-sessions", 
 sys.path.insert(0, SCRIPTS)
 import bg_session  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("spawn_session", os.path.join(SCRIPTS, "spawn-session.py"))
-spawn_session = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(spawn_session)
+bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # not the machine's record
+_spec = importlib.util.spec_from_file_location("ensure_session_cli", os.path.join(SCRIPTS, "ensure-session.py"))
+ensure_session_cli = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ensure_session_cli)
 
 GUID = "1a2b3c4d-1111-2222-3333-444455556666"
 SHORT = "1a2b3c4d"
+
+REAL_LIST_AGENTS = bg_session.list_agents
 
 failures = []
 
@@ -37,7 +41,7 @@ def check(name, condition, detail=""):
 
 
 @contextlib.contextmanager
-def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returncode=0, agents=None):
+def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returncode=0, agents=None, stderr=""):
     """Fake accounts (main + backup under a temp dir), a fake registry, a recording run_bounded, and
     a stubbed claude_agents. Yields a namespace with the temp paths and the recorded calls."""
     tmp = tempfile.mkdtemp(prefix="test-bg-session-")
@@ -47,23 +51,29 @@ def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returnco
     registry = dict(registry or {})
     calls = []
 
+    real_run = bg_session.run_bounded
+
     def fake_run(args, timeout, **kw):
+        if args[0] == "git":  # linked_worktree's read-only lookup
+            return real_run(args, timeout, **kw)
         calls.append((list(args), kw))
-        return subprocess.CompletedProcess(args, returncode, stdout, "")
+        return subprocess.CompletedProcess(args, returncode, stdout, stderr)
 
     saved_attrs = {name: getattr(bg_session, name) for name in (
-        "run_bounded", "_user_env", "DEFAULT_CONFIG_DIR", "ACCOUNTS_PATH", "claude_agents",
-        "REGISTRY_PATH", "WAKES_PATH", "stop_session")}
+        "run_bounded", "_user_env", "_user_env_all", "DEFAULT_CONFIG_DIR", "ACCOUNTS_PATH", "claude_agents",
+        "REGISTRY_PATH", "PAUSED_PATH", "stop_session", "list_agents", "_carry_history")}
+    bg_session.PAUSED_PATH = os.path.join(tmp, "paused.json")
     bg_session.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
-    bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
     bg_session.ACCOUNTS_PATH = os.path.join(tmp, "accounts.json")
     with open(bg_session.ACCOUNTS_PATH, "w", encoding="utf-8") as f:
         json.dump([backup_dir], f)
     saved_env = {k: os.environ.get(k) for k in (*bg_session._SESSION_ENV, "CLAUDE_CONFIG_DIR")}
     bg_session.run_bounded = fake_run
     bg_session._user_env = lambda name: (True, registry.get(name))
+    bg_session._user_env_all = lambda: dict(registry)
     bg_session.DEFAULT_CONFIG_DIR = main_dir
     bg_session.claude_agents = lambda: agents
+    bg_session.list_agents = lambda config_dir: agents or []
     # A launch from inside a session inherits these; the launcher must clear every one.
     for k in bg_session._SESSION_ENV:
         os.environ[k] = "inherited-" + k
@@ -159,9 +169,31 @@ def test_config_dir_follows_registry():
               env.get("CLAUDE_CONFIG_DIR"))
 
 
-def test_resume_uses_transcript_account():
-    print("test: a resume adds --resume <guid>, runs in the given cwd, on the account holding the transcript")
+def test_launch_env_takes_user_vars_from_registry():
+    print("test: the launch env re-reads User variables from the registry, so a daemon it starts is current")
+    with sandbox(registry={"TEST_BG_WP_URL": "https://new.example", "PATH": "user-only-path",
+                           "CLAUDE_HOST_PID": "999", "TEST_BG_ADDED": "added"}) as s:
+        os.environ["TEST_BG_WP_URL"] = "https://stale.example"
+        os.environ["TEST_BG_PROCESS_ONLY"] = "kept"
+        try:
+            bg_session.spawn_bg("x", "m", s.tmp, "n")
+        finally:
+            for k in ("TEST_BG_WP_URL", "TEST_BG_PROCESS_ONLY"):
+                os.environ.pop(k, None)
+        env = s.calls[0][1]["env"]
+        check("stale inherited value replaced by the registry's", env.get("TEST_BG_WP_URL") == "https://new.example",
+              env.get("TEST_BG_WP_URL"))
+        check("a registry-only variable is added", env.get("TEST_BG_ADDED") == "added", env.get("TEST_BG_ADDED"))
+        check("a process-only variable is kept", env.get("TEST_BG_PROCESS_ONLY") == "kept")
+        check("PATH stays the merged process PATH", env.get("PATH") != "user-only-path")
+        check("CLAUDE_HOST_PID never comes from the registry", env.get("CLAUDE_HOST_PID") != "999",
+              env.get("CLAUDE_HOST_PID"))
+
+
+def test_resume_uses_current_account():
+    print("test: a resume adds --resume <guid>, runs in the given cwd, on the current account")
     with sandbox() as s:
+        s.registry["CLAUDE_CONFIG_DIR"] = s.backup
         write_transcript(s.backup)
         short = bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
         args, kw = s.calls[0]
@@ -171,29 +203,155 @@ def test_resume_uses_transcript_account():
         check("keeps its own name and model", "--name" not in args and "--model" not in args, args)
         check("--bg still present", "--bg" in args and "--remote-control" in args, args)
         check("runs in the given cwd", kw.get("cwd") == s.tmp, kw)
-        check("backup account's transcript -> backup CLAUDE_CONFIG_DIR",
-              kw["env"].get("CLAUDE_CONFIG_DIR") == s.backup, kw["env"].get("CLAUDE_CONFIG_DIR"))
+        check("on the current account", kw["env"].get("CLAUDE_CONFIG_DIR") == s.backup,
+              kw["env"].get("CLAUDE_CONFIG_DIR"))
+        bg_session.spawn_bg("follow up", None, s.tmp, None, resume=GUID)
+        check("follow-up seed after `--`", s.calls[1][0][-2:] == ["--", "follow up"], s.calls[1][0])
+        check("no job on another account -> no fork", "--fork-session" not in args, args)
+
+
+def account_of(s, guid=GUID):
+    """The accounts whose projects folder holds the transcript, by sandbox name."""
+    return [name for name in ("main", "backup")
+            if os.path.isfile(os.path.join(getattr(s, name), "projects", "C--repo", guid + ".jsonl"))]
+
+
+def test_resume_carries_history_to_current_account():
+    print("test: a session held by another account moves to the current one, in either direction, and its old job is stopped")
+    for source, dest in (("main", "backup"), ("backup", "main")):
+        with sandbox() as s:
+            src, dst = getattr(s, source), getattr(s, dest)
+            if dest == "backup":
+                s.registry["CLAUDE_CONFIG_DIR"] = s.backup
+            write_transcript(src)
+            worktree = os.path.join(s.tmp, "tree")
+            os.makedirs(worktree)
+            write_job(src, worktreePath=worktree)
+            companions = [os.path.join("projects", "C--repo", GUID, "tool-results", "a.txt"),
+                          os.path.join("file-history", GUID, "b"), os.path.join("tasks", GUID, "1.json")]
+            for rel in companions:
+                os.makedirs(os.path.dirname(os.path.join(src, rel)))
+                with open(os.path.join(src, rel), "w", encoding="utf-8") as f:
+                    f.write("x")
+            stopped = []
+            bg_session.stop_session = lambda short, cfg: stopped.append((short, cfg))
+            bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+            label = f"{source} -> {dest}"
+            args, kw = s.calls[0]
+            check(f"{label}: transcript held by the current account alone", account_of(s) == [dest], account_of(s))
+            check(f"{label}: companion folders copied, originals kept",
+                  all(os.path.isfile(os.path.join(d, rel)) for d in (src, dst) for rel in companions))
+            check(f"{label}: launched on the current account",
+                  kw["env"].get("CLAUDE_CONFIG_DIR") == s.registry.get("CLAUDE_CONFIG_DIR"))
+            check(f"{label}: a continuation with every flag, under a new session id, not a wake",
+                  "--remote-control" in args and "--fork-session" in args, args)
+            check(f"{label}: launched in the session's worktree", kw.get("cwd") == worktree, kw.get("cwd"))
+            check(f"{label}: old job stopped on its own account",
+                  stopped == [(SHORT, None if source == "main" else s.backup)], stopped)
+
+
+def test_session_that_cannot_move_stays():
+    print("test: a session running on another account is resumed there; one whose account can't be listed, or "
+          "whose history can't be carried, launches nothing and stays as it was")
+    with sandbox() as s:
+        write_transcript(s.backup)
+        write_job(s.backup)
+        bg_session.list_agents = lambda d: [{"sessionId": GUID, "pid": 1}]
+        bg_session.spawn_bg("follow up", None, s.tmp, None, resume=GUID)
+        check("running: history stays", account_of(s) == ["backup"], account_of(s))
+        check("running: resumed on its own account, job not stopped",
+              [c[1]["env"].get("CLAUDE_CONFIG_DIR") for c in s.calls] == [s.backup], s.calls)
+
+    def refuse(*_a):
+        raise OSError("file in use")
+    for label, name, stub, reason in (("unlisted", "list_agents", lambda d: None, "could not tell whether"),
+                                      ("not carried", "_carry_history", refuse, "file in use")):
+        with sandbox() as s:
+            write_transcript(s.backup)
+            write_job(s.backup)
+            setattr(bg_session, name, stub)
+            short = bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+            check(f"{label}: nothing launched or stopped", short is None and not s.calls, s.calls)
+            check(f"{label}: history stays", account_of(s) == ["backup"], account_of(s))
+            check(f"{label}: says why", reason in bg_session.last_launch_error, bg_session.last_launch_error)
+
+
+def test_carry_never_overwrites_or_loses_history():
+    print("test: a transcript the current account already holds is used and never overwritten, a companion file that "
+          "can't be copied doesn't hold up the resume, and history carried to an account that never launched a "
+          "session is still found after switching back")
     with sandbox() as s:
         s.registry["CLAUDE_CONFIG_DIR"] = s.backup
         write_transcript(s.main)
-        bg_session.spawn_bg("follow up", None, s.tmp, None, resume=GUID)
+        write_transcript(s.backup)
+        bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+        check("two copies: resumed on the current account, nothing moved",
+              s.calls[0][1]["env"].get("CLAUDE_CONFIG_DIR") == s.backup and account_of(s) == ["main", "backup"],
+              (s.calls, account_of(s)))
+    with sandbox() as s:
+        write_transcript(s.backup)
+        os.makedirs(os.path.join(s.backup, "tasks", GUID))
+        os.makedirs(os.path.join(s.main, "tasks"))
+        with open(os.path.join(s.main, "tasks", GUID), "w", encoding="utf-8"):
+            pass  # a file where the folder would go, so the copy fails
+        short = bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+        check("companion copy fails: still resumed on the current account",
+              short == SHORT and account_of(s) == ["main"], (short, account_of(s)))
+    with sandbox(returncode=1) as s:
+        os.remove(bg_session.ACCOUNTS_PATH)
+        s.registry["CLAUDE_CONFIG_DIR"] = s.backup
+        write_transcript(s.main)
+        bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+        s.registry.pop("CLAUDE_CONFIG_DIR")
+        check("found on the new account after the launch failed", bg_session.transcript_account(GUID) == s.backup)
+
+
+def test_failed_stop_keeps_the_launch():
+    print("test: when the old job can't be stopped, the new session's id is still returned, on a stdout that can't "
+          "encode claude's text")
+    with sandbox() as s:
+        write_transcript(s.backup)
+        write_job(s.backup)
+        bg_session.stop_session = lambda short, cfg: "\u2717 refused"
+        out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with contextlib.redirect_stdout(out):
+            short = bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+        out.flush()
+        check("id returned and the failure printed", short == SHORT and b"could not be stopped" in out.buffer.getvalue())
+
+
+def test_retry_after_failed_launch_stays_on_current_account():
+    print("test: when the launch after a move fails, the old job is left for a retry, which runs on the "
+          "current account rather than waking the old job")
+    with sandbox() as s:
+        write_transcript(s.backup)
+        write_job(s.backup)
+        real = bg_session._run_claude_bg
+        bg_session._run_claude_bg = lambda *_a: None
+        try:
+            check("the launch fails", bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID) is None)
+        finally:
+            bg_session._run_claude_bg = real
+        check("old job not stopped", not s.calls, s.calls)
+        bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
         args, kw = s.calls[0]
-        check("main account's transcript -> CLAUDE_CONFIG_DIR removed despite the registry",
-              "CLAUDE_CONFIG_DIR" not in kw["env"], kw["env"].get("CLAUDE_CONFIG_DIR"))
-        check("follow-up seed after `--`", args[-2:] == ["--", "follow up"], args)
+        check("retry runs on main with every flag",
+              "CLAUDE_CONFIG_DIR" not in kw["env"] and "--remote-control" in args, args)
+        check("then the old job is stopped", s.calls[1][0] == ["claude", "stop", SHORT], s.calls[1:])
 
 
-def write_job(account_dir, guid=GUID, flags=("--remote-control", "--permission-mode", "manual", "--name", "n")):
+def write_job(account_dir, guid=GUID, flags=("--remote-control", "--permission-mode", "manual", "--name", "n"), **fields):
     job = os.path.join(account_dir, "jobs", guid.split("-")[0])
     os.makedirs(job, exist_ok=True)
     with open(os.path.join(job, "state.json"), "w", encoding="utf-8") as f:
-        json.dump({"sessionId": guid, "state": "done", "respawnFlags": list(flags)}, f)
+        json.dump({"sessionId": guid, "state": "done", "bridgeSessionId": "cse_x", "respawnFlags": list(flags), **fields}, f)
 
 
 def test_resume_wakes_background_job_in_place():
-    print("test: reopening a background job with nothing queued wakes it in place - the bare "
-          "`claude --bg --resume <guid>` on the job's account - and logs the wake")
+    print("test: reopening a background job of the current account with nothing queued wakes it in place - "
+          "`claude respawn <short id>` on that account")
     with sandbox() as s:
+        s.registry["CLAUDE_CONFIG_DIR"] = s.backup
         write_transcript(s.backup)
         write_job(s.backup)
         with open(bg_session.REGISTRY_PATH, "w", encoding="utf-8") as f:
@@ -201,12 +359,11 @@ def test_resume_wakes_background_job_in_place():
         short = bg_session.spawn_bg(None, None, s.tmp, "Ignored title", resume=GUID)
         args, kw = s.calls[0]
         check("returns the short id", short == SHORT, f"got {short}")
-        check("bare resume, no other flag", args == ["claude", "--bg", "--resume", GUID], args)
+        check("one respawn, nothing launched", [c[0] for c in s.calls] == [["claude", "respawn", SHORT]], s.calls)
         check("on the job's account", kw["env"].get("CLAUDE_CONFIG_DIR") == s.backup,
               kw["env"].get("CLAUDE_CONFIG_DIR"))
         leaked = [k for k in bg_session._SESSION_ENV if k in kw["env"]]
         check("session env vars cleared", not leaked, leaked)
-        check("wake logged", GUID in bg_session.load_wakes(), bg_session.load_wakes())
         with open(bg_session.REGISTRY_PATH, encoding="utf-8") as f:
             check("same id continues, so the registry entry stays", GUID in json.load(f))
 
@@ -227,28 +384,94 @@ def test_resume_copies_when_wake_does_not_fit():
             args = s.calls[0][0]
             check(f"{label}: --remote-control added", "--remote-control" in args, args)
             check(f"{label}: --resume guid", flag_value(args, "--resume") == GUID, args)
-            check(f"{label}: no wake logged", not bg_session.load_wakes(), bg_session.load_wakes())
 
 
-def test_wake_that_copies_the_job_is_replaced():
-    print("test: a wake that comes back as a new job with no saved flags is stopped and the session "
-          "continued with every flag")
-    with sandbox(stdout="backgrounded · deadbeef · name\n") as s:
+def test_continuation_keeps_name_and_guard_setting():
+    print("test: a continuation passes the session's own name and its worktree-guard setting again, "
+          "unless the caller overrides the name")
+    scratch = json.dumps({"env": {"CLAUDE_HOST_PID": ""}, "worktree": {"bgIsolation": "none"}})
+    flags = ("--remote-control", "--permission-mode", "manual", "--name", "Trello: Grafana", "--settings", scratch)
+    with sandbox() as s:
         write_transcript(s.main)
-        write_job(s.main)
-        copy = os.path.join(s.main, "jobs", "deadbeef")
-        os.makedirs(copy)
-        with open(os.path.join(copy, "state.json"), "w", encoding="utf-8") as f:
-            json.dump({"sessionId": "deadbeef-0", "respawnFlags": ["--model", "sonnet"]}, f)
-        stopped = []
-        bg_session.stop_session = lambda short, cfg: stopped.append(short)
-        bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
-        check("the copy is stopped", stopped == ["deadbeef"], stopped)
-        check("two launches: the wake, then the full-flag continuation", len(s.calls) == 2, s.calls)
-        full = s.calls[1][0]
-        check("continuation carries --remote-control and manual mode",
-              "--remote-control" in full and flag_value(full, "--permission-mode") == "manual", full)
-        check("continuation resumes the same guid", flag_value(full, "--resume") == GUID, full)
+        job = os.path.join(s.main, "jobs", SHORT)
+        os.makedirs(job)
+        with open(os.path.join(job, "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"sessionId": GUID, "name": "Trello: Grafana", "nameSource": "user",
+                       "respawnFlags": list(flags)}, f)
+        bg_session.spawn_bg("follow up", None, s.tmp, None, resume=GUID)
+        bg_session.spawn_bg("follow up", None, s.tmp, "New title", resume=GUID)
+        kept, renamed = s.calls[0][0], s.calls[1][0]
+        check("own name passed again", flag_value(kept, "--name") == "Trello: Grafana", kept)
+        settings = json.loads(flag_value(kept, "--settings"))
+        check("guard stays off", settings.get("worktree") == {"bgIsolation": "none"}, settings)
+        check("--title overrides the name", flag_value(renamed, "--name") == "New title", renamed)
+    with sandbox() as s:
+        write_transcript(s.main)
+        bg_session.record_pause(GUID, "Paused title", s.tmp)
+        try:
+            bg_session.spawn_bg("follow up", None, s.tmp, None, resume=GUID)
+        finally:
+            bg_session.record_resume(GUID)
+        args = s.calls[0][0]
+        check("no job -> the paused record's name", flag_value(args, "--name") == "Paused title", args)
+        check("no job -> guard on", "worktree" not in json.loads(flag_value(args, "--settings")), args)
+    with sandbox() as s:
+        write_transcript(s.main)
+        job = os.path.join(s.main, "jobs", SHORT)
+        os.makedirs(job)
+        with open(os.path.join(job, "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"sessionId": GUID, "name": "x resume note", "nameSource": "auto"}, f)
+        bg_session.record_pause(GUID, "x resume note", s.tmp)  # the paused record copies the job's name
+        try:
+            bg_session.spawn_bg("follow up", None, s.tmp, None, resume=GUID)
+        finally:
+            bg_session.record_resume(GUID)
+        check("a service-generated name is not carried forward", "--name" not in s.calls[0][0], s.calls[0][0])
+
+
+def test_resume_keeps_guard_setting_after_job_removed():
+    print("test: a scratch_only launch stays unguarded when resumed after its job record is removed")
+    with sandbox() as s:
+        write_transcript(s.main)
+        job = os.path.join(s.main, "jobs", SHORT)
+        os.makedirs(job)
+        with open(os.path.join(job, "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"sessionId": GUID}, f)
+        bg_session.spawn_bg("x", "m", s.tmp, "n", scratch_only=True)
+        shutil.rmtree(job)
+        bg_session.spawn_bg("follow up", None, s.tmp, None, resume=GUID)
+        settings = json.loads(flag_value(s.calls[-1][0], "--settings"))
+        check("guard stays off", settings.get("worktree") == {"bgIsolation": "none"}, settings)
+
+
+def test_resume_adds_report_to_note():
+    print("test: a resume's --report-file is appended to its --prompt-file under ## Report; a missing one "
+          "still resumes")
+    with sandbox() as s:
+        write_transcript(s.main)
+        note = os.path.join(s.tmp, "handoff-x.md.resume-note.md")
+        with open(note, "w", encoding="utf-8") as f:
+            f.write("Your wait is over.\n")
+        report = os.path.join(s.tmp, "handoff-x.md.report.md")
+        with open(report, "w", encoding="utf-8") as f:
+            f.write("Russell replied to Jagannathan.\n")
+        rc = ensure_session_cli.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note, "--report-file", report])
+        check("resume -> 0", rc == 0, f"rc {rc}")
+        with open(note, encoding="utf-8") as f:
+            body = f.read()
+        check("report appended under ## Report",
+              body == "Your wait is over.\n\n## Report\n\nRussell replied to Jagannathan.\n", body)
+        check("report consumed after the launch", not os.path.exists(report))
+        with open(report, "w", encoding="utf-8") as f:
+            f.write("A retry's report.\n")
+        ensure_session_cli.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note, "--report-file", report])
+        with open(note, encoding="utf-8") as f:
+            body = f.read()
+        check("a retried resume carries only the latest report",
+              body.count("## Report") == 1 and "A retry's report." in body, body)
+        rc = ensure_session_cli.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note,
+                                 "--report-file", report + ".missing"])
+        check("missing report -> still resumes", rc == 0 and len(s.calls) == 3, f"rc {rc}")
 
 
 def test_respawn_session_runs_claude_respawn():
@@ -262,12 +485,35 @@ def test_respawn_session_runs_claude_respawn():
 
 
 def test_failed_wake_returns_none():
-    print("test: a wake that fails returns None and logs nothing")
+    print("test: a restart that fails, or a session list that can't be read, returns None and launches no copy")
     with sandbox(returncode=1) as s:
         write_transcript(s.main)
         write_job(s.main)
         check("None", bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID) is None)
-        check("no wake logged", not bg_session.load_wakes())
+        check("only the respawn ran", [c[0] for c in s.calls] == [["claude", "respawn", SHORT]], s.calls)
+        s.calls.clear()
+        bg_session.list_agents = lambda config_dir: None
+        check("None when it can't tell what is running", bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID) is None)
+        check("runs nothing", not s.calls, s.calls)
+
+
+def test_job_without_a_link_is_continued():
+    print("test: a job with no Remote Control link is continued with every flag, since a respawn reconnects none")
+    with sandbox() as s:
+        write_transcript(s.main)
+        write_job(s.main, bridgeSessionId=None)
+        bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+        check("launched with --resume and --remote-control", flag_value(s.calls[0][0], "--resume") == GUID
+              and "--remote-control" in s.calls[0][0], s.calls)
+
+
+def test_wake_leaves_a_running_session_alone():
+    print("test: reopening a session that is already running restarts nothing")
+    with sandbox(agents=[{"id": SHORT, "sessionId": GUID, "pid": 1}]) as s:
+        write_transcript(s.main)
+        write_job(s.main)
+        check("returns its id", bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID) == SHORT)
+        check("runs nothing", not s.calls, s.calls)
 
 
 def test_accounts_discovered_not_named():
@@ -322,6 +568,41 @@ def test_short_id_parsing():
             check(label, got == want, f"got {got!r}")
 
 
+def test_failed_launch_says_why():
+    print("test: a failed launch leaves claude's own words in last_launch_error, and ensure-session prints them")
+    cases = {
+        "stderr and exit code": (dict(returncode=1, stdout="noise", stderr="\x1b[31mWorkspace not trusted.\x1b[0m\n"),
+                                 "claude exited 1: Workspace not trusted."),
+        "stdout when stderr is empty": (dict(returncode=2, stdout="bad flag\n"), "claude exited 2: bad flag"),
+        "exit 0 with no id": (dict(stdout="something else"), "claude exited 0: something else"),
+        "silent failure": (dict(returncode=1, stdout=""), "claude exited 1: no output"),
+        "color codes alone on stderr": (dict(returncode=1, stdout="refused", stderr="\x1b[0m"),
+                                        "claude exited 1: refused"),
+    }
+    for label, (outcome, want) in cases.items():
+        with sandbox(**outcome) as s:
+            bg_session.spawn_bg("x", "m", s.tmp, "n")
+            check(label, bg_session.last_launch_error == want, repr(bg_session.last_launch_error))
+    with sandbox(returncode=1, stderr="wake refused") as s:
+        write_transcript(s.main)
+        write_job(s.main)
+        bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+        check("a failed wake says why", bg_session.last_launch_error == f"claude respawn {SHORT} exited 1: wake refused",
+              repr(bg_session.last_launch_error))
+    with sandbox() as s:
+        def missing(args, timeout, **kw):
+            raise FileNotFoundError("claude not found")
+        bg_session.run_bounded = missing
+        brief = os.path.join(s.tmp, "handoff.md")
+        with open(brief, "w", encoding="utf-8") as f:
+            f.write("brief")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = ensure_session_cli.main(["--brief", brief, "--title", "t", "--model", "m", "--cwd", s.tmp])
+        check("ensure-session prints an OSError's reason",
+              rc == 1 and "could not run claude: claude not found" in out.getvalue(), out.getvalue())
+
+
 def test_launch_cwd_uses_on_disk_case():
     print("test: a launch cwd typed in the wrong case runs under the on-disk spelling")
     if os.name != "nt":
@@ -357,7 +638,7 @@ def test_claude_agents_merges_accounts():
     print("test: claude_agents merges every account, dedupes, tags configDir, None when all fail")
     real_agents = bg_session.claude_agents
     with sandbox() as s:
-        bg_session.claude_agents = real_agents
+        bg_session.claude_agents, bg_session.list_agents = real_agents, REAL_LIST_AGENTS
         outputs = {None: (0, json.dumps([{"sessionId": "a", "id": "a"}, {"sessionId": "shared"}])),
                    s.backup: (0, json.dumps([{"sessionId": "shared"}, {"sessionId": "b"}]))}
 
@@ -382,6 +663,23 @@ def test_claude_agents_merges_accounts():
             shutil.which = saved_which
 
 
+def test_list_agents_placeholder_token():
+    print("test: a listing runs under its account with a placeholder token, and a launch never carries it")
+    with sandbox(stdout="[]") as s:
+        check("an empty list is a list, not a failure", REAL_LIST_AGENTS(s.backup) == [])
+        env = s.calls[-1][1]["env"]
+        check("runs under the account", env.get("CLAUDE_CONFIG_DIR") == s.backup, env.get("CLAUDE_CONFIG_DIR"))
+        placeholder = env.get("CLAUDE_CODE_OAUTH_TOKEN")
+        check("carries a placeholder token", bool(placeholder), placeholder)
+        check("this process's environment is untouched", os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") != placeholder)
+        bg_session.spawn_bg("x", "m", s.tmp, "n")
+        check("a launch never carries it", s.calls[-1][1]["env"].get("CLAUDE_CODE_OAUTH_TOKEN") != placeholder)
+    for label, outcome in (("nonzero exit", dict(returncode=1, stdout="[]")), ("not JSON", dict(stdout="oops")),
+                           ("not a list", dict(stdout="{}"))):
+        with sandbox(**outcome):
+            check(f"{label} -> None", REAL_LIST_AGENTS(None) is None)
+
+
 def test_is_background_session():
     print("test: is_background_session reads the job dir's state.json")
     with tempfile.TemporaryDirectory() as job:
@@ -396,17 +694,17 @@ def test_is_background_session():
     check("no job dir -> False", bg_session.is_background_session({"CLAUDE_HOST_PID": "4242"}) is False)
 
 
-def test_spawn_session_cli():
-    print("test: spawn-session.py main()")
+def test_ensure_session_cli():
+    print("test: ensure-session.py main()")
     with sandbox(agents=None) as s:
-        rc = spawn_session.main(["--brief", os.path.join(s.tmp, "missing.md"), "--title", "t",
+        rc = ensure_session_cli.main(["--brief", os.path.join(s.tmp, "missing.md"), "--title", "t",
                                  "--model", "m", "--cwd", s.tmp])
         check("missing file -> 1, nothing launched", rc == 1 and not s.calls, f"rc {rc}, calls {s.calls}")
 
         brief = os.path.join(s.tmp, "handoff.md")
         with open(brief, "w", encoding="utf-8") as f:
             f.write("brief")
-        rc = spawn_session.main(["--brief", brief, "--title", "t", "--cwd", s.tmp])
+        rc = ensure_session_cli.main(["--brief", brief, "--title", "t", "--cwd", s.tmp])
         check("fresh launch without --model -> 1, nothing launched", rc == 1 and not s.calls,
               f"rc {rc}, calls {s.calls}")
 
@@ -416,7 +714,7 @@ def test_spawn_session_cli():
             f.write("instructions")
         with open(summary, "w", encoding="utf-8") as f:
             f.write("Daily digest\n  for today\n")
-        rc = spawn_session.main(["--prompt-file", prompt, "--summary-file", summary,
+        rc = ensure_session_cli.main(["--prompt-file", prompt, "--summary-file", summary,
                                  "--model", "claude-sonnet-5", "--cwd", s.tmp])
         check("prompt-file launch -> 0", rc == 0, f"rc {rc}")
         args = s.calls[-1][0] if s.calls else []
@@ -434,20 +732,32 @@ if __name__ == "__main__":
     test_notify_sound_absent_when_unset()
     test_scratch_only_turns_off_worktree_guard()
     test_config_dir_follows_registry()
-    test_resume_uses_transcript_account()
+    test_resume_uses_current_account()
+    test_resume_carries_history_to_current_account()
+    test_session_that_cannot_move_stays()
+    test_carry_never_overwrites_or_loses_history()
+    test_failed_stop_keeps_the_launch()
+    test_retry_after_failed_launch_stays_on_current_account()
     test_resume_forgets_old_registry_entry()
     test_resume_wakes_background_job_in_place()
     test_resume_copies_when_wake_does_not_fit()
-    test_wake_that_copies_the_job_is_replaced()
+    test_continuation_keeps_name_and_guard_setting()
+    test_resume_keeps_guard_setting_after_job_removed()
+    test_resume_adds_report_to_note()
     test_respawn_session_runs_claude_respawn()
     test_failed_wake_returns_none()
+    test_job_without_a_link_is_continued()
+    test_wake_leaves_a_running_session_alone()
     test_accounts_discovered_not_named()
+    test_launch_env_takes_user_vars_from_registry()
     test_short_id_parsing()
+    test_failed_launch_says_why()
     test_launch_cwd_uses_on_disk_case()
     test_write_receipt()
     test_claude_agents_merges_accounts()
+    test_list_agents_placeholder_token()
     test_is_background_session()
-    test_spawn_session_cli()
+    test_ensure_session_cli()
     print()
     if failures:
         print(f"{len(failures)} FAILED: {failures}")

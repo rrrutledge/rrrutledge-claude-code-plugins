@@ -1,4 +1,4 @@
-"""Shared reader for `.claude/drainer.local.md` — the per-machine drainer settings.
+"""Shared reader for `.claude/drainer.local.md` - the per-machine drainer settings.
 
 Both entry points use it: the fast-loop poller (`run-poller.py`) and the once-a-day digest
 launcher (`run-digest.py`). Keeping the parse in one place means the two never drift on knob
@@ -42,13 +42,13 @@ def ensure_main_worktree(source_repo, worktree=DEFAULT_MAIN_WORKTREE):
     dormant until someone restores main by hand. A worktree that ONLY the drainer owns, and that only
     ever holds origin/main, removes the coupling: config always reflects merged main.
 
-    Resetting it every cycle is safe because nothing writes to it in place — worker sessions run with
+    Resetting it every cycle is safe because nothing writes to it in place - worker sessions run with
     cwd = the real repo, and (per the git-workflow skill) any branch work creates its own worktree
     rather than checking out here, so this one stays a clean detached origin/main.
 
     Fail-safe: on any git error (offline, no origin, or a refresh race between the poller and the daily
-    digest) this returns `source_repo`, so the drainer still runs against the real repo — the prior
-    behavior — rather than not running at all.
+    digest) this returns `source_repo`, so the drainer still runs against the real repo - the prior
+    behavior - rather than not running at all.
     """
     try:
         _git(["-C", source_repo, "fetch", "--quiet", "origin", "main"], timeout=90)
@@ -95,14 +95,14 @@ def parse_provider_names(text):
 def read_config(repo, runtime_root=None):
     """Pull the scalar knobs + enabled provider names out of .claude/drainer.local.md frontmatter.
 
-    `repo` is the CONFIG root — under the main-worktree setup this is the drainer-owned worktree pinned
+    `repo` is the CONFIG root - under the main-worktree setup this is the drainer-owned worktree pinned
     to origin/main (see `ensure_main_worktree`), so a feature branch left checked out at the real repo
     root can't make the poller read stale config. Everything config-shaped resolves against it:
     drainer.local.md itself, a relative `local_dir` (context.md, provider overlays), and `cfg["repo"]`
     (which the trello adapter re-reads for trello-boards.yaml).
 
     `runtime_root` is where RUNTIME state lives (seen.json, provider-health.json, digest-queue.json,
-    seeds/, items/) — the REAL repo, passed separately so a relative `runtime_dir` stays anchored there
+    seeds/, items/) - the REAL repo, passed separately so a relative `runtime_dir` stays anchored there
     and never migrates into the throwaway worktree. Defaults to `repo` when omitted (single-root callers
     and tests), preserving the original behavior."""
     text = _read_local(repo)
@@ -126,43 +126,44 @@ def read_config(repo, runtime_root=None):
         "repo": repo,  # so adapters that drain configured targets (e.g. trello boards) can re-read this file
         "runtime_dir": runtime_dir,
         "local_dir": local_dir,
-        # The worker buffer, expressed as two numbers the dispatch loop reads together (see run-poller's
-        # main dispatch). The point of the buffer was never "N workers" - it is "whenever Russell turns
+        # The worker buffer, expressed as two numbers the dispatch loop reads together (see `dispatch_pass`
+        # in run-poller). The point of the buffer was never "N workers" - it is "whenever Russell turns
         # his attention there is always something waiting for his review, so he is never idle waiting on
-        # the AI". So each cycle the poller tops the WAITING pile up toward target_reviewable (any live
+        # the AI". So each dispatch pass tops the WAITING pile up toward target_reviewable (any live
         # session not actively busy - a parked background worker, or an idle interactive session Russell
         # left open), opening `target_reviewable - waiting` fresh needs-you workers, floored at 0 - no
         # in-flight accounting. max_concurrent caps the TOTAL live-session load
         # as a load guard - every session in the Claude app, background drainer workers and interactive
         # sessions Russell started himself alike - so the drainer also backs off when he already has a lot
-        # open, and it bounds the working pile-up that "open the difference" can create over several cycles
-        # before fresh workers mature into the waiting state. At ~1 worker/minute matured and a 5-minute
-        # cycle, a target of 5 keeps a full review buffer. Both are read from env each cycle (a fresh
-        # process), so a changed value takes effect on the very next cycle.
+        # open, and it bounds the working pile-up that "open the difference" can create over several passes
+        # before fresh workers mature into the waiting state. At ~1 worker/minute matured and a pass about
+        # once a minute, a target of 5 keeps a full review buffer. Both are read from the process
+        # environment, so the keeper sees a changed value when it recycles (at most 4 hours) and each
+        # feed cycle, a fresh process, sees it at once.
         "target_reviewable": int(os.environ.get("DRAINER_TARGET_REVIEWABLE", "5")),
         "max_concurrent": int(os.environ.get("DRAINER_MAX_CONCURRENT", "18")),
-        # Worker sessions need an explicit model — otherwise they inherit the session default, which may
+        # Worker sessions need an explicit model - otherwise they inherit the session default, which may
         # not be what a given worker should run. The poller picks per item by triage complexity:
         # simple -> worker_model, complex -> worker_model_complex. Both models report a 1M context
-        # window, so native auto-compact (~967K) is not a usable cost control on its own — the
+        # window, so native auto-compact (~967K) is not a usable cost control on its own - the
         # session-lifecycle hook (`~/OneDrive/Claude/scripts/session-lifecycle.py`) is what actually
         # judges a reset, dynamically, at each turn boundary.
         "worker_model": scalar("worker_model", "sonnet"),
         "worker_model_complex": scalar("worker_model_complex", "opus"),
-        # The triage call must also pin a model — under the scheduled task it has no parent session,
+        # The triage call must also pin a model - under the scheduled task it has no parent session,
         # so it would otherwise inherit whatever the session default happens to be. Sonnet.
         "triage_model": scalar("triage_model", "sonnet"),
-        # The once-a-day digest session. It summarizes fyi and groups junk with source-stop
-        # proposals - judgment-heavy, so a stronger model.
-        "digest_model": scalar("digest_model", "opus"),
-        # A CLAUDE_CONFIG_DIR to run the unattended headless calls under — the triage and screen
-        # `claude -p` subprocesses — so they draw from a dedicated background Claude subscription
+        # The once-a-day sessions run-digest.py launches: the digest (summarizes fyi, groups junk with
+        # source-stop proposals) and the ack review.
+        "digest_model": scalar("digest_model", "sonnet"),
+        # A CLAUDE_CONFIG_DIR to run the unattended headless calls under - the triage and screen
+        # `claude -p` subprocesses - so they draw from a dedicated background Claude subscription
         # instead of the account Russell types into interactively. Empty (the default) leaves
         # CLAUDE_CONFIG_DIR unset, so those calls use the same account as everything else. Set it in the
         # machine-local drainer.local.md once that background account's CLI is authenticated under the
         # given directory. Background sessions - workers, diagnostics, the digest, orphan resumes -
         # deliberately don't read it: session-mgr's launcher starts them on the account Russell last
-        # selected (a resume on the account holding its transcript), since he works in them himself.
+        # selected (`_resume_account` in `bg_session.py` holds the rule for a resume), since he works in them himself.
         "background_config_dir": scalar("background_config_dir", ""),
         # Reconcile grace: a dispatched item with no live worker session is treated as unfinished and
         # re-queued, but only once it's been launched at least this many minutes - so a just-dispatched

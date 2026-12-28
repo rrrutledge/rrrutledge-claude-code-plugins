@@ -1,4 +1,4 @@
-"""Claude Haiku safety analysis — a single request implementation shared by
+"""Claude Haiku safety analysis - a single request implementation shared by
 every AI fallback (command/script/subcommand classification and temp-file
 detection).
 
@@ -6,17 +6,54 @@ Set SAFE_COMPOUNDS_DISABLE_AI=1 to make every AI call return None (used by the
 test suite and as a runtime kill-switch). Without credentials the call also
 returns None, so callers must treat None as "could not decide".
 """
+import contextlib
+import functools
 import json
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.request
 
+from .credential_env import credential
 from .log import log_debug
 
 
+MODEL = 'claude-haiku-5-5'
+
+# Haiku 5.5 thinks by default and thinking counts toward max_tokens, so a
+# one-word verdict cap would be spent before any text; leave room for it, and
+# more at medium effort, where the judges think through a long script first.
+_MIN_MAX_TOKENS = {'low': 1024, 'medium': 4096}
+_TIMEOUT = {'low': 15, 'medium': 25}
+
+
+_held = False
+
+
 def _ai_disabled():
-    return os.environ.get('SAFE_COMPOUNDS_DISABLE_AI') == '1'
+    return _held or os.environ.get('SAFE_COMPOUNDS_DISABLE_AI') == '1'
+
+
+@contextlib.contextmanager
+def no_calls():
+    """Make every AI call inside the block return None, for judging that must
+    not ask for a verdict."""
+    global _held
+    before, _held = _held, True
+    try:
+        yield
+    finally:
+        _held = before
+
+
+def enabled():
+    """True when a call can be attempted: not disabled, and credentials are configured
+    (the gcloud token for Vertex is only fetched at call time, so a bad token still
+    falls back to None there)."""
+    return not _ai_disabled() and bool(
+        os.environ.get('ANTHROPIC_VERTEX_PROJECT_ID')
+        or credential('ANTHROPIC_HOOK_API_KEY') or credential('ANTHROPIC_API_KEY'))
 
 
 def _vertex_token():
@@ -38,13 +75,13 @@ def _vertex_token():
         return None
 
 
-def _build_request(prompt, max_tokens):
+def _build_request(prompt, max_tokens, model, effort):
     """Build an urllib Request for Vertex or the Anthropic API, or None."""
     vertex_project = os.environ.get('ANTHROPIC_VERTEX_PROJECT_ID')
     vertex_region = os.environ.get('CLOUD_ML_REGION', 'us-east5')
     if vertex_region in ('us', 'us-central1'):
         vertex_region = 'us-east5'
-    anthropic_key = os.environ.get('ANTHROPIC_HOOK_API_KEY') or os.environ.get('ANTHROPIC_API_KEY')
+    anthropic_key = credential('ANTHROPIC_HOOK_API_KEY') or credential('ANTHROPIC_API_KEY')
 
     if vertex_project:
         log_debug(f"Using Vertex AI (project: {vertex_project}, region: {vertex_region})")
@@ -52,10 +89,11 @@ def _build_request(prompt, max_tokens):
         if not token:
             return None
         url = (f'https://{vertex_region}-aiplatform.googleapis.com/v1/projects/{vertex_project}'
-               f'/locations/{vertex_region}/publishers/anthropic/models/claude-haiku-4-5:rawPredict')
+               f'/locations/{vertex_region}/publishers/anthropic/models/{model}:rawPredict')
         data = json.dumps({
             'anthropic_version': 'vertex-2023-10-16',
-            'max_tokens': max_tokens,
+            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, _MIN_MAX_TOKENS['low'])),
+            'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
         return urllib.request.Request(url, data=data, headers={
@@ -65,8 +103,9 @@ def _build_request(prompt, max_tokens):
 
     if anthropic_key:
         data = json.dumps({
-            'model': 'claude-haiku-4-5-20251001',
-            'max_tokens': max_tokens,
+            'model': model,
+            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, _MIN_MAX_TOKENS['low'])),
+            'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
         return urllib.request.Request(
@@ -82,41 +121,70 @@ def _build_request(prompt, max_tokens):
     return None
 
 
-def ask(prompt, max_tokens=10):
-    """Send `prompt` to Haiku and return the response text as-is (stripped), or
-    None if AI is disabled, unconfigured, or the request fails. Callers match
-    keywords case-insensitively (e.g. `'SAFE' in text.upper()`)."""
+def ask(prompt, max_tokens=10, model=MODEL, effort='low', timeout=15):
+    """Send `prompt` to the model (Haiku unless the caller names another) and
+    return the response text as-is (stripped), or None if AI is disabled,
+    unconfigured, the request fails, or the reply has no text. The reply may run
+    past `max_tokens` (see _MIN_MAX_TOKENS); a SAFE/DANGEROUS reply is read by
+    parse_verdict."""
     if _ai_disabled():
         return None
     try:
-        req = _build_request(prompt, max_tokens)
+        req = _build_request(prompt, max_tokens, model, effort)
         if req is None:
             return None
-        with urllib.request.urlopen(req, timeout=15) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             result = json.loads(response.read().decode('utf-8'))
-            return result.get('content', [{}])[0].get('text', '').strip()
-    except (urllib.error.URLError, urllib.error.HTTPError,
-            json.JSONDecodeError, KeyError, IndexError) as e:
+            blocks = result.get('content', [])
+            text = ''.join(b.get('text', '') for b in blocks if b.get('type') == 'text').strip()
+            return text or None
+    except (OSError, json.JSONDecodeError, KeyError, IndexError) as e:
         log_debug(f"AI call failed: {type(e).__name__}: {str(e)[:100]}")
         return None
 
 
-def call_ai(prompt):
+def call_ai(prompt, effort='low', model=MODEL):
     """Classify a SAFE/DANGEROUS prompt. Returns (verdict, reason): verdict is
     True (SAFE), False (DANGEROUS), or None (could not decide); reason is the
-    one-line explanation when the prompt asks for `DANGEROUS: <reason>` and the
-    model supplies one, else None. Callers that only need the verdict can ignore
-    the reason — generating it costs nothing on a one-word SAFE reply."""
-    text = ask(prompt, max_tokens=80)
+    one-line explanation after `SAFE:` or `DANGEROUS:` when the model gives one,
+    else None.
+
+    The verdict is the reply's leading word, read past any markdown emphasis
+    (`**SAFE:**`) and matched as a whole word (`Safety: DANGEROUS` is not
+    SAFE). A reply naming the verdict word DANGEROUS, in capitals, anywhere is
+    DANGEROUS, a SAFE-led one included, so a self-contradicting reply fails
+    closed; a SAFE reason saying "nothing dangerous" stays SAFE. Medium effort thinks
+    first, so it gets a longer timeout."""
+    # With AI off `ask` answers None, which must not become the saved answer.
+    judge = _verdict.__wrapped__ if _ai_disabled() else _verdict
+    return judge(prompt, effort, model)
+
+
+@functools.cache
+def _verdict(prompt, effort, model):
+    """One answer per prompt until `forget_verdicts`. A hook run judges some
+    segments more than once and compares the results, and the model can answer
+    the same prompt differently each time."""
+    timeout = _TIMEOUT.get(effort, _TIMEOUT['low'])
+    return parse_verdict(ask(prompt, max_tokens=80, model=model, effort=effort, timeout=timeout))
+
+
+def forget_verdicts():
+    _verdict.cache_clear()
+
+
+def parse_verdict(text):
+    """(verdict, reason) from a judge's reply text, as call_ai describes; None text is undecided."""
     if text is None:
         return None, None
-    upper = text.upper()
-    if 'DANGEROUS' in upper:
-        reason = text.split(':', 1)[1].strip() if ':' in text else ''
+    lead = text.lstrip('*_`# ').upper()
+    is_safe = re.match(r'SAFE\b', lead)
+    reason = text.split(':', 1)[1].strip(' *_`') if ':' in text else ''
+    if 'DANGEROUS' in text or (not is_safe and 'DANGEROUS' in lead):
         log_debug(f"AI response: {text} -> DANGEROUS")
         return False, (reason or None)
-    if 'SAFE' in upper:
+    if is_safe:
         log_debug(f"AI response: {text} -> SAFE")
-        return True, None
+        return True, (reason or None)
     log_debug(f"AI response: {text} -> undecided")
     return None, None

@@ -40,12 +40,12 @@ bg = sys.modules.get("bg_session")
 want_path = os.path.join(PLUGINS, "session-mgr", "skills", "resume-sessions", "scripts", "bg_session.py")
 check("registered as sys.modules['bg_session']", bg is provider_base.bg_session, True)
 check("loaded from the session-mgr sibling", os.path.normcase(bg.__file__), os.path.normcase(want_path))
-for name in ("spawn_bg", "launch", "write_receipt", "prompt_seed", "session_name", "claude_agents"):
+for name in ("spawn_bg", "ensure_session", "write_receipt", "prompt_seed", "session_name", "claude_agents"):
     check(f"provider_base.{name} is bg_session's", getattr(provider_base, name) is getattr(bg, name), True)
-check("the poller launches through the same spawn_bg", poller.spawn_bg is bg.spawn_bg, True)
-check("session_mgr_script finds spawn-session.py",
-      os.path.normcase(provider_base.session_mgr_script("spawn-session.py") or ""),
-      os.path.normcase(os.path.join(os.path.dirname(want_path), "spawn-session.py")))
+check("the poller launches through the same ensure_session", poller.ensure_session is bg.ensure_session, True)
+check("session_mgr_script finds ensure-session.py",
+      os.path.normcase(provider_base.session_mgr_script("ensure-session.py") or ""),
+      os.path.normcase(os.path.join(os.path.dirname(want_path), "ensure-session.py")))
 
 print("\nfind_skill_script takes a skill name that differs from the plugin name (installed-cache layout)")
 with tempfile.TemporaryDirectory() as tmp:
@@ -66,9 +66,10 @@ with tempfile.TemporaryDirectory() as tmp:
 # ---------------------------------------------------------------------------- diagnostic launch
 print("\n_spawn_diagnostic launches a background session and writes its receipt")
 calls, receipts = [], []
-real_spawn, real_receipt = poller.spawn_bg, poller.write_receipt
-poller.spawn_bg = lambda seed, model, cwd, name, resume=None, scratch_only=False: calls.append((seed, model, cwd, name)) or "d1a90000"
-poller.write_receipt = lambda anchor, sid: receipts.append((anchor, sid)) or sid
+real_spawn, real_receipt, real_agents = bg.spawn_bg, bg.write_receipt, bg.claude_agents
+bg.spawn_bg = lambda seed, model, cwd, name, resume=None, scratch_only=False: calls.append((seed, model, cwd, name)) or "d1a90000"
+bg.write_receipt = lambda anchor, sid: receipts.append((anchor, sid)) or sid
+bg.claude_agents = lambda: []
 try:
     with tempfile.TemporaryDirectory() as tmp:
         poller._spawn_diagnostic("scan-failure-diagnostic", "drainer: scan; failed", "Diagnose: scan failed",
@@ -76,7 +77,7 @@ try:
         prompt_file = receipts[0][0] if receipts else ""
         body = open(prompt_file, encoding="utf-8").read() if os.path.exists(prompt_file) else None
 finally:
-    poller.spawn_bg, poller.write_receipt = real_spawn, real_receipt
+    bg.spawn_bg, bg.write_receipt, bg.claude_agents = real_spawn, real_receipt, real_agents
 check("one launch", len(calls), 1)
 if calls:
     seed, model, cwd, name = calls[0]
@@ -86,7 +87,8 @@ if calls:
     check("cwd is the repo", cwd, "C:/repo")
     check("name is sanitized", name, "drainer: scan failed")
 check("receipt written for the returned id", receipts and receipts[0][1], "d1a90000")
-check("prompt file holds the body", body, "BODY")
+check("prompt file holds the body, then the before-you-start section",
+      body and body.startswith("BODY\n") and bg.DUPLICATE_CHECK_HEADING in body, True)
 
 
 # --------------------------------------------------------- agents-json reads: live_session_ids, worker_counts
@@ -143,7 +145,7 @@ check("over target -> floored at 0", poller.open_slots(7, 9, 0, cfg), 0)
 print("\nopen_slots is bounded by the max_concurrent headroom")
 check("near the cap bounds below the review buffer", poller.open_slots(0, 16, 0, cfg), 2)
 check("at the cap opens 0", poller.open_slots(0, 18, 0, cfg), 0)
-check("auto workers opened this cycle consume headroom", poller.open_slots(0, 15, 2, cfg), 1)
+check("auto workers opened this pass consume headroom", poller.open_slots(0, 15, 2, cfg), 1)
 
 print("\nopen_slots fails closed on an unreadable count")
 check("None waiting -> 0 (fail closed)", poller.open_slots(None, None, 0, cfg), 0)

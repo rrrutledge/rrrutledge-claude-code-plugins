@@ -18,7 +18,7 @@
     {
       "name": "trello",
       "source": "./plugins/trello",
-      "description": "The Trello API client for any board: read or write cards, comments, labels, checklists, and lists, plus the blocked-card dependency model, through trello_utils.py - never the REST API directly. The outreach-funnel process layer over these mechanics is the separate trello-outreach plugin."
+      "description": "The Trello API client for any board: read or write cards, comments, attachments, labels, checklists, and lists, plus the blocked-card dependency model, through trello_utils.py - never the REST API directly. The outreach-funnel process layer over these mechanics is the separate trello-outreach plugin."
     },
     {
       "name": "trello-outreach",
@@ -33,7 +33,7 @@
     {
       "name": "message-draft",
       "source": "./plugins/message-draft",
-      "description": "Draft a message in the active web composer — Teams chat or Outlook-web email reply — via browser automation. Stages a draft in the correct conversation and NEVER sends. Supersedes teams-message."
+      "description": "Draft a message and NEVER send it: a Teams chat staged in the web composer via browser automation, a Slack message saved as a server-side draft through the Slack API, or a work Outlook email created as a draft through REST. Supersedes teams-message and slack-message."
     },
     {
       "name": "document-authoring",
@@ -53,12 +53,12 @@
     {
       "name": "gmail",
       "source": "./plugins/gmail",
-      "description": "Read/draft/clear a personal Gmail or Google Workspace mailbox via IMAP using a Google app password — no OAuth app, no Cloud project, no browser. List the inbox, show a message, move mail to Trash, or stage reply/new drafts in Drafts (never sent)."
+      "description": "Read/draft/clear a personal Gmail or Google Workspace mailbox via the Gmail REST API over OAuth. List the inbox, show a message, archive mail, and stage reply/new drafts in the Drafts folder. Composing stages a draft; sending it (--send-draft) takes the go-ahead of document-authoring's send rule."
     },
     {
       "name": "google-docs",
       "source": "./plugins/google-docs",
-      "description": "Read/write Google Docs content (table rows, paragraphs, hyperlinks) via the Docs API — no browser. Append or delete table rows, and set a cell to plain text, a bulleted list, or a short clickable hyperlink. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API."
+      "description": "Read/write Google Docs content (table rows, paragraphs, hyperlinks, tabs) via the Docs API - no browser. Read any tab, insert, replace, or delete paragraphs, append or delete table rows, set a cell to plain text, a bulleted list, or a short clickable hyperlink, and print text style to check a write. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API."
     },
     {
       "name": "google-sheets",
@@ -76,6 +76,11 @@
       "description": "Download photos the account owner picks from their Google Photos library, via the Photos Picker API - no browser automation. Serves several Google accounts side by side with --account, each with its own token."
     },
     {
+      "name": "google-calendar",
+      "source": "./plugins/google-calendar",
+      "description": "Create a Zoom (or other non-Meet) meeting with no Google Meet link, read a Google Calendar's events over a time range, remove an event's Meet link, or delete an event that has no guests, via the Calendar API - no browser."
+    },
+    {
       "name": "google-forms",
       "source": "./plugins/google-forms",
       "description": "Create a Google Form via the Forms API - no browser. Create the form, lay out instruction sections, and add short-answer questions programmatically. Reuses the gmail plugin's OAuth client with a separate token scoped to the forms.body API. A file-upload question is the one item the Forms API can't create; the skill guides the single manual step to add it."
@@ -83,7 +88,7 @@
     {
       "name": "canva",
       "source": "./plugins/canva",
-      "description": "Upload assets and manage folders in a Canva account via the Canva Connect API — no browser. Create a folder, upload an image/PDF as an asset (optionally straight into that folder), list a folder's contents, or move an item between folders. Its own OAuth 2.0 + PKCE integration, not a shared client."
+      "description": "Canva two ways. The Connect API (its own OAuth 2.0 + PKCE integration, not a shared client) creates folders, uploads an image/PDF as an asset, lists a folder, and moves items. Browser editing over CDP edits a design's pages: place images to exact px, move text boxes, retype a word, take full-resolution slide screenshots, and run Magic Expand in a scratch design."
     },
     {
       "name": "mail-filters",
@@ -93,7 +98,7 @@
     {
       "name": "slack",
       "source": "./plugins/slack",
-      "description": "Read and mark-read a Slack workspace via the Slack Web API. List unread DMs, group DMs, @-mentions, and unread thread replies (muted conversations skipped), show a message with its permalink, read recent thread/channel history, or mark a conversation or thread read. No browser; reply drafting is handled separately by the message-draft skill."
+      "description": "Read and mark-read a Slack workspace via the Slack Web API. List unread DMs, group DMs, @-mentions, and unread thread replies (muted conversations skipped), show a message with its permalink, read recent thread/channel history, mark a conversation or thread read, and list or create server-side drafts. No browser; the message-draft skill's slack mode stages replies through these drafts."
     },
     {
       "name": "safe-compounds",
@@ -103,7 +108,7 @@
     {
       "name": "drainer",
       "source": "./plugins/drainer",
-      "description": "Drain human-touch queues (email, Teams, Slack, Trello outreach) to zero with one shared loop: read each item, do the action it implies, draft any reply in your voice (draft-only, never sent), and clear it. Per-machine sources and context come from .claude/drainer.local.md."
+      "description": "Drain human-touch queues (email, Teams, Slack, Trello outreach) to zero with one shared loop: read each item, do the action it implies, draft any reply in your voice (staged for your review), and clear it. Per-machine sources and context come from .claude/drainer.local.md."
     },
     {
       "name": "ms-rest",
@@ -113,7 +118,7 @@
     {
       "name": "teams",
       "source": "./plugins/teams",
-      "description": "Read Microsoft Teams chats and watched-team channels via the Teams internal REST services with tokens sniffed from the live Teams web session. List unread DMs, group chats, meeting chats, and watched-team channels, and read a conversation's messages — no DOM hydration. Mark-read and reply drafting are browser-driven (drainer worker + message-draft skill)."
+      "description": "Read and send Microsoft Teams chats and watched-team channels via the Teams internal REST services with tokens sniffed from the live Teams web session. List unread DMs, group chats, meeting chats, and watched-team channels, read a conversation's messages, and send messages - no DOM hydration. Sending takes the go-ahead of document-authoring's send rule. Mark-read and reply drafting are browser-driven (drainer worker + message-draft skill)."
     },
     {
       "name": "session-mgr",
@@ -128,7 +133,7 @@
     {
       "name": "ship-plugin",
       "source": "./plugins/ship-plugin",
-      "description": "Merge a plugin PR from this repo and roll it out to the local machine in one command: waits for the auto-bump on main, pulls the main checkout, and updates every installed plugin from this marketplace at its recorded scope, including plugin-specific post-steps."
+      "description": "Ship a PR in any GitHub repo in one command: merge it and fast-forward the main checkout. For a PR in this repo, also wait for the auto-bump on main and update every installed plugin from this marketplace at its recorded scope, including plugin-specific post-steps."
     }
   ]
 }
