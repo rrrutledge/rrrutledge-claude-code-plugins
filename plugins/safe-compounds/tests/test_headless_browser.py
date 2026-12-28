@@ -2,6 +2,7 @@
 handling of a quoted executable path that contains spaces."""
 import os
 import sys
+import tempfile
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(TESTS_DIR)
@@ -75,3 +76,8 @@ class TestHeadlessBrowser:
 
     def test_other_program_not_matched(self):
         assert is_headless_browser_safe('notepad --headless x') is False
+
+    def test_profile_under_a_temp_variable_approved(self, monkeypatch):
+        monkeypatch.setenv('SCRATCH', tempfile.gettempdir().replace('\\', '/'))
+        seg = f'{EDGE} --headless --user-data-dir="$SCRATCH/p" --screenshot="{OUT}" "{PAGE}"'
+        assert is_headless_browser_safe(seg) is True
