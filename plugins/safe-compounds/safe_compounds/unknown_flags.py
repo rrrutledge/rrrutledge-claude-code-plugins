@@ -49,9 +49,9 @@ program_forms.py or `SUBCOMMAND_SPECS` belongs in `_CHECKS` or `NOT_CHECKED`,
 and a test fails until it is in one. Give a new program a check:
 run it with a made-up flag in a form that only prints, from a script so the hook
 isn't asked about the made-up flag, and add the form to `_CHECKS` when it
-rejects the flag. A new program goes in `NOT_CHECKED` only when no such form
-exists or the program isn't installed to try. The comment on `NOT_CHECKED` says
-why each entry is there.
+rejects the flag. A program goes in `NOT_CHECKED` when no such form exists or
+nobody has tried one yet. The comment on `NOT_CHECKED` says why each entry is
+there.
 
 A call keeps prompting when its program has no check, when it holds a shell
 expansion that could turn into any flag, when the command has a `||` fallback,
@@ -508,8 +508,7 @@ _HELP_FLAG = {'git': '-h', 'ssh-keygen': "'-?'", 'tofu': '-help', 'terraform': '
 # - fsutil, powercfg, reg, schtasks, setx, wevtutil: take `/` switches.
 # - notepad, onedrive: a window or client with `/` switches, so asking would
 #   open it.
-# - gcc, typeperf: installed, but no form has been tried yet.
-# - The rest aren't installed here to try; give each a check once one is.
+# - Nobody has tried the rest; give each a check where it is installed.
 NOT_CHECKED = {
     'arp', 'awk', 'aws', 'az',
     'bq', 'bun',

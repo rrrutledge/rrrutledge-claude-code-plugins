@@ -2,8 +2,9 @@
 
 It is the README's Philosophy written for the model: a call may run when it is
 read-only or when every effect it has is surely reversible. The command judge
-(`judge_command` in commands.py) and the script judge (`ask_ai_about_script`
-in scripts.py) both build their prompts from it, so the two can't drift apart.
+(`judge_command` in commands.py), the script judge (`ask_ai_about_script` in
+scripts.py), and the rule proposer's check for unsafe rules (`unsafe_prompt` in
+tools/sync_learned.py) build their prompts from it, so they can't drift apart.
 
 The DANGEROUS list includes sending and publishing, because a person stages
 anything irreversible, so a message, a release, or a deploy keeps prompting even
