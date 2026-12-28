@@ -494,7 +494,7 @@ NOT_CHECKED = frozenset("""
     arp awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
     fsutil notepad onedrive powercfg reg schtasks setx wevtutil
     aws az bq bun docker docker-compose docx2pdf gcloud grype gsutil heif-convert kubectl pnpm
-    psql rg snyk trivy wmic yarn yt-dlp
+    psql py-spy rg snyk trivy wmic yarn yt-dlp
 """.split())
 
 
