@@ -5,6 +5,7 @@ Each source the poller drives ships a `providers/<name>-adapter.py` next to its 
 `stable_id` + `capture`. `run-poller.py` loads these dynamically - no provider mechanics live in the
 poller itself. This module is the small shared surface (subprocess + slug helpers + the interface).
 """
+import contextlib
 import glob
 import hashlib
 import html
@@ -15,6 +16,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 import zipfile
 from datetime import datetime, timezone
 
@@ -176,6 +179,37 @@ def run_subprocess_bounded(args, timeout, drain_timeout=DRAIN_TIMEOUT_SECONDS, c
     if check and result.returncode != 0:
         raise subprocess.CalledProcessError(result.returncode, args, result.stdout, result.stderr)
     return result
+
+
+def write_json_atomic(path, data):
+    """Write JSON via a temp file + replace, so a reader never sees a half-written state. The Python
+    mirror of seen-state.js's writeJsonAtomic, shared by the health and reconcile state files."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"  # the feed and the keeper may write at once
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    # On Windows a replace fails while another process has the target open for a read, which is over in
+    # milliseconds, so a few short retries cover it.
+    for attempt in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def remove_older_than(pattern, seconds):
+    """Delete the files matching the glob `pattern` last written over `seconds` ago, and return how many
+    went. A file that can't be read or removed is left for the next call."""
+    removed = 0
+    for path in glob.glob(pattern):
+        with contextlib.suppress(OSError):
+            if time.time() - os.path.getmtime(path) > seconds:
+                os.remove(path)
+                removed += 1
+    return removed
 
 
 def run_node(args, **kw):
@@ -451,6 +485,42 @@ live_agent = getattr(bg_session, "live_agent", lambda receipt, agents: next(
     (a for a in agents or [] if receipt in (a.get("id"), a.get("sessionId")) and a.get("pid")), None))
 session_address = getattr(bg_session, "session_address", lambda receipt, agents: None)
 send_note = getattr(bg_session, "send_note", lambda address, message, cwd: False)
+
+
+def orphan_session_name(session_id, home=None):
+    """The orphaned session's own name, read from its transcript (`~/.claude*/projects/*/<id>.jsonl`, which
+    covers every account's config dir): the last `custom-title` record's name, else the last `ai-title`'s,
+    else None. A leading `Resume: ` is dropped. Lines are
+    screened by substring before parsing because a transcript can run to many MB."""
+    home = home or os.path.expanduser("~")
+    hits = glob.glob(os.path.join(home, ".claude*", "projects", "*", f"{session_id}.jsonl"))
+    custom = ai = None
+    for path in hits:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if '"custom-title"' in line:
+                        key = "customTitle"
+                    elif '"ai-title"' in line:
+                        key = "aiTitle"
+                    else:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    name = rec.get(key)
+                    if isinstance(name, str) and name.strip():
+                        if key == "customTitle" and rec.get("type") == "custom-title":
+                            custom = name
+                        elif key == "aiTitle" and rec.get("type") == "ai-title":
+                            ai = name
+        except OSError:
+            continue
+    name = (custom or ai or "").strip()
+    if name.startswith("Resume:"):
+        name = name[len("Resume:"):].strip()
+    return name or None
 
 
 # ---------------------------------------------------------------------------- correspondent identity

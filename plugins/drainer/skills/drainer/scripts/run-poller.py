@@ -60,14 +60,10 @@ import importlib.util
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
-import threading
 import time
 from collections import Counter, namedtuple
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait as futures_wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as futures_wait
 from datetime import datetime, timedelta, timezone
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -75,15 +71,15 @@ SKILL_DIR = os.path.dirname(SCRIPT_DIR)
 PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
-from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ListingSkipped, ProviderBase,  # noqa: E402
+from provider_base import (run_node, ProviderError, ListingSkipped, ProviderBase,  # noqa: E402
                            spawn_bg, ensure_session, HANDED, WORK_KEYS, work_holders, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
-                           band_rank, slug, self_directed, received_dt, ONE_SHOT_CACHE_FLAGS,
+                           band_rank, slug, self_directed, received_dt, write_json_atomic, remove_older_than,
                            load_providers as base_load_providers, load_seen,
-                           resolve_skill_dirs, session_mgr_script, bg_session)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
+                           resolve_skill_dirs, session_mgr_script, bg_session, orphan_session_name)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
 _LIVE_UNSET = object()  # reconcile_unhandled sentinel: scan for live sessions itself unless one is passed in
 from drainer_config import read_config, find_provider_file, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
-import usage_limit  # noqa: E402  (recognises the background account refusing a call, and when to retry)
+import headless  # noqa: E402  (the per-item headless AI calls and the background account's usage breaker)
 import pending  # noqa: E402  (the on-disk list of judged items waiting for a worker)
 import keeper  # noqa: E402  (the long-running dispatch loop and feed thread the scheduled task starts)
 
@@ -91,7 +87,6 @@ SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 HEALTH_FILE = "provider-health.json"
 HANDLED_FILE = "reconciled.json"
 VERDICTS_FILE = "judged-verdicts.json"
-BACKOFF_FILE = "background-backoff.json"
 # How long a cached triage / screen verdict stays good, so a rubric or context.md change reaches an item
 # that keeps coming back to judging without paying a call per cycle. An item waiting on the pending list
 # keeps its stored verdicts instead, for as long as its listing is unchanged (reuse_pending_verdicts).
@@ -104,38 +99,12 @@ VERDICT_TTL = timedelta(hours=24)
 # a source's backlog ever exceeds it, that source's overflow carries to the next cycle.
 ENUMERATE_PAGE_SIZE = 500
 POLLER_KEY = "_poller"  # the poller's own heartbeat entry in the health file - not a provider; the digest skips it
-# Flags shared by the headless triage and screen calls. Both are pure text-in / JSON-out, so they run
-# with no settings sources and no built-in tools at all, since the tool definitions would otherwise
-# ride in every call's prompt (~14K tokens of an ~18.5K fixed prompt). --tools is variadic: follow it
-# with options (a call site appends --system-prompt-file), since a positional there would be swallowed
-# as another tool name.
-HEADLESS_CLAUDE_FLAGS = ["--output-format", "json", "--setting-sources", "", *ONE_SHOT_CACHE_FLAGS,
-                         "--tools", ""]
 
 
 # ---------------------------------------------------------------------------- generic helpers
 
 def seen_state(*cli_args):
     return run_node([SEEN_STATE, *cli_args])
-
-
-def write_json_atomic(path, data):
-    """Write JSON via a temp file + replace, so a reader never sees a half-written state. The Python
-    mirror of seen-state.js's writeJsonAtomic, shared by the health and reconcile state files."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"  # the feed and the keeper may write at once
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    # On Windows a replace fails while another process has the target open for a read, which is over in
-    # milliseconds, so a few short retries cover it.
-    for attempt in range(5):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
 
 
 # ---------------------------------------------------------------------------- provider health (observability)
@@ -294,47 +263,6 @@ class VerdictCache:
         if self.persist and self.dirty:
             write_json_atomic(self.path, self.entries)
             self.dirty = False
-
-
-# ---------------------------------------------------------------------------- background-account circuit breaker
-#
-# When the background account is out of usage (or its login lapsed) every triage and screen call comes
-# back refused, and retrying each held item every cycle only burns the calls that would have succeeded
-# once the account is back. The first refusal in a cycle trips this breaker: the cycle's remaining calls
-# are skipped, and the time the account can next serve a call is persisted so later cycles skip the AI
-# step outright until then (the first call after that time probes whether it is back).
-
-class UsageBreaker:
-    def __init__(self, runtime_dir=None, persist=True):
-        self.path = os.path.join(runtime_dir, BACKOFF_FILE) if runtime_dir else None
-        self.persist = persist and self.path is not None
-        self.tripped = False  # True once the AI step must be skipped this cycle
-        self.until = None
-        self.kind = None
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                state = json.load(f)
-            self.until, self.kind = datetime.fromisoformat(state["until"]), state.get("kind")
-        except (OSError, TypeError, ValueError, KeyError, AttributeError):
-            pass
-
-    def check(self, now):
-        """The time a persisted backoff still runs until (and trips the breaker), or None once it has passed."""
-        if self.until and now < self.until:
-            self.tripped = True
-            return self.until
-        return None
-
-    def trip(self, kind, until, message):
-        self.tripped, self.until, self.kind = True, until, kind
-        if self.persist:
-            write_json_atomic(self.path, {"until": until.isoformat(), "kind": kind, "message": message,
-                                          "set_ts": datetime.now(timezone.utc).isoformat()})
-
-
-def _local_time_str(when):
-    """A moment as Central-style local time with the zone named (times shown to the user are never raw UTC)."""
-    return when.astimezone().strftime("%b %d %I:%M %p %Z").replace(" 0", " ")
 
 
 # read_config / parse_provider_names live in drainer_config.py - shared with the digest launcher so
@@ -558,14 +486,11 @@ def _auto_handle_rules(providers_by_name, local_dir, items=None):
     return "\n\n".join(out)
 
 
-TRIAGE_PARALLEL_CALLS = 5  # concurrency cap for the per-item calls after the first (cache-priming) one
-
-
 def _triage_brain(items, repo, local_dir, providers_by_name):
     """The general-rules prefix shared by every per-item call THIS cycle: instructions + rubric +
     provider AUTO-HANDLE sections + context.md - gated once against the whole `items` batch (same
     gating `_context_for_batch`/`_auto_handle_rules` always did), not re-gated per item. It is the
-    system prompt of every `_triage_one` call in the cycle (see `_brain_file`)."""
+    system prompt of every `_triage_one` call in the cycle (see `headless._brain_file`)."""
     rubric = _read(os.path.join(SCRIPT_DIR, "..", "engine", "triage.md"))  # embed -> self-contained
     context = _context_for_batch(local_dir, items)
     auto_rules = _auto_handle_rules(providers_by_name, local_dir, items)
@@ -578,53 +503,6 @@ def _triage_brain(items, repo, local_dir, providers_by_name):
         f"{auto_block}"
         f"## World-knowledge (drainer context.md)\n{context}\n\n"
     )
-
-
-class TriageUnavailable(Exception):
-    """Raised when a single item's triage call couldn't produce a usable verdict - a timeout, a
-    failure to even launch the CLI, a nonzero CLI exit, or the CLI running but replying with
-    something that doesn't parse into the expected verdict shape. Callers treat this as "couldn't
-    judge this item this cycle", not "the model said act": the item is left off this cycle's
-    verdicts and out of the fail-safe default, so it stays unseen and gets a normal second attempt
-    next cycle instead of a forced needs-you dispatch - and, critically, without taking the rest
-    of the cycle's dispatch down with it."""
-
-
-class UsageLimitReached(TriageUnavailable):
-    """The background account refused the call outright: it is out of usage, or its login lapsed. Unlike
-    any other TriageUnavailable this is not about one item - every further call would be refused too - so
-    the batch runner stops launching calls, and `retry_at` says when the account can next serve one."""
-
-    def __init__(self, message, kind, retry_at):
-        super().__init__(message)
-        self.kind, self.retry_at = kind, retry_at
-
-
-class _BreakerSkip(TriageUnavailable):
-    """An item whose call was never launched because the breaker tripped earlier in the cycle."""
-
-
-def _raise_if_account_refused(res, item_id, what):
-    """Turn a refusal from the background account (see usage_limit.detect) into UsageLimitReached. Checked
-    ahead of the exit-code and parsing branches because the refusal arrives either way: as an is_error
-    envelope on a zero exit, or on stderr with a nonzero one."""
-    found = usage_limit.detect(res.stdout, res.stderr)
-    if found:
-        kind, message = found
-        retry_at = usage_limit.retry_at(kind, message, datetime.now().astimezone())
-        raise UsageLimitReached(f"{item_id}: {what} call refused ({kind}): {message}", kind, retry_at)
-
-
-def remove_older_than(pattern, seconds):
-    """Delete the files matching the glob `pattern` last written over `seconds` ago, and return how many
-    went. A file that can't be read or removed is left for the next call."""
-    removed = 0
-    for path in glob.glob(pattern):
-        with contextlib.suppress(OSError):
-            if time.time() - os.path.getmtime(path) > seconds:
-                os.remove(path)
-                removed += 1
-    return removed
 
 
 # A `claude` command that exits partway through a token refresh leaves a temporary lock-owner file in its
@@ -643,71 +521,6 @@ def sweep_lock_leftovers(home=None):
         print(f"lock leftovers: removed {removed}.")
 
 
-@contextlib.contextmanager
-def _brain_file(brain, kind, runtime_dir):
-    """Write one cycle's brain to a file under `runtime_dir` and yield its path, removing it on exit.
-
-    Each per-item call takes the brain as its system prompt from this file (too long for an argv on
-    Windows) and only the item on stdin. The CLI puts a prompt-cache breakpoint at the end of the system
-    prompt, which holds the brain alone, so item 2+ reads it from the cache the first call wrote.
-
-    The name is unique per cycle, so an overlapping run (an on-demand drain beside the poller) never
-    rewrites the file another run's calls are reading. A force-killed cycle leaves its file behind, so
-    writing a new one under `runtime_dir` also removes brain files there that are over a day old."""
-    if runtime_dir:
-        os.makedirs(runtime_dir, exist_ok=True)
-        remove_older_than(os.path.join(glob.escape(runtime_dir), "*-brain-*.md"), 86400)
-    fd, path = tempfile.mkstemp(prefix=f"{kind}-brain-", suffix=".md", dir=runtime_dir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(brain)
-        yield os.path.abspath(path)  # the calls run with cwd=repo
-    finally:
-        with contextlib.suppress(OSError):
-            os.remove(path)
-
-
-def _run_per_item(items, call, breaker, label, on_unavailable):
-    """Run `call(item)` for every item: the first alone (so it finishes writing the shared prompt brain
-    into the API cache), the rest concurrently, bounded by TRIAGE_PARALLEL_CALLS. Returns
-    (results_by_item_id, unavailable_ids).
-
-    A TriageUnavailable on one item is that item's alone: it is reported and lands in unavailable_ids.
-    A UsageLimitReached trips `breaker` instead, and every call not yet launched is skipped straight into
-    unavailable_ids without spending a launch - so a cycle that finds the account out of usage wastes at
-    most the calls already in flight."""
-    results, unavailable = {}, set()
-
-    def guarded(it):
-        if breaker.tripped:
-            raise _BreakerSkip(f"{it['_id']}: background account backed off")
-        return call(it)
-
-    def settle(it, get):
-        try:
-            results[it["_id"]] = get()
-        except _BreakerSkip:
-            unavailable.add(it["_id"])
-        except UsageLimitReached as e:
-            if not breaker.tripped:
-                breaker.trip(e.kind, e.retry_at, str(e))
-                print(f"{label}: {e} - background account backed off until "
-                      f"{_local_time_str(e.retry_at)}; skipping this cycle's remaining calls.")
-            unavailable.add(it["_id"])
-        except TriageUnavailable as e:
-            print(f"{label}: {e} - {on_unavailable}")
-            unavailable.add(it["_id"])
-
-    first, rest = items[0], items[1:]
-    settle(first, lambda: guarded(first))
-    if rest:
-        with ThreadPoolExecutor(max_workers=min(TRIAGE_PARALLEL_CALLS, len(rest))) as pool:
-            futures = {pool.submit(guarded, it): it for it in rest}
-            for fut in as_completed(futures):
-                settle(futures[fut], fut.result)
-    return results, unavailable
-
-
 def _triage_payload_item(item, preview, signal):
     """The single item dict triage sends the model: the envelope fields plus the adapter's body text, with
     any per-item `triage_signal` (e.g. `{"selfEmail": True}` for a Russell-to-Russell note) merged on top so
@@ -721,10 +534,9 @@ def _triage_payload_item(item, preview, signal):
 
 
 def _triage_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=None):
-    """Classify ONE item against the cycle's shared brain (`brain_file`, see `_brain_file`) - so the
+    """Classify ONE item against the cycle's shared brain (`brain_file`, see `headless._brain_file`) - so the
     model's full attention lands
     on one item against the general rules, instead of splitting across a whole cycle's batch."""
-    claude = shutil.which("claude") or "claude"
     p = providers_by_name.get(item["_source"])
     # The owning adapter supplies the text triage sees: its `triage_text` returns the new message
     # body (quote-stripped) rather than just the subject. Adapters whose enumerate carries no preview
@@ -733,35 +545,7 @@ def _triage_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=
     signal = p.triage_signal(item) if p else None
     payload = [_triage_payload_item(item, preview, signal)]
     prompt = f"## New item to triage (JSON)\n{json.dumps(payload, indent=2)}\n"
-    # Run this headless triage call under the background account when one is configured. The directory
-    # is threaded in as an argument (not published to the process environment) on purpose: triage is the
-    # only Claude launch that should move accounts. Worker sessions and the digest are launched on the
-    # account Russell last selected, and he interacts with those sessions (including from his phone),
-    # so they must stay on his account - setting CLAUDE_CONFIG_DIR only on THIS
-    # subprocess's env, and nowhere process-wide, is what keeps that boundary. None -> inherit the
-    # ambient environment, exactly as before.
-    env = {**os.environ, "CLAUDE_CONFIG_DIR": bg_config_dir} if bg_config_dir else None
-    try:
-        res = run_subprocess_bounded(
-            # Triage is pure text-in / JSON-out (rubric + context arrive in `brain_file`), so it needs no
-            # tools and no elevated permissions; HEADLESS_CLAUDE_FLAGS keeps the call lightweight.
-            [claude, "-p", "--model", model, *HEADLESS_CLAUDE_FLAGS, "--system-prompt-file", brain_file],
-            input=prompt,
-            timeout=420, cwd=repo, env=env,
-            creationflags=NO_WINDOW,  # no console flash under pythonw
-        )
-    except OSError as e:
-        raise TriageUnavailable(f"{item['_id']}: couldn't launch the triage call: {e}")
-    if getattr(res, "timed_out", False):
-        raise TriageUnavailable(f"{item['_id']}: triage call timed out after 420s (likely a network drop)")
-    _raise_if_account_refused(res, item["_id"], "triage")
-    if res.returncode != 0:
-        raise TriageUnavailable(f"{item['_id']}: triage call failed: {res.stderr.strip()[:400]}")
-    result = res.stdout
-    try:  # claude --output-format json wraps the text in {"result": "..."}
-        result = json.loads(res.stdout).get("result", res.stdout)
-    except ValueError:
-        pass
+    result = headless.ask(item["_id"], "triage", prompt, brain_file, model, repo, bg_config_dir)
     # The model is asked for a `[...]`-wrapped verdict (since `_triage_one` only ever sends one item,
     # that's a single-element array) but occasionally replies with a bare `{...}` object instead - a
     # normal, occasional formatting variance, not an infra failure, so both shapes are accepted here.
@@ -770,53 +554,25 @@ def _triage_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=
         try:
             parsed = json.loads(m.group(0))
         except ValueError as e:
-            raise TriageUnavailable(f"{item['_id']}: triage returned unparseable JSON array: {e}")
+            raise headless.Unavailable(f"{item['_id']}: triage returned unparseable JSON array: {e}")
         return parsed[0] if parsed else {}
-    m = re.search(r"\{.*\}", result, re.DOTALL)
-    if m:
-        try:
-            return json.loads(m.group(0))
-        except ValueError as e:
-            raise TriageUnavailable(f"{item['_id']}: triage returned unparseable JSON object: {e}")
-    raise TriageUnavailable(f"{item['_id']}: triage returned no JSON for this item:\n{result[:400]}")
+    return headless.json_object(result, item["_id"], "triage")
 
 
 def triage(items, repo, local_dir, model, providers_by_name, bg_config_dir=None, breaker=None,
            runtime_dir=None):
-    """One `claude -p` call PER item, not one batched call for the whole cycle - with ~30 items and
-    hundreds of lines of rules in a single prompt, attention spread thin enough that a correct,
-    already-present general rule got skipped. One item + the general rules, with full attention, is
-    the condition under which the model applies them reliably.
+    """Triage every item, one call each (see `headless.run_per_item`, which also takes `breaker` and
+    `runtime_dir`).
 
-    The first item runs alone so its response finishes writing the shared brain into the API's
-    prompt cache; the rest run concurrently (bounded by TRIAGE_PARALLEL_CALLS) so they can read that
-    cache instead of racing to write it themselves (see the claude-api skill's prompt-caching guide,
-    "Concurrent-request timing").
-
-    Returns (verdicts, unavailable_ids). A TriageUnavailable on one item (network drop, CLI wouldn't
-    launch) is caught right here rather than aborting the whole batch: it prints one clear line and
-    that item's id lands in `unavailable_ids` instead of `verdicts`, so every other item's real
-    verdict still ships this cycle. The caller (main) must NOT apply its usual "unjudged -> act"
+    Returns (verdicts, unavailable_ids). The caller (main) must NOT apply its usual "unjudged -> act"
     fail-safe to an id in `unavailable_ids` - that fail-safe is for the model quietly skipping an
     item inside an otherwise-working call, not for the triage subsystem being down; forcing a
     needs-you dispatch here would act on a guess during an outage instead of just retrying next
-    cycle once the network's back.
-
-    `breaker` (a UsageBreaker, shared with screen_items) stops the cycle's calls once the background
-    account refuses one for lack of usage: every item not yet judged lands in `unavailable_ids`, held and
-    retried once the account is back. Omitted, the breaker only lives for this call.
-
-    `runtime_dir` is where the cycle's brain file goes (see `_brain_file`); omitted, the system temp dir."""
-    if not items:
-        return {}, set()
-    breaker = breaker or UsageBreaker()
-    if breaker.tripped:
-        return {}, {it["_id"] for it in items}
-    brain = _triage_brain(items, repo, local_dir, providers_by_name)
-    with _brain_file(brain, "triage", runtime_dir) as brain_file:
-        results, unavailable = _run_per_item(
-            items, lambda it: _triage_one(it, brain_file, repo, model, providers_by_name, bg_config_dir),
-            breaker, "triage", "skipping this item this cycle, will retry.")
+    cycle once the network's back."""
+    results, unavailable = headless.run_per_item(
+        items, lambda: _triage_brain(items, repo, local_dir, providers_by_name),
+        lambda it, brain_file: _triage_one(it, brain_file, repo, model, providers_by_name, bg_config_dir),
+        "triage", "skipping this item this cycle, will retry.", breaker, runtime_dir)
     return {v["id"]: v for v in results.values() if v.get("id")}, unavailable
 
 
@@ -838,7 +594,7 @@ def _screen_brain(items, local_dir):
     """The general-rules prefix shared by every screen call THIS cycle: instructions + the screen rubric
     (engine/screen.md) + the user's standing red-line rules (context.md, gated to the batch the same way
     the triage brain gates it). It is the system prompt of every screen call in the cycle (see
-    `_brain_file`)."""
+    `headless._brain_file`)."""
     rubric = _read(os.path.join(SCRIPT_DIR, "..", "engine", "screen.md"))
     context = _context_for_batch(local_dir, items)
     return (
@@ -863,11 +619,10 @@ def _self_authenticated(item, auth):
 
 
 def _screen_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=None):
-    """Screen ONE item against the cycle's shared brain (`brain_file`, see `_brain_file`) - full attention on one question against the rubric. Returns
-    the verdict dict (which always carries a boolean `flagged`); raises TriageUnavailable when no usable
+    """Screen ONE item against the cycle's shared brain (`brain_file`, see `headless._brain_file`) - full attention on one question against the rubric. Returns
+    the verdict dict (which always carries a boolean `flagged`); raises headless.Unavailable when no usable
     verdict comes back (timeout, launch failure, nonzero exit, unparseable output, or a verdict missing
     `flagged`), so the caller HOLDS the item rather than acting on one it couldn't screen (fail-closed)."""
-    claude = shutil.which("claude") or "claude"
     p = providers_by_name.get(item["_source"])
     preview = p.triage_text(item) if p else (item.get("preview") or "")
     payload = {"id": item["_id"], "source": item["_source"], "from": item.get("from"),
@@ -886,34 +641,10 @@ def _screen_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=
     if self_auth:
         payload["selfAuthenticated"] = True
     prompt = f"## Item to screen (JSON)\n{json.dumps(payload, indent=2)}\n"
-    # Same background-account threading as triage (env-only, never process-wide) - see _triage_one.
-    env = {**os.environ, "CLAUDE_CONFIG_DIR": bg_config_dir} if bg_config_dir else None
-    try:
-        res = run_subprocess_bounded(
-            [claude, "-p", "--model", model, *HEADLESS_CLAUDE_FLAGS, "--system-prompt-file", brain_file],
-            input=prompt, timeout=420, cwd=repo, env=env, creationflags=NO_WINDOW,
-        )
-    except OSError as e:
-        raise TriageUnavailable(f"{item['_id']}: couldn't launch the screen call: {e}")
-    if getattr(res, "timed_out", False):
-        raise TriageUnavailable(f"{item['_id']}: screen call timed out after 420s (likely a network drop)")
-    _raise_if_account_refused(res, item["_id"], "screen")
-    if res.returncode != 0:
-        raise TriageUnavailable(f"{item['_id']}: screen call failed: {res.stderr.strip()[:400]}")
-    result = res.stdout
-    try:  # claude --output-format json wraps the text in {"result": "..."}
-        result = json.loads(res.stdout).get("result", res.stdout)
-    except ValueError:
-        pass
-    m = re.search(r"\{.*\}", result, re.DOTALL)
-    if not m:
-        raise TriageUnavailable(f"{item['_id']}: screen returned no JSON:\n{result[:400]}")
-    try:
-        verdict = json.loads(m.group(0))
-    except ValueError as e:
-        raise TriageUnavailable(f"{item['_id']}: screen returned unparseable JSON: {e}")
+    result = headless.ask(item["_id"], "screen", prompt, brain_file, model, repo, bg_config_dir)
+    verdict = headless.json_object(result, item["_id"], "screen")
     if "flagged" not in verdict:  # no explicit verdict -> can't prove safe, so treat as unscreened
-        raise TriageUnavailable(f"{item['_id']}: screen verdict missing 'flagged'")
+        raise headless.Unavailable(f"{item['_id']}: screen verdict missing 'flagged'")
     # Carry the code-computed authenticity alongside the model's flag so it survives caching and reaches
     # the worker's own re-screen (worker-core.md): an authenticated self-email's directives are authorized.
     verdict["selfAuthenticated"] = self_auth
@@ -933,29 +664,17 @@ def _items_needing_screen(items, verdicts):
 
 def screen_items(items, repo, local_dir, model, providers_by_name, bg_config_dir=None, breaker=None,
                  runtime_dir=None):
-    """Run the dedicated security screen over the cycle's AI-triaged items - one claude -p per item, the
-    same first-alone-then-parallel cache pattern `triage()` uses (first primes the shared brain into the
-    prompt cache; the rest read it concurrently, capped at TRIAGE_PARALLEL_CALLS).
+    """Run the dedicated security screen over the cycle's AI-triaged items, one call each (see
+    `headless.run_per_item`, which also takes `breaker`, the one triage() got, and `runtime_dir`).
 
     Returns (verdicts_by_id, unavailable_ids), keyed by the KNOWN item id (not any id the model echoes),
     so a verdict can never be mis-attributed. An item whose screen call failed or returned no usable
     verdict lands in unavailable_ids; the caller holds it out of dispatch (fail-closed), so nothing is ever
-    acted on that this pass could not screen.
-
-    `breaker` is the same UsageBreaker triage() got: once the background account is out of usage, no
-    further screen call is launched and every remaining item is held (unavailable).
-
-    `runtime_dir` is where the cycle's brain file goes, as in `triage()`."""
-    if not items:
-        return {}, set()
-    breaker = breaker or UsageBreaker()
-    if breaker.tripped:
-        return {}, {it["_id"] for it in items}
-    brain = _screen_brain(items, local_dir)
-    with _brain_file(brain, "screen", runtime_dir) as brain_file:
-        return _run_per_item(
-            items, lambda it: _screen_one(it, brain_file, repo, model, providers_by_name, bg_config_dir),
-            breaker, "screen", "holding this item this cycle, will retry.")
+    acted on that this pass could not screen."""
+    return headless.run_per_item(
+        items, lambda: _screen_brain(items, local_dir),
+        lambda it, brain_file: _screen_one(it, brain_file, repo, model, providers_by_name, bg_config_dir),
+        "screen", "holding this item this cycle, will retry.", breaker, runtime_dir)
 
 
 def _apply_triage(it, v):
@@ -1604,42 +1323,6 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     return False
 
 
-def _orphan_session_name(session_id, home=None):
-    """The orphaned session's own name, read from its transcript (`~/.claude*/projects/*/<id>.jsonl`, which
-    covers every account's config dir): the last `custom-title` record's name, else the last `ai-title`'s,
-    else None. A leading `Resume: ` (left by an earlier version of the resume path) is dropped. Lines are
-    screened by substring before parsing because a transcript can run to many MB."""
-    home = home or os.path.expanduser("~")
-    hits = glob.glob(os.path.join(home, ".claude*", "projects", "*", f"{session_id}.jsonl"))
-    custom = ai = None
-    for path in hits:
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if '"custom-title"' in line:
-                        key = "customTitle"
-                    elif '"ai-title"' in line:
-                        key = "aiTitle"
-                    else:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    name = rec.get(key)
-                    if isinstance(name, str) and name.strip():
-                        if key == "customTitle" and rec.get("type") == "custom-title":
-                            custom = name
-                        elif key == "aiTitle" and rec.get("type") == "ai-title":
-                            ai = name
-        except OSError:
-            continue
-    name = (custom or ai or "").strip()
-    if name.startswith("Resume:"):
-        name = name[len("Resume:"):].strip()
-    return name or None
-
-
 def spawn_resume(session_id, cwd, repo):
     """Dispatch an orphan-sessions item: reopen an existing session in the background (spawn_bg),
     in ITS OWN original `cwd` (not the drainer's repo) - unlike every other
@@ -1648,7 +1331,7 @@ def spawn_resume(session_id, cwd, repo):
     is titled `Resume: <cwd basename>`. A background session the service retired can be woken in place
     under its own id and name instead (spawn_bg says when). Returns the session's short id, or None."""
     base = os.path.basename((cwd or "").rstrip("/\\")) or session_id[:8]
-    own = _orphan_session_name(session_id)
+    own = orphan_session_name(session_id)
     title = _session_title(own or f"Resume: {base}", f"resume:{session_id[:8]}")
     short_id = spawn_bg(None, None, cwd or repo, title, resume=session_id)
     if not short_id:
@@ -2231,7 +1914,7 @@ def judge_items(items, repo, cfg, providers_by_name, cache, breaker):
 
     to_triage = [it for it in items if it["_id"] not in verdicts]
     if breaker.tripped and to_triage:
-        print(f"background account backed off until {_local_time_str(breaker.until)} ({breaker.kind}); "
+        print(f"background account backed off until {headless.local_time_str(breaker.until)} ({breaker.kind}); "
               f"skipping AI triage, holding {len(to_triage)} item(s) with no cached verdict.")
     fresh_verdicts, triage_unavailable_ids = triage(to_triage, repo, cfg["local_dir"], cfg["triage_model"],
                                                     providers_by_name, bg_config_dir, breaker, cfg["runtime_dir"])
@@ -2474,7 +2157,7 @@ def main():
     if ai_triage:
         # Dry-run reads the verdict cache and the backoff but never writes either, like every other state file.
         cache = VerdictCache(cfg["runtime_dir"], persist=not args.dry_run)
-        breaker = UsageBreaker(cfg["runtime_dir"], persist=not args.dry_run)
+        breaker = headless.UsageBreaker(cfg["runtime_dir"], persist=not args.dry_run)
         now = datetime.now(timezone.utc)
         cache.prune(seen_by_source, now)
         breaker.check(now)
@@ -2699,9 +2382,7 @@ def reuse_pending_verdicts(runtime_dir, it, drop_changed=True):
     entry = pending.get(runtime_dir, it["_source"], it["_id"])
     if not entry or entry.get("_bucket") not in ("needs-you", "auto-handle"):
         return False
-    listing = {k: v for k, v in it.items() if not k.startswith("_")}
-    stored = {k: v for k, v in entry.items() if not k.startswith("_")}
-    if json.loads(json.dumps(listing, default=str)) != stored:
+    if not pending.same_listing(it, entry):
         if drop_changed:
             pending.remove(runtime_dir, it["_source"], it["_id"])
         return False  # the source changed the item (a longer unread span, an edited card): judge it again
