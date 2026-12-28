@@ -275,7 +275,7 @@ def project_outside_trusted_locations(tmp_path, monkeypatch):
     sits on Linux, stops counting as a trusted temp root."""
     monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
     roots = paths.system_temp_roots
-    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [r for r in roots() if r[0] != '/tmp'])
+    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [r for r in roots() if r != '/tmp'])
 
 
 @pytest.mark.parametrize('command', APPROVED)

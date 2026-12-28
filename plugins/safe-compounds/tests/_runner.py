@@ -32,6 +32,18 @@ def canonical(stdout_text):
     return "PROMPT"
 
 
+def make_folder_link(target, link):
+    """Link the folder `target` at `link`: a symlink, or a junction on a Windows
+    account that can't make symlinks."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != 'nt':
+            raise
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+
+
 def ensure_fixtures(root):
     """Create the git/plain/home fixture dirs under `root` and return them."""
     git_dir = os.path.join(root, "gitrepo")
@@ -74,6 +86,12 @@ def setup_case(root, case):
 
     def resolve(value):
         return value.replace("{CWD}", cwd_path).replace("{HOME}", home_dir).replace("{SYSTMP}", systmp_dir)
+
+    for rel, target in (case.get("links") or {}).items():
+        target, link = os.path.normpath(resolve(target)), os.path.join(cwd_path, os.path.normpath(rel))
+        os.makedirs(target, exist_ok=True)
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        make_folder_link(target, link)
 
     payload = {"tool_name": case["tool"], "tool_input": dict(case.get("tool_input") or {})}
     if "command" in case:

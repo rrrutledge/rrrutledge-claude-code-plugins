@@ -14,10 +14,11 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    HOME_FOLDER_VARIABLES, assigned_vars, from_folder, is_admin_only_program, is_in_trusted_location, is_network_path, is_null_device, is_path_within_allowed_edits,
+    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_trusted_location, is_link,
+    is_network_path, is_null_device, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
-    is_path_within_trusted_destination, is_safe_read_location, local_script_path, names_scratch_file, overlaps_sensitive_read_path,
-    resolve_against_cwd, scratch_text,
+    is_path_within_trusted_destination, is_safe_read_location, links_named, local_script_path, names_scratch_file,
+    overlaps_sensitive_read_path, scratch_text,
 )
 from .shell import (
     WILDCARDS, bash_words, find_redirections, get_subcommands, literal_words, shell_tokenize, split_options,
@@ -1601,6 +1602,18 @@ def file_operands(command, args):
     return positionals, []
 
 
+def _enters_folder(names, dests, sources):
+    """True when -t, several sources or a trailing slash makes the destination a
+    folder to write into, whatever is on disk."""
+    return bool(names & _TARGET_DIRECTORY) or len(sources) > 1 or dests[0].endswith('/')
+
+
+def _replaces_link(command, names, dests, sources):
+    """True for `ln -n` over a link, which it replaces, a link to a folder included."""
+    return (command == 'ln' and bool(names & {'-n', '--no-dereference'})
+            and not _enters_folder(names, dests, sources) and is_link(dests[0]))
+
+
 def _linked_paths(command, args, dests, sources):
     """The files a command's links would name, or [] when it makes no link.
     `ln` and `link` always link, and `cp` does with -l or -s.
@@ -1609,7 +1622,8 @@ def _linked_paths(command, args, dests, sources):
     it from the folder the link sits in. That folder is the destination when -t,
     several sources or a trailing slash make it one. Otherwise it is the
     destination or its parent, depending on what is on disk when `ln` runs, and
-    this returns the source as read from each."""
+    this returns the source as read from each. With -n, a destination that links
+    to a folder is replaced, so only its parent counts."""
     if command not in _LINK_SWITCHES:
         return []
     options, _ = split_options(args, CWD_FILE_COMMAND_CONFIG[command], _LINK_SWITCHES[command], keeps_equals=True)
@@ -1619,9 +1633,25 @@ def _linked_paths(command, args, dests, sources):
     if command != 'ln' or not names & {'-s', '--symbolic'} or names & {'-r', '--relative'}:
         return sources
     folders = list(dests)
-    if not (names & _TARGET_DIRECTORY or len(sources) > 1 or dests[0].endswith('/')):
-        folders.append(os.path.dirname(dests[0]) or '.')
+    if not _enters_folder(names, dests, sources):
+        parent = os.path.dirname(dests[0]) or '.'
+        replaced = _replaces_link(command, names, dests, sources)
+        folders = [parent] if replaced else [*folders, parent]
     return [from_folder(os.path.expanduser(src), f'{folder}/') for src in sources for folder in folders]
+
+
+def _place_allowed(path, keep_last=False):
+    """True if `path` ends up where _dest_allowed lets a command write.
+    paths.final_places says what keep_last does."""
+    return any(check(path, keep_last=keep_last) for check in (
+        is_path_within_cwd, is_in_trusted_location, is_path_within_git_worktree,
+        is_path_within_allowed_edits, is_path_within_claude_plugins))
+
+
+def _written_or_replaced(path, allowed):
+    """True if `allowed` passes where `path` ends up and, for a link, where the
+    link itself sits: some programs write through a link and others replace it."""
+    return allowed(path) and (not is_link(path) or allowed(path, keep_last=True))
 
 
 def _dest_allowed(path):
@@ -1629,10 +1659,7 @@ def _dest_allowed(path):
     location (paths.is_in_trusted_location), a worktree the same command
     creates with `git worktree add`, a settings.json allowed-edit path,
     ~/.claude/plugins/, and the null device (paths.is_null_device)."""
-    if is_null_device(path.strip().strip('"\'')):
-        return True
-    return (is_path_within_cwd(path) or is_in_trusted_location(path) or is_path_within_git_worktree(path)
-            or is_path_within_allowed_edits(path) or is_path_within_claude_plugins(path))
+    return is_null_device(path.strip().strip('"\'')) or _written_or_replaced(path, _place_allowed)
 
 
 def _source_allowed(path):
@@ -1644,12 +1671,14 @@ def _source_allowed(path):
 def check_cwd_file_command(seg, command):
     """Approve cp/mv/touch/ln/link/chmod/mkdir only when every path it writes passes
     _dest_allowed; cp/mv/ln/link/mkdir may also write to a trusted destination dir.
-    mv removes its sources, and a later write through a link changes the file it
-    names (_linked_paths). So each source mv removes and each file a link names
-    needs write permission, as does the folder holding it: checking the folder
-    catches an existing link, or a whole allowed folder, that sits in a read-only
-    place. Every source must also come from a place it may be read
-    (_source_allowed).
+    cp writes through a link that already has a source's name in the destination
+    folder, so that name is judged too. mv removes its sources, each judged as
+    the link itself when it is one, and a later write through a link changes the
+    file it names (_linked_paths). So each source mv removes and each file a link
+    names needs write permission, as does the folder holding it: checking the
+    folder catches a whole allowed folder that sits in a read-only place. Every
+    source must also come from a place it may be read (_source_allowed). A
+    source that mv removes needs only to be outside the credential stores.
 
     The paths judged are the ones bash hands the program (bash_words), so `$HOME`
     is read as the folder it names, and a word bash can't be read ahead of time
@@ -1676,15 +1705,27 @@ def check_cwd_file_command(seg, command):
         return command == 'cp' and not linked
 
     # A write through a link to the null device changes no file.
-    changed = sources if command == 'mv' else [path for path in linked if not is_null_device(path)]
-    folders = [os.path.dirname(os.path.normpath(resolve_against_cwd(path))).replace('\\', '/') for path in changed]
-    for path in dests + changed + folders:
-        if not (_dest_allowed(path)
-                or (copies or command == 'mkdir') and is_path_within_trusted_destination(path)):
-            log_debug(f"{command} would write outside allowed areas: {path}")
-            return False
+    changed = [path for path in linked if not is_null_device(path)]
+    removed = sources if command == 'mv' else []
+    folders = [os.path.dirname(place) for path in changed for place in final_places(path)]
+    folders += [os.path.dirname(place) for path in removed for place in final_places(path, keep_last=True)]
+    into = [links_named(f'{dest}/{os.path.basename(src.rstrip("/"))}') for dest in dests for src in sources if command == 'cp']
+    if None in into:
+        return False
+    options = {name for name, _ in split_options(args, CWD_FILE_COMMAND_CONFIG[command])[0]}
+    replaced = dests if _replaces_link(command, options, dests, sources) else []
+    followed = [link for links in into for link in links] + changed + folders + ([] if replaced else dests)
+
+    def allowed(path, keep_last=False):
+        return (is_null_device(path) or _place_allowed(path, keep_last)
+                or (copies or command == 'mkdir') and is_path_within_trusted_destination(path, keep_last))
+
+    if not (all(allowed(path, keep_last=True) for path in removed + replaced)
+            and all(_written_or_replaced(path, allowed) for path in followed)):
+        log_debug(f"{command} would write outside allowed areas: {removed + dests + changed}")
+        return False
     for src in linked or sources:
-        if not _source_allowed(src):
+        if overlaps_sensitive_read_path(src, keep_last=True) if removed else not _source_allowed(src):
             log_debug(f"{command} source outside allowed areas: {src}")
             return False
     return True
@@ -1707,7 +1748,6 @@ def is_output_redirection_safe(segment):
             return False
         if is_null_device(target):
             continue
-        # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.
         if not (is_path_within_cwd(target) or is_in_trusted_location(target)):
             return False
     return True

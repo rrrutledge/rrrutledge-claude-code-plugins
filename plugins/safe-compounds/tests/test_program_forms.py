@@ -298,15 +298,15 @@ def test_kill_approves_a_bash_pid_only_when_its_windows_process_is_ours(monkeypa
     ('rm -rf "{synced}/a.pdf"', False),
     ('rm -d "{synced}/sub"', False),
     ('rm "{synced}/../a.pdf"', False),
-    ('rm "{synced}/sub/../a.pdf"', False),
+    ('rm "{synced}/sub/../a.pdf"', True),
     ('rm "{synced}-other/a.pdf"', False),
     ('rm "{synced}/.git/config"', False),
     ('rm "{synced}/$NAME"', False),
 ])
 def test_rm_in_a_recoverable_delete_dir(tmp_path, monkeypatch, command, approved):
     monkeypatch.setattr(paths, 'system_temp_roots', lambda: [])
-    monkeypatch.setattr(paths, 'is_in_temp_location', lambda path: False)
-    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path: False)
+    monkeypatch.setattr(paths, 'is_in_temp_location', lambda path, keep_last=False: False)
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path, keep_last=False: False)
     synced = tmp_path / 'synced'
     (synced / 'sub').mkdir(parents=True)
     command = command.format(synced=synced.as_posix())
@@ -318,7 +318,7 @@ def test_rm_in_a_recoverable_delete_dir(tmp_path, monkeypatch, command, approved
 
 @pytest.mark.parametrize('value', ['~/synced', '/', ['synced'], ['.']])
 def test_a_malformed_recoverable_delete_dirs_value_adds_nothing(tmp_path, monkeypatch, value):
-    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path: False)
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path, keep_last=False: False)
     (tmp_path / 'synced').mkdir()
     set_config(recoverable_delete_dirs=value)
     command = f'rm "{(tmp_path / "synced" / "a.pdf").as_posix()}"'

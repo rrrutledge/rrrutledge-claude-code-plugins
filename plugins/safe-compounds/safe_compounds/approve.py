@@ -238,7 +238,9 @@ HELP_GROUPS = {
 
 # Reviewed programs that only print text when their one argument is `--help` or
 # `--version`. A program joins by name; one nobody reviewed may ignore the flag and act.
-HELP_OR_VERSION_PROGRAMS = frozenset({*commands.CWD_FILE_COMMAND_CONFIG, *archives.CHECKERS})
+# `bash` and `sh` join for these two flags alone: what else a shell runs is in the
+# comment on SHELLS in wrappers.py, and `-n`, which only checks syntax, prompts until reviewed.
+HELP_OR_VERSION_PROGRAMS = frozenset({*commands.CWD_FILE_COMMAND_CONFIG, *archives.CHECKERS, 'bash', 'sh'})
 
 
 def is_help_request(seg):
