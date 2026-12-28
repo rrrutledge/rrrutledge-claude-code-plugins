@@ -46,7 +46,26 @@ def versions(repo):
 
 
 @pytest.fixture
-def other(tmp_path, monkeypatch):
+def reported(tmp_path, monkeypatch):
+    """Stands in for GitHub: main requires one check, and this collects the commits it is reported on."""
+    commits = set()
+
+    def fake_gh(*args):
+        path = args[1]
+        if path.endswith('/rules/branches/main'):
+            return 'tests\n'
+        sha = path.rsplit('/', 1)[1]
+        run(tmp_path / 'origin.git', 'cat-file', '-e', sha)
+        assert 'context=tests' in args
+        commits.add(sha)
+        return ''
+
+    monkeypatch.setattr(bump, 'gh', fake_gh)
+    return commits
+
+
+@pytest.fixture
+def other(tmp_path, monkeypatch, reported):
     """The clone that merges PRs; the test runs inside a second one, as the job does."""
     run(tmp_path, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
     other = clone(tmp_path, 'other')
@@ -100,6 +119,37 @@ def test_second_run_finds_nothing(other):
     assert versions(other) == {'a': '1.0.1', 'b': '1.0.1'}
     assert bump.main(['--push']) == 0
     assert versions(other) == {'a': '1.0.1', 'b': '1.0.1'}
+
+
+def refuse_unreported(monkeypatch, reported):
+    real_git = bump.git
+
+    def ruled_git(*args, **kwargs):
+        if args[-1] == 'HEAD:main' and real_git('rev-parse', 'HEAD').strip() not in reported:
+            raise subprocess.CalledProcessError(1, 'git push')
+        return real_git(*args, **kwargs)
+
+    monkeypatch.setattr(bump, 'git', ruled_git)
+
+
+def test_bump_lands_when_main_requires_a_check(other, reported, monkeypatch):
+    refuse_unreported(monkeypatch, reported)
+    assert bump.main(['--push']) == 0
+    assert versions(other) == {'a': '1.0.1', 'b': '1.0.0'}
+
+
+def test_bump_is_refused_when_the_check_goes_unreported(other, reported, monkeypatch):
+    refuse_unreported(monkeypatch, reported)
+    monkeypatch.setattr(bump, 'report_required_checks', lambda sha: None)
+    assert bump.main(['--push']) == 1
+    assert versions(other) == {'a': '1.0.0', 'b': '1.0.0'}
+
+
+def test_no_required_check_reports_nothing(other, monkeypatch):
+    monkeypatch.setattr(bump, 'gh', lambda *args: '')
+    assert bump.main(['--push']) == 0
+    assert versions(other) == {'a': '1.0.1', 'b': '1.0.0'}
+    assert not run(other, 'ls-remote', 'origin', bump.PENDING_REF)
 
 
 def test_every_push_rejected_fails(other, monkeypatch):
