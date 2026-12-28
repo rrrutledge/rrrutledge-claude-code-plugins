@@ -39,8 +39,8 @@
 //   DRAINER_TEAMS_WATCHED_TEAM_NAME - display name for that team
 //   DRAINER_SELF_NAME - your display name (labels 1:1/group chats by the other member[s])
 //
-// REQUIREMENT: signed in to Teams web in the CDP browser (port 9222). The one-time sniff
-// connects through browser-chauffeur's helpers, from that plugin's install.
+// REQUIREMENT: signed in to Teams web in the CDP browser (port 9222). The one-time sniff needs
+// `playwright` (the drainer adapter exports NODE_PATH=<repo>/node_modules so it resolves).
 //
 // Usage:
 //   node teams-chat.js enumerate [--top 40] [--unread]  -> JSON array of conversations, newest-first
@@ -55,6 +55,7 @@ const os = require('os');
 const https = require('https');
 const { parseArgs } = require('util');
 
+const CDP = 'http://localhost:9222';
 const REGION = 'amer'; // Russell's geo; the Teams services are region-routed.
 const ORIGIN = 'https://teams.cloud.microsoft';
 const IC3_BASE = `${ORIGIN}/api/chatsvc/${REGION}`;
@@ -91,11 +92,8 @@ function readCachedTokens() {
 
 // --- Token sniff via CDP (grabs both ic3 + agg) ------------------------------
 async function sniffTokens() {
-  const { connectBrowser } = (() => {
-    try { return require('browser-chauffeur-helpers'); }
-    catch { return require(path.join(os.homedir(), '.claude', 'browser-chauffeur', 'node_modules', 'browser-chauffeur-helpers')); }
-  })();
-  const browser = await connectBrowser();
+  const { chromium } = require('playwright');
+  const browser = await chromium.connectOverCDP(CDP);
   const context = browser.contexts()[0];
   if (!context) { await browser.close().catch(() => {}); throw new Error('No CDP browser context (is Edge running on 9222?)'); }
 
@@ -150,13 +148,9 @@ async function sniffTokens() {
   return meta;
 }
 
-// Calls that run together share one sniff, since two connects waking tabs at once
-// would keep taking the front from each other.
-let sniffing = null;
 async function getTokens(force) {
   if (!force) { const c = readCachedTokens(); if (c) return c; }
-  sniffing ||= sniffTokens().finally(() => { sniffing = null; });
-  return sniffing;
+  return sniffTokens();
 }
 
 // --- REST helper -------------------------------------------------------------

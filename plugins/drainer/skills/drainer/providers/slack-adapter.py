@@ -36,8 +36,7 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import (ProviderBase, ProviderError, run_node, find_skill_script, attachments_section,  # noqa: E402
-                           BROWSER_SIGN_IN_TIMEOUT_SECONDS)
+from provider_base import ProviderBase, ProviderError, run_node, find_skill_script, attachments_section  # noqa: E402
 
 # slack.js's exact wording (see its `call()`) when ITS OWN internal auto-refresh already ran and still
 # didn't clear invalid_auth - the strong signal that a human is needed now, not just another cycle's
@@ -160,7 +159,7 @@ class Provider(ProviderBase):
         cmd = [self.slackjs, "--list-unread", "--json", f"--top={limit}"]
         if self.skip_posts:
             cmd.append(f"--skip-posts={json.dumps(self.skip_posts)}")
-        res = run_node(cmd, timeout=BROWSER_SIGN_IN_TIMEOUT_SECONDS)
+        res = run_node(cmd)
         if res.returncode != 0:
             stderr = res.stderr.strip()[:300]
             # slack.js already tried its own internal auto-refresh and it still didn't clear invalid_auth

@@ -16,7 +16,7 @@ This file covers only the REST-specific mechanisms.
 ## Config (in `.claude/drainer.local.md` → `providers.outlook-rest`)
 No config - `outlook-rest: {}`.
 Auth is a bearer token the `ms-rest` skill sniffs from the live Outlook web session (signed in as yourself; no tenant baked in) and caches at `~/.claude/drainer/.tmp/outlook-token.json`.
-The one-time sniff needs browser-chauffeur's install; once cached, reads run with no browser at all.
+The one-time sniff needs `playwright` (resolved from the home repo's `node_modules`); once cached, reads run with no browser at all.
 
 Load the `ms-rest:ms-rest` skill and run `outlook-mail.js` as its **Invocation** section says; `<ms-rest>` below is the base directory it names.
 

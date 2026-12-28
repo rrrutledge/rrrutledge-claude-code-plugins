@@ -13,10 +13,10 @@
 // call returns 401. See SKILL.md for the full token + endpoint rationale.
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const https = require('https');
 
+const CDP = 'http://localhost:9222';
 const API = 'https://outlook.office.com/api/v2.0';
 // Token cache lives at .tmp/ relative to the repo root (process.cwd() when Claude Code runs this).
 const TOKEN_FILE = path.join(process.cwd(), '.tmp', 'outlook-token.json');
@@ -39,11 +39,8 @@ function readCachedToken() {
 
 // --- Token sniff via CDP -----------------------------------------------------
 async function sniffToken() {
-  const { connectBrowser } = (() => {
-    try { return require('browser-chauffeur-helpers'); }
-    catch { return require(path.join(os.homedir(), '.claude', 'browser-chauffeur', 'node_modules', 'browser-chauffeur-helpers')); }
-  })();
-  const browser = await connectBrowser();
+  const { chromium } = require('playwright');
+  const browser = await chromium.connectOverCDP(CDP);
   const context = browser.contexts()[0];
   if (!context) { await browser.close().catch(() => {}); throw new Error('No CDP browser context (is Edge running on 9222?)'); }
 

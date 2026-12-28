@@ -28,7 +28,12 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const { connectBrowser, openTab, closeTab, screenshotOnFailure } = (() => {
+const { chromium } = (() => {
+  try { return require('playwright-core'); }
+  catch { return require(path.join(os.homedir(), '.claude', 'browser-chauffeur', 'node_modules', 'playwright-core')); }
+})();
+
+const { openTab, closeTab, screenshotOnFailure } = (() => {
   try { return require('browser-chauffeur-helpers'); }
   catch { return require(path.join(os.homedir(), '.claude', 'browser-chauffeur', 'node_modules', 'browser-chauffeur-helpers')); }
 })();
@@ -49,6 +54,28 @@ function readJson(p, fallback) {
 function cdpPort() {
   const state = readJson(path.join(os.homedir(), '.claude', 'browser-chauffeur', 'state.json'), {});
   return state.port || 9222;
+}
+
+// connectOverCDP auto-attaches to every open target to build its page tree; on a tab-heavy persistent
+// profile that enumeration can hang indefinitely. Race it against a hard 30s timeout so a wedged browser
+// fails fast with an actionable error instead of hanging forever - the hardened wrapper from
+// browser-chauffeur's script-template.js.
+const CONNECT_TIMEOUT_MS = 30000;
+
+async function connectBrowser(port) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(
+        `connectOverCDP did not complete within ${CONNECT_TIMEOUT_MS}ms on port ${port}. ` +
+        `The persistent profile likely has too many open tabs or a wedged renderer.`)),
+      CONNECT_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([chromium.connectOverCDP(`http://localhost:${port}`), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Whether this browser profile is actually signed into the target Slack team, and the fresh xoxc token

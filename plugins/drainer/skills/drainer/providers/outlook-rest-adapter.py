@@ -9,8 +9,8 @@ This is the REST-transport sibling of the Graph-transport `outlook-graph-adapter
 operations, a different transport (the ms-rest plugin's Outlook REST v2.0 path with a bearer token
 sniffed from the live Outlook web session, rather than ms-graph/MSAL). It reads whatever Outlook
 account is signed into Outlook web, so it suits a work mailbox with no personal Graph app. The
-one-time token sniff needs browser-chauffeur's install; steady-state cycles use the cached token and
-touch no browser. See `outlook-rest-provider.md` for AUTH/CLEAR/DRAFT.
+one-time token sniff needs `playwright`; steady-state cycles use the cached token and touch no
+browser. See `outlook-rest-provider.md` for AUTH/CLEAR/DRAFT.
 """
 import json
 import os
@@ -22,7 +22,7 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id,  # noqa: E402
-                           find_skill_script, BROWSER_SIGN_IN_TIMEOUT_SECONDS)
+                           find_skill_script)
 
 # Stable per-machine home for the sniffed-token cache. ms-rest caches at <cwd>/.tmp/outlook-token.json,
 # so we run its node calls from here to keep the token stable across cycles (instead of wherever the
@@ -35,7 +35,13 @@ class Provider(ProviderBase):
 
     def __init__(self):
         self.mailjs = self._find_mail_js()
+        self.repo = None  # set by configure(cfg); the home repo's node_modules carries playwright
         os.makedirs(TOKEN_HOME, exist_ok=True)
+
+    def configure(self, cfg):
+        """Learn the home repo from the poller so the token sniff can resolve `playwright` from its
+        node_modules (see _node_kw). No-op contract on ProviderBase, so this is purely additive."""
+        self.repo = cfg.get("repo")
 
     @staticmethod
     def _find_mail_js():
@@ -43,6 +49,20 @@ class Provider(ProviderBase):
         if not path:
             raise ProviderError("Could not locate ms-rest outlook-mail.js for outlook-rest.", kind="config")
         return path
+
+    def _node_kw(self):
+        """run_node kwargs: stable cwd for the token cache + NODE_PATH so the sniff resolves `playwright`.
+
+        configure(cfg) supplies the home repo, whose node_modules carries playwright (the ms-rest token
+        sniff requires it). When the token is already cached, node never loads playwright.
+        """
+        env = dict(os.environ)
+        repo = self.repo
+        if repo:
+            node_modules = os.path.join(repo, "node_modules")
+            existing = env.get("NODE_PATH")
+            env["NODE_PATH"] = node_modules + (os.pathsep + existing if existing else "")
+        return {"cwd": TOKEN_HOME, "env": env}
 
     def _from_str(self, frm):
         """enumerate/get return `from` as {name,address} (case varies); render 'Name <address>'."""
@@ -59,7 +79,7 @@ class Provider(ProviderBase):
 
     def enumerate(self, limit):
         # outlook-mail.js enumerate pages the WHOLE inbox newest-first (no --top); slice to `limit`.
-        res = run_node([self.mailjs, "enumerate"], cwd=TOKEN_HOME, timeout=BROWSER_SIGN_IN_TIMEOUT_SECONDS)
+        res = run_node([self.mailjs, "enumerate"], **self._node_kw())
         if res.returncode != 0:
             raise ProviderError(f"outlook-rest enumerate failed (signed in to Outlook web?): {res.stderr.strip()[:300]}", kind="auth")
         items = json.loads(res.stdout or "[]")
@@ -84,7 +104,7 @@ class Provider(ProviderBase):
         os.makedirs(items_dir, exist_ok=True)
         email_file = os.path.join(items_dir, f"{iid}.email.md")
         rest_id = item["id"]  # the Outlook REST id (CLEAR/get handle)
-        show = run_node([self.mailjs, "get", rest_id], cwd=TOKEN_HOME)
+        show = run_node([self.mailjs, "get", rest_id], **self._node_kw())
         body = "(could not load body)"
         if show.returncode == 0:
             try:
