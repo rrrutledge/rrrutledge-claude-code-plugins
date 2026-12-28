@@ -2434,6 +2434,17 @@ CASES = [
      "command": "python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_slow.py --ignore-glob '*_e2e.py'"
                 " --deselect tests/test_a.py::test_b",
      "files": {"tests/test_a.py": "def test_b():\n    pass\n", "tests/test_slow.py": ""}, "expect": "ALLOW"},
+    {"id": "pytest_select_file_options", "tool": "Bash",
+     "command": "python -m pytest tests -q --deselect-from-file /dev/null --select-from-file=tests/names.txt"
+                " --select-fail-on-missing",
+     "files": {"tests/test_a.py": "", "tests/names.txt": ""}, "expect": "ALLOW"},
+    {"id": "pytest_deselect_from_file_outside_prompts", "tool": "Bash",
+     "command": "python -m pytest tests --deselect-from-file /opt/x/names.txt",
+     "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
+    {"id": "pytest_select_from_file_outside_prompts", "tool": "Bash",
+     "command": "python -m pytest --select-from-file=/opt/x/names.txt", "expect": "PROMPT"},
+    {"id": "pytest_xdist_value_outside_prompts", "tool": "Bash",
+     "command": "python -m pytest -p no:xdist --testrunuid /opt/x", "expect": "PROMPT"},
     {"id": "yt_dlp_module_subtitles", "tool": "Bash",
      "command": "python -P -m yt_dlp --skip-download --write-subs -P .tmp/run -o clip"
                 " --print-to-file \"%(duration)s\" meta.txt \"https://example.com/watch?v=abc\"",
