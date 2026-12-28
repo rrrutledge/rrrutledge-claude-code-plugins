@@ -38,7 +38,7 @@ TRUSTED_COMMANDS = {
     # pyflakes takes only -h, -V and paths, and parses what it reads without running it.
     'pyflakes',
     'Read', 'readlink', 'realpath', 'rev', 'rmdir',
-    'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'stat', 'strings', 'systeminfo',
+    'seq', 'set', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'stat', 'strings', 'systeminfo',
     'tac', 'tail', 'tasklist', 'test', 'touch', 'tr', 'tree', 'tty', 'type',
     'uname', 'unexpand', 'uptime', 'users',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',

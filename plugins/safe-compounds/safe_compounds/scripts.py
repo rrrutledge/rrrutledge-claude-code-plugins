@@ -12,9 +12,9 @@ prompts, except where a rule BLOCKs the call and asks for a form it can check.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
 "Three decisions" says which findings block instead.
 
-(Enforcement blocks `python -c`, `node -e`, and code read from stdin, and asks for
-a .tmp/ file instead, which can be read and checked; other inline forms such as
-`node -p` are judged.)
+(Enforcement blocks some inline forms and code read from stdin, and asks for a
+.tmp/ file instead, which can be read and checked;
+`enforce.detect_inline_script` says which inline forms. The rest are judged.)
 
 `ask_ai_about_workflow_script` is the odd one out: it judges a Workflow tool's
 inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
@@ -217,11 +217,19 @@ _INTERPRETER_OPTIONS = {
 
 def takes_next_word(word, language):
     """True when the interpreter option `word` reads the word after it as its
-    value: a 'valued' option, a node preload, or a python bundle ending in `-W`
-    or `-X` (`-uX utf8`)."""
-    if language == 'python' and re.fullmatch(r'-[^-WX]*[WX]', word):
+    value: a 'valued' option, a node preload, python's
+    `--check-hash-based-pycs`, or a python bundle ending in `-W` or `-X`
+    (`-uX utf8`)."""
+    if language == 'python' and (word == '--check-hash-based-pycs' or re.fullmatch(r'-[^-WX]*[WX]', word)):
         return True
     return word in _INTERPRETER_OPTIONS[language]['valued'] or (language == 'node' and word in _NODE_PRELOADS)
+
+
+def first_operand_index(args, language):
+    """Where the interpreter's own options end: the index in `args` of the first
+    word that is no option and no option's value, else len(args)."""
+    return next((i for i, a in enumerate(args)
+                 if not a.startswith('-') and not (i and takes_next_word(args[i - 1], language))), len(args))
 
 
 # pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1).

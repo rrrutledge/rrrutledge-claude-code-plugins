@@ -1,6 +1,6 @@
 """Per-command safety checkers for commands that need more than name-trust:
 gh write-protection, curl destination rules, sed -i, package managers,
-start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod/mkdir).
+start launchers, and CWD-scoped file operations (cp/mv/touch/ln/link/chmod/mkdir).
 """
 import json
 import os
@@ -14,10 +14,10 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
+    from_folder, is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, local_script_path, overlaps_sensitive_read_path,
-    scratch_text,
+    resolve_against_cwd, scratch_text,
 )
 from .shell import (
     WILDCARDS, bash_words, find_redirections, get_subcommands, literal_words, shell_tokenize, split_options,
@@ -348,13 +348,16 @@ def is_runner_package_safe(words):
 # may carry; the first rule whose method and path match decides. A new write
 # of a shape the table already holds is a new rule, with no new code.
 ANY_FIELD = None
+ANY_BODY = 'any body'
 
 
 class ApiRule(NamedTuple):
     """One rule in a host's API write table. `path` is spelled with the host's
     `<placeholder>`s. `fields` is ANY_FIELD (each parameter passes the host's
-    own check) or {name: value regex} (each parameter one of these names,
-    given once unless it ends `[]`, its value matching in full). `allow=False` makes a match
+    own check), ANY_BODY (for `glab api`: as ANY_FIELD, and a JSON body from
+    `--input` passes too, each of its top-level keys judged as a field) or
+    {name: value regex} (each parameter one of these names, given once unless
+    it ends `[]`, its value matching in full). `allow=False` makes a match
     prompt, for a path under a broader rule further down. `why` says how the
     call is undone, or why it prompts."""
     methods: frozenset
@@ -393,7 +396,26 @@ def api_write_ok(rules, method, path, params, any_field_ok):
     return False
 
 
+def _body_params(name, value):
+    """The parameters one of a call's flags or fields sends: an `--input`
+    file's top-level keys, nothing for the header that says the body is JSON,
+    and otherwise the pair itself. A body the hook can't read stays an
+    `--input` pair, which no field check passes."""
+    if name == '--header' and re.fullmatch(r'content-type:\s*application/json', value, re.IGNORECASE):
+        return []
+    if name == '--input':
+        try:
+            body = json.loads(_sent_scratch_text(value) or '')
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            return [(key, item if isinstance(item, str) else json.dumps(item)) for key, item in body.items()]
+    return [(name, value)]
+
+
 def _api_params_ok(rule, params, any_field_ok):
+    if rule.fields == ANY_BODY:
+        return all(any_field_ok(*pair) for param in params for pair in _body_params(*param))
     if rule.fields is ANY_FIELD:
         return all(any_field_ok(name, value) for name, value in params)
     seen = set()
@@ -451,6 +473,10 @@ GH_API_WRITES = compile_api_rules([
       for switch in ('private-vulnerability-reporting', 'vulnerability-alerts', 'automated-security-fixes')),
     ApiRule(frozenset({'PATCH'}), 'user/repository_invitations/<n>', fields={},
             why='accepts an invitation to a repo, which you can leave later; a DELETE declines it, so that prompts'),
+    ApiRule(frozenset({'POST'}), 'repos/<owner>/<repo>/rulesets',
+            why='creates a ruleset, which only adds restrictions, and deleting it undoes. `gh ruleset` has no '
+                'create command. A PUT or DELETE on one can remove protection, so those prompt, as do '
+                'organization rulesets and GraphQL mutations'),
     ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
     *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
       for family in ('branches', 'labels', 'milestones', 'git/refs')),
@@ -461,10 +487,13 @@ GH_API_WRITES = compile_api_rules([
 ], GH_API_PLACEHOLDERS)
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
+    'agent-tasks:*', 'agents:*', 'at:*',
+    'codespace:*', 'completion:*', 'cs:*',
     'help:*',
     'issue:list', 'issue:status', 'issue:view',
     'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:create', 'repo:edit', 'repo:list',
-    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'run:list', 'run:view', 'run:watch',
+    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'rs:*', 'run:download', 'run:list', 'run:view', 'run:watch',
+    'version:*',
     'workflow:list', 'workflow:view',
 }
 
@@ -532,22 +561,33 @@ def set_written_beside(files):
     _written_beside = files
 
 
-# A query file's name that bash can't rewrite. A wrapper's command is rebuilt
-# with each word quoted, so the name itself has to rule that out. It holds no
-# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
-_PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
-
-
 def _left_unwritten(path):
     """True when no segment after the first counts as writing `path`
-    (`approve.files_written_by` says what counts). A GraphQL call
-    that isn't first fails too, since it is then one of those segments and
-    `files_written_by` can't vouch for it."""
+    (`approve.files_written_by` says what counts). A call that sends
+    a file and isn't first fails too, since it is then one of those segments
+    and `files_written_by` can't vouch for it."""
     if _written_beside is None:
         return False
     read = local_script_path(path)
     return not any(read and other and os.path.exists(read) and os.path.exists(other) and os.path.samefile(read, other)
                    for other in map(local_script_path, _written_beside))
+
+
+# A sent file's name that bash can't rewrite. A wrapper's command is rebuilt
+# with each word quoted, so the name itself has to rule that out. It holds no
+# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
+_PLAIN_SENT_FILE = re.compile(r'(?!.*\.\.)[\w./:-]+')
+
+
+def _sent_scratch_text(path):
+    """The text of a `.tmp` file the call sends, or None. The hook reads it
+    before bash runs the command, so the file passes only when the call leads
+    the command, every later segment is one `approve.files_written_by` accepts
+    as leaving the file alone (a pipeline runs them all at once), and its name
+    is plain."""
+    if not _PLAIN_SENT_FILE.fullmatch(path) or not _left_unwritten(path):
+        return None
+    return scratch_text(path)
 
 
 def _graphql_reads_only(flags):
@@ -556,16 +596,11 @@ def _graphql_reads_only(flags):
     from any other file, a variable, or --input is unseen here, so it prompts,
     and so does any other field that sends a file from outside `.tmp`.
 
-    The hook reads a query file before bash runs the command, so
-    `query=@<file>` passes only when the call leads the command, every later
-    segment is one `approve.files_written_by` accepts as leaving the file alone
-    (a pipeline runs them all at once), and the file's name is plain."""
+    `_sent_scratch_text` says when a query file passes."""
     for name, value in flags:
-        if name == '--field' and value.startswith('query=@'):
-            if not _PLAIN_QUERY_FILE.fullmatch(value):
-                return False
-            if not _left_unwritten(value.removeprefix('query=@')):
-                return False
+        if (name == '--field' and value.startswith('query=@')
+                and _sent_scratch_text(value.removeprefix('query=@')) is None):
+            return False
     params = _api_params('', flags)
     queries = [text for name, text in params if name == 'query']
     if not queries or any(text is None for _, text in params) or any(name == '--input' for name, _ in flags):
@@ -692,20 +727,23 @@ def is_gh_command_safe(seg):
 
 
 # ---------------------------------------------------------------- glab --------
-# The `glab api` flags read here. The rest stay unlisted, so they prompt:
-# --input, --form, --placeholder and --header can put text in a request, or
-# change how it is read, in a way the checks below don't see, and --hostname
-# sends it to another server. `--hostname gitlab.com`, GitLab's own public
+# The `glab api` flags read here. A flag that puts text in a request, or changes
+# how it is read, in a way the checks below don't see prompts: --form and
+# --placeholder. --input and --header prompt too, except that a write whose rule
+# takes ANY_BODY passes a JSON body from --input and its
+# `Content-Type: application/json` header (`_body_params`). --hostname sends the
+# request to another server, so it prompts. `--hostname gitlab.com`, GitLab's own public
 # server, is the exception `is_glab_command_safe` passes.
-_GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field'}
+_GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header'}
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
-                         | {'--output'})
+                         | {'--output', '--input'})
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
 # Every `glab api` flag that takes a value, the unlisted ones too, so reading a
 # call never takes a flag's value for the endpoint.
-_GLAB_API_READ_SHORT_VALUE_FLAGS = {**_GLAB_API_SHORT_VALUE_FLAGS, '-H': '--header'}
-_GLAB_API_READ_VALUE_FLAGS = (_GLAB_API_VALUE_FLAGS | set(_GLAB_API_READ_SHORT_VALUE_FLAGS)
-                              | {'--header', '--input', '--form', '--hostname', '--placeholder'})
+_GLAB_API_READ_VALUE_FLAGS = _GLAB_API_VALUE_FLAGS | {'--form', '--hostname', '--placeholder'}
+# The flags of a JSON body. `is_glab_command_safe` hands them to the write's
+# rule as parameters, which only an ANY_BODY rule passes.
+_GLAB_BODY_FLAGS = frozenset({'--input', '--header'})
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
 # A `glab api` path: <project> and <group> are an id or a percent-encoded path,
 # <label> a label's id or encoded name (a scoped label's `::` included), and
@@ -781,6 +819,19 @@ GLAB_API_WRITES = compile_api_rules([
                 'project in the group; every field the new-group rule leaves out stays out too'),
     ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks',
             why='adds a merge request dependency, which only holds a merge back, and deleting it undoes'),
+    # The counterparts of creating a GitHub ruleset. No `glab` command creates
+    # any of them. Group-level protections and GraphQL mutations prompt, and so
+    # do protected environments, which can grant deploy access (GitHub's
+    # environment PUT prompts too), and external status checks, which send merge
+    # request data to another server. Changing an existing setting (PATCH or
+    # PUT) prompts, since it can remove protection. Protected branches and tags
+    # prompt too, though GitHub's branch protection PUT is approved: where rules
+    # overlap GitLab applies the most permissive, so a new rule can grant push
+    # access, and pipelines on a protected ref receive protected CI/CD variables
+    # and runners, which deleting the rule can't take back.
+    *(ApiRule(_POST, f'projects/<project>/{setting}', fields=ANY_BODY,
+              why='adds a push rule or approval rule, which deleting undoes')
+      for setting in ('push_rule', 'approval_rules')),
 ], GLAB_API_PLACEHOLDERS)
 
 
@@ -792,7 +843,7 @@ def parse_glab_api(args, neutral=()):
 
 def read_glab_api(args):
     """read_api_call with glab's flags, the ones approval refuses included."""
-    return read_api_call(args, _GLAB_API_READ_SHORT_VALUE_FLAGS, _GLAB_API_READ_VALUE_FLAGS)
+    return read_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_READ_VALUE_FLAGS)
 
 
 def _has_quick_action(text):
@@ -1061,12 +1112,14 @@ def is_glab_command_safe(seg):
     if parsed is None or '://' in parsed[1] or (endpoint_glob and parsed[1] != endpoint_glob):
         return False
     method, endpoint, flags = parsed
+    body = [(name, value) for name, value in flags if name in _GLAB_BODY_FLAGS]
     if endpoint.strip('/') == 'graphql' or method in ('GET', 'HEAD'):
-        return ((endpoint.strip('/') != 'graphql' or _graphql_reads_only(flags))
+        return not body and ((endpoint.strip('/') != 'graphql' or _graphql_reads_only(flags))
                 and all(_glab_any_param_ok(name, text) for name, text in _api_params('', flags)))
     path, _, query = endpoint.partition('?')
     params = _api_params(query, flags)
-    return params is not None and api_write_ok(GLAB_API_WRITES, method, path.strip('/'), params, _glab_any_param_ok)
+    return params is not None and api_write_ok(GLAB_API_WRITES, method, path.strip('/'), params + body,
+                                               _glab_any_param_ok)
 
 
 # Read-only WMI verbs; everything else (call/delete/set/create/assoc) mutates.
@@ -1324,9 +1377,9 @@ def is_powershell_safe(seg):
 
 
 # ------------------------------------------------------------ taskkill --------
-# Viewer programs are approved by image name (below). A `/PID` target is
-# approved in two shapes, both proven via a live OS process-ancestry walk
-# rather than trusting the argument:
+# Programs in TASKKILL_ENDABLE_IMAGES are approved by image name (below).
+# Any other `/PID` target is approved in two shapes, both proven via a live OS
+# process-ancestry walk rather than trusting the argument:
 #   1. A drainer worker closing its own tab by killing the terminal's hosting
 #      process (see plugins/drainer/skills/drainer/engine/worker-core.md) -
 #      every PID equals this session's own tab host.
@@ -1335,12 +1388,12 @@ def is_powershell_safe(seg):
 #      every PID is a live descendant of this session's own claude.exe,
 #      confirmed by `procs.is_own_descendant` (ancestry walk + a creation-time
 #      check on each hop, to rule out a reused PID faking the chain).
-# A target is either a `/PID <n>` as above or `/IM <name>` naming a viewer in
-# TASKKILL_VIEWER_IMAGES, with `/T` `/F` as the only other flags. Closing a
-# viewer leaves its files on disk and loses at most an unsaved view edit (a
-# crop or filter). `/S`, `/U`, `/P`, `/FI`, a wildcard, any other image name,
-# or a PID that's neither the tab host nor a proven own descendant defers the
-# whole command to a manual prompt.
+# A target is a `/PID <n>` or an `/IM <name>`, with `/T` `/F` as the only other
+# flags. Beyond the two PID shapes above, `/IM`, or the `/PID` of a process
+# running it, may name a program in TASKKILL_ENDABLE_IMAGES, with `/T` only
+# where its entry allows it.
+# `/S`, `/U`, `/P`, `/FI`, a wildcard, or any other target defers the whole
+# command to a manual prompt.
 #
 # A PID absent from the live process table also passes: the target already
 # exited, so taskkill just prints "not found". Between the Stop-hook report and
@@ -1360,7 +1413,16 @@ def is_powershell_safe(seg):
 # simple variable expansion (and `for`/`while` loops) upstream and asks for a
 # `.tmp/` Python script instead.
 TASKKILL_NO_ARG_FLAGS = {'/t', '/f'}
-TASKKILL_VIEWER_IMAGES = {'photos.exe'}
+# Programs safe to force-end: image name -> whether `/T` (which also ends
+# whatever the program launched) is safe too.
+TASKKILL_ENDABLE_IMAGES = {
+    # A viewer: its files stay on disk, losing at most an unsaved view edit
+    # (a crop or filter).
+    'photos.exe': True,
+    # A sync client: its files stay on disk and the sync resumes when it
+    # starts again. What it launched may hold unsaved work.
+    'onedrive.exe': False,
+}
 
 
 def _normalize_taskkill_flag(flag):
@@ -1372,14 +1434,16 @@ def is_taskkill_safe(seg):
     if len(tokens) < 2:
         return False
     pids = []
-    viewers = 0
+    named = 0
+    tree = any(_normalize_taskkill_flag(token) == '/t' for token in tokens)
+    endable = {image for image, tree_safe in TASKKILL_ENDABLE_IMAGES.items() if tree_safe or not tree}
     i = 1
     while i < len(tokens):
         flag = _normalize_taskkill_flag(tokens[i])
         if flag == '/im':
-            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES:
+            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in endable:
                 return False
-            viewers += 1
+            named += 1
             i += 2
             continue
         if flag == '/pid':
@@ -1393,12 +1457,14 @@ def is_taskkill_safe(seg):
             continue
         return False
     if not pids:
-        return viewers > 0
+        return named > 0
     from . import procs
     host_pid = procs.self_tab_host_pid()
     for pid in pids:
         # is_absent goes last: a target can exit while the ancestry walk runs.
-        if not (pid == host_pid or procs.is_own_descendant(pid) or procs.is_absent(pid)):
+        if not (pid == host_pid or procs.is_own_descendant(pid)
+                or procs.image_name(pid) in endable
+                or procs.is_absent(pid)):
             log_debug(f"taskkill: PID {pid} not approved: {procs.ownership_gap(pid)}")
             return False
     return True
@@ -1447,21 +1513,25 @@ CWD_FILE_COMMAND_CONFIG = {
     'mv':    _COPY_VALUED,
     'cp':    _COPY_VALUED | {'--sparse', '--no-preserve'},
     'ln':    _COPY_VALUED,
+    'link':  set(),
     'touch': {'-r', '--reference', '-d', '--date', '-t', '--time'},
     'mkdir': {'-m', '--mode'},
     'chmod': {'--reference'},
 }
+_HAS_SOURCES = ('cp', 'mv', 'ln', 'link')
+# The long options _linked_paths reads for each command that can link.
+_LINK_SWITCHES = {'cp': {'--link', '--symbolic-link'}, 'ln': {'--symbolic', '--relative'}, 'link': set()}
 # A dash word holding one of these is a chmod mode (`-w`, `-Rx`), not a switch.
 _CHMOD_MODE_CHARS = set('rwxXstugoa,+=01234567')
 
 
 def file_operands(command, args):
     """(destinations, sources) of a CWD_FILE_COMMAND_CONFIG command's arguments.
-    cp/mv/ln write to the folder -t/--target-directory names, else to the last
+    cp/mv/ln/link write to the folder -t/--target-directory names, else to the last
     positional. touch/mkdir write every positional, and chmod every positional
     after the mode, which an option may already have given."""
     options, positionals = split_options(args, CWD_FILE_COMMAND_CONFIG[command])
-    if command in ('cp', 'mv', 'ln'):
+    if command in _HAS_SOURCES:
         folders = [value for name, value in options if name in _TARGET_DIRECTORY]
         if folders:
             return folders, positionals
@@ -1470,6 +1540,29 @@ def file_operands(command, args):
             name == '--reference' or name[1] in _CHMOD_MODE_CHARS for name, _ in options):
         positionals = positionals[1:]
     return positionals, []
+
+
+def _linked_paths(command, args, dests, sources):
+    """The files a command's links would name, or [] when it makes no link.
+    `ln` and `link` always link, and `cp` does with -l or -s.
+
+    `ln -s` without -r stores a relative source as written, and the system reads
+    it from the folder the link sits in. That folder is the destination when -t,
+    several sources or a trailing slash make it one. Otherwise it is the
+    destination or its parent, depending on what is on disk when `ln` runs, and
+    this returns the source as read from each."""
+    if command not in _LINK_SWITCHES:
+        return []
+    options, _ = split_options(args, CWD_FILE_COMMAND_CONFIG[command], _LINK_SWITCHES[command])
+    names = {name for name, _ in options}
+    if command == 'cp' and not names & {'-l', '--link', '-s', '--symbolic-link'}:
+        return []
+    if command != 'ln' or not names & {'-s', '--symbolic'} or names & {'-r', '--relative'}:
+        return sources
+    folders = list(dests)
+    if not (names & _TARGET_DIRECTORY or len(sources) > 1 or dests[0].endswith('/')):
+        folders.append(os.path.dirname(dests[0]) or '.')
+    return [from_folder(os.path.expanduser(src), f'{folder}/') for src in sources for folder in folders]
 
 
 def _dest_allowed(path):
@@ -1490,11 +1583,13 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/chmod/mkdir only when every path it writes passes
-    _dest_allowed; cp/mv/ln/mkdir may also write to a trusted destination dir.
-    mv removes its sources, so it also writes each one and the folder holding
-    it: the folder catches a link or a whole allowed folder that sits in a
-    read-only place. Every source must also come from a place it may be read
+    """Approve cp/mv/touch/ln/link/chmod/mkdir only when every path it writes passes
+    _dest_allowed; cp/mv/ln/link/mkdir may also write to a trusted destination dir.
+    mv removes its sources, and a later write through a link changes the file it
+    names (_linked_paths). So each source mv removes and each file a link names
+    needs write permission, as does the folder holding it: checking the folder
+    catches an existing link, or a whole allowed folder, that sits in a read-only
+    place. Every source must also come from a place it may be read
     (_source_allowed).
 
     The paths judged are the ones bash hands the program (bash_words), so `$HOME`
@@ -1506,27 +1601,30 @@ def check_cwd_file_command(seg, command):
     if not words or words[0].replace('.exe', '') != command:
         return False
 
-    dests, sources = file_operands(command, [unmark_wildcards(word) for word in words[1:]])
-    copies = command in ('cp', 'mv', 'ln')
+    args = [unmark_wildcards(word) for word in words[1:]]
+    dests, sources = file_operands(command, args)
+    copies = command in _HAS_SOURCES
     if not dests or copies and not sources:
         return False
+    linked = _linked_paths(command, args, dests, sources)
 
     if copies and len(dests) == 1 and is_null_device(dests[0]):
         # Content copied to /dev/null is discarded, never written or
         # exposed anywhere -- the source-location check exists to stop
         # sensitive files from landing somewhere readable, which can't
-        # happen here, so skip it. `mv` removes its source and `ln -f`
-        # replaces the device, so both prompt.
-        return command == 'cp'
+        # happen here, so skip it. `mv` removes its source, and `ln -f` and
+        # `cp -lf` replace the device, so those prompt.
+        return command == 'cp' and not linked
 
-    removed = sources if command == 'mv' else []
-    folders = [os.path.dirname(src.rstrip('/\\')) or '.' for src in removed]
-    for path in dests + removed + folders:
+    # A write through a link to the null device changes no file.
+    changed = sources if command == 'mv' else [path for path in linked if not is_null_device(path)]
+    folders = [os.path.dirname(os.path.normpath(resolve_against_cwd(path))).replace('\\', '/') for path in changed]
+    for path in dests + changed + folders:
         if not (_dest_allowed(path)
                 or (copies or command == 'mkdir') and is_path_within_trusted_destination(path)):
             log_debug(f"{command} would write outside allowed areas: {path}")
             return False
-    for src in sources:
+    for src in linked or sources:
         if not _source_allowed(src):
             log_debug(f"{command} source outside allowed areas: {src}")
             return False
