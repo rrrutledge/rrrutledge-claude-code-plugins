@@ -981,6 +981,14 @@ CASES = [
     {"id": "gh_api_contents_get_allowed", "tool": "Bash",
      "command": "gh api repos/o/r/contents/path/file.md", "expect": "ALLOW"},
 
+    # A server-side branch merge is blocked with the git form of the same merge.
+    {"id": "gh_api_branch_merge_blocked", "tool": "Bash",
+     "command": "gh api -X POST repos/o/r/merges -f base=trial -f head=feature/x", "expect": "BLOCK"},
+    {"id": "gh_api_branch_merge_implicit_post_blocked", "tool": "Bash",
+     "command": "gh api 'repos/{owner}/{repo}/merges' -f base=main -f head=feature", "expect": "BLOCK"},
+    {"id": "gh_api_fork_sync_prompts", "tool": "Bash",
+     "command": "gh api -X POST repos/o/r/merge-upstream -f branch=trial", "expect": "PROMPT"},
+
     # Taking one side of a conflict for the whole tree is blocked; naming the files is judged by the git spec.
     {"id": "git_checkout_ours_whole_tree_blocked", "tool": "Bash",
      "command": "git -C /etc/other checkout --ours -- .", "expect": "BLOCK"},
