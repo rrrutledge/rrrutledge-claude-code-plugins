@@ -319,12 +319,13 @@ def command_block(call):
 
 
 def match_text(call):
-    """The text a covers pattern must match in full (`settled_cover`): the refused segment for
-    Bash, the input as sorted one-line JSON for any other tool, and empty for an input cut short
-    at the length the hook records, since its text is not all there."""
+    """The text a covers pattern must match in full (`settled_cover`): for Bash the refused
+    segment without its surrounding whitespace, so a pattern matches wherever the segment sat
+    in the command; for any other tool the input as sorted one-line JSON; and empty for an input
+    cut short at the length the hook records, since its text is not all there."""
     tool_input = call.get('input') or {}
     if call.get('tool') == 'Bash':
-        return call.get('segment') or ''
+        return (call.get('segment') or '').strip()
     return '' if tool_input.get('truncated') else json.dumps(tool_input, sort_keys=True)
 
 
