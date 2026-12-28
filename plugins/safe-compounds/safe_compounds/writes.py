@@ -30,7 +30,7 @@ from . import ai
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
-    file_exists, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
+    climbs_out_of_link, file_exists, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
     is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 
@@ -189,13 +189,13 @@ def decide_write_edit(file_path):
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
 
     # A temp folder (paths.is_in_temp_location) is the place a temp-named file belongs, so it is
-    # approved ahead of the temp-name check. Both checks resolve `..` first, so `.tmp/../x` is read
-    # as the x it lands on.
+    # approved ahead of the temp-name check. Both checks collapse `..` first, so `.tmp/../x` is read
+    # as the x it lands on, and refuse one that climbs out of a link (paths.climbs_out_of_link).
     if is_in_temp_location(file_path):
         return 'allow', None
 
     resolved = os.path.normpath(resolve_against_cwd(file_path)).replace('\\', '/')
-    if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', resolved):
+    if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', resolved) and not climbs_out_of_link(file_path):
         return 'allow', None
 
     # The hook's own machine-local config (config.py) is this plugin's file: the one file, by exact

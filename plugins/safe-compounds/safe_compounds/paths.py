@@ -75,9 +75,47 @@ def from_folder(path, folder):
     return os.path.join(folder, path)
 
 
+def climbs_out_of_link(path):
+    """True if a `..` in `path` reaches a different folder on disk than the
+    text says, because the folder before it is a link.
+
+    The system follows the link before the `..`, while some programs drop
+    `link/..` as text first. On Windows a relative or /c/... path given to a Git
+    Bash program does the former, and a C:/... path or a native program such as
+    git the latter. So no one place can be named for such a path, and every
+    check that approves by place refuses it. A folder merely spelled through a
+    link, the working directory included, doesn't count while the `..` stays
+    inside it. Neither does a link to a file, which no `..` can follow. A
+    wildcard or brace group before the `..` could name a link, so it counts."""
+    if '..' not in re.split(r'[\\/]+', path):
+        return False
+    if path.startswith('/tmp/'):
+        path = _convert_msys_tmp('/tmp') + path[4:]  # it leaves a path with `..` alone
+    drive, rest = os.path.splitdrive(_on_disk(path))
+    place, wildcard = drive + os.sep, False
+    for name in re.split(r'[\\/]+' if os.name == 'nt' else '/+', rest):
+        if name in ('', '.'):
+            continue
+        if name != '..':
+            place = os.path.join(place, name)
+            wildcard = wildcard or (re.search(r'[*?\[{]', name) and not os.path.exists(place))
+            continue
+        if wildcard:
+            return True
+        above = os.path.dirname(place)
+        real_above = os.path.dirname(os.path.realpath(place))
+        if os.path.isdir(place) and os.path.normcase(os.path.realpath(above)) != os.path.normcase(real_above):
+            return True
+        place = above
+    return False
+
+
 def path_under(path, base, *, resolve_cwd=True):
-    """True if `path` equals or is nested within `base` directory."""
+    """True if `path` equals or is nested within `base` directory. False for a
+    path that climbs_out_of_link."""
     try:
+        if climbs_out_of_link(path):
+            return False
         if resolve_cwd:
             path = _abs_against_cwd(path)
         path_norm = _canonical(path)
@@ -174,8 +212,8 @@ def overlaps_sensitive_read_path(path):
     one (`~`, `cp -r ~/Documents`), with a glob matching any name it could
     (`~/.ss*`, `~/.{ssh,aws}`). Compared folder by folder, so a glob that might
     match counts; a brace group is read as `*`, and one holding a `~` or `/`
-    could name any folder."""
-    if re.search(r'\{[^}]*[~/]', path):
+    could name any folder. A path that climbs_out_of_link could reach one too."""
+    if re.search(r'\{[^}]*[~/]', path) or climbs_out_of_link(path):
         return True
     while (flat := re.sub(r'\{[^{}]*\}', '*', path)) != path:  # innermost first, for nesting
         path = flat
@@ -440,6 +478,8 @@ def _session_made_worktree(folder):
 
 def is_path_within_git_worktree(path):
     """True if `path` is within a worktree declared in this compound command."""
+    if climbs_out_of_link(path):
+        return False
     try:
         path_norm = _canonical(path)
         for wt in _pending_worktree_paths:
@@ -520,6 +560,13 @@ def local_script_path(filename):
     return os.path.normpath(path)
 
 
+def local_path_in_place(filename):
+    """local_script_path, or None too for a path that climbs_out_of_link: for a
+    caller that approves by where the mapped path sits or what it holds, since
+    the mapping drops the `..`."""
+    return None if climbs_out_of_link(filename) else local_script_path(filename)
+
+
 def is_script_missing(filename):
     """True only when `filename` names one local path with nothing at it.
 
@@ -539,7 +586,7 @@ def read_script_file(filename):
     """Return a script file's text, or None when it can't be read."""
     path = filename
     try:
-        path = local_script_path(filename)
+        path = local_path_in_place(filename)
         if path is None:
             return None
         with open(path, 'r', encoding='utf-8') as f:
@@ -605,6 +652,8 @@ def is_in_system_temp(path):
 def is_in_temp_location(path):
     """True if `path` is in a temp folder: a `.tmp` folder anywhere, the
     Claude jobs dir, or system temp."""
+    if climbs_out_of_link(path):
+        return False
     return is_within_any_tmp_dir(path) or is_within_claude_jobs_dir(path) or is_in_system_temp(path)
 
 
@@ -648,15 +697,16 @@ def git_work_tree_top(path, keep_last=False):
     folder, a folder above it, a drive root, or inside a trusted destination
     folder (~/Downloads and the config extras): Write/Edit and cp take a new
     file there, a `.git` marker included, so a marker there proves nothing.
-    None too for a path bash would expand (a variable or glob), a POSIX root
-    this process can't map, and a name Windows could open as another one (an
-    8.3 short name such as GIT~1, or a trailing dot or space).
+    None too for a path bash would expand (a variable or glob), one that
+    climbs_out_of_link, a POSIX root this process can't map, and a name
+    Windows could open as another one (an 8.3 short name such as GIT~1, or a
+    trailing dot or space).
     Making a repo is a write: git's `new_repo` role (specs/git.json) lets
     `git init`, `clone` and `worktree add` make one only in the working
     directory or a trusted location, so a command can't turn another folder
     into a work tree. `clone` may also make a GitHub repo's own checkout
     (is_dev_checkout)."""
-    if re.search(r'[$%*?\[{`]', path):
+    if re.search(r'[$%*?\[{`]', path) or climbs_out_of_link(path):
         return None
     real = real_path_keep_last(path)
     if not real:
@@ -689,7 +739,7 @@ def is_dev_checkout(path, source):
     clones only into a new or empty folder, so a clone there replaces nothing."""
     match = _GITHUB_REPO.fullmatch(source)
     real = real_path_keep_last(path)
-    if not match or not real or match[2].endswith('.'):
+    if not match or not real or match[2].endswith('.') or climbs_out_of_link(path):
         return False
     owner_folder, repo = os.path.split(os.path.realpath(real))
     dev, owner = os.path.split(owner_folder)
@@ -865,9 +915,8 @@ def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
     trusted location). A `$`, `%` or leading `~` is literal to the program
     while the location check expands it, and a second `:` (beyond a drive
     letter's) or a `;`, node's separator on Windows, can name another folder,
-    so each fails. So does a `..` part: the location check follows a link
-    before it, while node drops it as text, so the two can read different
-    folders."""
+    so each fails. So does any `..` part, since node drops `link/..` as text
+    (climbs_out_of_link)."""
     if (re.search(r'[$%;]|^~', folder) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', folder)
             or '..' in re.split(r'[/\\]', folder)):
         return False

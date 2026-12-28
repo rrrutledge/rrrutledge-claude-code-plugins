@@ -9,7 +9,7 @@ import os
 import re
 import shlex
 
-from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_script_path
+from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_path_in_place
 from .shell import WILDCARDS, bash_words, raw_words, shell_tokenize, unmark_wildcards
 
 # Quoting, expansions, other pattern forms, operators, and assignments all change
@@ -55,7 +55,7 @@ def trusted_matches(pattern, recursive=False):
     if not found or len(found) > _MAX_MATCHES:
         return None
     for path in found:
-        local = local_script_path(path)
+        local = local_path_in_place(path)
         # A name starting with `-` would reach the program as an option.
         if path.startswith('-') or local is None or not is_in_trusted_location(local):
             return None

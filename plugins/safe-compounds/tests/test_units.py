@@ -9,6 +9,8 @@ import tempfile
 
 import pytest
 
+from _runner import make_folder_link
+
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(TESTS_DIR)
 sys.path.insert(0, PLUGIN_DIR)
@@ -25,6 +27,7 @@ from safe_compounds.commands import (  # noqa: E402
     is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
     is_taskkill_safe, check_cwd_file_command, _curl_has_write_flag,
 )
+from safe_compounds.engine import Call  # noqa: E402
 from safe_compounds.paths import is_safe_read_location, path_under  # noqa: E402
 from safe_compounds import paths  # noqa: E402
 from safe_compounds import commands  # noqa: E402
@@ -649,7 +652,7 @@ class TestGitEngine:
         monkeypatch.setenv('USERPROFILE', str(home))
         url = 'https://github.com/o/r'
         assert paths.is_dev_checkout('~/Dev/o/r', url)
-        _link(tmp_path / 'elsewhere', home / 'Dev' / 'o' / 'r')
+        make_folder_link(tmp_path / 'elsewhere', home / 'Dev' / 'o' / 'r')
         assert not paths.is_dev_checkout('~/Dev/o/r', url)
 
     @pytest.mark.parametrize('command', [
@@ -2067,14 +2070,65 @@ def _git(*args):
                    check=True, capture_output=True)
 
 
-def _link(target, link):
-    try:
-        os.symlink(target, link, target_is_directory=True)
-    except OSError:
-        if os.name != 'nt':
-            pytest.skip('this machine cannot create symlinks')
-        import _winapi
-        _winapi.CreateJunction(str(target), str(link))
+class TestClimbsOutOfLink:
+    @pytest.fixture(autouse=True)
+    def folders(self, tmp_path, monkeypatch):
+        """repo/a/b/d links to away/x/y, and `spelled` links to repo."""
+        (tmp_path / 'repo' / 'a' / 'b').mkdir(parents=True)
+        (tmp_path / 'away' / 'x' / 'y').mkdir(parents=True)
+        make_folder_link(tmp_path / 'away' / 'x' / 'y', tmp_path / 'repo' / 'a' / 'b' / 'd')
+        make_folder_link(tmp_path / 'repo', tmp_path / 'spelled')
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / 'repo'))
+        self.root = tmp_path
+
+    @pytest.mark.parametrize('path', [
+        'a/b/d/..', 'a/b/d/../f', 'a/b/d/./../f', 'a/b/d//../f', 'a/b/d/new/../../f', 'a/../a/b/d/../f', 'a/b/*/../f', 'a/b/[a-e]/../f', 'a/b/{d,x}/../f',
+    ])
+    def test_leaves_the_link(self, path):
+        assert paths.climbs_out_of_link(path)
+        assert paths.climbs_out_of_link(f'{self.root.as_posix()}/repo/{path}')
+        assert not path_under(path, str(self.root))
+
+    @pytest.mark.parametrize('path', [
+        'a/b/d', 'a/b/d/f', 'a/b/../f', 'a/b/d/new/../f', 'missing/../f', '../away/f', '..', '/..', 'a..b/f',
+    ])
+    def test_stays_where_the_text_says(self, path):
+        assert not paths.climbs_out_of_link(path)
+
+    def test_brackets_in_a_real_folder_name(self):
+        (self.root / 'repo' / '[id]').mkdir()
+        assert not paths.climbs_out_of_link('[id]/../f')
+        assert not paths.climbs_out_of_link('[id]/new/../f')
+
+    def test_link_to_a_file(self):
+        """`ln -sf ../f a/f` run again reads its source as a/f/../f, with a/f a link by then."""
+        (self.root / 'repo' / 'f').write_text('x')
+        try:
+            os.symlink('../f', self.root / 'repo' / 'a' / 'f')
+        except OSError:
+            pytest.skip("this account can't make symlinks")
+        assert not paths.climbs_out_of_link('a/f/../f')
+
+    def test_working_directory_spelled_through_a_link(self, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(self.root / 'spelled'))
+        assert paths.is_path_within_cwd('a/b/../f')
+        assert not paths.climbs_out_of_link('a/../../away/f')
+
+    @pytest.mark.skipif(os.name != 'nt', reason='drive letters are a Windows form')
+    def test_msys_spelling(self):
+        drive, rest = os.path.splitdrive(self.root.as_posix())
+        assert paths.climbs_out_of_link(f'/{drive[0].lower()}{rest}/repo/a/b/d/../f')
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts /tmp on user temp')
+    def test_msys_tmp(self, monkeypatch):
+        monkeypatch.setenv('TMP', str(self.root))
+        assert paths.climbs_out_of_link('/tmp/repo/a/b/d/../f')
+        assert not paths.climbs_out_of_link('/tmp/repo/a/b/../f')
+
+    def test_git_folder_keeps_the_dots(self):
+        call = Call()
+        call.chdirs = ['a/b/d/..']
+        assert not paths.is_path_within_cwd(call.folder())
 
 
 class TestThrowawayClone:
@@ -2196,14 +2250,14 @@ class TestGitWorkTreeIsTrusted:
         repo = self._repo(tmp_path / 'other')
         outside = tmp_path / 'downloads'
         outside.mkdir()
-        _link(outside, repo / 'deps')
+        make_folder_link(outside, repo / 'deps')
         assert paths.is_in_trusted_location(str(repo / 'deps' / 'install.js')) is False
 
     def test_link_out_of_repo_is_judged_where_it_lands(self, tmp_path):
         repo = self._repo(tmp_path / 'other')
         outside = tmp_path / 'downloads'
         outside.mkdir()
-        _link(outside, repo / 'deps')
+        make_folder_link(outside, repo / 'deps')
         assert paths.is_in_trusted_location(str(repo / 'deps')) is False
         assert paths.is_in_trusted_location(str(repo / 'deps' / 'x.py')) is False
         assert paths.is_in_git_work_tree(str(repo / 'deps'), keep_last=True) is True

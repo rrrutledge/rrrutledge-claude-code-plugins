@@ -7,6 +7,7 @@ Each case is the hook's input plus the decision it is expected to produce:
             against per-run fixture dirs
   cwd     - "git" (dir with .git) or "plain"; default "git"
   files   - optional {relpath: content} created under the working dir first
+  links   - optional {relpath: target folder} linked under the working dir first
   expect  - "ALLOW" (auto-approve), "BLOCK" (deny + rewrite message), or
             "PROMPT" (defer to a manual prompt)
 
@@ -1908,6 +1909,37 @@ CASES = [
      "files": {"../other/.git/HEAD": "x"}, "expect": "PROMPT"},
     {"id": "ln_s_folder_in_other_repo", "tool": "Bash", "command": "ln -s ../other/node_modules node_modules",
      "files": {"../other/.git/HEAD": "x"}, "expect": "ALLOW"},
+    # `a/b/d/../..` reads as `a`, while the system follows the link and lands in home (paths.climbs_out_of_link).
+    {"id": "cp_dotdot_out_of_link", "tool": "Bash", "command": "cp f a/b/d/../../Documents/a.txt",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "touch_dotdot_out_of_link", "tool": "Bash", "command": "touch a/b/d/../../Documents/a.txt",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "tee_dotdot_out_of_link", "tool": "Bash", "command": "ls | tee .tmp/d/../../Documents/a.txt",
+     "links": {".tmp/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "rm_dotdot_out_of_link", "tool": "Bash", "command": "rm a/b/d/../../Documents/a.txt",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "rm_dotdot_out_of_link_to_git_dir", "tool": "Bash", "command": "rm -rf a/d/../refs",
+     "links": {"a/d": "{CWD}/.git/objects"}, "expect": "PROMPT"},
+    {"id": "git_worktree_dotdot_out_of_link", "tool": "Bash", "command": "git worktree add a/b/d/../../wt main",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "venv_dotdot_out_of_link", "tool": "Bash", "command": "python -m venv a/b/d/../../venv",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "node_test_dotdot_out_of_link", "tool": "Bash", "command": "node --test \"a/d/../*.test.js\"",
+     "files": {"a/x.test.js": "", "../home/Downloads/x.test.js": ""}, "links": {"a/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "write_dotdot_out_of_link", "tool": "Write", "file_path": "{CWD}/a/b/d/../../Documents/a.txt",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "home_files": {"Documents/k": "x"}, "expect": "PROMPT"},
+    {"id": "cp_source_dotdot_out_of_link", "tool": "Bash", "command": "cp a/b/d/../../.ssh/id_rsa .tmp/k",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "ln_s_relative_from_linked_folder", "tool": "Bash", "command": "ln -s ../../Documents/a.txt a/b/d/y",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "ln_sfn_again_over_folder_link", "tool": "Bash", "command": "ln -sfn ../shared a/shared",
+     "links": {"a/shared": "{CWD}/shared"}, "expect": "ALLOW"},
+    {"id": "ln_sf_into_folder_link", "tool": "Bash", "command": "ln -sf ../shared a/shared",
+     "links": {"a/shared": "{HOME}/Downloads/x"}, "expect": "PROMPT"},
+    {"id": "cp_dotdot_below_link", "tool": "Bash", "command": "cp f a/b/d/sub/../a.txt",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "ALLOW"},
+    {"id": "cp_dotdot_beside_link", "tool": "Bash", "command": "cp f a/b/../a.txt",
+     "links": {"a/b/d": "{HOME}/Downloads/x"}, "expect": "ALLOW"},
     # `ln -s` keeps a relative path as written, and it is read from the link's folder.
     {"id": "ln_into_downloads", "tool": "Bash", "command": "ln a.txt ~/Downloads/", "expect": "ALLOW"},
     {"id": "ln_sr_into_downloads", "tool": "Bash", "command": "ln -sr a.txt ~/Downloads/", "expect": "ALLOW"},

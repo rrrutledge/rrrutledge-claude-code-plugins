@@ -211,7 +211,7 @@ def _writable_target(target, chdir):
     doesn't pass."""
     if not target or _SHELL_EXPANDS.search(chdir + target):
         return False
-    path = os.path.normpath(os.path.join(chdir, target))
+    path = os.path.join(chdir, target)
     return is_path_within_cwd(path) or is_in_trusted_location(path)
 
 

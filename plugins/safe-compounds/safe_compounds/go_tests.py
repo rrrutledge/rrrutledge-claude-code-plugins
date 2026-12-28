@@ -23,7 +23,7 @@ import subprocess
 from pathlib import Path
 
 from .log import log_debug
-from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd, local_script_path
+from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd, local_path_in_place
 from .scripts import command_words
 
 _GO_BARE_FLAGS = {'-race', '-v', '-short', '-json', '-failfast', '-cover'}
@@ -52,7 +52,7 @@ def _stays_in_repo_code(directory):
     """True when `directory` is in a git work tree, under the working directory or in a
     trusted location (paths.is_in_trusted_location), and that whole repo holds only build
     inputs git tracks."""
-    path = local_script_path(directory)
+    path = local_path_in_place(directory)
     if path is None or not os.path.isdir(path):
         return False
     if not (is_path_within_cwd(path) or is_in_trusted_location(path)):

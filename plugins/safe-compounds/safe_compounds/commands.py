@@ -14,7 +14,8 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    HOME_FOLDER_VARIABLES, assigned_vars, from_folder, is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
+    HOME_FOLDER_VARIABLES, assigned_vars, climbs_out_of_link, from_folder, is_admin_only_program, is_in_trusted_location, is_null_device,
+    is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, local_script_path, names_scratch_file, overlaps_sensitive_read_path,
     resolve_against_cwd, scratch_text,
@@ -1593,7 +1594,8 @@ def _linked_paths(command, args, dests, sources):
     it from the folder the link sits in. That folder is the destination when -t,
     several sources or a trailing slash make it one. Otherwise it is the
     destination or its parent, depending on what is on disk when `ln` runs, and
-    this returns the source as read from each."""
+    this returns the source as read from each. With -n, a destination that links
+    to a folder is replaced, so only its parent counts."""
     if command not in _LINK_SWITCHES:
         return []
     options, _ = split_options(args, CWD_FILE_COMMAND_CONFIG[command], _LINK_SWITCHES[command])
@@ -1604,7 +1606,9 @@ def _linked_paths(command, args, dests, sources):
         return sources
     folders = list(dests)
     if not (names & _TARGET_DIRECTORY or len(sources) > 1 or dests[0].endswith('/')):
-        folders.append(os.path.dirname(dests[0]) or '.')
+        parent = os.path.dirname(dests[0]) or '.'
+        replaced = names & {'-n', '--no-dereference'} and climbs_out_of_link(f'{dests[0]}/..')
+        folders = [parent] if replaced else [*folders, parent]
     return [from_folder(os.path.expanduser(src), f'{folder}/') for src in sources for folder in folders]
 
 
@@ -1691,7 +1695,8 @@ def is_output_redirection_safe(segment):
             return False
         if is_null_device(target):
             continue
-        # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.
+        # The path checks collapse `..`, so `.tmp/../x` is judged as the x it lands on,
+        # and refuse one that climbs out of a link (paths.climbs_out_of_link).
         if not (is_path_within_cwd(target) or is_in_trusted_location(target)):
             return False
     return True
