@@ -32,6 +32,13 @@
   "ffmpeg": {
     "paths_inside_repo": true
   },
+  "fltmc": {
+    "subcommands": [
+      "filters",
+      "instances",
+      "volumes"
+    ]
+  },
   "gcc": {
     "at_files": true,
     "paths_inside_repo": true,

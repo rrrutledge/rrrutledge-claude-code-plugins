@@ -1024,5 +1024,41 @@
   "tool": "Bash",
   "command": "nm -C build/app.o",
   "expect": "ALLOW"
+ },
+ {
+  "id": "rule_fltmc_allow_1",
+  "tool": "Bash",
+  "command": "fltmc filters",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_fltmc_allow_2",
+  "tool": "Bash",
+  "command": "fltmc volumes",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_fltmc_allow_3",
+  "tool": "Bash",
+  "command": "fltmc instances",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_fltmc_prompt_1",
+  "tool": "Bash",
+  "command": "fltmc unload SomeFilter",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_fltmc_prompt_2",
+  "tool": "Bash",
+  "command": "fltmc load SomeFilter",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_fltmc_prompt_3",
+  "tool": "Bash",
+  "command": "fltmc detach SomeFilter C:",
+  "expect": "PROMPT"
  }
 ]
