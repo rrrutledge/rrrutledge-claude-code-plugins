@@ -35,7 +35,10 @@ When the change needs the same edit in several places that each hold their own c
 Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
-The new code decides from the artifact a decision is about, what landed, before any record of the process that produced it.
+The new code decides from the result a decision is about, read from the system that holds or settles it, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
+Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
+Where the system could give more than one result, the code works out each one and decides on them all.
+Size is compared only between designs that decide from the result.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
@@ -70,7 +73,7 @@ A report, digest, or review list of what the automation did on its own, for Russ
 
 Read the note, then report each of these:
 
-- **A bigger design.** The note's design is several times your sketch's size, or adds stored state other than a value Step 1 says to save, refs, files, config, tracking, a report for Russell to read, a model call, a read of a process record, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
+- **A bigger design.** The note's design is several times your sketch's size, or adds stored state other than a value Step 1 says to save, refs, files, config, tracking, a report for Russell to read, a model call, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
   Name your sketch and the lines it saves.
 - **A constraint Russell never stated.** A requirement that is the session's inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
   A requirement the note sources to a brief, handoff, plan, or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
@@ -79,6 +82,8 @@ Read the note, then report each of these:
 - **An exception where the original should change.** The design works around an existing rule or default, with an exception, an override, or a sentence that switches it off, where Step 1 rewords the original; or it changes one, or adds a separate exception to one, and the note has no answer from Russell on it.
   A fix you propose for another finding is held to this too: when the fix goes against an existing rule, report that rule here.
   Quote the original and where it lives, name the case it gets wrong, and give your revised wording.
+- **A check on the route.** A check, or the concept it is named by, is about how a result comes about, against Step 1's rule that the code decides from the result.
+  Name the result, how the code reads it from the system, and two routes to that same result that the design answers differently.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
@@ -122,7 +127,7 @@ Read the note, then report each of these:
 
 Every change is held to one feature per need, one way per technical job, and one source per piece of information across the whole project, whether or not Russell says so.
 
-When your sketch turns out bigger than the note's design, the note's design wins on size; say so, and report every other finding as usual.
+When your sketch turns out bigger than the note's design, by Step 1's rule on which designs compare on size, the note's design wins on size; say so, and report every other finding as usual.
 
 ## Output
 
