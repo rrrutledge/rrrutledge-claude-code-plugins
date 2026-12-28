@@ -1747,8 +1747,9 @@ def _start_targets(args):
 
 def _app_path(name):
     """The file Windows' `App Paths` registry key names for `name`, or None. The
-    machine-wide entry comes first, since only an install in an admin-only
-    folder runs unprompted by its path."""
+    machine-wide entry comes first, since an install in an admin-only folder
+    runs unprompted by its path (runs_unvetted_copy in approve.py says what
+    else does)."""
     try:
         import winreg
     except ImportError:

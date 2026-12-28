@@ -1,8 +1,8 @@
 name: safe-compounds-test
 
-# Reports on every pull request, so branch protection can require it: a workflow that a `paths` filter
+# Reports on every pull request, so main's ruleset can require it: a workflow that a `paths` filter
 # skips never reports. One job, so the check is pending from the start and nothing merges ahead of the tests.
-# Requiring it also needs a way past the rule for version-bump.yml, whose push to main carries no check.
+# version-bump.yml pushes to main without a pull request, so it reports this check on its own commit.
 on:
   pull_request:
   # Two pull requests can each pass alone and fail together.

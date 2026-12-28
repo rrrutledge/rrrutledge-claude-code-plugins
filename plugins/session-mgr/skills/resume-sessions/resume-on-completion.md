@@ -14,7 +14,7 @@ It fires the moment it becomes true.
 At the launch, a session whose own next step reports or builds on the launched work is blocked on that session from the launch on.
 After the launch, once a running session's work becomes the prerequisite of this session's next step (a `--keep-open` side quest included), this session is blocked from that turn on; hand that session the resume command by the by-hand path (steps 1 and 2 below), record the paper trail (step 3), and close paused (step 4).
 Russell's own steps that queue behind the blocking work come back with the resume, so this session closes paused with them still ahead.
-A Russell-only step inside the launched session is that session's to wait on, so that session stays open for it (or parks it per `/session-mgr:phone-mode`) and this one closes paused.
+A Russell-only step inside the launched session is that session's to wait on, so that session stays open for it (or parks it per `/session-mgr:modes`) and this one closes paused.
 A step of his that waits on your own work, or that he puts off to later, comes back to you on its own `Russell still to do:` line in that session's report.
 
 Reach for resume-on-completion only when a **specific, identifiable session** is doing the blocking work, so there is an exact session to resume against:

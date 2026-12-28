@@ -1773,6 +1773,22 @@ CASES = [
     {"id": 'notepad_glob', "tool": "Bash", "command": 'notepad *.txt', "expect": "PROMPT"},
     {"id": 'start_notepad_blocks', "tool": "Bash", "command": 'start "" notepad "C:\\\\Users\\\\me\\\\app\\\\secrets.properties"', "expect": "BLOCK"},
     {"id": 'start_notepad_exe_folder_switch_blocks', "tool": "Bash", "command": 'start //d . notepad.exe a.txt', "expect": "BLOCK"},
+    {"id": 'onedrive_shutdown', "tool": "Bash", "command": 'OneDrive.exe //shutdown', "expect": "ALLOW"},
+    {"id": 'onedrive_shutdown_full_path', "tool": "Bash",
+     "command": '"/c/Program Files/Microsoft OneDrive/OneDrive.exe" //shutdown; sleep 15', "expect": "ALLOW"},
+    {"id": 'onedrive_background', "tool": "Bash", "command": 'OneDrive.exe //background &', "expect": "ALLOW"},
+    {"id": 'onedrive_user_install', "tool": "Bash",
+     "command": '"{HOME}/AppData/Local/Microsoft/OneDrive/OneDrive.exe" //shutdown; sleep 15', "expect": "ALLOW"},
+    {"id": 'onedrive_user_install_reset', "tool": "Bash",
+     "command": '"{HOME}/AppData/Local/Microsoft/OneDrive/OneDrive.exe" //reset', "expect": "PROMPT"},
+    {"id": 'onedrive_other_user_folder', "tool": "Bash",
+     "command": '"{HOME}/Downloads/OneDrive.exe" //shutdown', "expect": "PROMPT"},
+    {"id": 'onedrive_single_slash_shutdown', "tool": "Bash",
+     "command": '/c/Users/me/AppData/Local/Microsoft/OneDrive/OneDrive.exe /shutdown', "expect": "BLOCK"},
+    {"id": 'onedrive_single_slash_background', "tool": "Bash", "command": 'onedrive /background', "expect": "BLOCK"},
+    {"id": 'onedrive_reset', "tool": "Bash", "command": 'OneDrive.exe //reset', "expect": "PROMPT"},
+    {"id": 'onedrive_bare', "tool": "Bash", "command": 'OneDrive.exe', "expect": "PROMPT"},
+    {"id": 'onedrive_two_switches', "tool": "Bash", "command": 'OneDrive.exe //shutdown //reset', "expect": "PROMPT"},
     {"id": "wt_exe_fullpath_launch_session", "tool": "Bash",
      "command": ('"{HOME}/AppData/Local/Microsoft/WindowsApps/wt.exe" -w 0 new-tab -d "{CWD}" '
                  '--title "x" powershell -NoExit -NoProfile -File '
@@ -2943,6 +2959,13 @@ CASES = [
      "home_files": {"Dev/keep": "x"}, "cwd": "plain", "expect": "BLOCK"},
     {"id": "write_new_bracket_folder_in_other_repo", "tool": "Write", "file_path": "{CWD}/../other/app/[id]/page.tsx",
      "files": {"../other/.git/HEAD": "x"}, "cwd": "plain", "expect": "PROMPT"},
+
+    # --- arp: listing and made-up switches run, table writes prompt in every spelling
+    {"id": "arp_slash_list", "tool": "Bash", "command": "arp //a -N 192.0.2.1", "expect": "ALLOW"},
+    {"id": "arp_made_up_switch", "tool": "Bash", "command": "arp -zz", "expect": "ALLOW"},
+    {"id": "arp_git_bash_delete", "tool": "Bash", "command": "arp //d 192.0.2.1", "expect": "PROMPT"},
+    {"id": "arp_upper_delete", "tool": "Bash", "command": "arp -D 192.0.2.1", "expect": "PROMPT"},
+    {"id": "arp_slash_add", "tool": "Bash", "command": "arp /S 192.0.2.1 00-11-22-33-44-55", "expect": "PROMPT"},
 
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},

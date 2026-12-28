@@ -17,8 +17,8 @@ Read the shared brain → situational-check → DO the action → contact the pe
 **You and Russell are one unit working this item - reason about "us," not "you" vs. "him."**
 The question at every step is: is there something for *us* to do?
 Work-for-us lives in exactly two places: an **incoming triage source** (an unread email, an unread Slack/Teams message, a card not yet promoted to a worker session) or an **open worker session**.
-Apart from work phone mode parked (`/session-mgr:phone-mode`), a Trello card's only three jobs are tracking that a *third party* owes the next move ("Waiting on someone else", step 6), backing up a paused session's resume ("Blocked on another in-flight session's work", step 6), and holding a source's incoming items back purely for lack of open-session capacity (job-search outreach cards).
-The session stays open until your part and Russell's part are both actually finished (after a phone-mode park, `/session-mgr:phone-mode` decides whether it stays open).
+Apart from work a mode parked (`/session-mgr:modes`), a Trello card's only three jobs are tracking that a *third party* owes the next move ("Waiting on someone else", step 6), backing up a paused session's resume ("Blocked on another in-flight session's work", step 6), and holding a source's incoming items back purely for lack of open-session capacity (job-search outreach cards).
+The session stays open until your part and Russell's part are both actually finished (after a mode parks its work, `/session-mgr:modes` decides whether it stays open).
 
 ## Sending
 This section is the drainer's one statement of when anything goes out; every other drainer file points here.
@@ -209,16 +209,16 @@ A session that dies mid-task is resumed by the **orphan-sessions** provider what
 Once the item is cleared, its source no longer tracks it: step 6 says how each kind of unfinished work is carried.
 
 ## Close silently
-Every item you resolve without surfacing it to Russell closes this way, at once, unless it has a §7 suggestion to put to him: a pointer re-triaged to fyi or junk (§2b), a content re-triage to fyi (§2c), a situational no-op close (nothing to do right now), standing down for a live peer already on the same work when your source cleared at capture (§2), an item already over at its source when you wake from a wait (§2), a phone-mode park that closes the session, completed work that left nothing for Russell (§6a), and an `auto-handle` item (`engine/auto-handle.md`).
+Every item you resolve without surfacing it to Russell closes this way, at once, unless it has a §7 suggestion to put to him: a pointer re-triaged to fyi or junk (§2b), a content re-triage to fyi (§2c), a situational no-op close (nothing to do right now), standing down for a live peer already on the same work when your source cleared at capture (§2), an item already over at its source when you wake from a wait (§2), a mode's park that closes the session, completed work that left nothing for Russell (§6a), and an `auto-handle` item (`engine/auto-handle.md`).
 
-1. **CLEAR the source item** per your provider's CLEAR op, unless §2d or step 6 already cleared it (a §6a close always comes after step 6's CLEAR), the path that sent you here leaves it for the daily digest (a resolved pointer does), a phone-mode park already settled its CLEAR, or the item is a Trello card that already sits on a terminal list or is archived.
+1. **CLEAR the source item** per your provider's CLEAR op, unless §2d or step 6 already cleared it (a §6a close always comes after step 6's CLEAR), the path that sent you here leaves it for the daily digest (a resolved pointer does), a mode's park already settled its CLEAR, or the item is a Trello card that already sits on a terminal list or is archived.
 2. **When the path queues a digest entry, re-tag first.**
    Edit `items/<id>.json` (Edit tool) and set `triage` to the value the path names: the bucket you re-triaged to for §2b and §2c, `"auto-handle"` for §6a.
    An `auto-handle` entry also carries its `disposition` and `dispositionReason`, per `engine/auto-handle.md` step 4.
 3. **Queue the digest entry:**
    `node <skill>/scripts/seen-state.js queue-add <runtime_dir> <source> <id> <path to items/<id>.json>`
    (`<runtime_dir>` is the parent of the `items/` folder).
-   A situational no-op close, a stand-down, an item already over at its source when you wake from a wait, and a phone-mode park queue nothing.
+   A situational no-op close, a stand-down, an item already over at its source when you wake from a wait, and a mode's park queue nothing.
 4. **Close your browser tabs** if you opened any, with browser-chauffeur's `chauffeur.py --close-owned`.
 5. **Close the session** with `python <skill>/scripts/close-session.py`, never a raw `taskkill`, which the background service answers by respawning the session.
 
@@ -369,12 +369,12 @@ Only `--resume-me` on the launch plus `close-session.py --pause` makes the other
 **Anything that isn't waiting on a third party is still work-for-us, and a card doesn't discharge it.**
 If the next step is something only Russell can produce - content only he has the judgment or standing to write, a decision only he can make - stay in the session and make progress on it with him: draft an outline, ask him for the missing content live, start the piece you can start without him.
 Create a card for this kind of work only when he's told you, in this session, that he wants to pick it up later rather than now; the session still stays open, per §6b.
-Phone mode is his standing instruction to card what it parks, per `/session-mgr:phone-mode`.
+A mode that is on is his standing instruction to card what it parks, per `/session-mgr:modes`.
 
 **A Trello card you create mid-session gets a future Start date - never today.**
 A new card that's startable now (Start now-or-earlier, or no Start) gets a second worker on the next poller pass, launched onto work this session is already doing.
 Set its Start to when the work should next surface (the real follow-up date if you know it, otherwise tomorrow or later).
-A phone-mode park is the one same-day case: its script sets a Start an hour out, which holds the card the same way.
+A mode's park is the one same-day case: the Start its script sets holds the card the same way.
 
 **Before presenting, check whether there's anything left TO present** - see §6a.
 If there genuinely isn't, self-close there instead.
@@ -406,7 +406,7 @@ For a drainer worker this overrides the generic end-of-turn close check's "new i
 Stamp `disposition: "briefed"`, set `dispositionReason` to a one-line headline, and write the briefing itself into a `summary` field on `items/<id>.json`: the findings, any deadline or number that matters, and anything he might choose to do with it.
 
 ## 6b. Closing when both parts are done
-After a phone-mode park, `/session-mgr:phone-mode` alone decides whether this session closes.
+After a mode's park, `/session-mgr:modes` alone decides whether this session closes.
 
 **The close condition is symmetric: your part done, and his part done - not just yours.**
 The open session is where the two of you hold your shared unfinished work, so stay open while a draft you staged hasn't been sent, work that's his to do is undone (even with a tracker card filed for it), or you're waiting on an answer from him.

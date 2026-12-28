@@ -42,7 +42,9 @@ An entry is an object with these keys:
   removed (`gh_api_path`), a `glab` one with its query string and outer
   slashes removed.
 - why: the reason for the block.
-- message: the text Claude sees. `{flag}` becomes the flag that matched.
+- message: the text Claude sees. `{flag}` becomes the flag that matched, and
+  `{plugin_root}` the folder of the running plugin copy, with forward slashes,
+  so a script the message names runs as written.
 
 tests/test_blocks.py fails when an entry carries a key not listed here or has
 no BLOCK case in the corpus that fires it.
@@ -51,6 +53,7 @@ import json
 import os
 import re
 
+from . import session_mgr
 from .cloud import _program
 from .commands import gh_api_path, read_gh_api, read_glab_api
 
@@ -184,4 +187,8 @@ def find_block(runs):
 def block_message(runs):
     """The block's message for the first entry that fires on `runs`, or None."""
     found = find_block(runs)
-    return found and found[0]['message'].replace('{flag}', found[1])
+    if not found:
+        return None
+    entry, flag = found
+    return (entry['message'].replace('{flag}', flag)
+            .replace('{plugin_root}', session_mgr.PLUGIN_DIR.replace('\\', '/')))
