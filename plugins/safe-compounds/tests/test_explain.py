@@ -332,6 +332,12 @@ def test_a_repeat_launches_unless_a_settled_pattern_matches_it(env, monkeypatch,
     assert launched == ['taskkill']
 
 
+def test_a_segment_after_an_operator_matches_without_its_surrounding_space():
+    ledger = [{'shape': 'taskkill', 'status': 'stays-prompt', 'covers': PATTERN}]
+    call_ = bash_entry('cd x && taskkill //PID 1 //T //F\n', ' taskkill //PID 1 //T //F\n')
+    assert explain.settled_cover(ledger, 'taskkill', call_) is ledger[0]
+
+
 def test_a_non_bash_call_matches_against_its_input_unless_cut_short():
     ledger = [{'shape': 'mcp__cal__delete_event', 'status': 'stays-prompt', 'covers': r'\{"event_id": "\w+"\}'}]
     call_ = {'tool': 'mcp__cal__delete_event', 'input': {'event_id': 'abc'}}
