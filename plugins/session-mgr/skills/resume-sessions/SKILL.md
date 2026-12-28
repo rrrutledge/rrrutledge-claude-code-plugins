@@ -215,6 +215,10 @@ instructions: |-
     `--prompt-file <instructions file>`, or an existing one continued with `--resume <guid>`. Every
     launch is a `claude --bg --remote-control` background session. The drainer plugin ships a thin forwarder of its own
     (`spawn-handoff.py`) that finds this launcher, so drainer workers keep one stable path.
+  - **Launching on another computer over SSH.**
+    `python scripts/desktop_launch.py submit -- <ensure-session.py flags>`, run on the other Windows computer, runs `ensure-session.py` in its signed-in desktop, where a session's browser can open.
+    On exit code 4 or a dropped connection, look for the session's title in `claude agents` there before trying again.
+    The script's header holds the setup.
   - `--resume <session_id>` continues an existing session by its UUID, carrying the full
     conversation history - under a new session id, or under its own id when a retired background
     session is woken in place (`spawn_bg` in `bg_session.py`).
