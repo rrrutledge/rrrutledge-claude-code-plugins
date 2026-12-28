@@ -810,14 +810,14 @@ def is_in_trusted_script_dir(filename):
 # user can create a new folder there under a look-alike name. Git Bash's /usr
 # and /mingw64 are admin-only for a system-wide Git install under Program
 # Files; a per-user Git install is an accepted gap. C:/Windows counts only for programs directly in
-# it, System32, SysWOW64, or Windows PowerShell's own folder, because some of
+# it, System32, SysWOW64, or Windows PowerShell's or OpenSSH's own folder, because some of
 # its deeper folders (Temp, Tasks, spool) let ordinary users write. /usr/local
 # and /opt are left out because Homebrew makes them user-owned.
 ADMIN_ONLY_PROGRAM_TREES = re.compile(
     r'^(c:/program files( \(x86\))?|/usr/(bin|sbin|lib|libexec)|/bin|/sbin|/mingw64)/')
 ADMIN_ONLY_PROGRAM_FOLDERS = {
     'c:/windows', 'c:/windows/system32', 'c:/windows/syswow64',
-    'c:/windows/system32/windowspowershell/v1.0',
+    'c:/windows/system32/windowspowershell/v1.0', 'c:/windows/system32/openssh',
 }
 
 

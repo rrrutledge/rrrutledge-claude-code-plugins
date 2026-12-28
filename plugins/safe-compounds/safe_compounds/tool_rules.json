@@ -31,15 +31,6 @@
   "gcc": {
     "paths_inside_repo": true
   },
-  "go": {
-    "subcommands": [
-      "doc",
-      "env",
-      "list",
-      "version",
-      "vet"
-    ]
-  },
   "gofmt": {
     "unless_flags": [
       "-w"
@@ -135,7 +126,6 @@
   "ruff": {
     "subcommands": [
       "check",
-      "format",
       "linter",
       "rule",
       "version"
