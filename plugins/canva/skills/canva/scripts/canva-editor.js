@@ -14,8 +14,7 @@ const http = require('http');
 
 const NM = path.join(require('os').homedir(), '.claude', 'browser-chauffeur', 'node_modules');
 const req = (name) => { try { return require(name); } catch { return require(path.join(NM, name)); } };
-const { chromium } = req('playwright-core');
-const { openTab, closeTab } = req('browser-chauffeur-helpers');
+const { connectBrowser: connectShared, openTab, closeTab } = req('browser-chauffeur-helpers');
 
 function argValue(flag, dflt) {
   const prefix = `--${flag}=`;
@@ -61,17 +60,15 @@ async function waitStable(read, { quietMs = 1000, timeout = 20000 } = {}) {
   return JSON.parse(last);
 }
 
-const CONNECT_TIMEOUT_MS = 30000;
-
+// Adds the Canva nudge command to a stalled connect's error.
 async function connectBrowser(port = cdpPort()) {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(
-      `connectOverCDP did not complete within ${CONNECT_TIMEOUT_MS}ms on port ${port}. ` +
-      `An idle Canva renderer freezes and hangs the connect: run canva-edit.js --nudge --cdp-port=${port}, then retry.`)), CONNECT_TIMEOUT_MS);
-  });
-  try { return await Promise.race([chromium.connectOverCDP(`http://127.0.0.1:${port}`), timeout]); }
-  finally { clearTimeout(timer); }
+  try { return await connectShared(port); }
+  catch (e) {
+    if (/did not complete/.test(e.message)) {
+      e.message += `\nAn idle Canva renderer freezes and hangs the connect: run canva-edit.js --nudge --cdp-port=${port}, then retry.`;
+    }
+    throw e;
+  }
 }
 
 const getJson = (u) => new Promise((res, rej) => http.get(u, r => { let s = ''; r.on('data', d => s += d); r.on('end', () => { try { res(JSON.parse(s)); } catch (e) { rej(e); } }); }).on('error', rej));
