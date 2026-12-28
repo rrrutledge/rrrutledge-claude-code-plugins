@@ -71,6 +71,11 @@
       "description": "Search, copy, share, and upload Google Drive files, and read or edit Google Slides decks (insert photos, set text), via the Drive and Slides APIs - no browser. Serves several Google accounts side by side with --account, each with its own token."
     },
     {
+      "name": "google-photos",
+      "source": "./plugins/google-photos",
+      "description": "Download photos the account owner picks from their Google Photos library, via the Photos Picker API - no browser automation. Serves several Google accounts side by side with --account, each with its own token."
+    },
+    {
       "name": "google-calendar",
       "source": "./plugins/google-calendar",
       "description": "Create a Zoom (or other non-Meet) meeting with no Google Meet link, read a Google Calendar's events over a time range, remove an event's Meet link, or delete an event that has no guests, via the Calendar API - no browser."
