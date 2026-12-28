@@ -14,8 +14,8 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_trusted_location, is_link,
-    is_network_path, is_null_device, is_path_within_allowed_edits,
+    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_temp_location,
+    is_in_trusted_location, is_link, is_network_path, is_null_device, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, links_named, local_script_path, names_scratch_file,
     overlaps_sensitive_read_path, scratch_text,
@@ -1327,10 +1327,11 @@ def is_launch_target_safe(target):
 # is a render-and-save: the only effect is the output file, so it is approved
 # when that file lands somewhere already trusted for writes, the page is a
 # local file (or localhost), and every flag is on the harmless-rendering list.
-# Anything that opens a debugging port or loads extensions is outside the list
-# and prompts, since an invisible browser has no window to close. A
-# --user-data-dir is allowed only when it points at a trusted write location (a
-# scratch profile), never at a real browser profile.
+# A render that opens a debugging port or loads extensions is outside the list
+# and prompts. A headless browser that stays up is judged by
+# is_browser_open_safe. In both, a --user-data-dir is allowed only as a scratch
+# profile (_is_scratch_profile), so naming a real profile, which may be signed
+# in, prompts.
 HEADLESS_BROWSER_NAMES = {'msedge', 'chrome', 'chromium', 'chromium-browser', 'google-chrome'}
 HEADLESS_BROWSER_FLAGS = {
     '--disable-gpu', '--hide-scrollbars', '--force-dark-mode',
@@ -1356,10 +1357,19 @@ def _is_local_profile(word):
     return name == '--user-data-dir' and bool(value) and not is_network_path(value)
 
 
+def _is_scratch_profile(word):
+    """True for a `--user-data-dir` naming a temp folder on this machine. Bash
+    leaves a `~` after the `=` as it is, so the browser would not use the home
+    folder it seems to name."""
+    value = word.partition('=')[2]
+    return _is_local_profile(word) and not value.startswith('~') and is_in_temp_location(value)
+
+
 def is_headless_browser_safe(seg):
-    tokens = shell_tokenize(seg)
-    if not tokens:
+    words = bash_words(seg, wildcards=True)
+    if not words:
         return False
+    tokens = [unmark_wildcards(word) for word in words]
     exe = os.path.basename(tokens[0].replace('\\', '/')).lower()
     if exe.endswith('.exe'):
         exe = exe[:-4]
@@ -1374,8 +1384,11 @@ def is_headless_browser_safe(seg):
         name, _, value = tok.partition('=')
         if name == '--headless':
             headless = True
-        elif name in HEADLESS_OUTPUT_FLAGS or name == '--user-data-dir':
+        elif name in HEADLESS_OUTPUT_FLAGS:
             if value and not _dest_allowed(value):
+                return False
+        elif name == '--user-data-dir':
+            if not _is_scratch_profile(tok):
                 return False
         elif name not in HEADLESS_BROWSER_FLAGS:
             return False
@@ -1390,12 +1403,12 @@ def is_headless_browser_safe(seg):
     return True
 
 
-# ------------------------------------------------------- visible browser --------
+# -------------------------------------------------------- browser launch --------
 # The switches that pick the profile and window, skip first-run screens,
-# restore tabs, or open a debugging port, beside any local --user-data-dir.
-# The port lets any program on this machine drive that profile, signed-in ones
-# included, until the browser process exits, which in background mode is after
-# its window closes; that is accepted. The browser's other
+# restore tabs, or open a debugging port. A visible window takes any local
+# --user-data-dir, and its port lets any program on this machine drive that
+# profile, signed-in ones included, until the browser process exits, which in
+# background mode is after its window closes; that is accepted. The browser's other
 # switches prompt, since among them are ones that widen who can reach the port,
 # load an extension, or run another program. Matching is on the whole argument,
 # so the single-dash and "/" spellings Windows also reads as switches prompt too.
@@ -1404,24 +1417,42 @@ _BROWSER_OPEN_SWITCH = re.compile(
     r'|--remote-debugging-port=\d+|--restore-last-session'
     r'|--no-first-run|--no-default-browser-check')
 _BROWSER_OPEN_PAGE = re.compile(r'about:blank|https?://[^\s{}]+', re.IGNORECASE)
+# What a headless launch takes besides the switches above,
+# --restore-last-session excepted. --blink-settings can turn off web security,
+# so it stays a render-only flag.
+_HEADLESS_LAUNCH_FLAGS = (HEADLESS_BROWSER_FLAGS - {'--blink-settings'}) | {'--headless'}
 
 
 def is_browser_open_safe(seg):
-    """True for opening a visible Chromium-family browser window, which can be
-    closed, on no page, about:blank, or a web URL. A new --profile-directory
-    name or --user-data-dir folder creates a profile, which can be deleted. The browser is named
-    bare or by a path only an administrator can write, so another file of the
+    """True for launching a Chromium-family browser that stays up. A visible
+    window, which can be closed, opens on no page, about:blank, or a web URL.
+    A new --profile-directory name or --user-data-dir folder creates a profile,
+    which can be deleted. The browser is named bare or by a path only an administrator can write, so another file of the
     same name prompts. A local `file:///` page opens when its path is one
     `start` would open (a folder or a viewable extension, per
     `is_launch_target_safe`); a host, a percent escape, or a `?query` prompts.
     The words are judged as bash hands them over, so an
-    unquoted variable that could split into another switch prompts."""
+    unquoted variable that could split into another switch prompts.
+
+    A --headless launch has no window to close, so it keeps running until its
+    process is ended or a client closes it over the port; that is accepted for a
+    throwaway browser. It needs a debugging port and a --user-data-dir, every
+    --user-data-dir must be a scratch profile, and it opens no page but
+    about:blank. --restore-last-session prompts, since it can reopen web
+    pages."""
     tokens = bash_words(seg)
     if not tokens:
         return False
     program, args = tokens[0], tokens[1:]
     if ('/' in program or '\\' in program) and not is_admin_only_program(program):
         return False
+    if any(a.partition('=')[0] == '--headless' for a in args):
+        names = {a.partition('=')[0] for a in args}
+        return {'--remote-debugging-port', '--user-data-dir'} <= names and all(
+            _is_scratch_profile(a) or a.lower() == 'about:blank'
+            or a.partition('=')[0] in _HEADLESS_LAUNCH_FLAGS
+            or a != '--restore-last-session' and _BROWSER_OPEN_SWITCH.fullmatch(a)
+            for a in args)
     return all(_BROWSER_OPEN_SWITCH.fullmatch(a) or _BROWSER_OPEN_PAGE.fullmatch(a)
                or _is_local_profile(a) or _is_local_file_page(a) for a in args)
 

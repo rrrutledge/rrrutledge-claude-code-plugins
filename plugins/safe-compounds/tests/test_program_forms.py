@@ -1,5 +1,6 @@
 """Programs safe in only some forms: each case pins one form approved or prompted."""
 import os
+import subprocess
 
 import pytest
 
@@ -363,6 +364,84 @@ def test_ssh_keygen_creates_only_where_neither_file_exists(repo, taken, approved
     command = 'ssh-keygen -t ed25519 -N "" -f .tmp/new_key'
     program_forms.note_lead_segment([command])
     assert program_forms.is_program_form_safe('ssh-keygen', command) is approved
+
+
+def _icacls_approved(command, *later):
+    program_forms.note_lead_segment([command, *later])
+    return program_forms.is_program_form_safe('icacls', command)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    folder = tmp_path / 'home'
+    (folder / '.ssh').mkdir(parents=True)
+    (folder / '.ssh' / 'key').write_text('k')
+    (tmp_path / 'elsewhere').write_text('e')
+    monkeypatch.setenv('HOME', str(folder))
+    monkeypatch.setenv('USERPROFILE', str(folder))
+    monkeypatch.setenv('USERNAME', 'alex')
+    return folder
+
+
+@pytest.mark.parametrize('switches', [
+    "//inheritance:r //grant:r 'alex:F' 'SYSTEM:F'",
+    "/inheritance:r /grant:r 'Alex:(F)'",
+    "//grant:r 'SYSTEM:F' 'alex:F' //inheritance:r",
+])
+def test_icacls_locks_your_own_file_to_you(home, switches):
+    assert _icacls_approved(f"icacls '{home / '.ssh' / 'key'}' {switches}") is True
+
+
+@pytest.mark.parametrize('target, switches', [
+    ('.ssh/key', "//inheritance:r //grant:r 'alex:F' 'Everyone:F'"),
+    ('.ssh/key', "//inheritance:r //grant:r 'SYSTEM:F'"),
+    ('.ssh/key', "//inheritance:r //grant:r 'alex:R'"),
+    ('.ssh/key', "//inheritance:r //grant 'alex:F'"),
+    ('.ssh/key', '//inheritance:r'),
+    ('.ssh/key', "//grant:r 'alex:F'"),
+    ('.ssh/key', "//inheritance:r //grant:r 'alex:F' //t"),
+    ('.ssh', "//inheritance:r //grant:r 'alex:F'"),
+    ('.ssh/*', "//inheritance:r //grant:r 'alex:F'"),
+    ('.ssh/missing', "//inheritance:r //grant:r 'alex:F'"),
+    ('../elsewhere', "//inheritance:r //grant:r 'alex:F'"),
+])
+def test_other_icacls_changes_prompt(home, target, switches):
+    assert _icacls_approved(f"icacls '{home}/{target}' {switches}") is False
+
+
+def test_icacls_reads_a_quoted_tilde_as_a_folder_name(home):
+    assert _icacls_approved("icacls '~/.ssh/key' //inheritance:r //grant:r 'alex:F'") is False
+    assert _icacls_approved("icacls ~/.ssh/key //inheritance:r //grant:r 'alex:F'") is True
+
+
+def test_icacls_change_leads_the_command(home):
+    key = home / '.ssh' / 'key'
+    change = f"icacls '{key}' //inheritance:r //grant:r 'alex:F'"
+    assert _icacls_approved(change, f"icacls '{key}'") is True
+    assert _icacls_approved(change, change) is False
+    program_forms.note_lead_segment([f'mv other {key}', change])
+    assert program_forms.is_program_form_safe('icacls', change) is False
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='icacls is a Windows program')
+def test_inheritance_e_undoes_the_approved_icacls_change(tmp_path):
+    target = tmp_path / 'probe'
+
+    def run(*switches, on=target):
+        return subprocess.run(['icacls', str(on), *switches], capture_output=True, text=True, check=True).stdout
+
+    # A CI temp folder may pass nothing down, so give the file an entry to inherit: Users, by SID.
+    run('/grant', '*S-1-5-32-545:(OI)(CI)R', on=tmp_path)
+    target.write_text('x')
+
+    def inherited():
+        return sorted(line.split(str(target))[-1].strip() for line in run().splitlines() if '(I)' in line)
+
+    before = inherited()
+    run('/inheritance:r', '/grant:r', f"{os.environ['USERNAME']}:F", 'SYSTEM:F')
+    assert before and not inherited()
+    run('/inheritance:e')
+    assert inherited() == before
 
 
 @pytest.mark.parametrize('command, ok', [
