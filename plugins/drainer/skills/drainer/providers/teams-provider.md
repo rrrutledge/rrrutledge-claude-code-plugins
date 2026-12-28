@@ -12,7 +12,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 ## Config (in `.claude/drainer.local.md` → `providers.teams`)
 No config block - `teams: {}`.
 Behavior is tuned by environment variables read by the `teams` skill: `DRAINER_TEAMS_WATCHED_TEAM_ID` / `DRAINER_TEAMS_WATCHED_TEAM_NAME` (only this team's channels surface) and `DRAINER_SELF_NAME` (labels 1:1/group chats by the other member[s]).
-Tokens are sniffed from the live Teams web session and cached at `~/.claude/drainer/teams-ic3-token.json`; the one-time sniff needs `playwright` (resolved from the home repo's `node_modules`).
+Tokens are sniffed from the live Teams web session and cached at `~/.claude/drainer/teams-ic3-token.json`; the one-time sniff needs browser-chauffeur's install.
 
 The `teams` `teams-chat.js` lives at `<teams-skill>/scripts/teams-chat.js` - run it with `node`.
 
