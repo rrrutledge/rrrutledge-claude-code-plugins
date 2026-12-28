@@ -929,6 +929,24 @@ def _hostname_ok(args):
     return not positionals and not any(name in ('-F', '--file', '-b', '--boot') for name, _ in opts)
 
 
+# ------------------------------------------------------------------ set -------
+_SET_OPTIONS = {'errexit', 'errtrace', 'nounset', 'pipefail', 'xtrace'}
+
+
+def _set_ok(args):
+    """Turn `-e`, `-E`, `-u`, `-x` or a _SET_OPTIONS name on or off, which changes
+    only how this one call's shell stops and traces. Any other word prompts: one
+    that is no option becomes `$1`, whose text no later check sees, and `-a`
+    exports every variable set after it."""
+    words = iter(args)
+    for word in words:
+        if not re.fullmatch(r'[-+][eEux]*o?', word) or len(word) < 2:
+            return False
+        if word.endswith('o') and next(words, None) not in _SET_OPTIONS:
+            return False
+    return bool(args)
+
+
 # ----------------------------------------------------------------- setx -------
 # The settings of this repo's plugins that tune how the drainer and the browser
 # run, each mapped to the values it takes. A change stays in the user's own
@@ -997,6 +1015,7 @@ def _onedrive_ok(args):
 CHECKERS = {
     'onedrive': _onedrive_ok,
     'rm': _rm_ok,
+    'set': _set_ok,
     'setx': _setx_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,

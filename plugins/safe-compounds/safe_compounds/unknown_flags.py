@@ -469,18 +469,18 @@ _HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help
 # - npm: takes any flag as a config setting, so none is unknown.
 # - npx: takes any flag as a config setting too, and a replay could run a package.
 # - sc: takes `name= value` options and no flags.
+# - set: a word of the shell itself, so there is no program to ask.
 # - xxd: reads `-seek -16` and `-s16` alike, and answers a rejected value with
 #   the same usage text as an unknown flag.
 # - fsutil, powercfg, reg, schtasks, setx, wevtutil: take `/` switches.
 # - notepad, onedrive: a window or client with `/` switches, so asking would
 #   open it.
-# - gcc, typeperf: installed, but no form has been tried yet.
 # - The rest aren't installed here to try; give each a check once one is.
 NOT_CHECKED = frozenset("""
     arp awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
-    fsutil gcc nbtstat notepad onedrive powercfg reg sc schtasks setx typeperf wevtutil
-    aws az bq bun docker docker-compose docx2pdf eslint gcloud grype gsutil heif-convert kubectl magick mise mypy pnpm
-    prettier psql rg ruff shellcheck snyk soffice tailscale trivy wmic yarn yq yt-dlp
+    fsutil nbtstat notepad onedrive powercfg reg sc schtasks set setx wevtutil
+    aws az bq bun docker docker-compose docx2pdf gcloud grype gsutil heif-convert kubectl pnpm
+    mise psql rg ruff snyk tailscale trivy wmic yarn yq yt-dlp
 """.split())
 
 
