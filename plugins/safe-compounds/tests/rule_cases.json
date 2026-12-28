@@ -922,5 +922,89 @@
   "tool": "Bash",
   "command": "arp -f entries.txt",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_allow_3",
+  "tool": "Bash",
+  "command": "tailscale ping peer-name",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_allow_4",
+  "tool": "Bash",
+  "command": "tailscale ping -c 3 --timeout 5s peer-name",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_allow_5",
+  "tool": "Bash",
+  "command": "tailscale status",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_prompt_4",
+  "tool": "Bash",
+  "command": "tailscale down",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_5",
+  "tool": "Bash",
+  "command": "tailscale up --ssh",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_6",
+  "tool": "Bash",
+  "command": "tailscale logout",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_py_spy_allow_1",
+  "tool": "Bash",
+  "command": "py-spy dump --pid 1234",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_py_spy_allow_2",
+  "tool": "Bash",
+  "command": "py-spy dump --pid 1234 --locals",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_py_spy_prompt_1",
+  "tool": "Bash",
+  "command": "py-spy record --pid 1234 -o out/profile.svg",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_py_spy_prompt_2",
+  "tool": "Bash",
+  "command": "py-spy record -o out/profile.svg -- python script.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_objdump_allow_1",
+  "tool": "Bash",
+  "command": "objdump --version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_objdump_allow_2",
+  "tool": "Bash",
+  "command": "objdump -d in.o",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_objdump_allow_3",
+  "tool": "Bash",
+  "command": "objdump -x in.o",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_objdump_prompt_1",
+  "tool": "Bash",
+  "command": "objdump --offloading in.o",
+  "expect": "PROMPT"
  }
 ]
