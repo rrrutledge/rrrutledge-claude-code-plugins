@@ -326,16 +326,16 @@ _PYTEST_VALUED = {
 # Options whose value may be left off. argparse takes the next word as the value
 # unless that word is an option.
 _PYTEST_OPTIONAL_VALUE = {'--cache-show', '--debug'}
-# pytest-select's options naming a file of test names to drop or keep. It only
-# reads the file. The null device also passes: it names no folder of its own.
+# pytest-select's options naming a file of test names to drop or keep. pytest-select
+# only reads the file. The null device also passes: it names no folder of its own.
 _PYTEST_SELECT_FILES = {'--deselect-from-file', '--select-from-file'}
-# A plugin's options that take a value. The plugin may be absent or turned off,
+# The plugin options whose value can be any word. The plugin may be absent or turned off,
 # and pytest then takes a separate value for a test path and imports the
 # conftest.py files beside it, so the value must also pass as a test path.
 _PYTEST_PLUGIN_VALUED = _PYTEST_XDIST_VALUED | _PYTEST_SELECT_FILES
 # Options naming where pytest roots its test names and cache, looks for
-# conftest.py, or reads its config, and the two above. The path has the same
-# trust test as a test path.
+# conftest.py, or reads its config, and pytest-select's two file options. The
+# path has the same trust test as a test path.
 _PYTEST_CODE_PATHS = {'--rootdir', '--confcutdir', '-c', '--config-file'} | _PYTEST_SELECT_FILES
 # Options naming a file pytest writes. The path must be one a command may write.
 _PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
