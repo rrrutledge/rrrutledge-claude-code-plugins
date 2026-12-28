@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.29.0] - 2026-12-28
+
+### Added
+- **The connect recovers from hidden pages.**
+  A page missing from the browser's tab list stalled every session's connect while the error said every tab answered.
+  `connectBrowser` now finds it the way Playwright does, loads `about:blank` in it when it has no address and no history, and connects.
+  When the page still doesn't answer, the error names it.
+- **A slow connect gets more time.**
+  When every tab answers, `connectBrowser` waits up to 100 s in all, where it used to give up at 30 s.
+
 ## [1.28.0] - 2026-12-24
 
 ### Added
