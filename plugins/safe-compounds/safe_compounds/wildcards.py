@@ -9,7 +9,7 @@ import os
 import re
 import shlex
 
-from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_path_in_place
+from .paths import MAX_MATCHES, convert_msys_path_to_windows, is_in_trusted_location, local_script_path
 from .shell import WILDCARDS, bash_words, raw_words, shell_tokenize, unmark_wildcards
 
 # Quoting, expansions, other pattern forms, operators, and assignments all change
@@ -18,7 +18,6 @@ from .shell import WILDCARDS, bash_words, raw_words, shell_tokenize, unmark_wild
 # negated classes aside before that test, and quote_fixed_start_wildcards first
 # reads the word as bash does.
 _NOT_PLAIN = set('\'"\\$`{}[]<>|&;()=')
-_MAX_MATCHES = 200
 # A `[...]` class that Python's glob reads as bash does. A negated class, a
 # POSIX class and any other character in the brackets are left as written.
 _CLASS = re.compile(r'\[[\w.,+-]+\]')
@@ -52,10 +51,10 @@ def trusted_matches(pattern, recursive=False):
         parts = [part for part in pattern.replace('\\', '/').split('/') if part]
         found = [path for path in found
                  if all(map(fnmatch.fnmatchcase, [name for name in path.split('/') if name], parts))]
-    if not found or len(found) > _MAX_MATCHES:
+    if not found or len(found) > MAX_MATCHES:
         return None
     for path in found:
-        local = local_path_in_place(path)
+        local = local_script_path(path)
         # A name starting with `-` would reach the program as an option.
         if path.startswith('-') or local is None or not is_in_trusted_location(local):
             return None

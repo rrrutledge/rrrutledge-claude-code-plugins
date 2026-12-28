@@ -7,8 +7,10 @@ lowercase forward-slash Windows path so the two compare equal.
 import fnmatch
 import itertools
 import contextlib
+import glob
 import json
 import os
+import posixpath
 import re
 import tempfile
 
@@ -29,11 +31,11 @@ def convert_msys_path_to_windows(path):
 
 def _convert_msys_tmp(path):
     """On Windows, Git Bash mounts /tmp on the user temp folder, %TMP% or else
-    %TEMP%. A path with `..` is left alone, since bash resolves /tmp/.. to its
-    own root, not to the folder above user temp."""
+    %TEMP%. A path whose `..` leaves /tmp is left alone, since bash resolves
+    /tmp/.. to its own root, not to the folder above user temp."""
     match = re.match(r'^/tmp(/.*)?$', path)
     temp = os.environ.get('TMP') or os.environ.get('TEMP')
-    if os.name != 'nt' or not match or not temp or '..' in path.split('/'):
+    if os.name != 'nt' or not match or not temp or posixpath.normpath('.' + (match[1] or '')).startswith('..'):
         return path
     # realpath spells out an 8.3 short name (RUSSEL~1) the variable may hold.
     return os.path.realpath(temp).replace('\\', '/').rstrip('/') + (match[1] or '')
@@ -54,7 +56,8 @@ def _canonical(path):
 def _abs_against_cwd(path):
     """Expand ~, then make relative paths absolute against CLAUDE_CWD."""
     path = _convert_msys_tmp(os.path.expanduser(path))
-    if not os.path.isabs(path) and not re.match(r'^/[a-zA-Z]/', path):
+    # From Python 3.13, isabs is False on Windows for a path that starts at a bare slash.
+    if not os.path.isabs(path) and not path.startswith('/'):
         cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
         path = os.path.join(cwd, path)
     return path
@@ -75,57 +78,135 @@ def from_folder(path, folder):
     return os.path.join(folder, path)
 
 
-def climbs_out_of_link(path):
-    """True if a `..` in `path` reaches a different folder on disk than the
-    text says, because the folder before it is a link.
-
-    The system follows the link before the `..`, while some programs drop
-    `link/..` as text first. On Windows a relative or /c/... path given to a Git
-    Bash program does the former, and a C:/... path or a native program such as
-    git the latter. So no one place can be named for such a path, and every
-    check that approves by place refuses it. A folder merely spelled through a
-    link, the working directory included, doesn't count while the `..` stays
-    inside it. Neither does a link to a file, which no `..` can follow. A
-    wildcard or brace group before the `..` could name a link, so it counts."""
-    if '..' not in re.split(r'[\\/]+', path):
-        return False
-    if path.startswith('/tmp/'):
-        path = _convert_msys_tmp('/tmp') + path[4:]  # it leaves a path with `..` alone
-    drive, rest = os.path.splitdrive(_on_disk(path))
-    place, wildcard = drive + os.sep, False
-    for name in re.split(r'[\\/]+' if os.name == 'nt' else '/+', rest):
-        if name in ('', '.'):
-            continue
-        if name != '..':
-            place = os.path.join(place, name)
-            wildcard = wildcard or (re.search(r'[*?\[{]', name) and not os.path.exists(place))
-            continue
-        if wildcard:
-            return True
-        above = os.path.dirname(place)
-        real_above = os.path.dirname(os.path.realpath(place))
-        if os.path.isdir(place) and os.path.normcase(os.path.realpath(above)) != os.path.normcase(real_above):
-            return True
-        place = above
-    return False
+# The most folders a wildcard may match before a check stops reading them.
+MAX_MATCHES = 200
 
 
-def path_under(path, base, *, resolve_cwd=True):
-    """True if `path` equals or is nested within `base` directory. False for a
-    path that climbs_out_of_link."""
+def is_link(path):
+    """True if the last name in `path` is itself a symlink or a junction."""
     try:
-        if climbs_out_of_link(path):
-            return False
-        if resolve_cwd:
-            path = _abs_against_cwd(path)
-        path_norm = _canonical(path)
-        base_norm = _canonical(base)
-        if path_norm == base_norm:
-            return True
-        prefix = base_norm if base_norm.endswith('/') else base_norm + '/'
-        return path_norm.startswith(prefix)
-    except Exception:
+        os.readlink(_on_disk(path))
+        return True
+    except (OSError, ValueError):
         return False
+
+
+def _brace_groups_as_star(text):
+    while (flat := re.sub(r'\{[^{}]*\}', '*', text)) != text:  # innermost first, for nesting
+        text = flat
+    return text
+
+
+def _named_on_disk(path):
+    """The paths `path` names, in both readings of a `..` that final_places
+    describes, or None when that can't be told (_named_in_reading)."""
+    path = _on_disk(path).replace(os.sep, '/')
+    named = []
+    for reading in [os.path.normpath(path)] + [path] * ('..' in path.split('/')):
+        found = _named_in_reading(reading)
+        if found is None:
+            return None
+        named += found
+    return named
+
+
+def _named_in_reading(path):
+    """The paths a rooted `path` names: itself, and one for each match on disk of
+    a wildcard or brace group in it. For the last name only matches that are
+    links count, since any other sits in the folder already named. A `..` goes
+    up from where the folder before it really is. None when a wildcard matches
+    too much to read, or a brace group spans folders ahead of a `..`."""
+    drive, rest = os.path.splitdrive(path)
+    names = [name for name in rest.replace(os.sep, '/').split('/') if name not in ('', '.')]
+    named = [drive + os.sep]
+    for position, name in enumerate(names, 1):
+        if name == '..':
+            named = [os.path.dirname(os.path.realpath(folder)) for folder in named]
+            continue
+        pattern, matches = _brace_groups_as_star(name), []
+        if '..' in names and '{' in pattern:
+            return None
+        if glob.has_magic(pattern):
+            matches = [os.path.join(folder, match) for folder in named
+                       for match in glob.glob(pattern, root_dir=folder, include_hidden=True)]
+            matches = list(filter(is_link if position == len(names) else os.path.isdir, matches))
+        named = [os.path.join(folder, name) for folder in named] + matches
+        if len(named) > MAX_MATCHES:
+            return None
+    return named
+
+
+def final_places(path, *, keep_last=False):
+    """Where on disk `path` ends up, as the system resolves it: absolute paths
+    with every link followed. Every check that decides by place asks this.
+
+    There is usually one. A `..` after a link gives two, since programs differ:
+    on Windows a relative or /c/... path given to a Git Bash program goes up
+    from the link's target, while a C:/... path, git and Python go up from the
+    folder holding the link. A wildcard adds the places its matches reach. A
+    check that approves needs every place to pass, and one that refuses needs
+    only one to match.
+
+    With keep_last the last name stays unresolved, for a command that acts on a
+    link itself, as rm does. A trailing slash follows it all the same.
+    Empty when the place can't be told. On Windows a Git Bash root such as /usr,
+    which this process can't map, comes back as written."""
+    path = _on_disk(path).replace(os.sep, '/')
+    if os.name == 'nt' and path.startswith('/'):
+        return [] if '..' in path.split('/') else [posixpath.normpath(path)]
+    places = {}
+    try:
+        for named in _named_on_disk(path) or ():
+            if keep_last and not path.endswith(('/', '/.')):
+                place = os.path.join(os.path.realpath(os.path.dirname(named)), os.path.basename(named))
+            else:
+                place = os.path.realpath(named)
+            places[os.path.normcase(place)] = place
+    except (OSError, ValueError):
+        return []
+    return list(places.values())
+
+
+def links_named(path):
+    """The links `path` names, those a wildcard in it matches included, or None
+    when that can't be told."""
+    named = _named_on_disk(path)
+    return None if named is None else list(filter(is_link, named))
+
+
+def one_place(path, *, keep_last=False):
+    """The one place `path` ends up (final_places), or None when it could be
+    several, or can't be told or mapped."""
+    places = final_places(path, keep_last=keep_last)
+    if len(places) != 1 or os.name == 'nt' and places[0].startswith('/'):
+        return None
+    return places[0]
+
+
+def _inside(place, folder):
+    """True if `place` is `folder` or sits in it, both from final_places. Case
+    never counts, since macOS ignores it and gives a path back as spelled."""
+    place, folder = (name.replace('\\', '/').rstrip('/').lower() for name in (place, folder))
+    return place == folder or place.startswith(folder + '/')
+
+
+def path_under(path, *folders, keep_last=False):
+    """True if every place `path` ends up (final_places, which says what
+    keep_last does) is one of `folders` or sits in one."""
+    places = final_places(path, keep_last=keep_last)
+    bases = [base for folder in folders for base in final_places(folder)]
+    return bool(places) and all(any(_inside(place, base) for base in bases) for place in places)
+
+
+def could_hold(folder, path):
+    """True if `folder` could be `path` or a folder above it, `folder` read as
+    the entry itself when it is a link: for a check that refuses to delete it.
+    Each step on the way to `path` counts, since deleting a link there cuts it off."""
+    places, step = final_places(path), os.path.normpath(_on_disk(path))
+    while step != os.path.dirname(step):
+        places += final_places(step, keep_last=True)
+        step = os.path.dirname(step)
+    return any(_inside(place, base) for base in final_places(folder, keep_last=True) for place in places)
 
 
 def is_in_git_repo(path):
@@ -144,10 +225,10 @@ def is_in_git_repo(path):
         return False
 
 
-def is_path_within_cwd(path):
+def is_path_within_cwd(path, keep_last=False):
     """True if `path` is within (or equal to) CLAUDE_CWD."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    return path_under(path, cwd)
+    return path_under(path, cwd, keep_last=keep_last)
 
 
 def first_name_under_home(path):
@@ -172,6 +253,7 @@ def stray_root_entry(path):
         entry = local_script_path(os.path.expanduser(path))
         if not entry or is_path_within_trusted_destination(path) or is_path_within_allowed_edits(path):
             return None
+        entry = os.path.normpath(entry)
         home = _canonical(os.path.expanduser('~')).rstrip('/')
         while os.path.dirname(entry) != entry:
             canonical = _canonical(entry)
@@ -206,23 +288,28 @@ SENSITIVE_READ_DIRS = [
 ]
 
 
-def overlaps_sensitive_read_path(path):
+def overlaps_sensitive_read_path(path, keep_last=False):
     """True if `path` could take in a SENSITIVE_READ_DIRS entry when read as a
     copy or archive source: it is one, sits inside one, or is a folder above
     one (`~`, `cp -r ~/Documents`), with a glob matching any name it could
     (`~/.ss*`, `~/.{ssh,aws}`). Compared folder by folder, so a glob that might
     match counts; a brace group is read as `*`, and one holding a `~` or `/`
-    could name any folder. A path that climbs_out_of_link could reach one too."""
-    if re.search(r'\{[^}]*[~/]', path) or climbs_out_of_link(path):
+    could name any folder. Both the path and the entry count as written and as
+    where they end up, so a link into or out of a store is caught.
+    final_places says what keep_last does."""
+    if re.search(r'\{[^}]*[~/]', path):
         return True
-    while (flat := re.sub(r'\{[^{}]*\}', '*', path)) != path:  # innermost first, for nesting
-        path = flat
-    parts = _canonical(_abs_against_cwd(path)).split('/')
-    home = os.path.expanduser('~')
+    path = _brace_groups_as_star(path)
+    places = final_places(path, keep_last=keep_last)
+    if not places:
+        return True
+    spelled = [_canonical(place).split('/') for place in (_abs_against_cwd(path), *places)]
     for rel in SENSITIVE_READ_DIRS:
-        target = _canonical(os.path.join(home, *rel.split('/'))).split('/')
-        if all(fnmatch.fnmatchcase(name, pattern) for name, pattern in zip(target, parts)):
-            return True
+        store = os.path.join(os.path.expanduser('~'), *rel.split('/'))
+        # Resolving is the slow part, and a store that is missing leads nowhere.
+        for target in (store, *(final_places(store) if os.path.lexists(store) else ())):
+            if any(all(map(fnmatch.fnmatchcase, _canonical(target).split('/'), parts)) for parts in spelled):
+                return True
     return False
 
 
@@ -241,17 +328,14 @@ def is_safe_read_location(path):
         home = os.path.expanduser('~')
         bases = [os.path.join(home, sub) if sub else home for sub in ('downloads', 'desktop', 'documents', '')]
         bases += [tempfile.gettempdir(), '/tmp']
-        for base in bases:
-            if path_under(path, base, resolve_cwd=False) or path_under(_abs_against_cwd(path), base, resolve_cwd=False):
-                return True
-        return False
+        return path_under(path, *bases)
     except Exception:
         return False
 
 
-def is_path_within_claude_plugins(path):
+def is_path_within_claude_plugins(path, keep_last=False):
     """True if `path` is within ~/.claude/plugins/ (trusted plugin content)."""
-    return path_under(path, os.path.expanduser('~/.claude/plugins'))
+    return path_under(path, os.path.expanduser('~/.claude/plugins'), keep_last=keep_last)
 
 
 # Shared with enforce.py's Bash-side detect_plugin_cache_reference() and
@@ -275,7 +359,7 @@ SAVED_FILE_PATTERN = re.compile(
 ALT_CONFIG_DIR_PREFIX = '.claude-'
 
 
-def is_within_claude_jobs_dir(path):
+def _in_jobs_folder(place):
     """True if a folder named `.claude` or `.claude-<anything>` (`.claude-backup`
     is the config folder this machine's sessions use) is followed by `jobs`
     as consecutive path segments, anywhere.
@@ -286,20 +370,31 @@ def is_within_claude_jobs_dir(path):
     rather than anchored to expanduser('~') so it still matches regardless of
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
-    segs = _canonical(_abs_against_cwd(path)).split('/')
+    segs = _canonical(place).split('/')
     return any((segs[i] == '.claude' or segs[i].startswith(ALT_CONFIG_DIR_PREFIX)) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
+
+
+def is_within_claude_jobs_dir(path):
+    """True if `path` is in a Claude jobs folder (_in_jobs_folder), as written
+    or where it ends up: for the block on writes there, since Claude Code
+    confirms those itself."""
+    return any(map(_in_jobs_folder, (_abs_against_cwd(path), *final_places(path))))
 
 
 def is_within_alt_job_tmp_dir(path):
     """True if `.claude-<name>/jobs/<job-id>/tmp` appears as consecutive path
-    segments, anywhere: the scratch folder of a background job running under an
-    alternate config folder (`.claude-backup`). Background sessions are told to
-    keep their temp files there, so writes to it are allowed.
+    segments, anywhere, both in `path` and in each place it ends up: the scratch
+    folder of a background job running under an alternate config folder
+    (`.claude-backup`). Background sessions are told to keep their temp files
+    there, so writes to it are allowed.
     `~/.claude/jobs` itself stays blocked, since Claude Code confirms those
     paths natively."""
-    segs = _canonical(_abs_against_cwd(path)).split('/')
-    return any(segs[i].startswith(ALT_CONFIG_DIR_PREFIX) and segs[i + 1] == 'jobs' and segs[i + 3] == 'tmp'
-               for i in range(len(segs) - 3))
+    def in_job_tmp(place):
+        segs = _canonical(place).split('/')
+        return any(segs[i].startswith(ALT_CONFIG_DIR_PREFIX) and segs[i + 1] == 'jobs' and segs[i + 3] == 'tmp'
+                   for i in range(len(segs) - 3))
+
+    return all(map(in_job_tmp, (_abs_against_cwd(path), *final_places(path))))
 
 
 def _on_disk(path):
@@ -355,8 +450,14 @@ def is_within_any_tmp_dir(path):
     convention (every repo's throwaway output lives there, per CLAUDE.md), so
     a `.tmp` destination is disposable regardless of which repo it falls
     under. Mirrors the same "anywhere" scope is_output_redirection_safe()
-    gives `.tmp/` for a redirection's write target."""
-    return '.tmp' in _canonical(_abs_against_cwd(path)).split('/')
+    gives `.tmp/` for a redirection's write target. Every place `path` ends up
+    counts (final_places)."""
+    places = final_places(path)
+    return bool(places) and all(map(_has_tmp_folder, places))
+
+
+def _has_tmp_folder(place):
+    return '.tmp' in _canonical(place).split('/')
 
 
 # Built into the plugin: dirs cp/mv/ln/link/mkdir may write to even though they're
@@ -367,36 +468,31 @@ def is_within_any_tmp_dir(path):
 TRUSTED_DESTINATION_DIRS = ['~/Downloads']
 
 
-def is_path_within_trusted_destination(path):
+def is_path_within_trusted_destination(path, keep_last=False):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
     safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir
     may write to even though they're outside the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
-    for base in bases:
-        base = os.path.expanduser(base)
-        if path_under(path, base, resolve_cwd=False) or path_under(_abs_against_cwd(path), base, resolve_cwd=False):
-            return True
-    return False
+    return path_under(path, *bases, keep_last=keep_last)
 
 
 def is_in_recoverable_delete_dir(path):
     """True if `path` sits in a `recoverable_delete_dirs` entry from
     safe-compounds-config.json: a folder whose deleted files can be brought
-    back. The links in the path's folders are followed (real_path_keep_last),
-    and a path holding `..` never matches, since collapsing `link/..` as text
-    names a different folder than rm reaches. Case counts where the
-    filesystem counts it, and a path that lands in a `.git` folder never
-    matches. A relative entry adds nothing, and on Windows neither does one
-    with no drive, since it would name a different folder from one working
-    directory to another. A value that is not a list adds nothing."""
+    back. Every place it ends up counts, a link read as the link itself
+    (final_places with keep_last). Case counts where the filesystem counts it,
+    and a path that lands in a `.git` folder never matches. A relative entry
+    adds nothing, and on Windows neither does one with no drive, since it would
+    name a different folder from one working directory to another. A value that
+    is not a list adds nothing."""
     from .config import get_config
-    real = real_path_keep_last(path)
+    places = final_places(path, keep_last=True)
     bases = get_config().get('recoverable_delete_dirs', [])
-    if not real or not isinstance(bases, list) or '..' in re.split(r'[\\/]+', path):
+    if not places or not isinstance(bases, list):
         return False
-    if '.git' in (part.lower() for part in re.split(r'[\\/]+', real)):
+    if any('.git' in re.split(r'[\\/]+', place.lower()) for place in places):
         return False
     for base in bases:
         base = os.path.expanduser(base)
@@ -405,7 +501,7 @@ def is_in_recoverable_delete_dir(path):
         if not os.path.isabs(base) or (os.name == 'nt' and not os.path.splitdrive(base)[0]):
             continue
         root = os.path.normcase(os.path.realpath(base)).rstrip(os.sep) + os.sep
-        if os.path.normcase(real).startswith(root):
+        if all(os.path.normcase(place).startswith(root) for place in places):
             return True
     return False
 
@@ -453,8 +549,8 @@ def note_new_worktree(path):
     """Note a worktree the current call makes at `path`: the rest of the command
     may write into it, and the session is recorded as its maker. A path that
     already exists gets no maker record, since it may be another session's."""
-    _pending_worktree_paths.add(_canonical(path))
-    real = real_path_keep_last(path)
+    _pending_worktree_paths.update(final_places(path))
+    real = one_place(path, keep_last=True)
     session = _session_id()
     if _in_trial or not session or not real or os.path.lexists(real):
         return
@@ -476,19 +572,9 @@ def _session_made_worktree(folder):
     return bool(maker) and maker == _session_id()
 
 
-def is_path_within_git_worktree(path):
+def is_path_within_git_worktree(path, keep_last=False):
     """True if `path` is within a worktree declared in this compound command."""
-    if climbs_out_of_link(path):
-        return False
-    try:
-        path_norm = _canonical(path)
-        for wt in _pending_worktree_paths:
-            prefix = wt if wt.endswith('/') else wt + '/'
-            if path_norm == wt or path_norm.startswith(prefix):
-                return True
-    except Exception:
-        pass
-    return False
+    return path_under(path, *_pending_worktree_paths, keep_last=keep_last)
 
 
 _ALLOWED_EDIT_DIRS = None
@@ -518,8 +604,9 @@ def _load_allowed_edit_dirs():
                         base = '/'.join(non_glob).rstrip('/')
                     else:
                         base = os.path.dirname(raw).rstrip('/')
-                    if base:
-                        dirs.add(normalize_path_cross_platform(base))
+                    base = re.sub(r'(?<!:)/+', '/', base.replace('\\', '/')) + '/'
+                    if re.match(r'/.|[A-Za-z]:/', base):  # a relative rule names no one folder
+                        dirs.add(base)
             except Exception:
                 pass
     return dirs
@@ -530,21 +617,18 @@ def reset_allowed_edit_dirs():
     _ALLOWED_EDIT_DIRS = None
 
 
-def is_path_within_allowed_edits(path):
+def is_path_within_allowed_edits(path, keep_last=False):
     """True if `path` is within a dir already covered by an Edit/Write rule."""
     global _ALLOWED_EDIT_DIRS
     if _ALLOWED_EDIT_DIRS is None:
         _ALLOWED_EDIT_DIRS = _load_allowed_edit_dirs()
-    for allowed in _ALLOWED_EDIT_DIRS:
-        if path_under(path, allowed):
-            log_debug(f"is_path_within_allowed_edits: {path!r} under {allowed!r}")
-            return True
-    return False
+    return path_under(path, *_ALLOWED_EDIT_DIRS, keep_last=keep_last)
 
 
 def local_script_path(filename):
-    """Map a script path, as bash passes it to the program, to a normalized local
-    path, resolving a relative one against CWD.
+    """Map a script path, as bash passes it to the program, to a local path,
+    resolving a relative one against CWD. A `..` stays in it, since the place it
+    leads to depends on the links before it (final_places).
 
     The caller expands variables and `~` with bash's rules first, so nothing is
     expanded here: a `$`, `%` or `~` left in the path is literal, as in bash.
@@ -557,14 +641,7 @@ def local_script_path(filename):
             return None
     if not os.path.isabs(path):
         path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
-    return os.path.normpath(path)
-
-
-def local_path_in_place(filename):
-    """local_script_path, or None too for a path that climbs_out_of_link: for a
-    caller that approves by where the mapped path sits or what it holds, since
-    the mapping drops the `..`."""
-    return None if climbs_out_of_link(filename) else local_script_path(filename)
+    return path if '..' in re.split(r'[\\/]+', path) else os.path.normpath(path)
 
 
 def is_script_missing(filename):
@@ -583,11 +660,13 @@ def is_script_missing(filename):
 
 
 def read_script_file(filename):
-    """Return a script file's text, or None when it can't be read."""
+    """Return a script file's text, or None when it can't be read or the name
+    could reach more than one file (one_place)."""
     path = filename
     try:
-        path = local_path_in_place(filename)
-        if path is None:
+        path = local_script_path(filename)
+        path = path and one_place(path)
+        if not path:
             return None
         with open(path, 'r', encoding='utf-8') as f:
             return f.read()
@@ -599,8 +678,9 @@ def read_script_file(filename):
 def names_scratch_file(path):
     """True for a path in a `.tmp` folder. `.tmp` has to be written in the path:
     a working directory under a `.tmp` folder would otherwise pass every file
-    in it."""
-    return '.tmp' in os.path.normpath(path).split(os.sep)
+    in it. The file has to end up in a `.tmp` folder too, so a link can't lead
+    to a file elsewhere."""
+    return '.tmp' in os.path.normpath(path).split(os.sep) and is_within_any_tmp_dir(path)
 
 
 def scratch_text(path):
@@ -610,32 +690,20 @@ def scratch_text(path):
 
 
 def system_temp_roots():
-    """System temp: the OS temp dir, /tmp, and CLAUDE_CODE_TMPDIR when set.
-    Each entry pairs the dir with whether to resolve it against the cwd: /tmp
-    is already absolute (on Windows, comparisons read it as the user temp
-    folder, _convert_msys_tmp)."""
-    roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
-    if os.environ.get('CLAUDE_CODE_TMPDIR'):
-        roots.append((os.environ['CLAUDE_CODE_TMPDIR'], True))
-    return roots
+    """System temp: the OS temp dir, /tmp (on Windows the user temp folder,
+    _convert_msys_tmp), and CLAUDE_CODE_TMPDIR when set."""
+    return list(filter(None, (tempfile.gettempdir(), '/tmp', os.environ.get('CLAUDE_CODE_TMPDIR'))))
 
 
 def claude_temp_dirs():
     """Claude Code's own area under system temp, which holds the session scratchpad.
 
     It is claude/ on every platform, and also claude-<uid>/ on macOS and Linux,
-    under each of system_temp_roots, paired the same way with whether to
-    resolve it against the cwd."""
+    under each of system_temp_roots."""
     names = ['claude']
     if hasattr(os, 'getuid'):
         names.append(f'claude-{os.getuid()}')
-    return [(f'{root}/{name}', resolve_cwd) for root, resolve_cwd in system_temp_roots() for name in names]
-
-
-def is_in_system_temp(path):
-    """True if `path` is under system temp (system_temp_roots), Claude Code's
-    own scratchpad there included."""
-    return any(path_under(path, root, resolve_cwd=resolve_cwd) for root, resolve_cwd in system_temp_roots())
+    return [f'{root}/{name}' for root in system_temp_roots() for name in names]
 
 
 # ---------------------------------------------------- trusted locations -------
@@ -649,25 +717,14 @@ def is_in_system_temp(path):
 # then adds or removes places by its own rules (the working directory for
 # writes, the repo-wide guards for rm), each stated where that check lives.
 
-def is_in_temp_location(path):
-    """True if `path` is in a temp folder: a `.tmp` folder anywhere, the
-    Claude jobs dir, or system temp."""
-    if climbs_out_of_link(path):
-        return False
-    return is_within_any_tmp_dir(path) or is_within_claude_jobs_dir(path) or is_in_system_temp(path)
-
-
-def real_path_keep_last(path):
-    """`path` with the links in its folders followed and its last name kept
-    unresolved, so a link out of a folder is judged where it lands while a
-    link itself stays where it sits. A trailing slash resolves the last name
-    too. None for a POSIX root this process can't map."""
-    local = local_script_path(os.path.expanduser(path))
-    if not local:
-        return None
-    if local.endswith(('/', '\\')):
-        return os.path.realpath(local)
-    return os.path.join(os.path.realpath(os.path.dirname(local)), os.path.basename(local))
+def is_in_temp_location(path, keep_last=False):
+    """True if every place `path` ends up (final_places) is in a temp folder: a
+    `.tmp` folder anywhere, the Claude jobs dir, or system temp, Claude Code's
+    own scratchpad there included."""
+    places = final_places(path, keep_last=keep_last)
+    roots = [place for root in system_temp_roots() for place in final_places(root)]
+    return bool(places) and all(_has_tmp_folder(place) or _in_jobs_folder(place) or any(_inside(place, root) for root in roots)
+                                for place in places)
 
 
 def _holds_repo_marker(folder):
@@ -688,31 +745,33 @@ def _holds_repo_marker(folder):
 def git_work_tree_top(path, keep_last=False):
     """The top folder of the git work tree `path` sits in, or None.
 
-    Every link in the path is followed, so a write or run through a link a
-    repo carries is judged where it lands. With keep_last, the last name is
-    left unresolved (real_path_keep_last), for rm, which removes a link itself.
+    The path is judged where it ends up (final_places, which says what keep_last
+    does), and one that could end up in several places counts when they share
+    one work tree.
     A folder holding a repo marker (_holds_repo_marker) is a work tree top, a
     linked worktree included.
     None when the path is in `.git`, or in a work tree whose top is the home
     folder, a folder above it, a drive root, or inside a trusted destination
     folder (~/Downloads and the config extras): Write/Edit and cp take a new
     file there, a `.git` marker included, so a marker there proves nothing.
-    None too for a path bash would expand (a variable or glob), one that
-    climbs_out_of_link, a POSIX root this process can't map, and a name
-    Windows could open as another one (an 8.3 short name such as GIT~1, or a
-    trailing dot or space).
+    None too for a path bash would expand (a variable or glob), a POSIX root
+    this process can't map, and a name Windows could open as another one (an
+    8.3 short name such as GIT~1, or a trailing dot or space).
     Making a repo is a write: git's `new_repo` role (specs/git.json) lets
     `git init`, `clone` and `worktree add` make one only in the working
     directory or a trusted location, so a command can't turn another folder
     into a work tree. `clone` may also make a GitHub repo's own checkout
     (is_dev_checkout)."""
-    if re.search(r'[$%*?\[{`]', path) or climbs_out_of_link(path):
+    if re.search(r'[$%*?\[{`]', path):
         return None
-    real = real_path_keep_last(path)
-    if not real:
+    tops = {_work_tree_top_of(place) for place in final_places(path, keep_last=keep_last)}
+    return tops.pop() if len(tops) == 1 else None
+
+
+def _work_tree_top_of(real):
+    """git_work_tree_top for one place from final_places."""
+    if os.name == 'nt' and real.startswith('/'):
         return None
-    if not keep_last:
-        real = os.path.realpath(real)
     parts = [p.lower() for p in re.split(r'[\\/]+', real) if p]
     if any(p == '.git' or '~' in p or p.endswith(('.', ' ')) for p in parts[1:]):
         return None
@@ -722,7 +781,7 @@ def git_work_tree_top(path, keep_last=False):
             return None
         folder = os.path.dirname(folder)
     home = os.path.realpath(os.path.expanduser('~'))
-    if (path_under(home, folder, resolve_cwd=False) or re.fullmatch(r'([a-z]:)?/?', _canonical(folder))
+    if (path_under(home, folder) or re.fullmatch(r'([a-z]:)?/?', _canonical(folder))
             or is_path_within_trusted_destination(folder)):
         return None
     return folder
@@ -738,10 +797,10 @@ def is_dev_checkout(path, source):
     them. Links are followed, so a link leading elsewhere doesn't count. git
     clones only into a new or empty folder, so a clone there replaces nothing."""
     match = _GITHUB_REPO.fullmatch(source)
-    real = real_path_keep_last(path)
-    if not match or not real or match[2].endswith('.') or climbs_out_of_link(path):
+    real = one_place(path)
+    if not match or not real or match[2].endswith('.'):
         return False
-    owner_folder, repo = os.path.split(os.path.realpath(real))
+    owner_folder, repo = os.path.split(real)
     dev, owner = os.path.split(owner_folder)
     home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
     return (os.path.normcase(dev) == os.path.normcase(home_dev)
@@ -772,9 +831,9 @@ def is_own_linked_worktree(folder):
     return os.path.normcase(current or '') == os.path.normcase(top) or _session_made_worktree(top)
 
 
-def is_in_trusted_location(path):
+def is_in_trusted_location(path, keep_last=False):
     """True if `path` is in a temp folder or a git work tree."""
-    return is_in_temp_location(path) or is_in_git_work_tree(path)
+    return is_in_temp_location(path, keep_last) or is_in_git_work_tree(path, keep_last)
 
 
 # Variables whose value in the hook's own process differs from the session
@@ -825,6 +884,10 @@ def is_in_trusted_script_dir(filename):
     "trusted_script_dirs" config entry. A relative config entry adds nothing, since it would name a
     folder inside a repo, which is already trusted.
 
+    A path written under a config folder with no `..` counts even where a link
+    leads out of it (`~/.claude/skills` kept in a synced folder): a command that
+    could make such a link could put the script there instead.
+
     A path still holding a variable after expansion is never trusted: the
     session's shell may hold a value the hook can't see, so the hook can't
     know which file it names."""
@@ -833,18 +896,20 @@ def is_in_trusted_script_dir(filename):
     if '$' in expanded or re.search(r'%[^%]+%', expanded):
         return False
     path = _abs_against_cwd(expanded)
-    config_dirs = [os.path.expanduser('~/.claude'), os.environ.get('CLAUDE_CONFIG_DIR')]
-    if any(base and path_under(path, base, resolve_cwd=False) for base in config_dirs):
+    config_dirs = list(filter(None, (os.path.expanduser('~/.claude'), os.environ.get('CLAUDE_CONFIG_DIR'))))
+    written = os.path.normpath(_on_disk(path))
+    if path_under(path, *config_dirs) or '..' not in re.split(r'[\\/]+', path) and any(
+            _inside(written, os.path.normpath(_on_disk(folder))) for folder in config_dirs):
         return True
     name = first_name_under_home(path)
     if name and name.startswith(ALT_CONFIG_DIR_PREFIX) and path_under(
-            path, os.path.expanduser(f'~/{name}/plugins/cache'), resolve_cwd=False):
+            path, os.path.expanduser(f'~/{name}/plugins/cache')):
         return True
     if is_in_trusted_location(expanded):
         return True
     for entry in config.get_config().get('trusted_script_dirs', []):
         entry = _expand_vars(os.path.expanduser(entry))
-        if (os.path.isabs(entry) or entry.startswith(('/', '\\'))) and path_under(path, entry, resolve_cwd=False):
+        if (os.path.isabs(entry) or entry.startswith(('/', '\\'))) and path_under(path, entry):
             return True
     return False
 
@@ -901,8 +966,8 @@ def is_trusted_location_program(seg):
 def is_full_local_path(path):
     """True for a path spelled out from the root or a drive. A path built from a
     variable, a glob, or a brace names no folder until it runs, a quote left in
-    the token means bash would read the path differently, and a `..` can climb
-    back out through a symlink or junction, so none of these qualifies. A path
+    the token means bash would read the path differently, and a `..` can lead to
+    more than one place (final_places), so none of these qualifies. A path
     starting with two slashes or two backslashes names a network share on
     Windows and in Git Bash, so it doesn't either."""
     return not (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:[\\/])', path)
@@ -915,8 +980,7 @@ def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
     trusted location). A `$`, `%` or leading `~` is literal to the program
     while the location check expands it, and a second `:` (beyond a drive
     letter's) or a `;`, node's separator on Windows, can name another folder,
-    so each fails. So does any `..` part, since node drops `link/..` as text
-    (climbs_out_of_link)."""
+    so each fails. So does any `..` part, which no such value needs."""
     if (re.search(r'[$%;]|^~', folder) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', folder)
             or '..' in re.split(r'[/\\]', folder)):
         return False
@@ -937,7 +1001,7 @@ def is_on_inherited_path(folder):
     counts it, so a look-alike folder doesn't pass."""
     local = local_script_path(folder)
     own = os.environ.get('PATH', '').split(os.pathsep)
-    return local is not None and os.path.normcase(local) in {
+    return local is not None and os.path.normcase(os.path.normpath(local)) in {
         os.path.normcase(os.path.normpath(entry)) for entry in own if os.path.isabs(entry)}
 
 

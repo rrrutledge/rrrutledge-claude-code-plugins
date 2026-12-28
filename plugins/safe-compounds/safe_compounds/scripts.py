@@ -34,7 +34,7 @@ from .log import log_debug
 from .cloud import _program
 from .paths import (
     ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
-    is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_path_in_place, local_script_path, overlaps_sensitive_read_path,
+    is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path,
     read_script_file, stray_root_entry,
 )
 from .shell import (
@@ -80,7 +80,7 @@ def _record_unsafe(filename, language, reason):
 
 def _record_missing_script(filename, language):
     global _last_block_reason
-    resolved = local_script_path(filename)
+    resolved = os.path.normpath(local_script_path(filename) or filename)
     _last_block_reason = (
         f'BLOCKED: Could not find the {language} script "{filename}" - looked for it at "{resolved}", '
         'which doesn\'t exist. A relative filename resolves against the current working directory, not '
@@ -480,7 +480,7 @@ def _is_env_chdir_pytest_safe(seg):
         args = value[1]
     else:
         return False
-    # A `..` from a linked DIR can land elsewhere than the text says (paths.climbs_out_of_link).
+    # The args are matched as text for `::` and globs, so a `..`, whose place depends on DIR's links, doesn't pass.
     if any(re.search(r'\.\.([/\\\[]|::|$)', arg) for arg in args):
         return False
     return is_in_trusted_location(folder) and _pytest_stays_in_repo(args, folder)
@@ -608,7 +608,7 @@ def _json_tool_writes_only_scratch(seg, args):
         return False
     if len(files) < 2 or is_null_device(files[1]):
         return True
-    source, output = map(local_path_in_place, files)
+    source, output = map(local_script_path, files)
     if source is None or output is None:
         return False
     return is_within_any_tmp_dir(output) and not overlaps_sensitive_read_path(source)
@@ -691,7 +691,7 @@ def _venv_writes_only_allowed(seg, args):
         return False
     return all(
         path is not None and _dest_allowed(path) and not stray_root_entry(path) and _venv_can_fill(path)
-        for path in map(local_path_in_place, folders))
+        for path in map(local_script_path, folders))
 
 
 def _module_command_ok(seg, module, args):
@@ -725,7 +725,7 @@ def _py_compile_stays_in_repo(seg, args):
     file without running it and writes the file's __pycache__ entry."""
     if not _runs_installed_module(seg, args):
         return False
-    paths = [local_path_in_place(a) for a in args if a not in ('-q', '--quiet')]
+    paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
         p is not None and p.endswith('.py') and (is_path_within_cwd(p) or is_in_trusted_location(p)) for p in paths)
 

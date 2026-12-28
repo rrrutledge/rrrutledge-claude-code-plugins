@@ -30,8 +30,8 @@ from . import ai
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
-    climbs_out_of_link, file_exists, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
-    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
+    file_exists, final_places, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
+    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, path_under, stray_root_entry, stray_root_reason,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -49,7 +49,7 @@ def first_new_folder(path):
     local = local_script_path(os.path.expanduser(path))
     if local is None:
         return None
-    new, folder = None, os.path.dirname(local)
+    new, folder = None, os.path.dirname(os.path.normpath(local))
     while not file_exists(folder) and os.path.dirname(folder) != folder:
         new, folder = folder, os.path.dirname(folder)
     return new
@@ -189,18 +189,18 @@ def decide_write_edit(file_path):
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
 
     # A temp folder (paths.is_in_temp_location) is the place a temp-named file belongs, so it is
-    # approved ahead of the temp-name check. Both checks collapse `..` first, so `.tmp/../x` is read
-    # as the x it lands on, and refuse one that climbs out of a link (paths.climbs_out_of_link).
+    # approved ahead of the temp-name check. Both checks judge where the write ends up on disk
+    # (paths.final_places).
     if is_in_temp_location(file_path):
         return 'allow', None
 
-    resolved = os.path.normpath(resolve_against_cwd(file_path)).replace('\\', '/')
-    if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', resolved) and not climbs_out_of_link(file_path):
+    places = final_places(file_path)
+    if places and all(re.search(r'[\\/]\.claude[\\/](skills|commands|screenshots)[\\/]', place) for place in places):
         return 'allow', None
 
     # The hook's own machine-local config (config.py) is this plugin's file: the one file, by exact
     # name, directly in a .claude folder in the home folder. No other file in that folder joins it.
-    # Approval is by path alone: a symlink at that name is not followed, and the config's path override is not read.
+    # A link at that name is followed, so the file it leads to is the config. The config's path override is not read.
     if path_under(file_path, os.path.expanduser('~/.claude/safe-compounds-config.json')):
         return 'allow', None
 
