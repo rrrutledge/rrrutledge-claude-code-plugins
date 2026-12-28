@@ -6,8 +6,8 @@ skill's teams-chat.js, the enumerate read, the conversation-id scheme, and the c
 
 This is the Teams sibling of `slack-adapter.py`: it wraps a sibling skill's read CLI. teams-chat.js talks
 the Teams internal REST services with tokens sniffed from the live Teams web session; the one-time sniff
-needs `playwright` (resolved from the home repo's node_modules via NODE_PATH). CLEAR (mark-read) and
-DRAFT-MODE stay browser-driven in the worker - see `teams-provider.md`.
+needs browser-chauffeur's install. CLEAR (mark-read) and DRAFT-MODE stay browser-driven in the worker -
+see `teams-provider.md`.
 """
 import json
 import os
@@ -20,7 +20,7 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id,  # noqa: E402
-                           find_skill_script)
+                           find_skill_script, BROWSER_SIGN_IN_TIMEOUT_SECONDS)
 
 # Stable per-machine home (teams-chat.js caches its sniffed tokens here, absolutely). We also run node
 # from here for a consistent cwd.
@@ -35,13 +35,7 @@ class Provider(ProviderBase):
 
     def __init__(self):
         self.teamsjs = self._find_teams_js()
-        self.repo = None  # set by configure(cfg); the home repo's node_modules carries playwright
         os.makedirs(TOKEN_HOME, exist_ok=True)
-
-    def configure(self, cfg):
-        """Learn the home repo from the poller so the token sniff can resolve `playwright` from its
-        node_modules (see _node_kw). No-op contract on ProviderBase, so this is purely additive."""
-        self.repo = cfg.get("repo")
 
     @staticmethod
     def _find_teams_js():
@@ -51,22 +45,9 @@ class Provider(ProviderBase):
                 "Could not locate the teams skill's teams-chat.js for the teams provider.", kind="config")
         return path
 
-    def _node_kw(self):
-        """run_node kwargs: NODE_PATH so the token sniff resolves `playwright` from the home repo.
-
-        configure(cfg) supplies the home repo, whose node_modules carries playwright. When tokens are
-        already cached, node never loads playwright.
-        """
-        env = dict(os.environ)
-        repo = self.repo
-        if repo:
-            node_modules = os.path.join(repo, "node_modules")
-            existing = env.get("NODE_PATH")
-            env["NODE_PATH"] = node_modules + (os.pathsep + existing if existing else "")
-        return {"cwd": TOKEN_HOME, "env": env}
-
     def enumerate(self, limit):
-        res = run_node([self.teamsjs, "enumerate", "--top", str(limit)], **self._node_kw())
+        res = run_node([self.teamsjs, "enumerate", "--top", str(limit)], cwd=TOKEN_HOME,
+                       timeout=BROWSER_SIGN_IN_TIMEOUT_SECONDS)
         if res.returncode != 0:
             raise ProviderError(f"teams enumerate failed (signed in to Teams web?): {res.stderr.strip()[:300]}", kind="auth")
         items = json.loads(res.stdout or "[]")
@@ -109,7 +90,7 @@ class Provider(ProviderBase):
         msgs = []
         while top < max_messages:
             top = min(top + batch_size, max_messages)
-            show = run_node([self.teamsjs, "messages", conv_id, "--top", str(top)], **self._node_kw())
+            show = run_node([self.teamsjs, "messages", conv_id, "--top", str(top)], cwd=TOKEN_HOME)
             if show.returncode != 0:
                 break
             try:
@@ -175,7 +156,7 @@ class Provider(ProviderBase):
         lm = item.get("lastMessage") or {}
         # Pull recent messages; teams-chat.js now tags each with unread:true/false using the IC3
         # consumptionhorizon so we can separate new messages from context-only ones.
-        show = run_node([self.teamsjs, "messages", conv_id, "--top", "20"], **self._node_kw())
+        show = run_node([self.teamsjs, "messages", conv_id, "--top", "20"], cwd=TOKEN_HOME)
         msgs = []
         if show.returncode == 0:
             try:

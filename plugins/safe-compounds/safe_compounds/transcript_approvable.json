@@ -151,6 +151,11 @@
     "api": {"methods": ["DELETE"], "path": "repos/<repo>/milestones/<number>"},
     "tier": "strict"
   },
+  "git push --delete": {
+    "program": "git",
+    "spec_form": ["push", "--delete"],
+    "tier": "strict"
+  },
   "gh api DELETE repos/<repo>/git/refs/heads/<ref>": {
     "program": "gh",
     "api": {"methods": ["DELETE"], "path": "repos/<repo>/git/refs/heads/<ref>"},
