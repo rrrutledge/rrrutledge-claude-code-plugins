@@ -3212,6 +3212,7 @@ CASES = [
     {"id": "ssh_before_dot_ssh_path", "tool": "Bash", "command": 'ssh host.example uname; ls .tmp/.ssh', "expect": "ALLOW"},
 ]
 
+HAND_WRITTEN = list(CASES)
 # Examples carried by the rules tools/sync_learned.py proposed and a person merged.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rule_cases.json"), encoding="utf-8") as _f:
     CASES += json.load(_f)

@@ -183,7 +183,8 @@ When no rule covers a command - a program the hook doesn't recognize, run from o
 The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
 `tools/sync_learned.py` turns the journal into proposed rules in one rolling PR from the `safe-compounds-learned` branch.
-You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
+You decide every rule by reviewing that PR, and merge to accept.
+To drop a rule for good, remove it on that branch, delete its `ALLOW` examples from `tests/rule_cases.json`, and add a `PROMPT` case there for each form you don't want approved.
 The script's docstring gives its steps, and what it does when a run fails.
 As soon as the AI judges a command safe, the hook starts the script in the background through the `session-mgr` plugin.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
@@ -287,7 +288,7 @@ safe_compounds/
   trust.py               the trusted command set (base + config + settings)
   config.py              consumer config (domains, servers, commands, dirs)
   ai.py                  single Claude Haiku request impl (fallback classifier)
-  standard.py            the Philosophy as the command and script judges state it
+  standard.py            the Philosophy as the AI prompts state it
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read by the rule proposer
   prompts.py             records each deferred call and starts its investigation when it prompts

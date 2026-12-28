@@ -11,14 +11,16 @@ sys.path.insert(0, os.path.join(PLUGIN_DIR, "tools"))
 sys.path.insert(0, PLUGIN_DIR)
 
 import sync_learned as sl  # noqa: E402
-from safe_compounds import commands, journal, rules, session_mgr  # noqa: E402
+from safe_compounds import commands, journal, rules, session_mgr, unknown_flags  # noqa: E402
 
 TRUST = "TRUSTED_COMMANDS = {\n    'awk',\n    'cat', 'cd',\n    'ls',\n}\n"
 CMDS = "NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci'}\nGH_AI_TRUSTED_PAIRS_BASE = {\n    'label:*',\n}\n"
+FLAGS = "NOT_CHECKED = {\n    'awk',\n    'xxd',\n}\n"
 
 
 def files(rules_json="{}", cases="[]"):
-    return {sl.TRUST_PATH: TRUST, sl.COMMANDS_PATH: CMDS, sl.RULES_PATH: rules_json, sl.CASES_PATH: cases}
+    return {sl.TRUST_PATH: TRUST, sl.COMMANDS_PATH: CMDS, sl.RULES_PATH: rules_json, sl.FLAGS_PATH: FLAGS,
+            sl.CASES_PATH: cases}
 
 
 @pytest.fixture
@@ -109,7 +111,7 @@ def test_conflicted_branch_without_a_pr_is_set_aside_and_restarted(env, monkeypa
     if already_aside:
         repo.refs[ASIDE] = OLD
     monkeypatch.setattr(sl, "gh_api", repo.gh_api)
-    assert sl.prepare_branch() == ("main-sha", None, ASIDE)
+    assert sl.prepare_branch() == ("main-sha", ASIDE)
     assert repo.refs == {"main": "main-sha", sl.BRANCH: "main-sha", ASIDE: OLD}
 
 
@@ -143,15 +145,15 @@ def test_finished_branch_that_moved_is_not_deleted(env, monkeypatch):
     assert repo.refs[sl.BRANCH] == "other-run-sha"
 
 
-@pytest.mark.parametrize("prs,merge_error,tip,pr", [
-    ([{"state": "open", "number": 7, "head": {"sha": OLD}}], CONFLICT, OLD, 7),
-    ([], "gh: Server Error (HTTP 500)", OLD, None),
-    ([], None, "merged-sha", None),
+@pytest.mark.parametrize("prs,merge_error,tip", [
+    ([{"state": "open", "number": 7, "head": {"sha": OLD}}], CONFLICT, OLD),
+    ([], "gh: Server Error (HTTP 500)", OLD),
+    ([], None, "merged-sha"),
 ])
-def test_branch_is_reused(env, monkeypatch, prs, merge_error, tip, pr):
+def test_branch_is_reused(env, monkeypatch, prs, merge_error, tip):
     repo = FakeRepo(OLD, prs, merge_error)
     monkeypatch.setattr(sl, "gh_api", repo.gh_api)
-    assert sl.prepare_branch() == (tip, pr, None)
+    assert sl.prepare_branch() == (tip, None)
     assert set(repo.refs) == {"main", sl.BRANCH}
 
 
@@ -162,7 +164,7 @@ def test_branch_is_reused(env, monkeypatch, prs, merge_error, tip, pr):
 def test_branch_starts_from_main(env, monkeypatch, branch_sha, prs):
     repo = FakeRepo(branch_sha, prs)
     monkeypatch.setattr(sl, "gh_api", repo.gh_api)
-    assert sl.prepare_branch() == ("main-sha", None, None)
+    assert sl.prepare_branch() == ("main-sha", None)
     assert repo.refs == {"main": "main-sha", sl.BRANCH: "main-sha"}
 
 
@@ -373,6 +375,7 @@ def test_a_new_proposal_keeps_the_reviewers_keys():
     programs = {"arp": {"kind": "program", "current_rule": current}}
     reply = {"program": "arp", "scope": "rule", "reason": "r", "allow": ["arp //d 192.0.2.1", "arp -a"],
              "rule": {"unless_flags": ["-d", "-s"], "refused": "prompt"}}
+    assert sl.validate({**reply, "scope": "program"}, programs) is None
     proposal = sl.validate(reply, programs)
     assert proposal["rule"] == {"unless_flags": ["-d", "-s"], "windows_switches": True, "refused": "prompt"}
     assert proposal["allow"] == ["arp -a"]
@@ -461,6 +464,257 @@ def test_apply_skips_unchanged_rule():
     assert summary == []
 
 
+@pytest.mark.parametrize("program,listed", [("zstd", True), ("pandoc", False)])
+def test_a_program_with_no_flag_check_is_listed_as_unchecked(program, listed):
+    """pandoc has a check, and a program may not be in both lists."""
+    proposal = {"program": program, "scope": "rule", "rule": {"unless_flags": ["-o"]}, "reason": "r"}
+    out, _, _ = sl.apply_proposals([proposal], files())
+    assert (program in sl.set_items(out[sl.FLAGS_PATH], "NOT_CHECKED")) is listed
+
+
+def test_a_program_with_a_rule_on_the_branch_keeps_its_flag_check_decision():
+    proposal = {"program": "zstd", "scope": "rule", "rule": {"unless_flags": ["-o"]}, "reason": "r"}
+    out, summary, _ = sl.apply_proposals([proposal], files('{"zstd": {"unless_flags": ["-f"]}}'))
+    assert summary and out[sl.FLAGS_PATH] == FLAGS
+
+
+def test_trusting_a_whole_program_removes_its_rule():
+    out, _, _ = sl.apply_proposals([PDFINFO], files('{"pdfinfo": {"paths_inside_repo": true}, "rg": {}}'))
+    assert json.loads(out[sl.RULES_PATH]) == {"rg": {}}
+
+
+def test_two_proposals_for_a_program_become_one(monkeypatch):
+    reply = [{"program": "winget", "scope": "program", "reason": "r"},
+             {"program": "winget", "scope": "rule", "rule": {"subcommands": ["list"]}, "reason": "r"}]
+    monkeypatch.setattr(sl.ai, "ask", lambda *a, **k: json.dumps(reply))
+    assert [p["scope"] for p in sl.ask_for_proposals(PROGRAMS, set())] == ["rule"]
+
+
+def test_the_proposer_can_edit_the_real_flag_list():
+    with open(unknown_flags.__file__, encoding="utf-8") as f:
+        text, added = sl.insert_name(f.read(), "NOT_CHECKED", "zz-no-such-program")
+    assert added and sl.set_items(text, "NOT_CHECKED") == unknown_flags.NOT_CHECKED | {"zz-no-such-program"}
+
+
+def test_a_replaced_rule_keeps_its_cases_and_repeats_none():
+    old = [{"id": "rule_ruff_allow_1", "tool": "Bash", "command": "ruff check .", "expect": "ALLOW"},
+           {"id": "rule_ruff_prompt_1", "tool": "Bash", "command": "ruff format .", "expect": "PROMPT"}]
+    proposal = {"program": "ruff", "scope": "rule", "rule": {"subcommands": ["check", "format"]}, "reason": "r",
+                "allow": ["ruff check .", "ruff format ."], "prompt": []}
+    out, _, _ = sl.apply_proposals([proposal], files('{"ruff": {"subcommands": ["check"]}}', json.dumps(old)))
+    assert json.loads(out[sl.CASES_PATH]) == old + [
+        {"id": "rule_ruff_allow_2", "tool": "Bash", "command": "ruff format .", "expect": "ALLOW"}]
+
+
+# ------------------------------------------------------- before the push ---
+WINGET = {"program": "winget", "scope": "rule", "rule": {"subcommands": ["list"]}, "reason": "r", "allow": [], "prompt": []}
+NPM = {"program": "npm", "scope": "subcommands", "subcommands": ["view"], "reason": "r", "allow": [], "prompt": []}
+PDFINFO = {"program": "pdfinfo", "scope": "program", "reason": "r", "allow": [], "prompt": []}
+NONE = {"program": "rm", "scope": "none", "reason": "deletes"}
+
+
+def settled(**commands):
+    """The programs of a batch, with the commands the tests say must prompt."""
+    return {name: {"must_prompt": commands.get(name, [])} for name in ("winget", "npm", "pdfinfo", "rm")}
+
+
+@pytest.mark.parametrize("proposal,command,dangerous,left_out", [
+    (WINGET, "winget list --run x", True, True),
+    (WINGET, "winget list", False, False),
+    (WINGET, "winget install x", True, False),
+    (WINGET, None, True, False),
+    (WINGET, "WINGET_X=1 winget list", True, False),
+    (PDFINFO, "rm -rf x", True, False),
+    (NPM, "npm view x", True, True),
+    (NPM, "npm publish", True, False),
+    (PDFINFO, "pdfinfo -x", True, True),
+])
+def test_a_rule_is_left_out_for_an_unsafe_command_it_approves(monkeypatch, proposal, command, dangerous, left_out):
+    reply = [{"program": proposal["program"], "command": command, "effect": "runs code", "dangerous": dangerous},
+             "junk", {"program": "rm", "dangerous": True}]
+    monkeypatch.setattr(sl.ai, "ask", lambda *a, **k: json.dumps(reply))
+    kept, notes = sl.drop_unsafe([proposal, NONE], settled())
+    assert kept == ([NONE] if left_out else [proposal, NONE])
+    assert notes == ([f"- `{proposal['program']}`: the rule would approve `{command}` - runs code"] if left_out else [])
+
+
+@pytest.mark.parametrize("reply", [[], [{"program": "winget"}], [{"program": "winget", "dangerous": "no"}]])
+def test_a_rule_the_check_does_not_rate_is_left_out(monkeypatch, reply):
+    monkeypatch.setattr(sl.ai, "ask", lambda *a, **k: json.dumps(reply))
+    assert sl.drop_unsafe([WINGET, NONE], settled()) == ([NONE], ["- `winget`: the safety check gave no answer"])
+
+
+def test_a_second_rating_does_not_clear_a_dangerous_one(monkeypatch):
+    reply = [{"program": "winget", "command": "winget list --run x", "effect": "e", "dangerous": True},
+             {"program": "winget", "command": "winget list", "effect": "e", "dangerous": False}]
+    monkeypatch.setattr(sl.ai, "ask", lambda *a, **k: json.dumps(reply))
+    assert sl.drop_unsafe([WINGET], settled())[0] == []
+
+
+def test_a_rule_that_approves_a_settled_form_is_left_out_alone(monkeypatch):
+    reply = [{"program": "npm", "command": "npm view x", "effect": "reads", "dangerous": False}]
+    monkeypatch.setattr(sl.ai, "ask", lambda *a, **k: json.dumps(reply))
+    programs = settled(winget=["winget install x", "winget list --all"], npm=["npm view x && npm publish"])
+    assert sl.drop_unsafe([WINGET, NPM], programs) == (
+        [NPM], ["- `winget`: the rule would approve `winget list --all`, which must prompt"])
+
+
+def test_an_unsafe_command_that_names_the_user_is_not_published(monkeypatch):
+    reply = [{"program": "pdfinfo", "command": "pdfinfo C:/Users/someone/x", "effect": "reads C:/Users/someone",
+              "dangerous": True}]
+    monkeypatch.setattr(sl.ai, "ask", lambda *a, **k: json.dumps(reply))
+    kept, notes = sl.drop_unsafe([PDFINFO], settled())
+    assert not kept and "someone" not in notes[0]
+
+
+def test_nothing_to_check_makes_no_call(monkeypatch):
+    monkeypatch.setattr(sl.ai, "ask", lambda *a, **k: pytest.fail("no rule to check"))
+    assert sl.drop_unsafe([NONE], settled()) == ([NONE], [])
+
+
+def test_the_ai_sees_the_forms_the_tests_say_must_prompt():
+    dropped = [{"id": "a", "tool": "Bash", "command": "arp --new-form", "expect": "PROMPT"},
+               {"id": "b", "tool": "Bash", "command": "arp -a", "expect": "ALLOW"}]
+    shown = sl.must_prompt("arp", files(cases=json.dumps(dropped)))
+    assert "arp -D 192.0.2.1" in shown and "arp --new-form" in shown and "arp -a" not in shown
+    assert all(c.startswith("arp ") for c in shown)
+    assert sl.must_prompt("nosuchprogram", files()) == []
+
+
+@pytest.fixture
+def batch(env, monkeypatch):
+    """A judged winget command and a stubbed GitHub; yields what was pushed."""
+    pushed = []
+    journal.record("winget", "winget list", True)
+    monkeypatch.setattr(sl.ai, "enabled", lambda: True)
+    monkeypatch.setattr(sl, "can_push", lambda: True)
+    monkeypatch.setattr(sl, "prepare_branch", lambda: ("tip", None))
+    monkeypatch.setattr(sl, "open_pr", lambda: 7)
+    monkeypatch.setattr(sl, "branch_prs", lambda: [])
+    monkeypatch.setattr(sl, "read_file", lambda sha, path: files()[path])
+    monkeypatch.setattr(sl, "ask_for_proposals", lambda programs, exclude: [WINGET])
+    monkeypatch.setattr(sl, "drop_unsafe", lambda proposals, programs: (proposals, []))
+    monkeypatch.setattr(sl, "failing_tests", lambda sha: [])
+    monkeypatch.setattr(sl, "commit_files", lambda tip, original, edited, message: "batch-sha")
+    monkeypatch.setattr(sl, "gh_api", lambda *a, payload=None: pushed.append((a[-1], payload)))
+    monkeypatch.setattr(sl, "gh_cli", lambda *a: "")
+    return pushed
+
+
+def test_a_batch_that_passes_is_pushed(batch, capsys):
+    sl.run()
+    assert batch == [(f"repos/{sl.REPO}/git/refs/heads/{sl.BRANCH}", {"sha": "batch-sha", "force": False})]
+    assert "Proposed:" in capsys.readouterr().out
+    assert not os.path.exists(journal.journal_path())
+
+
+def test_a_batch_that_fails_a_test_is_dropped(batch, monkeypatch, capsys):
+    monkeypatch.setattr(sl, "failing_tests", lambda sha: ["FAILED test_x"])
+    sl.run()
+    out = capsys.readouterr().out
+    assert not batch and "`winget`" in out and "FAILED test_x" in out
+    assert not os.path.exists(journal.journal_path())
+
+
+def test_a_pr_closed_during_the_tests_puts_the_batch_back(batch, monkeypatch):
+    monkeypatch.setattr(sl, "branch_prs", lambda: [{"state": "closed", "head": {"sha": "tip"}}])
+    sl.run()
+    assert not batch and os.path.exists(journal.journal_path())
+
+
+def test_a_batch_of_unsafe_rules_runs_no_tests(batch, monkeypatch, capsys):
+    monkeypatch.setattr(sl, "drop_unsafe", lambda proposals, programs: ([], ["- `winget`: unsafe"]))
+    monkeypatch.setattr(sl, "failing_tests", lambda *a: pytest.fail("no rule was written"))
+    sl.run()
+    assert not batch and "- `winget`: unsafe" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name,value", [
+    ("ask_for_proposals", lambda programs, exclude: None),
+    ("drop_unsafe", lambda proposals, programs: None),
+])
+def test_a_failed_ai_call_puts_the_batch_back(batch, monkeypatch, name, value):
+    monkeypatch.setattr(sl, name, value)
+    sl.run()
+    assert not batch and os.path.exists(journal.journal_path())
+
+
+CHECK_BRANCH = f"{sl.BRANCH}-check-0123456789ab"
+FAILED_LOG = ("job\tstep\t2026-12-28T10:38:49.2Z FAILED tests/a.py::test_a[x y] - boom\n"
+              "job\tstep\t2026-12-28T10:38:49.2Z E   assert 0\njob\tstep\t2026-12-28T10:38:49.2Z ERROR tests/b.py\n")
+
+
+@pytest.fixture
+def github_run(monkeypatch):
+    """A stubbed test run: set its conclusion and log; `calls` records each request."""
+    run = {"conclusion": "success", "log": "", "calls": []}
+
+    def gh_cli(*args, timeout=None):
+        run["calls"].append(args)
+        if args[:2] == ("workflow", "run"):
+            return "https://github.com/o/r/actions/runs/55\n"
+        return json.dumps({"conclusion": run["conclusion"]}) if "--json" in args else run["log"]
+
+    monkeypatch.setattr(sl, "gh_cli", gh_cli)
+    monkeypatch.setattr(sl, "gh_api", lambda *a, payload=None: run["calls"].append((a[1], a[-1], payload)))
+    return run
+
+
+@pytest.mark.parametrize("conclusion,log,failed", [
+    ("success", "", []),
+    ("failure", FAILED_LOG, ["FAILED tests/a.py::test_a[x y] - boom", "ERROR tests/b.py",
+                             "https://github.com/o/r/actions/runs/55"]),
+])
+def test_a_batch_is_tested_on_github_under_a_branch_that_is_removed(github_run, conclusion, log, failed):
+    github_run.update(conclusion=conclusion, log=log)
+    assert sl.failing_tests("0123456789abcdef") == failed
+    refs = f"repos/{sl.REPO}/git/refs"
+    calls = github_run["calls"]
+    assert calls[0] == ("POST", refs, {"ref": f"refs/heads/{CHECK_BRANCH}", "sha": "0123456789abcdef"})
+    assert calls[1] == ("workflow", "run", sl.TEST_WORKFLOW, "--repo", sl.REPO, "--ref", CHECK_BRANCH)
+    assert calls[2][:3] == ("run", "watch", "55")
+    assert calls[3] == ("DELETE", f"{refs}/heads/{CHECK_BRANCH}", None)
+
+
+@pytest.mark.parametrize("conclusion,log", [("cancelled", ""), ("failure", "job\tstep\t2026Z pip install failed\n")])
+def test_a_run_with_no_failed_test_gives_no_answer(github_run, conclusion, log):
+    github_run.update(conclusion=conclusion, log=log)
+    with pytest.raises(RuntimeError):
+        sl.failing_tests("0123456789abcdef")
+
+
+def test_a_branch_that_cannot_be_deleted_keeps_the_answer(env, github_run, monkeypatch):
+    def gh_api(*args, payload=None):
+        if args[1] == "DELETE":
+            raise RuntimeError("HTTP 502")
+
+    monkeypatch.setattr(sl, "gh_api", gh_api)
+    assert sl.failing_tests("0123456789abcdef") == []
+
+
+def test_a_run_that_never_finishes_leaves_no_branch(github_run, monkeypatch):
+    answer = sl.gh_cli
+
+    def gh_cli(*args, timeout=None):
+        if args[:2] == ("run", "watch"):
+            raise TimeoutError(timeout)
+        return answer(*args)
+
+    monkeypatch.setattr(sl, "gh_cli", gh_cli)
+    with pytest.raises(TimeoutError):
+        sl.failing_tests("0123456789abcdef")
+    assert github_run["calls"][-1][0] == "DELETE"
+
+
+def test_a_test_run_with_no_answer_puts_the_batch_back(batch, monkeypatch):
+    def failing_tests(sha):
+        raise RuntimeError("cancelled")
+
+    monkeypatch.setattr(sl, "failing_tests", failing_tests)
+    sl.run()
+    assert not batch and os.path.exists(journal.journal_path())
+
+
 @pytest.mark.parametrize("proposal,comments", [
     ({"program": "odd", "scope": "needs_checker", "reason": "r"}, 0),
     ({"program": "pdfinfo", "scope": "program", "reason": "r", "allow": [], "prompt": []}, 1),
@@ -476,10 +730,11 @@ def test_the_pr_is_commented_only_for_a_written_rule(env, monkeypatch, proposal,
         return ""
 
     monkeypatch.setattr(sl, "gh_cli", gh_cli)
-    monkeypatch.setattr(sl, "commit_files", lambda *a: None)
     monkeypatch.setattr(sl, "gh_api", lambda *a, **k: {"ahead_by": 1})
-    monkeypatch.setattr(sl, "open_pr", lambda: 7)
-    _, url = sl.publish([proposal], "tip", None if lost_the_create else 7, None, files())
+    found = iter([None, 7] if lost_the_create else [7])
+    monkeypatch.setattr(sl, "open_pr", lambda: next(found))
+    _, summary, notes = sl.apply_proposals([proposal], files())
+    _, url = sl.publish("sha" if summary else None, summary, notes, None)
     assert calls.count("comment") == comments
     assert url.endswith("/pull/7")
 
@@ -505,6 +760,13 @@ def test_run_drops_batch_without_push_access(env, monkeypatch, capsys):
     sl.run()
     assert not os.path.exists(journal.journal_path())
     assert "can't push" in capsys.readouterr().out
+
+
+def test_a_second_run_leaves_the_journal_to_the_first(batch):
+    sl.claim_journal()
+    journal.record("winget", "winget list", True)
+    sl.run()
+    assert not batch and os.path.exists(journal.journal_path())
 
 
 def test_fresh_claim_is_not_taken_as_stale(env):
