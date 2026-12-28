@@ -2786,6 +2786,25 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
 
+    @pytest.mark.parametrize('call', [
+        'json:dumps', '-d json.decoder', '--details multiprocessing.connection:Listener.accept', '--help',
+    ])
+    def test_inspect_prints_a_plain_target_when_isolated(self, cwd, call):
+        assert is_segment_trusted(f'python -I -m inspect {call}', set()) is True
+        assert is_segment_trusted(f'python -m inspect {call}', set()) is False
+
+    @pytest.mark.parametrize('call', [
+        'pip.__main__', '__main__', 'json os', './json', 'json:$X', 'js?n', '--det json',
+    ])
+    def test_inspect_prompts_outside_a_plain_target(self, cwd, call):
+        assert is_segment_trusted(f'python -I -m inspect {call}', set()) is False
+
+    def test_inspect_in_a_trusted_cwd_needs_no_isolation(self, cwd, monkeypatch):
+        (cwd / '.tmp').mkdir()
+        monkeypatch.setenv('CLAUDE_CWD', str(cwd / '.tmp'))
+        assert is_segment_trusted('python -m inspect psutil:Process', set()) is True
+        assert is_segment_trusted('python -m inspect pip.__main__', set()) is False
+
     @pytest.mark.parametrize('planted', ['json/__init__.py', 'argparse.py'])
     def test_json_tool_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):
         (cwd / planted).parent.mkdir(exist_ok=True)
