@@ -236,6 +236,19 @@ def test_a_bsd_program_is_never_replayed(monkeypatch):
     assert asked == [['--version']]
 
 
+@pytest.mark.parametrize('command, asked, blocked', [
+    ('ssh -Z host.example hostname', [['-Z']], True),
+    ('ssh -p 22 -Z host.example hostname', [['-p'], ['-Z']], True),
+    ('ssh host.example uname -Z', [], False),
+])
+def test_ssh_is_asked_one_flag_with_no_host(monkeypatch, command, asked, blocked):
+    calls = []
+    answers = {'-p': 'ssh: option requires an argument -- p', '-Z': 'ssh: unknown option -- Z'}
+    monkeypatch.setattr(unknown_flags, '_ask', lambda program, args: calls.append(args) or answers[args[0]])
+    assert (block(command) is not None) == blocked
+    assert calls == asked
+
+
 def test_pandoc_is_stopped_before_it_acts():
     block('pandoc -o t.html --print-default-template=html')
     assert CALLS[-1][1] == '--tab-stop=zz'
