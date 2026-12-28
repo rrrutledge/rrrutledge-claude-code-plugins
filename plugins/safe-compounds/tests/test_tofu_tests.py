@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-from safe_compounds import tofu_tests
-from safe_compounds.approve import is_segment_trusted
+from safe_compounds import ai, tofu_tests
+from safe_compounds.approve import find_test_beside_change_block, is_segment_trusted
 from safe_compounds.tofu_tests import _every_run_plans
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
 
@@ -157,6 +157,16 @@ def test_beside_a_segment_that_can_change_files_is_blocked(project, command):
 def test_a_redirect_that_writes_a_test_file_is_blocked(project):
     command = "printf 'run \"x\" {}' > infra/tests/a.tftest.hcl && tofu -chdir=infra test"
     assert _decision(command, project) == 'deny'
+
+
+@pytest.mark.parametrize('segments', [['zzprog list'], ['zzprog list', 'tofu -chdir=infra test']])
+def test_a_judge_that_changes_its_answer_raises_no_block(project, monkeypatch, segments):
+    replies = iter(['DANGEROUS: unknown flag', 'SAFE: it only lists'])
+    monkeypatch.delenv('SAFE_COMPOUNDS_DISABLE_AI')
+    monkeypatch.setenv('SAFE_COMPOUNDS_JOURNAL', str(project / 'journal.jsonl'))
+    monkeypatch.setattr(ai, 'ask', lambda *a, **k: next(replies))
+    monkeypatch.setattr(tofu_tests, '_may_change', True)
+    assert find_test_beside_change_block(segments, TRUSTED) is None
 
 
 def test_an_applying_test_beside_a_change_prompts_not_blocks(project):

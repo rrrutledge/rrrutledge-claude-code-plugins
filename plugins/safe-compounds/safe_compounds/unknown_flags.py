@@ -451,6 +451,7 @@ _HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help
               **dict.fromkeys(_HELP_LISTED, '-h')}
 
 # Programs with no verified form that only prints:
+# - arp: answers an unknown switch with its whole usage text, never naming it.
 # - awk: a flag that takes a file reads it before `--version` is reached, and
 #   `--version` first hides an unknown flag; a probe left `awkprof.out` behind.
 # - claude: ignores a made-up flag beside `--version`.
@@ -469,7 +470,7 @@ _HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help
 # - notepad: a window with `/` switches, so asking would open it.
 # - The rest aren't installed here to try; give each a check once one is.
 NOT_CHECKED = frozenset("""
-    awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
+    arp awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
     fsutil notepad powercfg reg schtasks setx wevtutil
     aws az bq bun docker docker-compose docx2pdf gcloud grype gsutil heif-convert kubectl pnpm
     psql rg snyk trivy wmic yarn yt-dlp
