@@ -426,10 +426,13 @@ def test_icacls_change_leads_the_command(home):
 @pytest.mark.skipif(os.name != 'nt', reason='icacls is a Windows program')
 def test_inheritance_e_undoes_the_approved_icacls_change(tmp_path):
     target = tmp_path / 'probe'
-    target.write_text('x')
 
-    def run(*switches):
-        return subprocess.run(['icacls', str(target), *switches], capture_output=True, text=True, check=True).stdout
+    def run(*switches, on=target):
+        return subprocess.run(['icacls', str(on), *switches], capture_output=True, text=True, check=True).stdout
+
+    # A CI temp folder may pass nothing down, so give the file an entry to inherit: Users, by SID.
+    run('/grant', '*S-1-5-32-545:(OI)(CI)R', on=tmp_path)
+    target.write_text('x')
 
     def inherited():
         return sorted(line.split(str(target))[-1].strip() for line in run().splitlines() if '(I)' in line)
