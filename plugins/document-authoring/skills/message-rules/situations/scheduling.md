@@ -5,11 +5,12 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 ## Links
 
-- **A meeting or call you're offering to set up** — anchor the offer to Russell's booking page (https://calendly.com/russell-rutledge) so the recipient can self-book, rather than a bare "we could set up a call", and name the second path too: they can pick a slot there, or just send Russell a direct meeting invite for a time that already shows as free on his calendar.
+- **A meeting or call you're offering to set up** — anchor the offer to Russell's booking page (https://calendly.com/russell-rutledge) so the recipient can self-book, rather than a bare "we could set up a call", and name the second path too: they can book a slot there, or just send Russell a direct meeting invite for a time that already shows as free on his calendar.
+  **Word the link as where they can see the times that work for Russell,** which leaves both paths open.
   **A recipient with an ongoing working relationship with Russell already knows how to reach him, so the offer carries no booking link or invite path.**
   **A recipient who has already scheduled with Russell (their name or address appears on a past booking or invite in his sent folder) gets a one-line reminder with the link and no invite path; the working-relationship exemption above still wins when both apply.**
   **Until the recipient has agreed to meet, the message asks whether they would like to connect and carries no booking link or invite path.**
-  A first introduction through a mutual contact is this case, since the recipient has not yet signaled any interest; the booking link goes out once they say yes, or when they ask for times.
+  A first introduction through a mutual contact is this case until the recipient signals they want to meet; the booking link goes out once they say yes, or when they ask for times.
   **When Russell asks for the link up front, still ask whether they would like to connect,** with the link inside that question or after it, conditional on their yes.
   For anyone outside those cases whose meeting is already agreed or requested, include the link the first time a call is proposed on a thread; drop it on later nudges per "Don't re-paste" in `follow-ups.md`.
   **A meeting that others besides Russell must attend asks the recipient to propose times:** name everyone attending and ask the recipient to propose times from their availability, since the booking page shows only Russell's.
