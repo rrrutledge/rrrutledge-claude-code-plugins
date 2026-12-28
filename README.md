@@ -60,6 +60,7 @@ Then install individual plugins:
 | [google-calendar](plugins/google-calendar/) | Calendar events and meetings. |
 | [google-docs](plugins/google-docs/) | Reads and edits Google Docs. |
 | [google-drive](plugins/google-drive/) | Drive files and Slides decks. |
+| [google-photos](plugins/google-photos/) | Downloads picked Google Photos. |
 | [google-sheets](plugins/google-sheets/) | Reads and writes Google Sheet rows. |
 | [google-forms](plugins/google-forms/) | Creates Google Forms. |
 | [canva](plugins/canva/) | Canva uploads, folders, and design editing. |
