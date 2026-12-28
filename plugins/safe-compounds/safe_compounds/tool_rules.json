@@ -58,10 +58,23 @@
     ]
   },
   "mise": {
+    "subcommand_words": {
+      "env": [
+        "bash",
+        "elvish",
+        "fish",
+        "nu",
+        "powershell",
+        "pwsh",
+        "xonsh",
+        "zsh"
+      ]
+    },
     "subcommands": [
       "config",
       "current",
       "doctor",
+      "env",
       "list",
       "ls",
       "ls-remote",
@@ -141,6 +154,9 @@
     ]
   },
   "ruff": {
+    "file_only_flags": [
+      "--config"
+    ],
     "paths_inside_repo": true,
     "subcommands": [
       "check",
@@ -151,7 +167,6 @@
     "unless_flags": [
       "--add-ignore",
       "--add-noqa",
-      "--config",
       "--fix",
       "--fix-only",
       "--output-file",
@@ -223,6 +238,10 @@
       "/qx",
       "/s",
       "/y"
+    ],
+    "value_flags": [
+      "-sc",
+      "-si"
     ]
   },
   "winget": {
@@ -251,6 +270,10 @@
       "--split-exp-file",
       "-i",
       "-s"
+    ],
+    "value_flags": [
+      "-o",
+      "-p"
     ]
   }
 }

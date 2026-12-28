@@ -24,6 +24,12 @@ it carries passes:
   path inside.
 - at_files: the program reads more arguments from an `@file` word, so one never
   passes.
+- value_flags: an argument starting with one of these is that switch and its
+  value (`-ojson`, `-sc`), so the one-letter matching of unless_flags skips it.
+- subcommand_words: for each subcommand listed, every later word that isn't a
+  flag is one of its words (`mise env -s bash`, never `mise env node@24`).
+- file_only_flags: the value of each names a `.toml` file, never an inline
+  setting (`ruff --config fix=true`).
   A bundle can end in a flag that takes the value (`-co../x` is `-c -o ../x`),
   so the text after each character of a bundle is checked too, `=` or not.
   A word after `--`, and a dash with no flag letter after it (`-/../x`), count
@@ -72,6 +78,18 @@ def load_rules():
         except (OSError, ValueError):
             _RULES = {}
     return _RULES
+
+
+def _values_are_files(args, flags):
+    for i, arg in enumerate(args):
+        name, eq, value = arg.partition('=')
+        if name not in flags:
+            continue
+        if not eq:
+            value = args[i + 1] if i + 1 < len(args) else ''
+        if '=' in value or not value.endswith('.toml'):
+            return False
+    return True
 
 
 def _has_flag(args, flags):
@@ -174,7 +192,13 @@ def passes(rule, args):
     if 'subcommands' in rule:
         if not args or args[0] not in rule['subcommands']:
             return False
-    if _has_flag(args, unless_flags):
+    values = tuple(rule.get('value_flags', []))
+    if _has_flag([arg for arg in args if not (values and arg.startswith(values))], unless_flags):
+        return False
+    words = rule.get('subcommand_words', {}).get(args[0]) if args else None
+    if words is not None and any(not arg.startswith('-') and arg not in words for arg in args[1:]):
+        return False
+    if not _values_are_files(args, rule.get('file_only_flags', [])):
         return False
     if rule.get('paths_inside_repo') and not _paths_inside(args, rule.get('at_files', False)):
         return False

@@ -3131,6 +3131,12 @@ CASES = [
     {"id": "arp_slash_add", "tool": "Bash", "command": "arp /S 192.0.2.1 00-11-22-33-44-55", "expect": "PROMPT"},
 
     # --- forms the proposed rules must not approve, and plain uses they keep
+    {"id": "eslint_fed_names", "tool": "Bash", "command": "git ls-files | xargs eslint", "expect": "BLOCK"},
+    {"id": "ruff_config_file", "tool": "Bash", "command": "ruff check --config ruff.toml .", "expect": "ALLOW"},
+    {"id": "ruff_config_inline_joined", "tool": "Bash", "command": "ruff check --config=fix=true .", "expect": "PROMPT"},
+    {"id": "mise_env", "tool": "Bash", "command": "mise env -s bash", "expect": "ALLOW"},
+    {"id": "yq_attached_output", "tool": "Bash", "command": "yq -ojson .a in.yml", "expect": "ALLOW"},
+    {"id": "typeperf_count", "tool": "Bash", "command": "typeperf -sc 1 Processor_Total", "expect": "ALLOW"},
     {"id": "gh_cs_value_as_action", "tool": "Bash", "command": "gh cs -c list delete", "expect": "PROMPT"},
     {"id": "gh_run_download_dir_first", "tool": "Bash", "command": "gh run --dir=../outside download 123", "expect": "PROMPT"},
     {"id": "magick_conjure", "tool": "Bash", "command": "magick conjure steps.xml", "expect": "PROMPT"},
