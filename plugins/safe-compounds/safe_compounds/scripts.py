@@ -232,7 +232,8 @@ def first_operand_index(args, language):
                  if not a.startswith('-') and not (i and takes_next_word(args[i - 1], language))), len(args))
 
 
-# pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1).
+# pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1),
+# and pytest-select's, judged from its plugin.py.
 # These pick, order, or set up tests, stop early, shape output, list what
 # exists, run local worker processes, or clear pytest's own cache. An option in
 # none of the tables below, an attached `-r<chars>` or `-n<count>` word aside,
@@ -247,7 +248,8 @@ def first_operand_index(args, language):
 #   can import it.
 #   -o/--override-ini sets any config value, so it passes only for the settings
 #   in _PYTEST_INI_OVERRIDES.
-#   An option a plugin adds hasn't been reviewed.
+#   An option a plugin adds hasn't been reviewed, pytest-xdist's and
+#   pytest-select's aside.
 _PYTEST_FLAGS = {
     '-q', '-qq', '-v', '-vv', '-x', '-s', '-l', '--lf', '--ff', '--nf', '--sw', '--co', '--collect-only',
     '--last-failed', '--failed-first', '--new-first', '--exitfirst', '--showlocals', '--no-showlocals',
@@ -261,6 +263,8 @@ _PYTEST_FLAGS = {
     '--doctest-modules', '--doctest-ignore-import-errors', '--doctest-continue-on-failure',
     '--disable-plugin-autoload', '--trace-config', '-V', '-VV', '--version', '-h', '--help',
     '-d', '--loadscope-reorder', '--no-loadscope-reorder',
+    # pytest-select: fails the run when its file names a test that isn't there.
+    '--select-fail-on-missing',
 }
 
 
@@ -296,6 +300,8 @@ def _is_safe_ini_override(value):
     return bool(has_value) and name in _PYTEST_INI_OVERRIDES
 
 
+_PYTEST_XDIST_VALUED = {'--maxprocesses', '--dist', '--max-worker-restart', '--maxschedchunk', '--testrunuid'}
+
 _PYTEST_VALUED = {
     **dict.fromkeys({
         '-k', '-m', '-r', '--report-chars', '--tb', '--maxfail', '--max-warnings', '--durations',
@@ -309,8 +315,7 @@ _PYTEST_VALUED = {
         '--ignore', '--ignore-glob', '--deselect',
         # A glob over the names in pytest's cache.
         '--cache-show',
-        '--maxprocesses', '--dist', '--max-worker-restart', '--maxschedchunk', '--testrunuid',
-    }),
+    } | _PYTEST_XDIST_VALUED),
     '-n': _is_worker_count,
     '--numprocesses': _is_worker_count,
     '-o': _is_safe_ini_override,
@@ -321,9 +326,17 @@ _PYTEST_VALUED = {
 # Options whose value may be left off. argparse takes the next word as the value
 # unless that word is an option.
 _PYTEST_OPTIONAL_VALUE = {'--cache-show', '--debug'}
+# pytest-select's options naming a file of test names to drop or keep. pytest-select
+# only reads the file. The null device also passes: it names no folder of its own.
+_PYTEST_SELECT_FILES = {'--deselect-from-file', '--select-from-file'}
+# The plugin options whose value can be any word. The plugin may be absent or turned off,
+# and pytest then takes a separate value for a test path and imports the
+# conftest.py files beside it, so the value must also pass as a test path.
+_PYTEST_PLUGIN_VALUED = _PYTEST_XDIST_VALUED | _PYTEST_SELECT_FILES
 # Options naming where pytest roots its test names and cache, looks for
-# conftest.py, or reads its config. The path has the same trust test as a test path.
-_PYTEST_CODE_PATHS = {'--rootdir', '--confcutdir', '-c', '--config-file'}
+# conftest.py, or reads its config, and pytest-select's two file options. The
+# path has the same trust test as a test path.
+_PYTEST_CODE_PATHS = {'--rootdir', '--confcutdir', '-c', '--config-file'} | _PYTEST_SELECT_FILES
 # Options naming a file pytest writes. The path must be one a command may write.
 _PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
 
@@ -395,7 +408,7 @@ def _pytest_stays_in_repo(args, folder=None):
             if not _pytest_value_passes(name, value, folder):
                 return False
             continue
-        if not _is_pytest_code_path(arg.split('::', 1)[0], folder):
+        if not _is_pytest_test_path(arg, folder):
             return False
     return _runs_unread(folder or os.environ.get('CLAUDE_CWD', os.getcwd()))
 
@@ -414,8 +427,18 @@ def _is_pytest_code_path(path, folder):
     return local_script_path(path) is not None and _runs_unread(path)
 
 
+def _is_pytest_test_path(word, folder):
+    """_is_pytest_code_path for a word pytest reads as a test path, which names
+    what comes before any `::`."""
+    return _is_pytest_code_path(word.split('::', 1)[0], folder)
+
+
 def _pytest_value_passes(name, value, folder):
     """True when pytest option `name` is safe with `value`, in a run in `folder`."""
+    if name in _PYTEST_SELECT_FILES and is_null_device(value):
+        return True
+    if name in _PYTEST_PLUGIN_VALUED and not _is_pytest_test_path(value, folder):
+        return False
     if name in _PYTEST_CODE_PATHS:
         return bool(value) and _is_pytest_code_path(value, folder)
     if name in _PYTEST_WRITE_PATHS:
