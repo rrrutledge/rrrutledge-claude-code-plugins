@@ -1,7 +1,7 @@
 # drainer digest-core - the daily digest procedure (interactive, reviewed)
 
 The poller queues each fyi/junk item for this digest at triage (`engine/poller-core.md` step 5).
-The daily digest empties that queue once a day **with Russell in the loop**.
+The daily digest empties that queue **with Russell in the loop**, once a day except while a mode that judges the work is on (poller-core.md, "While a session mode is on").
 It is the opposite of the poller in one way that governs everything below: **it is interactive and disposes of nothing without Russell's review.**
 
 You do not act on unfinished needs-you items here - the poller's own reconcile catches them every cycle, by re-queuing any item whose source object is still unhandled with no live worker on it, so a crashed or closed worker's item is back in the drain within minutes rather than waiting for you.

@@ -549,12 +549,17 @@ def read_script_file(filename):
         return None
 
 
+def names_scratch_file(path):
+    """True for a path in a `.tmp` folder. `.tmp` has to be written in the path:
+    a working directory under a `.tmp` folder would otherwise pass every file
+    in it."""
+    return '.tmp' in os.path.normpath(path).split(os.sep)
+
+
 def scratch_text(path):
     """The text of a `.tmp` file a command is to send to a server, or None for
-    any other file, whose content could be anything on disk. `.tmp` has to be
-    written in the path: a working directory under a `.tmp` folder would
-    otherwise pass every file in it."""
-    return read_script_file(path) if '.tmp' in os.path.normpath(path).split(os.sep) else None
+    any other file, whose content could be anything on disk."""
+    return read_script_file(path) if names_scratch_file(path) else None
 
 
 def system_temp_roots():
@@ -726,16 +731,19 @@ def is_in_trusted_location(path):
 # shell's: Claude Code sets them per plugin, so here they name safe-compounds.
 HOOK_ONLY_VARS = {'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA'}
 
+# Each names the folder a program reads its user's config and modules from.
+HOME_FOLDER_VARIABLES = frozenset({'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'})
+
 # Variables the current command assigns, so the hook can't know their value.
 _assigned_vars = set()
 
 
 def record_assigned_vars(segments):
-    """Note every NAME= assignment and `for` / `select` loop variable in this
-    command's segments."""
+    """Note every NAME= or NAME+= assignment, its name quoted or not, and
+    `for` / `select` loop variable in this command's segments."""
     _assigned_vars.clear()
     for seg in segments:
-        _assigned_vars.update(re.findall(r'(?:^|\s)(?:export\s+)?([A-Za-z_]\w*)=', seg))
+        _assigned_vars.update(re.findall(r'(?:^|\s)([A-Za-z_]\w*)\+?=', re.sub(r"""['"\\]""", '', seg)))
         _assigned_vars.update(re.findall(r'(?:^|[\s(])(?:for|select)\s+([A-Za-z_]\w*)', seg))
 
 

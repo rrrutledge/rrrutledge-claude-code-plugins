@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  statuses: write
 
 concurrency:
   group: version-bump-main
@@ -27,4 +28,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: Auto-bump patch version for changed plugins
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python scripts/auto_bump_version.py --push

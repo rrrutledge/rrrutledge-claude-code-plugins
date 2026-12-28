@@ -11,7 +11,9 @@ never sees half an entry. A missing or unreadable entry reads as absent: the nex
 item again in its source and writes it back, so a lost entry costs one cycle, never the item.
 
 An entry is the item dict exactly as the poller holds it (its `_id`, `_source`, `_bucket`, `_screen` and
-the other `_` fields included), plus `_pendingSince`, the time it first entered the list.
+the other `_` fields included), plus two fields this module keeps from cycle to cycle: `_pendingSince`, the
+time it first entered the list, and `_modeVerdicts`, whether it suits each session mode that judged it
+(opening.py), kept while the item's listing is unchanged.
 """
 import hashlib
 import json
@@ -59,21 +61,56 @@ def get(runtime_dir, source, iid):
     return _read(_path(runtime_dir, source, iid))
 
 
+def _stored_form(item):
+    return json.loads(json.dumps(item, default=str))  # the form it reads back in, so a compare is like for like
+
+
+def same_listing(item, entry):
+    """Whether the source lists `item` as it did when `entry` was stored: every field but the `_` ones."""
+    def listing(it):
+        return {k: v for k, v in it.items() if not k.startswith("_")}
+    return _stored_form(listing(item)) == listing(entry)
+
+
+def mode_verdicts(runtime_dir, item):
+    """The mode verdicts stored for `item`, `{mode name: verdict}`; empty once its listing has changed."""
+    entry = get(runtime_dir, item["_source"], item["_id"])
+    return entry.get("_modeVerdicts") or {} if entry and same_listing(item, entry) else {}
+
+
 def put(runtime_dir, item):
-    """Store or refresh one item's entry. Keeps the `_pendingSince` of an earlier entry, and skips the
-    write when nothing changed, so a feed cycle re-finding a held item costs a read, not a write."""
+    """Store or refresh one item's entry. Keeps an earlier entry's `_pendingSince`, and its `_modeVerdicts`
+    while the listing is unchanged, and skips the write when nothing changed, so a feed cycle re-finding a
+    held item costs a read, not a write."""
     path = _path(runtime_dir, item["_source"], item["_id"])
     old = _read(path)
-    entry = json.loads(json.dumps(item, default=str))  # the form it reads back in, so the compare is like for like
+    entry = _stored_form(item)
     entry["_pendingSince"] = (old or {}).get("_pendingSince") or datetime.now(timezone.utc).isoformat()
+    entry.pop("_modeVerdicts", None)
+    if verdicts := mode_verdicts(runtime_dir, item):
+        entry["_modeVerdicts"] = verdicts
     if old == entry:
         return False
+    _write(path, entry)
+    return True
+
+
+def put_mode_verdict(runtime_dir, item, mode, verdict):
+    """Store one mode's verdict on the item's entry. Does nothing when the entry has gone, or now holds a
+    listing other than the one judged."""
+    path = _path(runtime_dir, item["_source"], item["_id"])
+    entry = _read(path)
+    if entry and same_listing(item, entry):
+        entry.setdefault("_modeVerdicts", {})[mode] = verdict
+        _write(path, entry)
+
+
+def _write(path, entry):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(entry, f)
     _replace(tmp, path)
-    return True
 
 
 def remove(runtime_dir, source, iid):

@@ -104,15 +104,19 @@ def shell_tokenize(text):
         return text.split()
 
 
-def split_options(args, valued, switches=frozenset()):
-    """Split args into ([(name, value)], positionals) the way getopt reads them.
+def split_options(args, valued, switches=frozenset(), keeps_equals=False):
+    """Split args into ([(name, value)], positionals), clustering and valuing
+    options as getopt does; `keeps_equals` says how an attached `=` is read.
 
     `valued` names the options that take a value, as `-o FILE`, `-oFILE`,
     `--output FILE` or `--output=FILE`. A long option written as an unambiguous
     prefix of a long name in `valued` or `switches` (options that take no value)
     is reported under the full name, since GNU tools accept `--out` for
     `--output`. Short options may be clustered (`-rf`).
-    Everything after `--` is positional."""
+    Everything after `--` is positional.
+
+    `keeps_equals` is for a getopt or optparse program, which reads `-o=x` as the value
+    `=x`. Without it the `=` is dropped, as pflag programs (gh) read it."""
     long_names = {n for n in (*valued, *switches) if n.startswith('--')}
     opts, positionals = [], []
     i = 0
@@ -140,7 +144,7 @@ def split_options(args, valued, switches=frozenset()):
                     if not value:
                         value = args[i] if i < len(args) else ''
                         i += 1
-                    elif len(value) > 1:
+                    elif len(value) > 1 and not keeps_equals:
                         value = value.removeprefix('=')  # a bare `-o=` names the value `=`
                     opts.append((name, value))
                     break
@@ -167,6 +171,11 @@ WILDCARDS = {'*': '', '?': ''}
 # What bash_words(expansions=True) puts where an unquoted wildcard, `[` or
 # brace stood, so a caller can tell a word bash may rewrite from a quoted one.
 EXPANSIONS = {**WILDCARDS, '[': '', '{': '', '}': ''}
+# A brace list bash expands into several words, in a word of
+# bash_words(expansions=True): a `,` anywhere between an unquoted `{` and a later
+# `}`, since bash pairs nested braces in ways a pattern can't follow, or a `..`
+# inside one pair. `{owner}/a..b` and `stash@{1}..stash@{0}` hold none.
+BRACE_LIST = re.compile(r'{o}.*,.*{c}|{o}[^{o}{c}]*\.\.[^{o}{c}]*{c}'.format(o=EXPANSIONS['{'], c=EXPANSIONS['}']), re.DOTALL)
 
 def unmark_wildcards(word):
     """`word` with each WILDCARDS mark turned back into its `*` or `?`."""
@@ -346,7 +355,7 @@ def _ansi_c_string(segment, start):
     return None, None
 
 
-def bash_words(segment, wildcards=False, expansions=False):
+def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
     Applies what bash does before the program sees its arguments: quote removal,
@@ -368,6 +377,8 @@ def bash_words(segment, wildcards=False, expansions=False):
     instead, for a caller that judges every name it could match.
     With `expansions`, an unquoted `*`, `?`, `[`, `{` or `}` is kept as its
     EXPANSIONS mark, for a caller that judges where bash could rewrite a word.
+    With `keep_quoted`, a variable in double quotes stays as its `$` text, since
+    bash fills it in without splitting the word, and an unquoted one is unsure.
     """
     marks = EXPANSIONS if expansions else WILDCARDS if wildcards else {}
     words, current, in_word, quote = [], [], False, None
@@ -407,7 +418,13 @@ def bash_words(segment, wildcards=False, expansions=False):
         if c == '$' and segment[i + 1:i + 2] not in (
                 _LITERAL_AFTER_DOLLAR if quote else _LITERAL_AFTER_UNQUOTED_DOLLAR):
             match = _BASH_VARIABLE.match(segment, i)
-            if not match:
+            if keep_quoted and quote and (match or segment.startswith('\\"', i + 1)):
+                # A `$` before an escaped quote starts no variable.
+                kept = match.group() if match else c
+                current.append(kept)
+                i += len(kept)
+                continue
+            if not match or keep_quoted:
                 return None
             value = _variable_value(match.group(1) or match.group(2))
             if value is None or (quote is None and (not value or re.search(r'[\s*?\[]', value))):
@@ -459,25 +476,19 @@ def bash_words(segment, wildcards=False, expansions=False):
 _WINDOWS_DRIVE_PATH = re.compile(r'^[A-Za-z]:\\(?!\\)')
 
 
-def literal_words(segment):
+def literal_words(segment, keep_quoted=False):
     """The words bash passes for `segment`, or None when it could rewrite one:
     an unquoted wildcard or `[`, a brace list, or anything `bash_words` is
-    unsure of. A brace pair holding no `,` or `..` stays literal in bash, so it
-    passes."""
-    words = bash_words(segment, expansions=True)
+    unsure of. With `keep_quoted`, a variable in double quotes stays as its `$`
+    text, and an unquoted `?` stays too."""
+    words = bash_words(segment, expansions=True, keep_quoted=keep_quoted)
     if not words:
         return None
+    rewritten = [EXPANSIONS[char] for char in ('*[' if keep_quoted else '*?[')]
+    if any(BRACE_LIST.search(word) or any(mark in word for mark in rewritten) for word in words):
+        return None
     marks = {mark: char for char, mark in EXPANSIONS.items()}
-    out = []
-    for word in words:
-        if any(marks.get(c) in ('*', '?', '[') for c in word):
-            return None
-        literal = ''.join(marks.get(c, c) for c in word)
-        if literal != word and (',' in literal or '..' in literal):
-            return None
-        out.append(literal)
-    return out
-
+    return [''.join(marks.get(c, c) for c in word) for word in words]
 
 
 def has_unquoted_windows_drive_path(segment):

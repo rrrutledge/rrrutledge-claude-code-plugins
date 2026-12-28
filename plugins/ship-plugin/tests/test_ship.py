@@ -24,6 +24,7 @@ ship = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ship)
 
 ORIGIN = 'https://github.com/rrrutledge/rrrutledge-claude-code-plugins.git'
+COMPARE = f'repos/{ship.GH_REPO}/compare/main...headsha'
 
 
 def done(stdout='', returncode=0, stderr=''):
@@ -189,27 +190,57 @@ class WhereTheSessionIs(Base):
 class BeforeTheMerge(Base):
     def test_no_checks_reported_counts_as_green(self):
         self.fake([(['gh', 'pr', 'checks'], done(returncode=1, stderr="no checks reported on the 'feature' branch"))])
-        self.assertEqual(ship.checks_settled(pr_data()), [])
+        self.assertEqual(ship.checks_settled(pr_data(), set()), [])
+
+    def test_required_check_that_has_not_reported_is_waited_for(self):
+        other, tests = {'name': 'other', 'bucket': 'pass'}, {'name': 'tests', 'bucket': 'pass'}
+        self.fake([(['gh', 'pr', 'checks'], [done(returncode=1, stderr='no checks reported'),
+                                             done(json.dumps([other])), done(json.dumps([other, tests]))])])
+        self.assertEqual([ship.checks_settled(pr_data(), {'tests'}) for _ in range(3)], [None, None, []])
+
+    def test_failed_check_is_named_before_a_required_one_reports(self):
+        self.fake([(['gh', 'pr', 'checks'], done(json.dumps([{'name': 'lint', 'bucket': 'fail'}])))])
+        self.assertEqual(ship.checks_settled(pr_data(), {'tests'}), ['lint'])
+
+    def test_required_checks_come_from_the_base_branch_rules(self):
+        rules = [{'type': 'deletion'},
+                 {'type': 'required_status_checks', 'parameters': {'required_status_checks': [{'context': 'tests'}]}}]
+        self.fake([(['gh', 'api', f'repos/{ship.GH_REPO}/rules/branches/main'], done(json.dumps(rules)))])
+        self.assertEqual(ship.required_checks('main'), {'tests'})
+
+    def test_only_a_plan_without_rulesets_reads_as_requiring_nothing(self):
+        self.fake([(['gh', 'api'], [done('{"message": "Upgrade to GitHub Pro"}', returncode=1),
+                                    done(returncode=1, stderr='gh: Bad Gateway (HTTP 502)')])])
+        self.assertEqual(ship.required_checks('main'), set())
+        with self.assertRaises(ship.ShipError):
+            ship.required_checks('main')
+
+    def test_admin_skips_the_wait_for_a_required_check(self):
+        fake = self.fake([(['gh', 'api', COMPARE], done(json.dumps({'behind_by': 0}))),
+                          (['gh', 'pr', 'checks'], done(returncode=1, stderr='no checks reported'))])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ship.make_mergeable(pr_data(), admin=True)
+        self.assertFalse(fake.ran(['gh', 'api', f'repos/{ship.GH_REPO}/rules/branches/main']))
 
     def test_pending_then_failed_checks(self):
         self.fake([(['gh', 'pr', 'checks'], [done(json.dumps([{'name': 'a', 'bucket': 'pending'}])),
                                               done(json.dumps([{'name': 'a', 'bucket': 'fail'},
                                                                {'name': 'b', 'bucket': 'pass'}]))])])
-        self.assertEqual(ship.wait_for(lambda: ship.checks_settled(pr_data()), 60, 'checks'), ['a'])
+        self.assertEqual(ship.wait_for(lambda: ship.checks_settled(pr_data(), set()), 60, 'checks'), ['a'])
 
     def test_draft_and_behind_branch_are_fixed_up(self):
-        fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 3}))),
+        fake = self.fake([(['gh', 'api', COMPARE], done(json.dumps({'behind_by': 3}))),
                           (['gh', 'pr', 'checks'], done('[]'))])
         with contextlib.redirect_stdout(io.StringIO()):
-            ship.make_mergeable(pr_data(draft=True))
+            ship.make_mergeable(pr_data(draft=True), admin=False)
         self.assertTrue(fake.ran(['gh', 'pr', 'ready', '7']))
         self.assertTrue(fake.ran(['gh', 'pr', 'update-branch', '7']))
 
     def test_up_to_date_branch_is_left_alone(self):
-        fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 0}))),
+        fake = self.fake([(['gh', 'api', COMPARE], done(json.dumps({'behind_by': 0}))),
                           (['gh', 'pr', 'checks'], done('[]'))])
         with contextlib.redirect_stdout(io.StringIO()):
-            ship.make_mergeable(pr_data())
+            ship.make_mergeable(pr_data(), admin=False)
         self.assertFalse(fake.ran(['gh', 'pr', 'update-branch']))
         self.assertFalse(fake.ran(['gh', 'pr', 'ready']))
 
@@ -221,7 +252,7 @@ class BeforeTheMerge(Base):
     def test_workflows_awaiting_approval_stop_the_ship(self):
         fake = self.fake([(['gh', 'run', 'list'], done(json.dumps([{'workflowName': 'ci'}])))])
         with self.assertRaises(ship.ShipError) as e:
-            ship.make_mergeable(pr_data())
+            ship.make_mergeable(pr_data(), admin=False)
         self.assertIn('approval', str(e.exception))
         self.assertIn('headsha', fake.ran(['gh', 'run', 'list'])[0])
         self.assertFalse(fake.ran(['gh', 'pr', 'update-branch']))
@@ -230,7 +261,7 @@ class BeforeTheMerge(Base):
         self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 1}))),
                    (['gh', 'pr', 'update-branch'], done(returncode=1, stderr='merge conflict'))])
         with self.assertRaises(ship.ShipError) as e:
-            ship.make_mergeable(pr_data())
+            ship.make_mergeable(pr_data(), admin=False)
         self.assertIn('conflicts', str(e.exception))
 
     def test_merge_falls_back_to_auto(self):
