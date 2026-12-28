@@ -2660,6 +2660,26 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         for folder in ('.tmp/project', 'unread-env', '.'):
             assert is_segment_trusted(f'python -I -m venv {folder}', set()) is False, folder
 
+    @pytest.mark.parametrize('call', [
+        '-l /etc/a.zip', '-t /etc/a.zip', '-e a.zip .tmp/out', '-e ~/Downloads/a.zip out',
+        '-c .tmp/a.zip src notes.txt', '-c .tmp/a.zip ~/Downloads/notes.txt',
+    ])
+    def test_zipfile_forms_that_are_approved(self, cwd, call):
+        assert is_segment_trusted(f'python -m zipfile {call}', set()) is True
+
+    @pytest.mark.parametrize('call', [
+        '', '-l', '-l a.zip b.zip', '-e a.zip', '-e a.zip /etc', '-e a.zip ~/Downloads/out', '-e a.zip ""',
+        '-e a.zip "~/out"', '-e a.zip %TEMP%', '-e a.zip $HOME', '-e a.zip out extra', '-ea.zip /etc',
+        '--extract a.zip out', '-l --metadata-encoding=cp437 a.zip', '-c /etc/a.zip src', '-c .tmp/a.zip /etc/shadow',
+    ])
+    def test_zipfile_forms_that_prompt(self, cwd, call):
+        assert is_segment_trusted(f'python -m zipfile {call}', set()) is False
+
+    def test_zipfile_prompts_when_cwd_shadows_the_stdlib_unless_isolated(self, cwd):
+        (cwd / 'argparse.py').write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m zipfile -l a.zip', set()) is False
+        assert is_segment_trusted('python -I -m zipfile -l a.zip', set()) is True
+
     def test_json_tool_does_not_copy_a_credential_file(self, cwd):
         source = os.path.expanduser('~/.netrc').replace('\\', '/')
         assert is_segment_trusted(f'python -m json.tool "{source}" .tmp/b.json', set()) is False
