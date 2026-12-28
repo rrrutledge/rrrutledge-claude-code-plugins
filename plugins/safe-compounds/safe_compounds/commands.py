@@ -14,8 +14,8 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_trusted_location, is_link, is_null_device,
-    is_path_within_allowed_edits,
+    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_trusted_location, is_link,
+    is_network_path, is_null_device, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, links_named, local_script_path, names_scratch_file,
     overlaps_sensitive_read_path, scratch_text,
@@ -1312,8 +1312,9 @@ def is_launch_target_safe(target):
 # when that file lands somewhere already trusted for writes, the page is a
 # local file (or localhost), and every flag is on the harmless-rendering list.
 # Anything that opens a debugging port or loads extensions is outside the list
-# and prompts. A --user-data-dir is allowed only when it points at a trusted
-# write location (a scratch profile), never at a real browser profile.
+# and prompts, since an invisible browser has no window to close. A
+# --user-data-dir is allowed only when it points at a trusted write location (a
+# scratch profile), never at a real browser profile.
 HEADLESS_BROWSER_NAMES = {'msedge', 'chrome', 'chromium', 'chromium-browser', 'google-chrome'}
 HEADLESS_BROWSER_FLAGS = {
     '--disable-gpu', '--hide-scrollbars', '--force-dark-mode',
@@ -1329,6 +1330,14 @@ _LOCAL_URL = re.compile(r'^https?://(localhost|127\.0\.0\.1)(:\d+)?(/|$)', re.IG
 def _file_url_to_path(url):
     path = re.sub(r'^file:///?', '', url, flags=re.IGNORECASE)
     return path if re.match(r'^[A-Za-z]:', path) else '/' + path
+
+
+def _is_local_profile(word):
+    """True for a `--user-data-dir` naming a folder on this machine. A profile
+    on a network share lives on another machine, and opening it can send that
+    machine the Windows sign-in."""
+    name, _, value = word.partition('=')
+    return name == '--user-data-dir' and bool(value) and not is_network_path(value)
 
 
 def is_headless_browser_safe(seg):
@@ -1366,19 +1375,25 @@ def is_headless_browser_safe(seg):
 
 
 # ------------------------------------------------------- visible browser --------
-# The switches that only pick the profile and the window to open in. The
-# browser's other switches prompt, since among them are ones that open a
-# debugging port into the signed-in profile, load an extension, or run another
-# program. Matching is on the whole argument, so the single-dash and "/"
-# spellings Windows also reads as switches prompt too.
-_BROWSER_OPEN_SWITCH = re.compile(r'--new-window|--profile-directory=[\w-]+( [\w-]+)*')
+# The switches that pick the profile and window, skip first-run screens,
+# restore tabs, or open a debugging port, beside any local --user-data-dir.
+# The port lets any program on this machine drive that profile, signed-in ones
+# included, until the browser process exits, which in background mode is after
+# its window closes; that is accepted. The browser's other
+# switches prompt, since among them are ones that widen who can reach the port,
+# load an extension, or run another program. Matching is on the whole argument,
+# so the single-dash and "/" spellings Windows also reads as switches prompt too.
+_BROWSER_OPEN_SWITCH = re.compile(
+    r'--new-window|--profile-directory=[\w-]+( [\w-]+)*'
+    r'|--remote-debugging-port=\d+|--restore-last-session'
+    r'|--no-first-run|--no-default-browser-check')
 _BROWSER_OPEN_PAGE = re.compile(r'about:blank|https?://[^\s{}]+', re.IGNORECASE)
 
 
 def is_browser_open_safe(seg):
     """True for opening a visible Chromium-family browser window, which can be
     closed, on no page, about:blank, or a web URL. A new --profile-directory
-    name creates an empty profile, which can be deleted. The browser is named
+    name or --user-data-dir folder creates a profile, which can be deleted. The browser is named
     bare or by a path only an administrator can write, so another file of the
     same name prompts. A local `file:///` page opens when its path is one
     `start` would open (a folder or a viewable extension, per
@@ -1392,13 +1407,14 @@ def is_browser_open_safe(seg):
     if ('/' in program or '\\' in program) and not is_admin_only_program(program):
         return False
     return all(_BROWSER_OPEN_SWITCH.fullmatch(a) or _BROWSER_OPEN_PAGE.fullmatch(a)
-               or _is_local_file_page(a) for a in args)
+               or _is_local_profile(a) or _is_local_file_page(a) for a in args)
 
 
 def _is_local_file_page(arg):
     if not re.match(r'file:///', arg, re.IGNORECASE) or re.search(r'[%?\s{}$`*]', arg):
         return False
-    return is_launch_target_safe(_file_url_to_path(arg))
+    path = _file_url_to_path(arg)
+    return not is_network_path(path) and is_launch_target_safe(path)
 
 
 # ---------------------------------------------------------- powershell --------
