@@ -8,8 +8,8 @@ check, so a name trusted in config or settings.json is still judged here.
 
 Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a trusted location, a
-worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm has its
-own set, in _rm_ok.
+worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm and
+ssh-keygen have their own sets, in _rm_ok and _ssh_keygen_ok.
 """
 import json
 import os
@@ -232,7 +232,7 @@ WRITER_SPECS = {
 def writer_outputs(command, args):
     """(options, output files) of a WRITER_SPECS program's args."""
     spec = WRITER_SPECS[command]
-    opts, positionals = split_options(args, spec.get('valued', set()))
+    opts, positionals = split_options(args, spec.get('valued', set()), keeps_equals=True)
     outputs = [value for name, value in opts if name in spec.get('outputs', ())]
     first = spec.get('positional_outputs')
     if first is not None:
@@ -265,7 +265,7 @@ def _pandoc_ok(args):
     """Convert documents, writing only into the write areas. A filter, a
     defaults file, an engine option, a Lua reader or writer, and a PDF engine
     named by path prompt."""
-    opts, _ = split_options(args, _PANDOC_VALUED)
+    opts, _ = split_options(args, _PANDOC_VALUED, keeps_equals=True)
     for name, value in opts:
         if name in _PANDOC_REFUSE:
             return False
@@ -362,7 +362,7 @@ def _ytdlp_ok(args):
     """Download into the write areas. An output template and a
     `--print-to-file` FILE are judged under each `-P` folder, where yt-dlp puts
     them. The options in _YTDLP_REFUSE prompt."""
-    opts, _ = split_options(args, _YTDLP_VALUED)
+    opts, _ = split_options(args, _YTDLP_VALUED, keeps_equals=True)
     home, typed, templates, written = '', [], [], []
     for name, value in opts:
         if name in _YTDLP_REFUSE:
@@ -981,6 +981,76 @@ def _notepad_ok(args):
     return not path.startswith('/') or re.match(r'/[^/\\\s.?]+/', path) is not None
 
 
+# ------------------------------------------------------------ ssh-keygen -----
+SSH_KEYGEN_VALUED = {'-a', '-b', '-C', '-D', '-E', '-f', '-F', '-I', '-m', '-M', '-n', '-N', '-O', '-P',
+                     '-r', '-R', '-s', '-t', '-V', '-w', '-Y', '-z', '-Z'}
+_SSH_KEYGEN_CREATE_FLAGS = {'-t', '-b', '-C', '-N', '-a', '-f', '-q', '-m', '-Z'}
+# The `-sk` types, left out, write a credential to a hardware key.
+_SSH_KEYGEN_TYPES = {'ed25519', 'rsa', 'ecdsa'}
+# Each flag that picks a form which only prints, with the flags that form takes.
+# `-H` beside `-F` prints the found lines hashed and leaves the file as it was.
+_SSH_KEYGEN_PRINT_FORMS = {
+    '-l': {'-l', '-f', '-v', '-E'},
+    '-F': {'-F', '-f', '-l', '-v', '-H', '-E'},
+    '-B': {'-B', '-f'},
+    '-L': {'-L', '-f'},
+    '-y': {'-y', '-f', '-P'},
+    '-e': {'-e', '-f', '-m'},
+    '-r': {'-r', '-f', '-g'},
+    '-Q': {'-Q', '-f', '-l'},
+    '-?': {'-?'},
+}
+# `-Y` operations that only check a signature or a signers file.
+_SSH_KEYGEN_CHECKS = {'verify', 'find-principals', 'match-principals', 'check-novalidate'}
+_SSH_KEYGEN_CHECK_FLAGS = {'-Y', '-f', '-I', '-n', '-s', '-r'}
+# Prompt for every other form, each for what it does:
+#   -p, -c                rewrite a key's passphrase or comment
+#   -R, -H without -F     rewrite known_hosts
+#   -A                    writes host keys
+#   -s, -I, -Y sign       sign a certificate or a file with an existing key
+#   -i                    converts another program's key and prints it, a private key included
+#   -k, -M                write revocation lists and moduli files
+#   -K, -D, -w            read a hardware key or load a library
+#   -O                    sets hardware key and certificate options
+
+
+def _ssh_keygen_ok(args):
+    """Approve the forms that only print (the tables above), and creating a new
+    key pair: the files are only on this machine, the key opens nothing until
+    its public half is installed somewhere, and deleting the two files undoes
+    it.
+
+    A new pair needs one `-f`, in ~/.ssh or a trusted location, with neither
+    that file nor its `.pub` there: ssh-keygen overwrites the `.pub` without
+    asking, and the private key file on a `y` from stdin. The call must be the command's first
+    segment, so no earlier segment puts a file there after this check, and no
+    later segment may name ssh-keygen, since it would run on files the check
+    never saw."""
+    opts, positionals = split_options(args, SSH_KEYGEN_VALUED, keeps_equals=True)
+    names = {name for name, _ in opts}
+    if '-Y' in names:
+        return (not positionals and names <= _SSH_KEYGEN_CHECK_FLAGS
+                and all(value in _SSH_KEYGEN_CHECKS for name, value in opts if name == '-Y'))
+    if any(form in names and names <= flags for form, flags in _SSH_KEYGEN_PRINT_FORMS.items()):
+        # `-Q` alone takes file names after its flags.
+        return '-Q' in names or not positionals
+    if positionals or not names <= _SSH_KEYGEN_CREATE_FLAGS:
+        return False
+    if any(value not in _SSH_KEYGEN_TYPES for name, value in opts if name == '-t'):
+        return False
+    files = [value for name, value in opts if name == '-f']
+    if len(files) != 1 or not files[0] or not _leads_command('ssh-keygen', args, 'ssh-keygen'):
+        return False
+    key = files[0]
+    if not (path_under(key, os.path.expanduser('~/.ssh')) or is_in_trusted_location(key)):
+        return False
+    for path in (key, key + '.pub'):
+        real = real_path_keep_last(path)
+        if not real or os.path.lexists(real):
+            return False
+    return True
+
+
 # ------------------------------------------------------------ onedrive -------
 def _onedrive_ok(args):
     """Approve stopping the OneDrive sync client (`//shutdown`) and starting it
@@ -995,6 +1065,7 @@ def _onedrive_ok(args):
 
 
 CHECKERS = {
+    'ssh-keygen': _ssh_keygen_ok,
     'onedrive': _onedrive_ok,
     'rm': _rm_ok,
     'setx': _setx_ok,

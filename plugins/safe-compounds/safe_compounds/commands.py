@@ -1573,7 +1573,7 @@ def file_operands(command, args):
     cp/mv/ln/link write to the folder -t/--target-directory names, else to the last
     positional. touch/mkdir write every positional, and chmod every positional
     after the mode, which an option may already have given."""
-    options, positionals = split_options(args, CWD_FILE_COMMAND_CONFIG[command])
+    options, positionals = split_options(args, CWD_FILE_COMMAND_CONFIG[command], keeps_equals=True)
     if command in _HAS_SOURCES:
         folders = [value for name, value in options if name in _TARGET_DIRECTORY]
         if folders:
@@ -1596,7 +1596,7 @@ def _linked_paths(command, args, dests, sources):
     this returns the source as read from each."""
     if command not in _LINK_SWITCHES:
         return []
-    options, _ = split_options(args, CWD_FILE_COMMAND_CONFIG[command], _LINK_SWITCHES[command])
+    options, _ = split_options(args, CWD_FILE_COMMAND_CONFIG[command], _LINK_SWITCHES[command], keeps_equals=True)
     names = {name for name, _ in options}
     if command == 'cp' and not names & {'-l', '--link', '-s', '--symbolic-link'}:
         return []
