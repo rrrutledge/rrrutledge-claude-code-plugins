@@ -17,7 +17,7 @@ import re
 
 from . import procs
 from .config import get_config
-from .checks import _git_read, can_be_cloned_again, holds_no_local_work
+from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
@@ -851,7 +851,7 @@ def _discards_only_commits(job, value):
     ref = f'refs/heads/{branch}'
     held = _git_read(folder, 'for-each-ref', '--format=%(refname)', ref)
     return held is not None and (ref not in held.splitlines()
-                                 or _git_read(folder, 'merge-base', '--is-ancestor', ref, commit[1]) is not None)
+                                 or _is_ancestor(folder, ref, commit[1]))
 
 
 def _claude_ok(args):
