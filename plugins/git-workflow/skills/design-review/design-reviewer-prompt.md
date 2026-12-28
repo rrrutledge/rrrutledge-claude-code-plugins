@@ -35,19 +35,20 @@ When the change needs the same edit in several places that each hold their own c
 Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
-The new code decides from the result a decision is about, read from the system that holds or settles it, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
+The new code decides from the result a decision is about, read from its one source, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
 Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
-Where the system could give more than one result, the code works out each one and decides on them all.
+Where more than one result is possible, the code gets each one from that source and decides on them all.
 Size is compared only between designs that decide from the result.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
 Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
-Each piece of information in a system has one source: one place in the code produces it, and every use reads it from there, so the program itself guarantees that the information is the same at every point where it is used.
-For each piece of information the change uses, the sketch finds where the project already produces it and reads it there; information the project lacks is produced once, where every use can read it.
+Each piece of information has one source, and every use reads it from there, so the program itself guarantees that the information is the same at every point where it is used.
+When a system the code runs on or calls settles the information, so that its answer is what takes effect, and offers a call that gives that answer, that system is the source: the sketch asks it, uses the answer as given, and moves every use to it.
+For each other piece of information the change uses, the sketch finds where the project already produces it and reads it there; information the project lacks is produced once, where every use can read it.
 Where several places already produce it, the sketch keeps one and moves every use to it; that move is part of the job.
-A decision or a prediction the system makes is information too: parts of the system that settle the same thing share one result, worked out once from one set of inputs, and an input that bears on the result joins that set, since every part that reads the result depends on it.
+A decision or a prediction the project's own code makes is information too: parts of the project that settle the same thing share one result, worked out once from one set of inputs, and an input that bears on the result joins that set, since every part that reads the result depends on it.
 A value that could come out differently when worked out again is saved when it is produced, and every use reads the saved value; a use that needs the current state reads it from the one place that holds that state.
 Each module, meaning any script, function, skill, or other unit that something else calls, does one well-defined task on the inputs it is given, and those inputs tell it everything about what to do.
 The only thing it looks up for itself is the state of what it was told to work on, as far as its task needs; its caller reads anything else that bears on what it does from that information's one source, and passes it in.
@@ -83,13 +84,13 @@ Read the note, then report each of these:
   A fix you propose for another finding is held to this too: when the fix goes against an existing rule, report that rule here.
   Quote the original and where it lives, name the case it gets wrong, and give your revised wording.
 - **A check on the route.** A check, or the concept it is named by, is about how a result comes about, against Step 1's rule that the code decides from the result.
-  Name the result, how the code reads it from the system, and two routes to that same result that the design answers differently.
+  Name the result, the source the code reads it from, and two routes to that same result that the design answers differently.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
   Name the existing way and the files that use it.
   When new code does a job existing code already does, go through the existing code and name each kind of input, state, and failure it handles that the new code leaves out.
-- **The same information from two sources.** The design has information produced in more than one place, by working it out, asking a model for it, or keeping a copy; or works out again a value Step 1 says to save; or settles something another part of the system settles from a different set of inputs; or acts on a value that may have stopped being true, against Step 1's rule that each piece of information has one source.
+- **The same information from two sources.** The design has information produced in more than one place, by working it out, asking a model for it, or keeping a copy; or predicts an answer another system could be asked for; or works out again a value Step 1 says to save; or settles something another part of the project settles from a different set of inputs; or acts on a value that may have stopped being true, against Step 1's rule that each piece of information has one source.
   For each value the design saves, and each one it reads before a wait, name what can change it before it is used and what clears or rereads it then: a mark that holds for one run is a finding when a later run acts on it.
   Name the information, every place that produces it, and the one source every use should read.
 - **Docs and code disagree.** What the README or docs set down for a technical job the change does differs from how the code does it across the project.
