@@ -126,6 +126,10 @@ class ListingSkipped(ProviderError):
 # at `timeout + drain_timeout`, no matter what the child does after being killed.
 NODE_TIMEOUT_SECONDS = 90
 
+# For a provider's enumerate, the first call of a cycle and so the one that may have to renew a sign-in
+# through the browser: room for browser-chauffeur's connect to recover and the page to load after it.
+BROWSER_SIGN_IN_TIMEOUT_SECONDS = 200
+
 # How long to wait, after killing a timed-out child, for its stdout/stderr pipes to actually drain.
 # Deliberately separate from the caller's own timeout and deliberately short: it bounds the worst case at
 # that timeout + this, no matter how long the killed child takes to release its pipes.
@@ -179,13 +183,13 @@ def run_subprocess_bounded(args, timeout, drain_timeout=DRAIN_TIMEOUT_SECONDS, c
 
 
 def run_node(args, **kw):
-    """Every adapter's IMAP/REST/API call goes through here with no per-call timeout of its own, so a
-    single stalled node helper (a hung socket read, an IMAP server that accepts the connection but never
-    answers) would otherwise be able to block a run_node call - and with it the whole poller cycle, since
-    every provider enumerates sequentially in one process. See `run_subprocess_bounded` above for the
-    bound this relies on. Bounded at NODE_TIMEOUT_SECONDS + DRAIN_TIMEOUT_SECONDS: the call fails after
-    that, the adapter's own `res.returncode != 0` check raises ProviderError like any other node-helper
-    failure, per-provider isolation keeps the rest of the cycle draining, and the next cycle just retries.
+    """Every adapter's IMAP/REST/API call goes through here, so a single stalled node helper (a hung socket
+    read, an IMAP server that accepts the connection but never answers) would otherwise be able to block a
+    run_node call - and with it the whole poller cycle, since every provider enumerates sequentially in one
+    process. See `run_subprocess_bounded` above for the bound this relies on. Bounded at `timeout`
+    (NODE_TIMEOUT_SECONDS unless the caller passes one) + DRAIN_TIMEOUT_SECONDS: the call fails after that,
+    the adapter's own `res.returncode != 0` check raises ProviderError like any other node-helper failure,
+    per-provider isolation keeps the rest of the cycle draining, and the next cycle just retries.
     """
     timeout = kw.pop("timeout", NODE_TIMEOUT_SECONDS)
     return run_subprocess_bounded(["node", *args], timeout=timeout, creationflags=NO_WINDOW, **kw)

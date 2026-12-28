@@ -1131,7 +1131,7 @@ def _worker_summary(json_file):
     return subject or f"from {who}"
 
 
-def _precheck_newer_id(teamsjs, conv_id, first_unread_id, node_kw):
+def _precheck_newer_id(teamsjs, conv_id, first_unread_id):
     """Return the earliest message id numerically greater than first_unread_id, or None.
 
     Called before spawning the mark-read worker so boundary-guard data is pre-computed
@@ -1140,7 +1140,7 @@ def _precheck_newer_id(teamsjs, conv_id, first_unread_id, node_kw):
     """
     if not first_unread_id:
         return None
-    res = run_node([teamsjs, "messages", conv_id, "--top", "20"], **node_kw)
+    res = run_node([teamsjs, "messages", conv_id, "--top", "20"])
     if res.returncode != 0:
         return None
     try:
@@ -1170,13 +1170,10 @@ def _spawn_teams_mark_read(items, teams_provider, repo, runtime_dir, worker_mode
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     prompt_file = os.path.join(seeds, f"teams-mark-read-{ts}.prompt.txt")
     teamsjs = teams_provider.teamsjs
-    node_kw = teams_provider._node_kw()
     convs = []
     for it in items:
         conv_id = it.get("convId") or it.get("messageId") or it["_id"]
-        mark_unread_id = _precheck_newer_id(
-            teamsjs, conv_id, it.get("firstUnreadMessageId"), node_kw
-        )
+        mark_unread_id = _precheck_newer_id(teamsjs, conv_id, it.get("firstUnreadMessageId"))
         convs.append({
             "convId": conv_id,
             "label": it.get("label") or it.get("subject") or it["_id"],
