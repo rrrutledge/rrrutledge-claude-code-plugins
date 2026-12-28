@@ -214,12 +214,12 @@ class Call:
 
     def folder(self, start=None):
         """Where the call acts: the working directory (`start`, when given),
-        moved by each chdir."""
+        moved by each chdir. Any `..` stays, for the place checks to judge."""
         folder = start or os.environ.get('CLAUDE_CWD', os.getcwd())
         for value in self.chdirs:
             if value:
                 folder = os.path.join(folder, convert_msys_path_to_windows(os.path.expanduser(value)))
-        return os.path.normpath(folder)
+        return folder
 
     def located(self, path):
         """`path` as the program reads it, relative ones from the chdir folder."""

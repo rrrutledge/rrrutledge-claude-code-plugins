@@ -244,7 +244,7 @@ from urllib.parse import unquote
 
 from . import ai, config, curl_judge
 from .log import log_debug
-from .paths import is_null_device, scratch_text
+from .paths import is_null_device, one_place, scratch_text
 from .shell import (find_redirections, literal_words, rewrite_for_judging, shell_tokenize,
                     split_leading_assignments, split_options, split_segments, strip_command_prefixes,
                     strip_redirections)
@@ -1162,7 +1162,10 @@ def _approves(data, refused):
         return False
     if reads_cwd:
         cwd = data.get('cwd', '')
-        call['cwd'] = parsed['spec_call'].folder(cwd) if 'spec_call' in parsed else cwd
+        call['cwd'] = one_place(parsed['spec_call'].folder(cwd)) if 'spec_call' in parsed else cwd
+        if call['cwd'] is None:
+            log_debug(f'transcript approval: {shape}: no one folder it acts in')
+            return False
     for n, path in enumerate(parsed.get('body_files', []), 1):
         text = scratch_text(path)
         if text is None or len(text) > _MESSAGE_CHARS:

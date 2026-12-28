@@ -5,7 +5,8 @@ import pytest
 
 from safe_compounds import checks
 from safe_compounds.program_forms import is_program_form_safe, note_lead_segment
-from test_units import _link, set_config
+from _runner import make_folder_link
+from test_units import set_config
 
 URL = 'https://example.invalid/project.git'
 
@@ -112,7 +113,7 @@ def test_link_out_of_temp_prompts(clone, tmp_path, monkeypatch):
     outside = tmp_path / 'outside'
     clone.rename(outside)
     link = clone.parent / 'link'
-    _link(tmp_path, link)
+    make_folder_link(tmp_path, link)
     # pytest's own folder can sit under a temp root, so name what counts as temp here.
     monkeypatch.setattr(checks, 'is_in_temp_location', lambda path: '.tmp' in path)
     command = f'rm -rf "{(link / "outside").as_posix()}"'

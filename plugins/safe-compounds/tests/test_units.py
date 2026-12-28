@@ -9,6 +9,8 @@ import tempfile
 
 import pytest
 
+from _runner import make_folder_link
+
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(TESTS_DIR)
 sys.path.insert(0, PLUGIN_DIR)
@@ -25,6 +27,7 @@ from safe_compounds.commands import (  # noqa: E402
     is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
     is_taskkill_safe, check_cwd_file_command, _curl_has_write_flag,
 )
+from safe_compounds.engine import Call  # noqa: E402
 from safe_compounds.paths import is_safe_read_location, path_under  # noqa: E402
 from safe_compounds import paths  # noqa: E402
 from safe_compounds import commands  # noqa: E402
@@ -649,7 +652,7 @@ class TestGitEngine:
         monkeypatch.setenv('USERPROFILE', str(home))
         url = 'https://github.com/o/r'
         assert paths.is_dev_checkout('~/Dev/o/r', url)
-        _link(tmp_path / 'elsewhere', home / 'Dev' / 'o' / 'r')
+        make_folder_link(tmp_path / 'elsewhere', home / 'Dev' / 'o' / 'r')
         assert not paths.is_dev_checkout('~/Dev/o/r', url)
 
     @pytest.mark.parametrize('command', [
@@ -2073,14 +2076,129 @@ def _git(*args):
                    check=True, capture_output=True)
 
 
-def _link(target, link):
-    try:
-        os.symlink(target, link, target_is_directory=True)
-    except OSError:
-        if os.name != 'nt':
-            pytest.skip('this machine cannot create symlinks')
-        import _winapi
-        _winapi.CreateJunction(str(target), str(link))
+class TestFinalPlaces:
+    @pytest.fixture(autouse=True)
+    def folders(self, tmp_path, monkeypatch):
+        """repo/a/b/d links to away/x/y, and `spelled` links to repo."""
+        (tmp_path / 'repo' / 'a' / 'b').mkdir(parents=True)
+        (tmp_path / 'away' / 'x' / 'y').mkdir(parents=True)
+        make_folder_link(tmp_path / 'away' / 'x' / 'y', tmp_path / 'repo' / 'a' / 'b' / 'd')
+        make_folder_link(tmp_path / 'repo', tmp_path / 'spelled')
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / 'repo'))
+        self.root = tmp_path
+
+    def places(self, path, **options):
+        root = os.path.realpath(self.root)
+        return sorted(os.path.relpath(place, root).replace('\\', '/') for place in paths.final_places(path, **options))
+
+    @pytest.mark.parametrize('path, expected', [
+        ('a/f', ['repo/a/f']),
+        ('a/b/../f', ['repo/a/f']),
+        ('missing/../f', ['repo/f']),
+        ('../away/f', ['away/f']),
+        ('a..b/f', ['repo/a..b/f']),
+        ('a/b/d', ['away/x/y']),
+        ('a/b/d/f', ['away/x/y/f']),
+        ('a/b/d/new/../f', ['away/x/y/f']),
+        ('a/b/d/..', ['away/x', 'repo/a/b']),
+        ('a/b/d/./../f', ['away/x/f', 'repo/a/b/f']),
+        ('a/b/d//../f', ['away/x/f', 'repo/a/b/f']),
+        ('a/b/d/new/../../f', ['away/x/f', 'repo/a/b/f']),
+        ('a/b/*/f', ['away/x/y/f', 'repo/a/b/*/f']),
+        ('a/b/*', ['away/x/y', 'repo/a/b/*']),
+        ('a/b/[a-e]/../f', ['away/x/f', 'repo/a/b/f']),
+        ('a/b/{d,x}/../f', ['away/x/f', 'repo/a/b/f']),
+        ('a/{b/d,x}/../f', []),
+    ])
+    def test_places(self, path, expected):
+        assert self.places(path) == expected
+        assert self.places(f'{self.root.as_posix()}/repo/{path}') == expected
+
+    def test_keep_last(self):
+        assert self.places('a/b/d', keep_last=True) == ['repo/a/b/d']
+        assert self.places('a/b/d/', keep_last=True) == ['away/x/y']
+        assert self.places('a/b/d/f', keep_last=True) == ['away/x/y/f']
+
+    def test_brackets_in_a_real_folder_name(self):
+        (self.root / 'repo' / '[id]').mkdir()
+        assert self.places('[id]/f') == ['repo/[id]/f']
+        assert self.places('[id]/new/../f') == ['repo/[id]/f']
+
+    def test_many_plain_matches_stay_one_place(self):
+        for n in range(paths.MAX_MATCHES + 1):
+            (self.root / 'repo' / f'{n}.txt').write_text('')
+        assert self.places('*.txt') == ['repo/*.txt']
+
+    def test_too_many_matched_folders(self):
+        for n in range(paths.MAX_MATCHES + 1):
+            (self.root / 'repo' / f'n{n}').mkdir()
+        assert self.places('n*/f') == []
+        assert paths.links_named('n*/f') is None
+        assert paths.links_named('a/b/*') == [str(self.root / 'repo' / 'a' / 'b' / 'd')]
+
+    def test_every_place_must_pass(self):
+        assert path_under('a/b/d/../f', str(self.root))
+        assert not paths.is_path_within_cwd('a/b/d/../f')
+        assert not paths.is_path_within_cwd('a/b/d/f')
+
+    def test_working_directory_spelled_through_a_link(self, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(self.root / 'spelled'))
+        assert paths.is_path_within_cwd('a/b/../f')
+        assert paths.is_path_within_cwd(str(self.root / 'repo' / 'f'))
+        assert self.places('../away/f') == ['away/f']
+
+    @pytest.mark.skipif(os.name != 'nt', reason='drive letters are a Windows form')
+    def test_msys_spelling(self):
+        drive, rest = os.path.splitdrive(self.root.as_posix())
+        assert self.places(f'/{drive[0].lower()}{rest}/repo/a/b/d/../f') == ['away/x/f', 'repo/a/b/f']
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts /tmp on user temp')
+    def test_msys_tmp(self, monkeypatch):
+        monkeypatch.setenv('TMP', str(self.root))
+        assert self.places('/tmp/repo/a/b/d/../f') == ['away/x/f', 'repo/a/b/f']
+        assert self.places('/tmp/repo/a/b/../f') == ['repo/a/f']
+        assert paths.final_places('/tmp/../f') == []
+
+    def test_git_folder_keeps_the_dots(self, monkeypatch):
+        monkeypatch.setattr(Call, 'chdirs', ['a/b/d/..'])
+        assert not paths.is_path_within_cwd(Call().folder())
+
+    def test_redirection(self):
+        assert is_output_redirection_safe('ls > a/b/f')
+        assert not is_output_redirection_safe('ls > a/b/d/f')
+
+    def test_sent_file_must_end_up_in_tmp(self):
+        (self.root / 'repo' / '.tmp').mkdir()
+        make_folder_link(self.root / 'away', self.root / 'repo' / '.tmp' / 'l')
+        assert paths.names_scratch_file('.tmp/f')
+        assert not paths.names_scratch_file('.tmp/l/f')
+
+    def test_credential_store_kept_behind_a_link(self, monkeypatch):
+        home = self.root / 'home'
+        home.mkdir()
+        monkeypatch.setenv('HOME', str(home))
+        monkeypatch.setenv('USERPROFILE', str(home))
+        make_folder_link(self.root / 'away', home / '.ssh')
+        assert paths.overlaps_sensitive_read_path('~/.ssh/id_rsa')
+        assert paths.overlaps_sensitive_read_path(str(self.root / 'away' / 'id_rsa'))
+        assert not paths.overlaps_sensitive_read_path('a/f')
+
+    def test_script_written_under_a_config_folder_that_links_out(self, monkeypatch):
+        home = self.root / 'home'
+        (home / '.claude').mkdir(parents=True)
+        monkeypatch.setenv('HOME', str(home))
+        monkeypatch.setenv('USERPROFILE', str(home))
+        monkeypatch.setattr(paths, 'system_temp_roots', lambda: [])
+        make_folder_link(self.root / 'away', home / '.claude' / 'skills')
+        assert paths.is_in_trusted_script_dir('~/.claude/skills/s/run.py')
+        assert not paths.is_in_trusted_script_dir('~/.claude/skills/../../other/run.py')
+        assert not paths.is_in_trusted_script_dir(str(self.root / 'away' / 's' / 'run.py'))
+
+    def test_deleting_a_link_on_the_way_to_a_protected_folder(self):
+        assert paths.could_hold('a/b/d', 'a/b/d/f')
+        assert paths.could_hold('../spelled/a/b/d', '../spelled/a/b/d/f')
+        assert paths.could_hold('A/B', 'a/b/f')
+        assert not paths.could_hold('a/b/d', 'a/b/f')
 
 
 class TestThrowawayClone:
@@ -2202,14 +2320,14 @@ class TestGitWorkTreeIsTrusted:
         repo = self._repo(tmp_path / 'other')
         outside = tmp_path / 'downloads'
         outside.mkdir()
-        _link(outside, repo / 'deps')
+        make_folder_link(outside, repo / 'deps')
         assert paths.is_in_trusted_location(str(repo / 'deps' / 'install.js')) is False
 
     def test_link_out_of_repo_is_judged_where_it_lands(self, tmp_path):
         repo = self._repo(tmp_path / 'other')
         outside = tmp_path / 'downloads'
         outside.mkdir()
-        _link(outside, repo / 'deps')
+        make_folder_link(outside, repo / 'deps')
         assert paths.is_in_trusted_location(str(repo / 'deps')) is False
         assert paths.is_in_trusted_location(str(repo / 'deps' / 'x.py')) is False
         assert paths.is_in_git_work_tree(str(repo / 'deps'), keep_last=True) is True
@@ -2575,6 +2693,15 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         target = (other / "tests" / "test_a.py").as_posix()
         assert is_segment_trusted(f'python -m pytest -q "{target}" -k "a or b"', set()) is True
         assert is_segment_trusted(f'python -m pytest -q "{(elsewhere / "test_a.py").as_posix()}"', set()) is False
+
+    def test_pytest_select_file_is_judged_where_pytest_would_cut_it(self, cwd):
+        import subprocess
+        subprocess.run(['git', '-C', str(cwd), 'init', '-q'], check=True)
+        drive, tail = os.path.splitdrive(cwd.as_posix())
+        # Collapses to a file in the repo, while the part before `::` is outside it.
+        value = f'{drive}/x::/..{tail}/names.txt'
+        assert is_segment_trusted(f'python -m pytest --select-from-file "{cwd.as_posix()}/names.txt"', set()) is True
+        assert is_segment_trusted(f'python -m pytest --select-from-file "{value}"', set()) is False
 
     def test_any_script_in_a_repo_runs_without_the_ai_check(self, cwd, tmp_path):
         import subprocess
@@ -3186,9 +3313,9 @@ class TestCpFromSystemTemp:
 class TestSystemTempHarnessArea:
     def test_relocated_claude_tmpdir_is_system_temp(self, tmp_path, monkeypatch):
         monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_path / "relocated"))
-        assert paths.is_in_system_temp(str(tmp_path / "relocated" / "claude" / "x.py")) is True
-        assert paths.is_in_system_temp(str(tmp_path / "relocated" / "x.py")) is True
-        assert paths.is_in_system_temp(str(tmp_path / "elsewhere" / "x.py")) is False
+        assert paths.is_in_temp_location(str(tmp_path / "relocated" / "claude" / "x.py")) is True
+        assert paths.is_in_temp_location(str(tmp_path / "relocated" / "x.py")) is True
+        assert paths.is_in_temp_location(str(tmp_path / "elsewhere" / "x.py")) is False
 
 
 class TestTouchRespectsAllowedEditDirs:
