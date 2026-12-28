@@ -56,6 +56,7 @@ A module knows only its task: who calls it, why, and what they do with the resul
 Deciding whether to act is a task of its own, done by the caller or by a module for that decision, and the module that acts does what it is told.
 Where the decision could stop being true before the action, the exact state it was made on is one of the inputs, and the acting module acts on that state or stops.
 These are the principles of information hiding, explicit dependencies, and separating policy from mechanism; settle a case this rule leaves open by them.
+Between the two PRs of a refactor stack, the shared code may name its callers and decide by them, as the rule on stacked PRs in `../git-workflow/SKILL.md` describes; this rule and the one on deciding from the result judge the code the behavior PR leaves.
 Ask whether the case Russell names is one of a broader pattern: can other similar cases reasonably be foreseen?
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
@@ -122,7 +123,8 @@ Read the note, then report each of these:
 - **Proof that departs from the rule.** The design departs from what **The proof** in the same step asks, or plans a test the tool can't run.
   Name the check, and the test or the CI job.
 - **Refactor and behavior in one PR.** The design rearranges existing code and adds behavior, and **The PRs** in the same step puts both in one PR or doesn't say, against the rule on stacked PRs in `../git-workflow/SKILL.md`, beside the skill file's folder.
-  Name the existing code the refactor PR rearranges, and the behavior left for the second PR.
+  A stack whose behavior PR does work that rule puts in the refactor PR is one of these.
+  Name the existing code the refactor PR rearranges, how the shared code keeps each place's result the same there, and the behavior left for the second PR.
 - **A step 1 item left out.** The note is silent on an item the skill file's step 1 lists.
   Name the item.
 

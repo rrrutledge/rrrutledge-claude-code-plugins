@@ -713,9 +713,11 @@ def claude_temp_dirs():
 #   with Claude Code's scratchpad inside it, whose contents are throwaway;
 # - any git work tree, outside its `.git` folder: whatever is worth keeping
 #   there goes into git, so the rest of the tree is disposable.
-# Every check that decides by where a path sits asks is_in_trusted_location,
-# then adds or removes places by its own rules (the working directory for
-# writes, the repo-wide guards for rm), each stated where that check lives.
+# Checks that decide by where a path sits ask is_in_trusted_location, then add
+# or remove places by their own rules (the working directory for writes, the
+# repo-wide guards for rm), each stated where that check lives. The icacls
+# permission change is the exception, judged by the home folder alone
+# (program_forms._icacls_ok).
 
 def is_in_temp_location(path, keep_last=False):
     """True if every place `path` ends up (final_places) is in a temp folder: a
