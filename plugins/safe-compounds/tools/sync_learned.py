@@ -767,7 +767,8 @@ def failing_tests(sha):
     """Have GitHub run the plugin's tests on this commit. Returns the tests that
     failed and the run's address, or [] when all pass; raises when the run gives
     no answer."""
-    branch = f"{BRANCH}-check-{sha[:12]}"
+    # Copies from before `-test-` read the run's conclusion, so their `-check-` runs must stay red.
+    branch = f"{BRANCH}-test-{sha[:12]}"
     gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{branch}", "sha": sha})
     try:
         url = gh_cli("workflow", "run", TEST_WORKFLOW, "--repo", REPO, "--ref", branch).strip()

@@ -639,7 +639,7 @@ def test_a_failed_ai_call_puts_the_batch_back(batch, monkeypatch, name, value):
     assert not batch and os.path.exists(journal.journal_path())
 
 
-CHECK_BRANCH = f"{sl.BRANCH}-check-0123456789ab"
+CHECK_BRANCH = f"{sl.BRANCH}-test-0123456789ab"
 FAILED_LOG = ("job\tstep\t2026-12-28T10:38:49.2Z FAILED tests/a.py::test_a[x y] - boom\n"
               "job\tstep\t2026-12-28T10:38:49.2Z E   assert 0\njob\tstep\t2026-12-28T10:38:49.2Z ERROR tests/b.py\n")
 
@@ -688,11 +688,11 @@ def test_a_run_with_no_failed_test_gives_no_answer(github_run, jobs, log):
         sl.failing_tests("0123456789abcdef")
 
 
-def test_the_workflow_lets_a_check_branchs_run_pass():
+def test_the_workflow_lets_a_test_branchs_run_pass():
     path = os.path.join(TESTS_DIR, "..", "..", "..", ".github", "workflows", sl.TEST_WORKFLOW)
     with open(path, encoding="utf-8") as f:
         workflow = f.read()
-    assert f"continue-on-error: ${{{{ startsWith(github.ref_name, '{sl.BRANCH}-check-') }}}}" in workflow
+    assert f"continue-on-error: ${{{{ startsWith(github.ref_name, '{sl.BRANCH}-test-') }}}}" in workflow
 
 
 def test_a_branch_that_cannot_be_deleted_keeps_the_answer(env, github_run, monkeypatch):
