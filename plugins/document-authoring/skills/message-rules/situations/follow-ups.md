@@ -3,13 +3,6 @@
 Read this file after the core `message-rules/SKILL.md`, when its row in the core's **Situation index** matches the message.
 Each heading names the core section its rules extend, and a pointer to a section or rule by name means the core's unless it names a situation file.
 
-## Asks
-
-- **Offer a new timeline as enough.**
-  This extends **Exception — a lighter fallback tucked onto the harder ask costs the reader nothing to skip.**
-  A status ask on the recipient's own work, made because others expect to hear by a date the recipient hasn't been told, when the work may not be done by then, gives that date as the reason and then says in its own sentence that a new expected timeline would be enough, so the reader knows they can answer before the work is done.
-  It holds over the release skips in the core and the reassurance cut under **Lead with a genuine fresh reason**.
-
 ## Brevity (overrides everything but a bad-news response)
 
 - Under **Keep asks open and tentative — don't pre-commit.**: **A same-day or short-notice request for a deliverable is one short chat line: the open question ("will you be able to share X today?"), the one-clause reason, and a light "Hope that works!" release.**
@@ -17,6 +10,11 @@ Each heading names the core section its rules extend, and a pointer to a section
 ## Follow-up nudges
 
 **Follow-up nudges** — the thread already holds the history, so nudge lean:
+- **Say a timeline is a fine answer.**
+  A nudge or status ask on work the recipient may not have finished says, in its own short sentence, that it's OK to reply with when it will be finished, so they don't read a finished result as the only acceptable reply and the nudge presses less.
+  Where a release is already due, this sentence is that release.
+  It joins either touch on their own work that asks something, and a repeat nudge, holding over the release and reassurance cuts in the core and in this file.
+  A did-you-see-it nudge, a favor follow-up phrased as already done, and a repeat nudge on a matter stalled with real external stakes keep their own forms.
 - **Let the thread carry the context.**
   Something long past takes its reminder first, per **Remind them of long-past context first** in the core, which holds over this bullet, **Don't re-paste**, and the recap cut under **Lead with a genuine fresh reason**.
   A renewal nudge to a sponsor keeps the history and value sentences from **A renewal ask recalls their sponsorship** in `money-sponsors-partners.md`, which holds over this bullet, the repeat-nudge context cut, and that recap cut.
@@ -37,7 +35,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   Exception: a deadline nudge whose ask is to click through and act on a specific link (a submission form, a registration page) re-includes that link directly, since a last-chance reminder should remove friction to the click.
   When they report they missed or couldn't find it, supply the information itself as the whole reply, since a mention of having sent it reads as blaming them or telling them what to do.
   Exception: a nudge switching to a channel with no visible prior thread to anchor it (e.g. LinkedIn to email) restates the one concrete detail that identifies the ask (a role title, a specific request, a code), since the new channel has no other way to carry which ask this is.
-- **A repeat nudge on an already-unanswered ask shrinks further than the first** (except after silent repeats, where the receipt check below takes over, and a later ping on a favor or task they took on, per the favor bullet below) — drop the warm-up context line and any separate reassurance clause, and ask one direct binary question with the release folded into the question itself rather than tacked on after.
+- **A repeat nudge on an already-unanswered ask shrinks further than the first** (except after silent repeats, where the receipt check below takes over, and a later ping on a favor or task they took on, per the favor bullet below) — drop the warm-up context line and any separate reassurance clause, and ask one direct binary question with the release folded into the question itself rather than tacked on after (on unfinished work, **Say a timeline is a fine answer** sets the release).
   **When the ask is whether a deliverable exists rather than a decision to make, recast per the "Keep asks open and tentative" rule in the core instead of the binary-release formula** — "let me know if you have the headshot" asks whether it's in hand at all, not a release on a choice already made.
   When the unanswered message sits visibly elsewhere in the same thread, pair a brief soft verbal frame ("wanted to ask again if you can let me know about this") with the emoji gesture matching its actual position: 👆 for a Slack/Teams or text-message (SMS/iMessage) thread, where the earlier message sits above; 👇 for an email reply, where the quoted original sits below the new text.
   This holds for any reason you're raising a message that already exists in the thread, not only a repeat: point at it with the gesture instead of restating it, except a first nudge on a touchy ask, which takes its did-you-see-it form.
