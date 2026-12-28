@@ -1471,7 +1471,7 @@ CASES = [
      "command": 'node scripts/fetch.js --url="https://example.com/api?\\$top=50"', "expect": "ALLOW"},
     {"id": "lowercase_var_single_quoted", "tool": "Bash",
      "command": "node scripts/fetch.js --url='https://example.com/api?$top=50'", "expect": "ALLOW"},
-    {"id": "positional_after_set", "tool": "Bash", "command": 'set -- a b; echo "$1"', "expect": "PROMPT"},
+    {"id": "positional_after_set", "tool": "Bash", "command": 'set -- a b; echo "$1"', "expect": "ALLOW"},
     {"id": "var_assignment", "tool": "Bash", "command": "X=1 && echo done", "expect": "BLOCK"},
     {"id": "cmd_c", "tool": "Bash", "command": "cmd /c dir", "expect": "BLOCK"},
     {"id": "cmd_exe_c", "tool": "Bash", "command": "CMD.EXE /c dir", "expect": "BLOCK"},

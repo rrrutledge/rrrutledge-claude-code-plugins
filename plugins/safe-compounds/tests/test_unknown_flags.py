@@ -47,6 +47,7 @@ SORT_FLAGS = {'-r': False, '-k': True, '-o': True, '--reverse': False, '--versio
 FIND_PREDICATES = {'-name': 1, '-print': 0, '-type': 1, '-version': 0}
 GOFMT_FLAGS = {'l': False, 'w': False, 'r': True, 'cpuprofile': True}
 PANDOC_FLAGS = {'--toc', '--from', '-o', '-s', '--version'}
+WINGET_FLAGS = {'--id': True, '--exact': False, '-e': False}
 PDF_HELP = ('Usage: pdftotext [options] <PDF-file> [<text-file>]\n'
             '  -f <int>             : first page to convert\n'
             '  -layout              : maintain original physical layout\n'
@@ -119,9 +120,20 @@ def fake_pandoc(args):
     return 'CONVERTED'
 
 
+def fake_winget(args):
+    """The first unknown flag is named, as written, before any command acts."""
+    words = iter(args)
+    for word in words:
+        if word.startswith('-') and word.partition('=')[0] not in WINGET_FLAGS:
+            return f"Argument {'name' if word.startswith('--') else 'alias'} was not recognized for the current command: '{word}'"
+        if WINGET_FLAGS.get(word):
+            next(words, None)
+    return 'INSTALLED'
+
+
 FAKES = {'gh': fake_gh, 'glab': fake_gh, 'tofu': fake_tofu, 'terraform': fake_tofu,
          'sort': fake_sort, 'rm': fake_sort, 'find': fake_find, 'gofmt': fake_gofmt,
-         'pandoc': fake_pandoc, 'pdftotext': lambda args: PDF_HELP if args == ['-h'] else 'RAN'}
+         'pandoc': fake_pandoc, 'winget': fake_winget, 'pdftotext': lambda args: PDF_HELP if args == ['-h'] else 'RAN'}
 CALLS = []
 
 
@@ -163,6 +175,9 @@ def block(command):
     ('pandoc --toc --nosuchflag in.md', '--nosuchflag'),
     ('pandoc --nosuchflag=3 in.md', '--nosuchflag'),
     ('pdftotext -layout -nosuchflag in.pdf', '-nosuchflag'),
+    ('winget install --id x --nosuchflag', '--nosuchflag'),
+    ('winget install x --nosuchflag=3 -e', '--nosuchflag'),
+    ('winget install -zz x', '-zz'),
 ])
 def test_blocks_a_flag_the_program_lacks(command, flag):
     reason = block(command)
@@ -201,10 +216,12 @@ def test_blocks_a_flag_the_program_lacks(command, flag):
     'pdftotext -f -3 -layout in.pdf',
     'pdftotext -layout in.pdf -',
     'iconv -Q x',
+    'winget install --exact --id x',
+    'winget install --id',
 ])
 def test_leaves_other_calls_alone(command):
     assert block(command) is None
-    ran = [call for call in CALLS if FAKES[call[0]](call[1:]) in ('SORTED', 'FOUND', 'FORMATTED', 'CONVERTED', 'RAN')]
+    ran = [call for call in CALLS if FAKES[call[0]](call[1:]) in ('SORTED', 'FOUND', 'FORMATTED', 'CONVERTED', 'RAN', 'INSTALLED')]
     assert not ran, f'a probe ran the call: {ran}'
 
 
