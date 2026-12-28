@@ -1,6 +1,7 @@
 """Bash segment approval: decide whether one command segment uses only trusted
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
+import os
 import re
 import shlex
 
@@ -181,9 +182,27 @@ CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 
 
+# Programs that install under the home folder, which the user can write, and are
+# judged by name all the same. Each needs its own checker in program_forms.py. A
+# file planted at one of these paths runs unasked in the forms that checker passes
+# and can do anything, a risk the user accepted for each entry.
+PER_USER_PROGRAMS = ('AppData/Local/Microsoft/OneDrive/OneDrive.exe',)
+
+
+def _is_per_user_program(token):
+    """True when `token` is the full path of a PER_USER_PROGRAMS file."""
+    if not is_full_local_path(token):
+        return False
+    local = local_script_path(token)
+    return local is not None and os.path.normcase(local) in {
+        os.path.normcase(os.path.normpath(os.path.join(os.path.expanduser('~'), program)))
+        for program in PER_USER_PROGRAMS}
+
+
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
-    folders and trusted locations (is_trusted_location_program). The rest of the checks judge a program
+    folders, trusted locations (is_trusted_location_program) and
+    PER_USER_PROGRAMS. The rest of the checks judge a program
     by its file name, and a file elsewhere the user can write could carry any
     name.
 
@@ -196,7 +215,7 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES):
         return False
-    return not (is_admin_only_program(token) or is_trusted_location_program(seg))
+    return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(token))
 
 
 # Built-in command groups of `gh` and `glab`. The first word after the program
