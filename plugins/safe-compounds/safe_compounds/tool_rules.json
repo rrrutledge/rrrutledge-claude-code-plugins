@@ -15,30 +15,8 @@
   "docx2pdf": {
     "paths_inside_repo": true
   },
-  "eslint": {
-    "unless_flags": [
-      "--cache-location",
-      "--fix",
-      "--fix-dry-run",
-      "--fix-type",
-      "--output-file",
-      "-o"
-    ]
-  },
   "ffmpeg": {
     "paths_inside_repo": true
-  },
-  "gcc": {
-    "paths_inside_repo": true
-  },
-  "go": {
-    "subcommands": [
-      "doc",
-      "env",
-      "list",
-      "version",
-      "vet"
-    ]
   },
   "gofmt": {
     "unless_flags": [
@@ -48,15 +26,9 @@
   "heif-convert": {
     "paths_inside_repo": true
   },
-  "magick": {
-    "paths_inside_repo": true
-  },
   "mise": {
     "subcommands": [
-      "config",
       "current",
-      "doctor",
-      "env",
       "list",
       "ls",
       "ls-remote",
@@ -66,30 +38,12 @@
       "which"
     ],
     "unless_flags": [
-      "--install",
-      "-i"
+      "--yes",
+      "-y"
     ]
   },
   "mktemp": {
     "paths_inside_repo": true
-  },
-  "mypy": {
-    "unless_flags": [
-      "--any-exprs-report",
-      "--cache-dir",
-      "--cobertura-xml-report",
-      "--html-report",
-      "--index-report",
-      "--install-types",
-      "--junit-format",
-      "--junit-xml",
-      "--linecount-report",
-      "--lineprecision-report",
-      "--txt-report",
-      "--xml-report",
-      "--xslt-html-report",
-      "--xslt-txt-report"
-    ]
   },
   "nbtstat": {
     "unless_flags": [
@@ -112,13 +66,6 @@
   "pdfunite": {
     "paths_inside_repo": true
   },
-  "prettier": {
-    "unless_flags": [
-      "--cache-location",
-      "--write",
-      "-w"
-    ]
-  },
   "rg": {
     "unless_flags": [
       "--hostname-bin",
@@ -128,19 +75,22 @@
     ]
   },
   "ruff": {
+    "paths_inside_repo": true,
     "subcommands": [
       "check",
-      "format",
       "linter",
       "rule",
       "version"
     ],
     "unless_flags": [
+      "--add-ignore",
       "--add-noqa",
+      "--config",
       "--fix",
       "--fix-only",
       "--output-file",
-      "--unsafe-fixes"
+      "--unsafe-fixes",
+      "-o"
     ]
   },
   "sc": {
@@ -161,14 +111,6 @@
       "queryex"
     ]
   },
-  "shellcheck": {
-    "unless_flags": [
-      "--fix"
-    ]
-  },
-  "soffice": {
-    "paths_inside_repo": true
-  },
   "tailscale": {
     "subcommands": [
       "ip",
@@ -176,18 +118,10 @@
       "status",
       "version",
       "whois"
-    ]
-  },
-  "typeperf": {
+    ],
     "unless_flags": [
-      "-cf",
-      "-config",
-      "-f",
-      "-o",
-      "-q",
-      "-qx",
-      "-s",
-      "-y"
+      "--listen",
+      "--web"
     ]
   },
   "winget": {
@@ -198,6 +132,7 @@
       "show"
     ],
     "unless_flags": [
+      "--accept-source-agreements",
       "--log",
       "--logs",
       "--open-logs",
@@ -208,8 +143,13 @@
   },
   "yq": {
     "unless_flags": [
+      "--in-place",
       "--inplace",
-      "-i"
+      "--security-enable-system-operator",
+      "--split-exp",
+      "--split-exp-file",
+      "-i",
+      "-s"
     ]
   }
 }

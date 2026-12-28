@@ -373,6 +373,9 @@ _REPLAYED = {
     # like `--print-default-template` can write to the call's `-o` file.
     'pandoc': {'args': _up_to_double_dash, 'before': ['--tab-stop=zz'],
                'unknown': r'^Unknown option -*([\w-]+)\.'},
+    # winget reads every flag before any command acts, and names the first it doesn't know as written.
+    'winget': {'args': _up_to_double_dash, 'after': ['--zz-not-a-flag', '--zz-not-a-flag'],
+               'unknown': r"^Argument (?:name|alias) was not recognized for the current command: '-*([^'=]+)"},
 }
 
 
@@ -462,8 +465,11 @@ _HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help
 # - iconv: answers an unknown flag and a missing value with the same bare usage
 #   text, so it never names the flag.
 # - kill: a signal is written as a flag (`-9`, `-TERM`).
+# - nbtstat: answers an unknown flag with its whole usage text, never naming it.
 # - npm: takes any flag as a config setting, so none is unknown.
 # - npx: takes any flag as a config setting too, and a replay could run a package.
+# - sc: takes `name= value` options and no flags.
+# - set: a word of the shell itself, so there is no program to ask.
 # - xxd: reads `-seek -16` and `-s16` alike, and answers a rejected value with
 #   the same usage text as an unknown flag.
 # - fsutil, powercfg, reg, schtasks, setx, wevtutil: take `/` switches.
@@ -472,9 +478,9 @@ _HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help
 # - The rest aren't installed here to try; give each a check once one is.
 NOT_CHECKED = frozenset("""
     arp awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
-    fsutil notepad onedrive powercfg reg schtasks setx wevtutil
+    fsutil nbtstat notepad onedrive powercfg reg sc schtasks set setx wevtutil
     aws az bq bun docker docker-compose docx2pdf gcloud grype gsutil heif-convert kubectl pnpm
-    psql rg snyk trivy wmic yarn yt-dlp
+    mise psql rg ruff snyk tailscale trivy wmic yarn yq yt-dlp
 """.split())
 
 
