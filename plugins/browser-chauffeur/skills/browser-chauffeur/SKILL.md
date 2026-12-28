@@ -232,7 +232,9 @@ This ensures the AI is always watching the road, not just handing off directions
 
 ## Resilient Connection
 
-`chromium.connectOverCDP(...)` auto-attaches to **every** open CDP target to build its context/page tree. On the persistent profile - which accumulates tabs across sessions - a large target set, or a **single wedged renderer**, can make that handshake hang **indefinitely**. Playwright's own `{ timeout }` option does not help: it bounds only the socket connect, not the post-connect target enumeration.
+`chromium.connectOverCDP(...)` auto-attaches to **every** open CDP target to build its context/page tree.
+On the persistent profile - which accumulates tabs across sessions - a large target set can make that handshake take over a minute on a busy machine, and a **single wedged renderer** can make it hang **indefinitely**.
+Playwright's own `{ timeout }` option ends the wait without naming the tab behind it.
 
 Three layers keep this reliable:
 
@@ -245,13 +247,13 @@ Three layers keep this reliable:
    Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
    So a healthy profile stays small and `connectOverCDP` stays fast.
 
-3. **Backstop - fail fast.**
+3. **Backstop - bounded connect.**
    Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**; `HELPERS.md` says what it does on a stall).
-   A connect it cannot recover throws a `connectOverCDP did not complete within ...ms` error listing each hung tab, followed by the `chauffeur.py --hung-tabs` command that closes them.
+   A connect it cannot recover throws a `connectOverCDP did not complete within ...ms` error saying what it found, with a `chauffeur.py --hung-tabs` command when there is a hung tab that command can close.
 
 When the user has just cleared a gate in one of your tabs, read that tab before either step below (**After the user resolves the blocker**).
 
-**If the error names hung tabs:** run the `--hung-tabs` command it printed.
+**If the error gives a `--hung-tabs` command:** run it.
 It gives each tab one verdict:
 
 - **`CLOSED`** or **`GONE`** - follow the step printed with it.
@@ -262,8 +264,8 @@ It gives each tab one verdict:
 
 Escalate per **User Intervention** too when the script still times out after the `--hung-tabs` step.
 
-**If the error names no hung tab:** re-run `chauffeur.py` (it sweeps orphans), then retry the script once.
-If it still times out, leave the shared browser running (Phase 3, **Leave the browser running**) and escalate per **User Intervention**, so the user decides whether to close tabs or reset.
+**If the error gives no `--hung-tabs` command:** re-run `chauffeur.py` (it sweeps orphans), then retry the script once.
+If it still times out, leave the shared browser running (Phase 3, **Leave the browser running**) and escalate per **User Intervention**, passing on any page the error names, so the user decides whether to close tabs or reset.
 
 ---
 
