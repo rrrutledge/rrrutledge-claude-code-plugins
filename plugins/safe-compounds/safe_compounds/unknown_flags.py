@@ -35,6 +35,8 @@ the call itself, so each program is asked in a form verified to only print:
 - `ssh-keygen`: `<flag> --sc-sentinel1 --sc-sentinel2`, one flag at a time.
   It reads every flag before it acts, and a made-up one only prints usage, so
   the sentinels stop it.
+- `ssh`: `<flag>` alone, one flag at a time. With no host it only prints
+  usage, and it names a flag it doesn't have.
 - The PDF tools in `_HELP_LISTED`: their parser takes a flag it doesn't know as
   a file name, so it never names one, but their help lists every flag and the
   kind of value each takes, so the call's flags are looked up there.
@@ -225,6 +227,18 @@ def _check_go_flags(program, args):
             return None
         words, args = ['plan'], args[1:]
     return _ask_each_flag(program, words, args, _named_judge(program, words, _TF_UNKNOWN, '-'), flags_first=True)
+
+
+def _check_ssh(program, args):
+    """Only the dash words before the host are asked about, each by its first
+    flag letter."""
+    def judge(flag, asked):
+        answer = _ask(program, [flag[:2]])
+        if re.search(r'^(?:ssh: )?(?:unknown|illegal) option -- ', answer, re.M):
+            return flag[:2], False
+        return None, len(flag) == 2 and 'requires an argument' in answer
+
+    return _ask_each_flag(program, [], args, judge, flags_first=True)
 
 
 def _check_git(program, args):
@@ -460,7 +474,7 @@ def _check_help_listed(program, args):
 
 
 _CHECKS = {
-    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git, 'ssh-keygen': _check_ssh_keygen,
+    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git, 'ssh': _check_ssh, 'ssh-keygen': _check_ssh_keygen,
     **dict.fromkeys(('tofu', 'terraform', 'gofmt'), _check_go_flags),
     **dict.fromkeys(_REPLAYED, _check_replayed),
     **dict.fromkeys(_HELP_LISTED, _check_help_listed),
