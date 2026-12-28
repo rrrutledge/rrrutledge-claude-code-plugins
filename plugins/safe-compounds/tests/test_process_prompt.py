@@ -158,4 +158,4 @@ def test_sessions_past_the_child_limit_are_named_and_counted(processes, monkeypa
      {100: 5, 200: 6, 300: 3}, 'the parent PID of bash.exe 300 was reused by a newer process'),
 ])
 def test_ownership_gap_names_the_failed_step(snapshot, times, reason):
-    assert procs.ownership_gap(300, start_pid=200, snapshot=snapshot, creation_times=times) == reason
+    assert procs.ownership_gap(300, start_pid=200, snapshot=snapshot, creation_times=times, bash_table={}) == reason
