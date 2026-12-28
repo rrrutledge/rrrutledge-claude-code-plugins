@@ -2996,7 +2996,6 @@ CASES = [
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},
     {"id": "ssh_reports", "tool": "Bash", "command": 'ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=12 -o StrictHostKeyChecking=accept-new user@192.0.2.10 "hostname; whoami; uname -s; date"', "expect": "ALLOW"},
-    {"id": "ssh_reports_windows_openssh", "tool": "Bash", "command": '/c/Windows/System32/OpenSSH/ssh.exe -i ~/.ssh/key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=12 -o StrictHostKeyChecking=accept-new user@192.0.2.10 "hostname; whoami; uname -s; date"', "expect": "ALLOW"},
     {"id": "ssh_version", "tool": "Bash", "command": 'ssh -V', "expect": "ALLOW"},
     {"id": "ssh_unquoted_report", "tool": "Bash", "command": 'ssh -p 2222 user@host.example uname -a', "expect": "ALLOW"},
     {"id": "ssh_no_remote_command", "tool": "Bash", "command": 'ssh user@host.example', "expect": "PROMPT"},
@@ -3014,7 +3013,7 @@ CASES = [
     {"id": "ssh_accepts_any_host_key", "tool": "Bash", "command": 'ssh -o StrictHostKeyChecking=no host.example hostname', "expect": "PROMPT"},
     {"id": "ssh_config_file", "tool": "Bash", "command": 'ssh -F my.conf host.example hostname', "expect": "PROMPT"},
     {"id": "ssh_network_key", "tool": "Bash", "command": 'ssh -i //server.example/share/key host.example hostname', "expect": "PROMPT"},
-    {"id": "ssh_after_sleep_verbose", "tool": "Bash", "command": 'sleep 25; /c/Windows/System32/OpenSSH/ssh.exe -v -i ~/.ssh/key -o BatchMode=yes user@192.0.2.10 hostname', "expect": "ALLOW"},
+    {"id": "ssh_after_sleep_verbose", "tool": "Bash", "command": 'sleep 25; ssh -v -i ~/.ssh/key -o BatchMode=yes user@192.0.2.10 hostname', "expect": "ALLOW"},
     {"id": "ssh_output_piped_on", "tool": "Bash", "command": 'ssh host.example uname | head -1', "expect": "ALLOW"},
     {"id": "ssh_fed_by_pipe", "tool": "Bash", "command": 'cat notes.txt | ssh host.example uname', "expect": "PROMPT"},
     {"id": "ssh_fed_by_pipe_repeated", "tool": "Bash", "command": 'ssh host.example uname; cat notes.txt | ssh host.example uname', "expect": "PROMPT"},

@@ -3834,3 +3834,12 @@ def test_flake8_block_leaves_other_interpreters_alone(monkeypatch, tmp_path, com
 def test_flake8_block_needs_flake8_missing_and_pyflakes_installed(monkeypatch, tmp_path, installed):
     _install_only(monkeypatch, tmp_path, *installed)
     assert not detect_missing_flake8('python -m flake8 src')
+
+
+# Here rather than in the corpus: where PATH's `ssh` is this same file, the
+# hook as a whole asks for the bare name instead.
+def test_windows_openssh_path_is_judged_as_ssh():
+    from safe_compounds import program_forms
+    seg ='/c/Windows/System32/OpenSSH/ssh.exe user@192.0.2.10 hostname'
+    program_forms.note_lead_segment([seg])
+    assert is_segment_trusted(seg, get_trusted())
