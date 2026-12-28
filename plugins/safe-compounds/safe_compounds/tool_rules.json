@@ -88,6 +88,11 @@
       "-RR"
     ]
   },
+  "objdump": {
+    "unless_flags": [
+      "--offloading"
+    ]
+  },
   "pdfimages": {
     "paths_inside_repo": true
   },
@@ -108,6 +113,11 @@
       "--cache-location",
       "--write",
       "-w"
+    ]
+  },
+  "py-spy": {
+    "subcommands": [
+      "dump"
     ]
   },
   "rg": {
@@ -163,6 +173,7 @@
     "subcommands": [
       "ip",
       "netcheck",
+      "ping",
       "status",
       "version",
       "whois"

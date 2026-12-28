@@ -410,6 +410,9 @@ _REPLAYED = {
     # winget reads every flag before any command acts, and names the first it doesn't know as written.
     'winget': {'args': _up_to_double_dash, 'after': ['--zz-not-a-flag', '--zz-not-a-flag'],
                'unknown': r"^Argument (?:name|alias) was not recognized for the current command: '-*([^'=]+)"},
+    # GNU objdump reads every flag before it opens a file. LLVM's copy (macOS) isn't asked.
+    'objdump': {'args': _up_to_double_dash, 'after': ['--zz-not-a-flag', '--zz-not-a-flag'],
+                'unknown': r"^\S+: unrecognized option [`']-*([^'=]+)", 'gnu': 'GNU objdump'},
 }
 
 
@@ -523,7 +526,7 @@ NOT_CHECKED = {
     'magick', 'mise', 'mypy',
     'nbtstat', 'notepad', 'npm', 'npx',
     'onedrive',
-    'pip', 'pnpm', 'powercfg', 'prettier', 'psql',
+    'pip', 'pnpm', 'powercfg', 'prettier', 'psql', 'py-spy',
     'reg', 'rg', 'ruff',
     'sc', 'schtasks', 'setx', 'shellcheck', 'snyk', 'soffice',
     'tailscale', 'trivy', 'typeperf',
