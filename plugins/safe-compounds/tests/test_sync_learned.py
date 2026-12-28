@@ -317,18 +317,18 @@ def test_validate_rejects(raw):
 
 def test_validate_gh_pairs_match_what_the_hook_consults():
     p = sl.validate({"program": "gh", "scope": "subcommands",
-                     "subcommands": ["pr update-branch", "codespace", "run watch", "pr", "label create", "api"],
-                     "reason": "r", "allow": ["gh pr update-branch", "gh codespace list", "gh pr merge 1"],
+                     "subcommands": ["pr update-branch", "ruleset", "run watch", "pr", "label create", "api"],
+                     "reason": "r", "allow": ["gh pr update-branch", "gh ruleset list", "gh pr merge 1"],
                      "prompt": ["gh pr merge 1"]}, PROGRAMS)
-    assert p["subcommands"] == ["codespace:*", "pr:update-branch", "run:watch"]
-    assert p["allow"] == ["gh pr update-branch", "gh codespace list"]
+    assert p["subcommands"] == ["pr:update-branch", "ruleset:*", "run:watch"]
+    assert p["allow"] == ["gh pr update-branch", "gh ruleset list"]
     assert p["prompt"] == []
 
 
 def test_validate_skips_guarded_and_private_subcommands():
-    gh = sl.validate({"program": "gh", "scope": "subcommands", "subcommands": ["repo sync", "secret:list", "codespace"],
+    gh = sl.validate({"program": "gh", "scope": "subcommands", "subcommands": ["repo sync", "secret:list", "ruleset"],
                       "reason": "r"}, PROGRAMS)
-    assert gh["subcommands"] == ["codespace:*"]
+    assert gh["subcommands"] == ["ruleset:*"]
     npm = sl.validate({"program": "npm", "scope": "subcommands", "subcommands": ["cache", "view", "acme-build"],
                        "reason": "r"}, PROGRAMS, exclude={"acme-build"})
     assert npm["subcommands"] == ["view"]

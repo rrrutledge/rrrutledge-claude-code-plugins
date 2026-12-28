@@ -19,7 +19,11 @@ it carries passes:
 - paths_inside_repo: every argument that isn't a flag, every `--flag=value`
   value, and every path attached to a single-dash flag (`-o../x`, `-out:C:/x`) is inside
   the working directory or a trusted location (paths.is_in_trusted_location),
-  and none is a URL or holds a variable. /dev/null passes too.
+  and none is a URL or holds a variable. /dev/null passes too. A script or
+  macro word and a `|command` never pass, and a `format:path` word needs its
+  path inside.
+- at_files: the program reads more arguments from an `@file` word, so one never
+  passes.
   A bundle can end in a flag that takes the value (`-co../x` is `-c -o ../x`),
   so the text after each character of a bundle is checked too, `=` or not.
   A word after `--`, and a dash with no flag letter after it (`-/../x`), count
@@ -81,7 +85,7 @@ def _has_flag(args, flags):
             if flag.startswith('--') and len(name) > 2 and name.startswith('--') and flag.startswith(name):
                 return True
             if (len(flag) == 2 and flag[1] != '-' and arg.startswith('-')
-                    and not arg.startswith('--') and flag[1] in arg[1:]):
+                    and not arg.startswith('--') and flag[1] in name[1:]):
                 return True
     return False
 
@@ -95,6 +99,25 @@ def _path_ok(value):
     return is_path_within_cwd(value) or is_in_trusted_location(value)
 
 
+def _operand_ok(word, at_files):
+    """A word that is no flag. With `at_files`, `@file` takes more arguments
+    from a file this never reads. `format:path` (ImageMagick) names its file
+    after the colon, so both readings are checked. A script or macro (`msl:`,
+    a `.msl` file, `vnd.sun.star.script:`, `macro:`) and a `|command` never
+    pass."""
+    if at_files and word.startswith('@'):
+        return False
+    if word.startswith('|') or word.lower().endswith('.msl') or not _path_ok(word):
+        return False
+    prefix = re.match(r'[A-Za-z][\w.+-]+:', word)
+    if not prefix:
+        return True
+    name = prefix[0].lower()
+    if name in ('msl:', 'macro:') or name.startswith('vnd.'):
+        return False
+    return _operand_ok(word[prefix.end():], at_files)
+
+
 def _attached_ok(arg):
     """The value may follow any one-letter flag of a bundle (`-o../x`, `-co../x`,
     `-o../x=y`) or a multi-letter one after a colon (`-out:C:/x`). A bundle ends
@@ -105,14 +128,14 @@ def _attached_ok(arg):
     return not any((_ATTACHED_PATH.match(v) or re.search(r'[$`%]', v)) and not _path_ok(v) for v in attached)
 
 
-def _paths_inside(args):
+def _paths_inside(args, at_files=False):
     operands = False
     for arg in args:
         if arg == '--' and not operands:
             operands = True
             continue
         if not arg.startswith('-'):
-            if not _path_ok(arg):
+            if not _operand_ok(arg, at_files):
                 return False
             continue
         # A word after `--`, or a dash and no flag letter (`-/../x`, which can
@@ -153,7 +176,7 @@ def passes(rule, args):
             return False
     if _has_flag(args, unless_flags):
         return False
-    if rule.get('paths_inside_repo') and not _paths_inside(args):
+    if rule.get('paths_inside_repo') and not _paths_inside(args, rule.get('at_files', False)):
         return False
     return True
 

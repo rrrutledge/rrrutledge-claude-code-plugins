@@ -15,8 +15,31 @@
   "docx2pdf": {
     "paths_inside_repo": true
   },
+  "eslint": {
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--cache-location",
+      "--fix",
+      "--fix-dry-run",
+      "--fix-type",
+      "--init",
+      "--inspect-config",
+      "--mcp",
+      "--output-file",
+      "-o"
+    ]
+  },
   "ffmpeg": {
     "paths_inside_repo": true
+  },
+  "gcc": {
+    "at_files": true,
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--specs",
+      "--wrapper",
+      "-fplugin"
+    ]
   },
   "gofmt": {
     "unless_flags": [
@@ -26,9 +49,19 @@
   "heif-convert": {
     "paths_inside_repo": true
   },
+  "magick": {
+    "at_files": true,
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--script",
+      "conjure"
+    ]
+  },
   "mise": {
     "subcommands": [
+      "config",
       "current",
+      "doctor",
       "list",
       "ls",
       "ls-remote",
@@ -38,12 +71,37 @@
       "which"
     ],
     "unless_flags": [
+      "--install",
       "--yes",
-      "-y"
+      "-i",
+      "-y",
+      "g",
+      "generate",
+      "project",
+      "set"
     ]
   },
   "mktemp": {
     "paths_inside_repo": true
+  },
+  "mypy": {
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--any-exprs-report",
+      "--cache-dir",
+      "--cobertura-xml-report",
+      "--html-report",
+      "--index-report",
+      "--install-types",
+      "--junit-format",
+      "--junit-xml",
+      "--linecount-report",
+      "--lineprecision-report",
+      "--txt-report",
+      "--xml-report",
+      "--xslt-html-report",
+      "--xslt-txt-report"
+    ]
   },
   "nbtstat": {
     "unless_flags": [
@@ -65,6 +123,14 @@
   },
   "pdfunite": {
     "paths_inside_repo": true
+  },
+  "prettier": {
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--cache-location",
+      "--write",
+      "-w"
+    ]
   },
   "rg": {
     "unless_flags": [
@@ -111,6 +177,19 @@
       "queryex"
     ]
   },
+  "shellcheck": {
+    "unless_flags": [
+      "--fix"
+    ]
+  },
+  "soffice": {
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--accept",
+      "--pt",
+      "-p"
+    ]
+  },
   "tailscale": {
     "subcommands": [
       "ip",
@@ -122,6 +201,28 @@
     "unless_flags": [
       "--listen",
       "--web"
+    ]
+  },
+  "typeperf": {
+    "unless_flags": [
+      "-O",
+      "-cf",
+      "-config",
+      "-f",
+      "-o",
+      "-q",
+      "-qx",
+      "-s",
+      "-y",
+      "/O",
+      "/cf",
+      "/config",
+      "/f",
+      "/o",
+      "/q",
+      "/qx",
+      "/s",
+      "/y"
     ]
   },
   "winget": {

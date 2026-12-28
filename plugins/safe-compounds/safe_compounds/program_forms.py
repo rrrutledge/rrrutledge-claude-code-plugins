@@ -8,8 +8,8 @@ check, so a name trusted in config or settings.json is still judged here.
 
 Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a trusted location, a
-worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm has its
-own set, in _rm_ok.
+worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm and
+ssh-keygen have their own sets, in _rm_ok and _ssh_keygen_ok.
 """
 import json
 import os
@@ -20,9 +20,9 @@ from .config import get_config
 from .checks import _git_read, can_be_cloned_again, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
-    claude_temp_dirs, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, local_script_path,
-    path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
+    claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
+    is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, one_place,
+    path_under, system_temp_roots,
 )
 from .process_prompt import _claude_dir
 from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
@@ -53,8 +53,8 @@ def _repos_under(path, limit):
     tree, or None when that can't be told: a bare repo (HEAD, objects/ and
     refs/ together) is in there, a folder can't be read, or there are more than
     `limit` entries. A `.git` folder's own contents are left unread. The path
-    is read through paths.real_path_keep_last."""
-    real = real_path_keep_last(path)
+    is read at paths.one_place, a link as the link itself."""
+    real = one_place(path, keep_last=True)
     if not real:
         return None
 
@@ -83,7 +83,7 @@ def _temp_delete_ok(path, leads):
     repos = _repos_under(path, _TEMP_SCAN_LIMIT)
     if not repos:
         return repos == []
-    target = real_path_keep_last(path)
+    target = one_place(path, keep_last=True)
     return leads and all(can_be_cloned_again(repo, target) for repo in repos)
 
 
@@ -97,9 +97,9 @@ def _deletable(path, leads):
     since they can cover folders outside any repo, and neither does a worktree
     the same command adds, since `git worktree add <dir>; rm -rf <dir>` names
     any folder."""
-    if is_path_within_cwd(path) or is_path_within_claude_plugins(path):
+    if is_path_within_cwd(path, keep_last=True) or is_path_within_claude_plugins(path, keep_last=True):
         return True
-    if is_in_temp_location(path):
+    if is_in_temp_location(path, keep_last=True):
         return _temp_delete_ok(path, leads)
     return is_in_git_work_tree(path, keep_last=True) and _repos_under(path, _REPO_SCAN_LIMIT) == []
 
@@ -111,10 +111,8 @@ def _holds_protected_root(target):
     """True if `target` is, or is a folder above, the working directory, the
     plugins or jobs root, a system temp root, or Claude Code's own folder in
     system temp."""
-    resolved = resolve_against_cwd(target)
-    roots = [(_cwd(), True)] + [(os.path.expanduser(r), True) for r in _RM_PROTECTED_ROOTS]
-    roots += system_temp_roots() + claude_temp_dirs()
-    return any(path_under(root, resolved if resolve else target, resolve_cwd=False) for root, resolve in roots)
+    return any(could_hold(target, root) for root in
+               (_cwd(), *_RM_PROTECTED_ROOTS, *system_temp_roots(), *claude_temp_dirs()))
 
 
 _RM_NO_RECURSE_FLAGS = {'-f', '-v', '--force', '--verbose'}
@@ -148,11 +146,8 @@ def _is_own_worktree_tmp(target, leads):
     this session's (paths.is_own_linked_worktree) and may go as a temp folder
     (_temp_delete_ok). Links are followed, so a `.tmp` linking elsewhere is
     judged where it lands."""
-    local = local_script_path(os.path.expanduser(target))
-    if not local:
-        return False
-    real = os.path.realpath(local)
-    return (os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
+    real = one_place(target)
+    return (bool(real) and os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
             and _temp_delete_ok(target, leads))
 
 
@@ -194,7 +189,10 @@ def _rm_ok(args):
         if not (_deletable(target, leads) or (no_recurse and is_in_recoverable_delete_dir(target))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
-        if '.git' in parts or (parts[-1] == '.tmp' and not _is_own_worktree_tmp(target, leads)):
+        named = [parts, *(re.split(r'[\\/]+', place.lower()) for place in final_places(target, keep_last=True))]
+        if any('.git' in names for names in named):
+            return False
+        if any(names[-1] == '.tmp' for names in named) and not _is_own_worktree_tmp(target, leads):
             return False
         # Windows also opens a folder by its 8.3 short name (GIT~1) or with a
         # trailing dot or space, which would slip past the name checks above.
@@ -232,7 +230,7 @@ WRITER_SPECS = {
 def writer_outputs(command, args):
     """(options, output files) of a WRITER_SPECS program's args."""
     spec = WRITER_SPECS[command]
-    opts, positionals = split_options(args, spec.get('valued', set()))
+    opts, positionals = split_options(args, spec.get('valued', set()), keeps_equals=True)
     outputs = [value for name, value in opts if name in spec.get('outputs', ())]
     first = spec.get('positional_outputs')
     if first is not None:
@@ -265,7 +263,7 @@ def _pandoc_ok(args):
     """Convert documents, writing only into the write areas. A filter, a
     defaults file, an engine option, a Lua reader or writer, and a PDF engine
     named by path prompt."""
-    opts, _ = split_options(args, _PANDOC_VALUED)
+    opts, _ = split_options(args, _PANDOC_VALUED, keeps_equals=True)
     for name, value in opts:
         if name in _PANDOC_REFUSE:
             return False
@@ -362,7 +360,7 @@ def _ytdlp_ok(args):
     """Download into the write areas. An output template and a
     `--print-to-file` FILE are judged under each `-P` folder, where yt-dlp puts
     them. The options in _YTDLP_REFUSE prompt."""
-    opts, _ = split_options(args, _YTDLP_VALUED)
+    opts, _ = split_options(args, _YTDLP_VALUED, keeps_equals=True)
     home, typed, templates, written = '', [], [], []
     for name, value in opts:
         if name in _YTDLP_REFUSE:
@@ -795,15 +793,20 @@ def note_lead_segment(segments):
     _later_segments = list(segments[1:])
 
 
-def _leads_command(program, args, once):
+def _leads_command(program, args, once, after_sleeps=False):
     """True when `program args` is the command's first segment and no later
     segment's words match the pattern `once`, since that later call could have
     the same words and would run on files the hook never read. Case is ignored,
     as it is for the program name, and a segment whose words can't be read is
-    searched as written."""
-    if not (_lead_words and checked_program(_lead_words[0]) == program and _lead_words[1:] == args):
+    searched as written. With `after_sleeps`, `sleep` segments of plain times
+    may come first, since they print nothing and change nothing."""
+    words, later = _lead_words, _later_segments
+    while (after_sleeps and later and words[:1] == ['sleep']
+           and all(re.fullmatch(r'[0-9]+[smhd]?', time) for time in words[1:])):
+        words, later = bash_words((strip_redirections(later[0]) or '').strip()) or [], later[1:]
+    if not (words and checked_program(os.path.basename(words[0])) == program and words[1:] == args):
         return False
-    for segment in _later_segments:
+    for segment in later:
         words = bash_words((strip_redirections(segment) or '').strip())
         if re.search(once, segment if words is None else ' '.join(words), re.IGNORECASE):
             return False
@@ -913,38 +916,110 @@ def _npx_ok(args):
 
 
 # --------------------------------------------------------- date, hostname -----
-def _date_ok(args):
+def _date_ok(args, refused=('-s', '--set')):
     """Show the date. `-s`/`--set` and a bare MMDDhhmm argument set the clock,
     so they prompt; a `+FORMAT` argument is fine."""
     args = [a for a in args if not a.startswith('-I')]
     opts, positionals = split_options(args, {'-d', '-f', '-r', '-s', '--date', '--file', '--reference', '--set'})
-    if any(name in ('-s', '--set') for name, _ in opts):
+    if any(name in refused for name, _ in opts):
         return False
     return all(p.startswith('+') for p in positionals)
 
 
 def _hostname_ok(args):
     """Show the host name. A new name or a name file sets it, so it prompts."""
-    opts, positionals = split_options(args, {'-F', '--file'})
+    opts, positionals = split_options(args, {'-F', '--file'}, {'--boot'})
     return not positionals and not any(name in ('-F', '--file', '-b', '--boot') for name, _ in opts)
 
 
-# ------------------------------------------------------------------ set -------
-_SET_OPTIONS = {'errexit', 'errtrace', 'nounset', 'pipefail', 'xtrace'}
+# ----------------------------------------------------------------- ssh -------
+_SSH_SWITCHES = frozenset({'-4', '-6', '-a', '-C', '-k', '-n', '-q', '-T', '-v', '-x'})
+_SSH_NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
+_SSH_SETTINGS = {
+    'batchmode': r'yes|no',
+    'identitiesonly': r'yes|no',
+    'connecttimeout': r'[0-9]+',
+    'connectionattempts': r'[0-9]+',
+    'serveraliveinterval': r'[0-9]+',
+    'serveralivecountmax': r'[0-9]+',
+    'stricthostkeychecking': r'yes|accept-new',
+}
+# What the remote command may report, each with the check its arguments need.
+_SSH_REPORTS = {
+    'hostname': _hostname_ok,
+    'uname': lambda args: True,
+    'uptime': lambda args: True,
+    'whoami': lambda args: True,
+    # -f and -r print or probe a file on the remote machine.
+    'date': lambda args: _date_ok(args, refused=('-s', '--set', '-f', '--file', '-r', '--reference')),
+}
 
 
-def _set_ok(args):
-    """Turn `-e`, `-E`, `-u`, `-x` or a _SET_OPTIONS name on or off, which changes
-    only how this one call's shell stops and traces. Any other word prompts: one
-    that is no option becomes `$1`, whose text no later check sees, and `-a`
-    exports every variable set after it."""
-    words = iter(args)
-    for word in words:
-        if not re.fullmatch(r'[-+][eEux]*o?', word) or len(word) < 2:
+def _ssh_option_ok(name, value):
+    if name in _SSH_SWITCHES:
+        return True
+    if name == '-i':
+        # A network path can send the Windows sign-in to that server.
+        return _is_local_file(value)
+    if name == '-p':
+        return re.fullmatch(r'[0-9]+', value) is not None
+    if name == '-o':
+        key, _, setting = value.partition('=')
+        form = _SSH_SETTINGS.get(key.lower())
+        return form is not None and re.fullmatch(form, setting) is not None
+    return False
+
+
+def _ssh_ok(args):
+    """Approve `ssh [options] [user@]host <report>`, and `ssh -V`.
+
+    The options that pass shape how the connection is made: the switches in
+    `_SSH_SWITCHES`, `-i` naming a local file, `-p`, and the `-o` settings in
+    `_SSH_SETTINGS`. A new host's key lands in known_hosts, a line that can be
+    removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
+    remote machine your keys, display or credentials; `-L`, `-R`, `-D`, `-W`,
+    `-w` and `-J` forward traffic or jump hosts; `-F` and `-I` load a config or
+    library, and `-o` settings such as ProxyCommand run a local program; `-f`,
+    `-N`, `-M`, `-S`, `-O` and `-s` leave a connection or control one;
+    `-E` writes a file; `-t` opens a terminal; `-b`, `-B`, `-c`, `-e`, `-g`,
+    `-G`, `-m`, `-P`, `-Q` and `-y` are unneeded for a report, as is `-l`
+    beside `user@host`.
+
+    ssh sends whatever it reads on stdin to the host, so only `sleep` segments
+    may come before the ssh call on the command line, and no later segment may
+    name ssh: then no pipe feeds it. A redirection into it is refused before any
+    checker runs.
+
+    The remote command is required, since without one the remote shell runs
+    whatever arrives on stdin. It is the words after the host joined by spaces,
+    as ssh sends them, and the remote shell may be sh, cmd or PowerShell, so it
+    holds only letters, digits, spaces, `-` and the separators `;`, `&&` and
+    `||`, which leaves nothing any of them could expand or quote differently.
+    Each part is a report in `_SSH_REPORTS`. Options go before the host; a `-`
+    word directly after the host prompts, since ssh would read it as its own.
+
+    ~/.ssh/config still applies, as your own setting."""
+    if args == ['-V']:
+        return True
+    if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
+        return False
+    opts, operands = split_options(args, {'-i', '-o', '-p'}, options_first=True)
+    if not all(_ssh_option_ok(name, value) for name, value in opts):
+        return False
+    if len(operands) < 2 or operands[1].startswith('-'):
+        return False
+    if not re.fullmatch(f'(?:{_SSH_NAME}@)?{_SSH_NAME}', operands[0]):
+        return False
+    remote = ' '.join(operands[1:])
+    if not re.fullmatch(r'[A-Za-z0-9 ;&|-]+', remote):
+        return False
+    for part in re.split(r';|&&|\|\|', remote):
+        words = part.split()
+        if not words or '&' in part or '|' in part:
             return False
-        if word.endswith('o') and next(words, None) not in _SET_OPTIONS:
+        if words[0] not in _SSH_REPORTS or not _SSH_REPORTS[words[0]](words[1:]):
             return False
-    return bool(args)
+    return True
 
 
 # ----------------------------------------------------------------- setx -------
@@ -991,12 +1066,85 @@ def _notepad_ok(args):
     since opening one can send the Windows sign-in to that server. So a leading
     `-` or `\\` never passes, and a leading `/` passes only as a folder path
     (`/c/x`). A `"` prompts, since Windows could strip it off a hidden `\\\\`."""
-    if len(args) != 1:
-        return False
-    path = args[0].lstrip()
+    return len(args) == 1 and _is_local_file(args[0])
+
+
+def _is_local_file(path):
+    """True when `path` can't be read as a switch, a network path or a URL."""
+    path = path.lstrip()
     if not path or path[0] in '-\\' or '"' in path or '://' in path:
         return False
     return not path.startswith('/') or re.match(r'/[^/\\\s.?]+/', path) is not None
+
+
+# ------------------------------------------------------------ ssh-keygen -----
+SSH_KEYGEN_VALUED = {'-a', '-b', '-C', '-D', '-E', '-f', '-F', '-I', '-m', '-M', '-n', '-N', '-O', '-P',
+                     '-r', '-R', '-s', '-t', '-V', '-w', '-Y', '-z', '-Z'}
+_SSH_KEYGEN_CREATE_FLAGS = {'-t', '-b', '-C', '-N', '-a', '-f', '-q', '-m', '-Z'}
+# The `-sk` types, left out, write a credential to a hardware key.
+_SSH_KEYGEN_TYPES = {'ed25519', 'rsa', 'ecdsa'}
+# Each flag that picks a form which only prints, with the flags that form takes.
+# `-H` beside `-F` prints the found lines hashed and leaves the file as it was.
+_SSH_KEYGEN_PRINT_FORMS = {
+    '-l': {'-l', '-f', '-v', '-E'},
+    '-F': {'-F', '-f', '-l', '-v', '-H', '-E'},
+    '-B': {'-B', '-f'},
+    '-L': {'-L', '-f'},
+    '-y': {'-y', '-f', '-P'},
+    '-e': {'-e', '-f', '-m'},
+    '-r': {'-r', '-f', '-g'},
+    '-Q': {'-Q', '-f', '-l'},
+    '-?': {'-?'},
+}
+# `-Y` operations that only check a signature or a signers file.
+_SSH_KEYGEN_CHECKS = {'verify', 'find-principals', 'match-principals', 'check-novalidate'}
+_SSH_KEYGEN_CHECK_FLAGS = {'-Y', '-f', '-I', '-n', '-s', '-r'}
+# Prompt for every other form, each for what it does:
+#   -p, -c                rewrite a key's passphrase or comment
+#   -R, -H without -F     rewrite known_hosts
+#   -A                    writes host keys
+#   -s, -I, -Y sign       sign a certificate or a file with an existing key
+#   -i                    converts another program's key and prints it, a private key included
+#   -k, -M                write revocation lists and moduli files
+#   -K, -D, -w            read a hardware key or load a library
+#   -O                    sets hardware key and certificate options
+
+
+def _ssh_keygen_ok(args):
+    """Approve the forms that only print (the tables above), and creating a new
+    key pair: the files are only on this machine, the key opens nothing until
+    its public half is installed somewhere, and deleting the two files undoes
+    it.
+
+    A new pair needs one `-f`, in ~/.ssh or a trusted location, with neither
+    that file nor its `.pub` there: ssh-keygen overwrites the `.pub` without
+    asking, and the private key file on a `y` from stdin. The call must be the command's first
+    segment, so no earlier segment puts a file there after this check, and no
+    later segment may name ssh-keygen, since it would run on files the check
+    never saw."""
+    opts, positionals = split_options(args, SSH_KEYGEN_VALUED, keeps_equals=True)
+    names = {name for name, _ in opts}
+    if '-Y' in names:
+        return (not positionals and names <= _SSH_KEYGEN_CHECK_FLAGS
+                and all(value in _SSH_KEYGEN_CHECKS for name, value in opts if name == '-Y'))
+    if any(form in names and names <= flags for form, flags in _SSH_KEYGEN_PRINT_FORMS.items()):
+        # `-Q` alone takes file names after its flags.
+        return '-Q' in names or not positionals
+    if positionals or not names <= _SSH_KEYGEN_CREATE_FLAGS:
+        return False
+    if any(value not in _SSH_KEYGEN_TYPES for name, value in opts if name == '-t'):
+        return False
+    files = [value for name, value in opts if name == '-f']
+    if len(files) != 1 or not files[0] or not _leads_command('ssh-keygen', args, 'ssh-keygen'):
+        return False
+    key = files[0]
+    if not (path_under(key, os.path.expanduser('~/.ssh')) or is_in_trusted_location(key)):
+        return False
+    for path in (key, key + '.pub'):
+        real = one_place(path, keep_last=True)
+        if not real or os.path.lexists(real):
+            return False
+    return True
 
 
 # ------------------------------------------------------------ onedrive -------
@@ -1013,9 +1161,9 @@ def _onedrive_ok(args):
 
 
 CHECKERS = {
+    'ssh-keygen': _ssh_keygen_ok,
     'onedrive': _onedrive_ok,
     'rm': _rm_ok,
-    'set': _set_ok,
     'setx': _setx_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,
@@ -1033,6 +1181,7 @@ CHECKERS = {
     'hostname': _hostname_ok,
     'npx': _npx_ok,
     'notepad': _notepad_ok,
+    'ssh': _ssh_ok,
     **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
 }
 
@@ -1062,9 +1211,9 @@ def is_program_form_safe(name, seg):
         return False
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
-    # setx stores what it is handed, so an expanded variable could copy a
-    # credential into a tuning setting.
-    if name == 'setx' and '$' in rest:
+    # setx stores what it is handed and ssh sends it to another machine, so an
+    # expanded variable could put a credential there.
+    if name in ('setx', 'ssh') and '$' in rest:
         return False
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))

@@ -1,4 +1,4 @@
-"""Safety checkers for unzip, tar, and zip.
+"""Safety checkers for unzip, tar, zip, and `python -m zipfile`.
 
 Listing and testing an archive is approved anywhere. Unpacking and creating are
 approved where cp may write, and creating reads its inputs from where cp may
@@ -191,6 +191,32 @@ def _zip_ok(args):
         return False
     archive, *inputs = paths
     return (archive == '-' or _dest_allowed(archive)) and all(_source_allowed(p) for p in inputs)
+
+
+# ------------------------------------------------------ python -m zipfile ------
+def zipfile_args_ok(args):
+    """Approve the arguments of `python -m zipfile`: -l (list) and -t (test)
+    anywhere, -e (extract) into a folder cp may write to, and -c (create) when
+    cp may write the archive and copy each source.
+
+    -e overwrites files in its folder, so a trusted destination dir prompts.
+    Python's extraction drops drive letters, leading separators, and `..` from
+    entry names, so no entry lands outside that folder. Long and attached
+    option spellings and --metadata-encoding prompt. So does a path holding `%`
+    or starting with `~` once bash has read it: zipfile takes it literally,
+    while the path checks may expand it."""
+    if len(args) < 2:
+        return False
+    option, *paths = args
+    if any(not p or p.startswith(('-', '~')) or '%' in p for p in paths):
+        return False
+    if option in ('-l', '-t'):
+        return len(paths) == 1
+    if option == '-e':
+        return len(paths) == 2 and _dest_allowed(paths[1])
+    if option == '-c':
+        return _dest_allowed(paths[0]) and all(_source_allowed(p) for p in paths[1:])
+    return False
 
 
 CHECKERS = {'unzip': _unzip_ok, 'tar': _tar_ok, 'zip': _zip_ok}

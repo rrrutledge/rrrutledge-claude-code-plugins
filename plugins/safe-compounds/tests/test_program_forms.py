@@ -1,4 +1,6 @@
 """Programs safe in only some forms: each case pins one form approved or prompted."""
+import os
+
 import pytest
 
 from safe_compounds import enforce, paths, procs, program_forms, shell, trust
@@ -296,15 +298,15 @@ def test_kill_approves_a_bash_pid_only_when_its_windows_process_is_ours(monkeypa
     ('rm -rf "{synced}/a.pdf"', False),
     ('rm -d "{synced}/sub"', False),
     ('rm "{synced}/../a.pdf"', False),
-    ('rm "{synced}/sub/../a.pdf"', False),
+    ('rm "{synced}/sub/../a.pdf"', True),
     ('rm "{synced}-other/a.pdf"', False),
     ('rm "{synced}/.git/config"', False),
     ('rm "{synced}/$NAME"', False),
 ])
 def test_rm_in_a_recoverable_delete_dir(tmp_path, monkeypatch, command, approved):
     monkeypatch.setattr(paths, 'system_temp_roots', lambda: [])
-    monkeypatch.setattr(paths, 'is_in_temp_location', lambda path: False)
-    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path: False)
+    monkeypatch.setattr(paths, 'is_in_temp_location', lambda path, keep_last=False: False)
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path, keep_last=False: False)
     synced = tmp_path / 'synced'
     (synced / 'sub').mkdir(parents=True)
     command = command.format(synced=synced.as_posix())
@@ -316,7 +318,7 @@ def test_rm_in_a_recoverable_delete_dir(tmp_path, monkeypatch, command, approved
 
 @pytest.mark.parametrize('value', ['~/synced', '/', ['synced'], ['.']])
 def test_a_malformed_recoverable_delete_dirs_value_adds_nothing(tmp_path, monkeypatch, value):
-    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path: False)
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path, keep_last=False: False)
     (tmp_path / 'synced').mkdir()
     set_config(recoverable_delete_dirs=value)
     command = f'rm "{(tmp_path / "synced" / "a.pdf").as_posix()}"'
@@ -335,6 +337,32 @@ def test_no_name_with_a_rule_is_on_the_trusted_list():
 ])
 def test_blank_awk_literals_keeps_division_and_code(program, blanked):
     assert program_forms._blank_awk_literals(program) == blanked
+
+
+@pytest.mark.parametrize('program, args, outputs', [
+    ('sort', ['-o=x', 'in'], ['=x']),
+    ('sort', ['-ox', 'in'], ['x']),
+])
+def test_a_getopt_program_keeps_an_attached_equals(program, args, outputs):
+    assert program_forms.writer_outputs(program, args)[1] == outputs
+
+
+def test_ssh_keygen_checks_the_name_it_writes(repo):
+    (repo / '.tmp' / '=new_key.pub').write_text('old')
+    command = 'ssh-keygen -N "" -f=new_key'
+    os.chdir(repo / '.tmp')
+    os.environ['CLAUDE_CWD'] = str(repo / '.tmp')
+    program_forms.note_lead_segment([command])
+    assert program_forms.is_program_form_safe('ssh-keygen', command) is False
+
+
+@pytest.mark.parametrize('taken, approved', [(None, True), ('new_key', False), ('new_key.pub', False)])
+def test_ssh_keygen_creates_only_where_neither_file_exists(repo, taken, approved):
+    if taken:
+        (repo / '.tmp' / taken).write_text('old')
+    command = 'ssh-keygen -t ed25519 -N "" -f .tmp/new_key'
+    program_forms.note_lead_segment([command])
+    assert program_forms.is_program_form_safe('ssh-keygen', command) is approved
 
 
 @pytest.mark.parametrize('command, ok', [

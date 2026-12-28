@@ -98,6 +98,21 @@ How a program's API is read is API_PROGRAMS, keyed by `program`; the comment
 above it lists what each entry holds. A query string, a URL, or a field read from
 stdin also makes the call ineligible.
 
+A spec entry holds `program`, `tier`, and
+
+    spec_form            ["push", "--delete"], the delete form in the
+                         program's spec (specs/, engine.py);
+                         `_read_spec_form` reads a push delete only
+
+It matches a call the spec takes as that form, so every spelling counts, `-C`
+included, and the spec's own refusals hold. Each name the delete lists is a
+"name" target (`refs/heads/` aside), and so is a remote other than `origin`.
+git resolves a name to whatever ref it matches, so a tag goes this way too, as
+the `gh api` tag delete does. The AI sees the call's working directory, moved
+by `-C`. A dry run stays a prompt, so it can't use up the approval for the real
+delete; `--repo`, `--git-dir` and `--namespace` stay prompts, since they move
+what the delete acts on.
+
 A web request entry holds `program`, `tier`, and
 
     post_url_path        a segment the URL's path must hold, any extension
@@ -135,6 +150,8 @@ messages to other people (email, Slack, Teams), which the `document-authoring`
 skill gates on its own.
 One MCP delete has such an entry: a Google Calendar event, with no email to
 its guests.
+Branch deletes have such entries too: the `gh api` and `glab api` ref
+deletes, and `git push --delete`.
 
 The general path
 ----------------
@@ -227,7 +244,7 @@ from urllib.parse import unquote
 
 from . import ai, config, curl_judge
 from .log import log_debug
-from .paths import is_null_device, scratch_text
+from .paths import is_null_device, one_place, scratch_text
 from .shell import (find_redirections, literal_words, rewrite_for_judging, shell_tokenize,
                     split_leading_assignments, split_options, split_segments, strip_command_prefixes,
                     strip_redirections)
@@ -287,7 +304,8 @@ def _parse_bash(segment):
     for shape, entry in load_entries().items():
         if 'program' not in entry or words[0] != entry['program']:
             continue
-        read = _read_api if 'api' in entry else _read_post if 'post_url_path' in entry else None
+        read = (_read_api if 'api' in entry else _read_post if 'post_url_path' in entry
+                else _read_spec_form if 'spec_form' in entry else None)
         if read:
             parsed = read(words, entry)
             if parsed is not None:
@@ -301,6 +319,22 @@ def _parse_bash(segment):
         if parsed is not None:
             return shape, entry, parsed
     return None
+
+
+def _read_spec_form(words, entry):
+    """What `_read_args` returns, for a `spec_form` entry, plus the parsed
+    `spec_call`; else None."""
+    from . import checks, engine   # imported late: both import modules that import this one
+    call = engine.read_form(words, *entry['spec_form'])
+    if call is None or any(use.name in ('-n', '--dry-run') for use, _ in call.uses):
+        return None
+    targets = checks.delete_targets(call)
+    if targets is None:
+        return None
+    remote, names = targets
+    named = names if remote == 'origin' else [remote, *names]
+    return {'targets': [(word, 'name') for word in named], 'positionals': names, 'body_files': [],
+            'spec_call': call}
 
 
 def _after_words(words, entry):
@@ -484,9 +518,10 @@ def matches_segment(segment):
     """True when a Bash segment runs an entry's program and words, whatever
     its arguments, so it is left to this check. A form the entry turns away
     (a quick action, a missing body, an option outside its list) then
-    prompts rather than reaching the command judge. An `api` or web request
-    entry matches only an eligible call: the gh check refuses other `api`
-    forms, and the curl judge sees other `curl` requests."""
+    prompts rather than reaching the command judge. An `api`, spec, or web
+    request entry matches only an eligible call: the gh check refuses other
+    `api` forms, the git spec judges other pushes, and the curl judge sees
+    other `curl` requests."""
     if _parse_bash(segment) is not None:
         return True
     _, rest = split_leading_assignments(segment)
@@ -1126,7 +1161,11 @@ def _approves(data, refused):
         log_debug(f'transcript approval: {shape}: reads live state, so it must run alone')
         return False
     if reads_cwd:
-        call['cwd'] = data.get('cwd', '')
+        cwd = data.get('cwd', '')
+        call['cwd'] = one_place(parsed['spec_call'].folder(cwd)) if 'spec_call' in parsed else cwd
+        if call['cwd'] is None:
+            log_debug(f'transcript approval: {shape}: no one folder it acts in')
+            return False
     for n, path in enumerate(parsed.get('body_files', []), 1):
         text = scratch_text(path)
         if text is None or len(text) > _MESSAGE_CHARS:

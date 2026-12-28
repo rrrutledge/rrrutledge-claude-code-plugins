@@ -104,15 +104,20 @@ def shell_tokenize(text):
         return text.split()
 
 
-def split_options(args, valued, switches=frozenset()):
-    """Split args into ([(name, value)], positionals) the way getopt reads them.
+def split_options(args, valued, switches=frozenset(), keeps_equals=False, options_first=False):
+    """Split args into ([(name, value)], positionals), clustering and valuing
+    options as getopt does; `keeps_equals` says how an attached `=` is read.
 
     `valued` names the options that take a value, as `-o FILE`, `-oFILE`,
     `--output FILE` or `--output=FILE`. A long option written as an unambiguous
     prefix of a long name in `valued` or `switches` (options that take no value)
     is reported under the full name, since GNU tools accept `--out` for
     `--output`. Short options may be clustered (`-rf`).
-    Everything after `--` is positional."""
+    Everything after `--` is positional, and with `options_first` so is
+    everything from the first positional on.
+
+    `keeps_equals` is for a getopt or optparse program, which reads `-o=x` as the value
+    `=x`. Without it the `=` is dropped, as pflag programs (gh) read it."""
     long_names = {n for n in (*valued, *switches) if n.startswith('--')}
     opts, positionals = [], []
     i = 0
@@ -140,12 +145,15 @@ def split_options(args, valued, switches=frozenset()):
                     if not value:
                         value = args[i] if i < len(args) else ''
                         i += 1
-                    elif len(value) > 1:
+                    elif len(value) > 1 and not keeps_equals:
                         value = value.removeprefix('=')  # a bare `-o=` names the value `=`
                     opts.append((name, value))
                     break
                 opts.append((name, ''))
             continue
+        if options_first:
+            positionals += args[i - 1:]
+            break
         positionals.append(arg)
     return opts, positionals
 
