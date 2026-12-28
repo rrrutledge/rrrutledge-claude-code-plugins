@@ -1006,5 +1006,23 @@
   "tool": "Bash",
   "command": "objdump --offloading in.o",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_nm_allow_1",
+  "tool": "Bash",
+  "command": "nm --version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_nm_allow_2",
+  "tool": "Bash",
+  "command": "nm libfoo.a",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_nm_allow_3",
+  "tool": "Bash",
+  "command": "nm -C build/app.o",
+  "expect": "ALLOW"
  }
 ]
