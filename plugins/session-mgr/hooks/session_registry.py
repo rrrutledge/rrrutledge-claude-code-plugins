@@ -74,7 +74,7 @@ def main():
         def add(registry):
             registry[session_id] = {
                 "cwd": cwd,
-                "started_at": datetime.datetime.now().isoformat(),
+                "started_at": datetime.datetime.now().astimezone().isoformat(),
                 "pid": pid,
                 "host_pid": host_pid,
             }

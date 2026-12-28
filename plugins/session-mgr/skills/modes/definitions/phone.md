@@ -1,3 +1,8 @@
+---
+schedule: manual
+judges: step
+---
+
 # What phone mode parks
 
 Can Russell do this step well from his phone?
