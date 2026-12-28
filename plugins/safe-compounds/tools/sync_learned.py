@@ -767,7 +767,8 @@ def failing_tests(sha):
     """Have GitHub run the plugin's tests on this commit. Returns the tests that
     failed and the run's address, or [] when all pass; raises when the run gives
     no answer."""
-    branch = f"{BRANCH}-check-{sha[:12]}"
+    # Copies from before `-test-` read the run's conclusion, so their `-check-` runs must stay red.
+    branch = f"{BRANCH}-test-{sha[:12]}"
     gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{branch}", "sha": sha})
     try:
         url = gh_cli("workflow", "run", TEST_WORKFLOW, "--repo", REPO, "--ref", branch).strip()
@@ -778,13 +779,16 @@ def failing_tests(sha):
             gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{branch}")
         except RuntimeError as e:
             log_debug(f"sync_learned: {branch} not deleted: {e}")
-    conclusion = json.loads(gh_cli("run", "view", run, "--repo", REPO, "--json", "conclusion"))["conclusion"]
-    if conclusion == "success":
+    # The workflow counts a test branch's run as passed even when its job fails, so ask the job.
+    jobs = json.loads(gh_cli("run", "view", run, "--repo", REPO, "--json", "jobs"))["jobs"]
+    results = {job["conclusion"] for job in jobs}
+    if results == {"success"}:
         return []
-    log = gh_cli("run", "view", run, "--repo", REPO, "--log-failed") if conclusion == "failure" else ""
+    log = gh_cli("run", "view", run, "--repo", REPO, "--log-failed") if "failure" in results else ""
     failed = re.findall(r"Z ((?:FAILED|ERROR) .*)", log)
     if not failed:
-        raise RuntimeError(f"the test run ended as {conclusion} with no failed test: {url}")
+        ended = ", ".join(sorted(results)) or "no job"
+        raise RuntimeError(f"the test job ended as {ended} with no failed test: {url}")
     return [*failed, url]
 
 
