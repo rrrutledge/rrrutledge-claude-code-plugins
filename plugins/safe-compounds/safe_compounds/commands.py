@@ -8,7 +8,7 @@ import re
 from typing import NamedTuple
 from urllib.parse import unquote, unquote_plus
 
-from . import ai, config, curl_judge, transcript_approval
+from . import ai, config, curl_judge, rules, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
 from . import journal
 from .log import log_debug
@@ -439,7 +439,15 @@ GH_TRUSTED_SUBCOMMANDS = {
     'run':      {'view', 'list', 'cancel', 'rerun'},
     'release':  {'view', 'list', 'create', 'edit'},
     'workflow': {'view', 'list', 'run'},
+    'agent-tasks': {'list', 'view'},
+    'agents':   {'list', 'view'},
+    'at':       {'inspect', 'trusted-root', 'verify'},
+    'codespace': {'list', 'view'},
+    'cs':       {'list', 'view'},
 }
+# Groups whose action must be the word right after the group: a flag's value
+# ahead of it (`gh cs -c list delete`) would read as the action.
+GH_ACTION_FIRST = frozenset({'agent-tasks', 'agents', 'at', 'codespace', 'cs'})
 # A `gh api` path: <owner>, <repo> and <team> are one segment each, <n> a
 # number, and <rest> anything further down a path family. No placeholder takes
 # a `%`, since a percent-encoded spelling could name a path these rules don't
@@ -488,12 +496,11 @@ GH_API_WRITES = compile_api_rules([
 ], GH_API_PLACEHOLDERS)
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
-    'agent-tasks:*', 'agents:*', 'at:*',
-    'codespace:*', 'completion:*', 'cs:*',
+    'completion:*',
     'help:*',
     'issue:list', 'issue:status', 'issue:view',
     'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:create', 'repo:edit', 'repo:list',
-    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'rs:*', 'run:download', 'run:list', 'run:view', 'run:watch',
+    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'rs:*', 'run:list', 'run:view', 'run:watch',
     'version:*',
     'workflow:list', 'workflow:view',
 }
@@ -687,8 +694,15 @@ def _gh_repo_sync_ok(tokens):
     return not any(t in ('--force', '-f') for t in tokens)
 
 
+def _gh_run_download_ok(tokens):
+    """`gh run download` writes the artifacts under the working directory, or
+    where -D/--dir says, so it passes when every path it names is inside."""
+    return rules.passes({'paths_inside_repo': True}, tokens[1:])
+
+
 GH_SPECIALS = {
     'repo': {'sync': _gh_repo_sync_ok},
+    'run': {'download': _gh_run_download_ok},
 }
 
 
@@ -746,6 +760,8 @@ def is_gh_command_safe(seg):
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''
+        if group in GH_ACTION_FIRST and tokens[group_idx + 1:group_idx + 2] != [action]:
+            return judge_command('gh', seg)
         if (group, action) == ('repo', 'clone'):
             return _gh_repo_clone_ok(seg)
         if action in GH_TRUSTED_SUBCOMMANDS[group]:
