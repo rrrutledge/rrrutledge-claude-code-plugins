@@ -36,7 +36,7 @@ When the change needs the same edit in several places that each hold their own c
 Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
-Each step of the work, one-time setup and every recurring run included, belongs to a script or the running session when the repo's tools or the installed skills can do it, a click or a download on a site he is signed in to included.
+Each step of the work, one-time setup and every recurring run included, belongs to a script or the running session when the repo's tools or the installed skills can do it.
 Russell's steps are the ones only he can do: a choice that is his, a gate only he can clear, and an act his global `CLAUDE.md` reserves for him.
 The new code decides from the result a decision is about, read from its one source, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
 Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
