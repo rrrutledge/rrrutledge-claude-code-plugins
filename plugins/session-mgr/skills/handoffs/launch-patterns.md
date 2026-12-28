@@ -11,6 +11,8 @@ The pattern is the launch's own flag, so the choice is made in the launch comman
 
 The launcher records the choice, and the `Stop` hook blocks a session's turn from ending while a plain handoff (no flag) or a `--resume-me` launch is unresolved.
 The session resolves it by closing, or by running the `launch_marker.py keep-open` command the launcher printed when Russell asked it to carry on.
+The `Stop` hook doesn't see a launch on another computer through `desktop_launch.py`, so apply the pattern yourself: close this session after a handoff, and carry on after a side quest.
+Pattern 3 needs a launch on this computer.
 
 **Russell talks to the launched session directly, so the launching session never stands in between.**
 Every background session runs with Remote Control on (see [SKILL.md](SKILL.md)), so Russell picks up the conversation in the new session himself and needs nothing relayed back through the session that launched it.

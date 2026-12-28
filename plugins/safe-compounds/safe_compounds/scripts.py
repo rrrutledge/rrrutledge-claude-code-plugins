@@ -717,6 +717,38 @@ def _venv_writes_only_allowed(seg, args):
         for path in map(local_script_path, folders))
 
 
+def _cwd_runs_unread():
+    """True when CWD is a folder whose scripts run without a read (_runs_unread),
+    so a module loading from it needs no check."""
+    return _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd()))
+
+
+# `python -m inspect [-d] module[:qualname]`
+_INSPECT_FLAGS = {'-d', '--details', '-h', '--help'}
+_INSPECT_TARGET = re.compile(r'[A-Za-z_]\w*(\.[A-Za-z_]\w*)*(:[A-Za-z_]\w*(\.[A-Za-z_]\w*)*)?')
+
+
+def _inspect_only_prints(seg, args):
+    """True when `python -m inspect args` uses only the flags above and at most
+    one plain `module` or `module:qualname` target. inspect imports the module
+    and prints the object's source or file details, so what matters is the code
+    that import runs.
+
+    A `__main__` module prompts: one without a `__name__` guard runs its program
+    on import. A module that otherwise acts on import passes, an accepted
+    risk, since that code is already installed.
+
+    CWD must run unread, or -P or -I keep it off the search path, for a standard
+    library target too: a module it imports can name one this OS lacks,
+    which a plain folder in CWD then supplies."""
+    targets = [a for a in args if a not in _INSPECT_FLAGS]
+    if len(targets) > 1 or not all(map(_INSPECT_TARGET.fullmatch, targets)):
+        return False
+    if any('__main__' in t.partition(':')[0].split('.') for t in targets):
+        return False
+    return _cwd_runs_unread() or _runs_isolated(seg, args)
+
+
 def _module_command_ok(seg, module, args):
     """After the CWD check, judge `python -m module args` as the command in
     _MODULE_COMMANDS run directly with `args`. CWD must hold nothing that can
@@ -725,7 +757,7 @@ def _module_command_ok(seg, module, args):
     -I, or CWD to be a trusted script folder. pytest skips both checks in such a
     folder, since it runs that folder's code unread anyway."""
     from .approve import is_segment_trusted
-    trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    trusted_cwd = _cwd_runs_unread()
     if not (module == 'pytest' and trusted_cwd):
         if not _runs_installed_module(seg, args, module):
             return False
@@ -1083,6 +1115,8 @@ def _check_segment(seg, command, language):
             return _runs_installed_module(seg, args, *unwanted)
         if name == 'venv':
             return _venv_writes_only_allowed(seg, args)
+        if name == 'inspect':
+            return _inspect_only_prints(seg, args)
         if name == 'zipfile':
             from .archives import zipfile_args_ok
             # A `$` prompts, as it does for unzip, tar, and zip.
