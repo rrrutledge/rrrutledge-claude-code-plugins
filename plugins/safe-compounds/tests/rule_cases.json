@@ -1000,5 +1000,11 @@
   "tool": "Bash",
   "command": "objdump -x in.o",
   "expect": "ALLOW"
+ },
+ {
+  "id": "rule_objdump_prompt_1",
+  "tool": "Bash",
+  "command": "objdump --offloading in.o",
+  "expect": "PROMPT"
  }
 ]

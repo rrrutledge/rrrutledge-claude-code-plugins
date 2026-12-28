@@ -88,6 +88,11 @@
       "-RR"
     ]
   },
+  "objdump": {
+    "unless_flags": [
+      "--offloading"
+    ]
+  },
   "pdfimages": {
     "paths_inside_repo": true
   },
