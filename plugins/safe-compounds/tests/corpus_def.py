@@ -726,6 +726,14 @@ CASES = [
     {"id": "help_cp_with_operand", "tool": "Bash", "command": "cp --help /etc/hosts", "expect": "PROMPT"},
     {"id": "help_cp_unvetted_copy", "tool": "Bash", "command": "/opt/x/cp --help", "expect": "PROMPT"},
     {"id": "help_cp_batch", "tool": "Bash", "command": "cp.cmd --help", "expect": "PROMPT"},
+    {"id": "help_bash_version", "tool": "Bash", "command": "bash --version", "expect": "ALLOW"},
+    {"id": "help_bash", "tool": "Bash", "command": "bash --help", "expect": "ALLOW"},
+    {"id": "help_sh_version", "tool": "Bash", "command": "sh --version", "expect": "ALLOW"},
+    {"id": "help_sh", "tool": "Bash", "command": "sh --help", "expect": "ALLOW"},
+    {"id": "help_bash_exe_piped", "tool": "Bash", "command": "bash.exe --version 2>&1 | head -1", "expect": "ALLOW"},
+    {"id": "help_bash_with_operand", "tool": "Bash", "command": "bash --version x.sh", "expect": "BLOCK"},
+    {"id": "help_bash_unvetted_copy", "tool": "Bash", "command": "/opt/x/bash --version", "expect": "PROMPT"},
+    {"id": "help_unreviewed_shell", "tool": "Bash", "command": "zsh --version", "expect": "PROMPT"},
 
     # --- glab mr note draft -------------------------------------------------
     {"id": "glab_draft_create_inline", "tool": "Bash", "command": "glab mr note draft create 3 -m \"Thanks, fixed.\"", "expect": "ALLOW"},
