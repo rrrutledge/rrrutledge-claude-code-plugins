@@ -51,12 +51,15 @@ Run it on the refactor's branch, or on the open PR's branch when the refactor jo
    The agent looks up the `CLAUDE.md` rules it needs on its own, so the brief holds just these.
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.
-   When the settled design, with every fix below in it, would behave differently from a proposal step 1 quotes, it goes to Russell as a question, both behaviors side by side; the design waits on his answer.
+   A finding that turns on what Russell wants goes to him as a question, whichever heading it came under, and the design waits on his answer; the work this step sends ahead without a question is the exception.
+   A finding turns on what he wants when his words allow more than one behavior he would notice, when step 1's question on the goal, task, and problem applies to it, or when the reason for settling it is a guess at what he prefers.
+   One message asks about every such finding, each with its possible behaviors side by side.
+   When the settled design, with every fix below in it, would behave differently from a proposal step 1 quotes, that difference turns on what he wants.
    A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
-   A **design that misses the goal** gets its fix in the design too; when the fix turns on a goal, task, or problem his words leave open, step 1's question goes to him first.
+   A **design that misses the goal** gets its fix in the design too.
    When every way of doing what he asked misses the goal, that goes to him as a question too, with what would serve the goal.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, in the PR `git-workflow`'s rule on stacked PRs puts them in.
    Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself, unless it revises an existing rule the request goes against, which takes step 1's question.
-   A constraint Russell never stated that drives extra code goes to him as one short question quoting its wording in the brief, plan, or proposal; the design waits on his answer.
-   An **exception where the original should change** (`design-reviewer-prompt.md`'s Step 2) goes to him as step 1's question on existing rules; the design waits on his answer.
+   A constraint Russell never stated that drives extra code turns on what he wants; its question quotes the constraint's wording in the brief, plan, or proposal.
+   An **exception where the original should change** (`design-reviewer-prompt.md`'s Step 2) takes step 1's question on existing rules.
    When the note changed, settle every step 1 item for the design as it now stands, a design that replaces an earlier one included, and log the note again.
