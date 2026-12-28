@@ -2576,6 +2576,15 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         assert is_segment_trusted(f'python -m pytest -q "{target}" -k "a or b"', set()) is True
         assert is_segment_trusted(f'python -m pytest -q "{(elsewhere / "test_a.py").as_posix()}"', set()) is False
 
+    def test_pytest_select_file_is_judged_where_pytest_would_cut_it(self, cwd):
+        import subprocess
+        subprocess.run(['git', '-C', str(cwd), 'init', '-q'], check=True)
+        drive, tail = os.path.splitdrive(cwd.as_posix())
+        # Collapses to a file in the repo, while the part before `::` is outside it.
+        value = f'{drive}/x::/..{tail}/names.txt'
+        assert is_segment_trusted(f'python -m pytest --select-from-file "{cwd.as_posix()}/names.txt"', set()) is True
+        assert is_segment_trusted(f'python -m pytest --select-from-file "{value}"', set()) is False
+
     def test_any_script_in_a_repo_runs_without_the_ai_check(self, cwd, tmp_path):
         import subprocess
         repo = tmp_path / "anywhere" / "other-repo"
