@@ -278,25 +278,28 @@ def throwaway_clone(call):
 
 def work_tree_discard(call):
     """`git reset --hard` to any commit passes in a throwaway clone
-    (throwaway_clone). Elsewhere it passes with no target, or `HEAD`, when the
-    folder it acts in is the working directory or a trusted location: it
-    discards uncommitted changes in a work tree whose committed work is in Git
-    (the README's "Trusted locations" says why the rest is disposable, as it
-    does for `rm`), and it moves no branch, so every commit stays. A reset to
-    another commit moves the branch and prompts, except to an `origin/` branch,
-    which the `--hard` entry in specs/git.json lets through."""
+    (throwaway_clone). Elsewhere, when the folder it acts in is the working
+    directory or a trusted location, it passes with no target, `HEAD`, or a
+    commit that contains HEAD: it discards uncommitted changes in a work tree
+    whose committed work is in Git (the README's "Trusted locations" says why
+    the rest is disposable, as it does for `rm`), and every commit stays on
+    the branch. A reset to a commit that doesn't contain HEAD can drop commits
+    from the branch and prompts, except to an `origin/` branch, which the
+    `--hard` entry in specs/git.json lets through."""
     passed, reason = throwaway_clone(call)
     if passed:
         return passed, reason
     folder = call.folder()
     words = call.positional_words()
-    if words not in ([], ['HEAD']):
-        return False, 'a reset to another commit moves the branch'
+    if len(words) > 1:
+        return False, 'a reset takes one commit'
     if not os.path.isdir(folder):
         return False, f'{folder} is not a folder'
     if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
         return False, f'{folder} is outside the working directory and the trusted locations'
-    return True, 'discards uncommitted changes in a work tree and moves no branch'
+    if words not in ([], ['HEAD']) and not _is_ancestor(folder, 'HEAD', words[0]):
+        return False, f'{words[0]} does not contain HEAD, so the reset could drop commits from the branch'
+    return True, 'discards uncommitted changes in a work tree and keeps every commit on the branch'
 
 
 CHECKS = {'remote_branch_held': remote_branch_held, 'throwaway_clone': throwaway_clone,
