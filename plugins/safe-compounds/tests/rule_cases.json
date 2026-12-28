@@ -982,5 +982,23 @@
   "tool": "Bash",
   "command": "py-spy record -o out/profile.svg -- python script.py",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_objdump_allow_1",
+  "tool": "Bash",
+  "command": "objdump --version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_objdump_allow_2",
+  "tool": "Bash",
+  "command": "objdump -d in.o",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_objdump_allow_3",
+  "tool": "Bash",
+  "command": "objdump -x in.o",
+  "expect": "ALLOW"
  }
 ]

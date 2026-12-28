@@ -33,7 +33,7 @@ TRUSTED_COMMANDS = {
     'less', 'locale', 'logname', 'look', 'ls', 'lsof',
     'md5sum', 'more',
     'netstat', 'nl', 'npm', 'nproc', 'nslookup', 'numfmt', 'nvm',
-    'od',
+    'objdump', 'od',
     'paste', 'pdffonts', 'pdfinfo', 'pg_isready', 'ping', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
     # pyflakes takes only -h, -V and paths, and parses what it reads without running it.
     'pyflakes',
