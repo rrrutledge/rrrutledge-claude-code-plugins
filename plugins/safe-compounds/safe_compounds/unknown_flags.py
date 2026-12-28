@@ -410,6 +410,9 @@ _REPLAYED = {
     # winget reads every flag before any command acts, and names the first it doesn't know as written.
     'winget': {'args': _up_to_double_dash, 'after': ['--zz-not-a-flag', '--zz-not-a-flag'],
                'unknown': r"^Argument (?:name|alias) was not recognized for the current command: '-*([^'=]+)"},
+    # GNU objdump reads every flag before it opens a file. LLVM's copy (macOS) isn't asked.
+    'objdump': {'args': _up_to_double_dash, 'after': ['--zz-not-a-flag', '--zz-not-a-flag'],
+                'unknown': r"^\S+: unrecognized option [`']-*([^'=]+)", 'gnu': 'GNU objdump'},
 }
 
 
@@ -508,6 +511,7 @@ _HELP_FLAG = {'git': '-h', 'ssh-keygen': "'-?'", 'tofu': '-help', 'terraform': '
 # - fsutil, powercfg, reg, schtasks, setx, wevtutil: take `/` switches.
 # - notepad, onedrive: a window or client with `/` switches, so asking would
 #   open it.
+# - icacls: `/` switches, and no form that reads them all before acting.
 # - Nobody has tried the rest; give each a check where it is installed.
 NOT_CHECKED = {
     'arp', 'awk', 'aws', 'az',
@@ -518,12 +522,12 @@ NOT_CHECKED = {
     'ffmpeg', 'fsutil',
     'gcc', 'gcloud', 'grype', 'gsutil',
     'heif-convert',
-    'iconv',
+    'icacls', 'iconv',
     'kill', 'kubectl',
     'magick', 'mise', 'mypy',
     'nbtstat', 'notepad', 'npm', 'npx',
     'onedrive',
-    'pip', 'pnpm', 'powercfg', 'prettier', 'psql',
+    'pip', 'pnpm', 'powercfg', 'prettier', 'psql', 'py-spy',
     'reg', 'rg', 'ruff',
     'sc', 'schtasks', 'setx', 'shellcheck', 'snyk', 'soffice',
     'tailscale', 'trivy', 'typeperf',

@@ -8,8 +8,9 @@ check, so a name trusted in config or settings.json is still judged here.
 
 Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a trusted location, a
-worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm and
-ssh-keygen have their own sets, in _rm_ok and _ssh_keygen_ok.
+worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm,
+ssh-keygen and icacls have their own sets, in _rm_ok, _ssh_keygen_ok and
+_icacls_ok.
 """
 import json
 import os
@@ -21,7 +22,7 @@ from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, one_place,
+    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, one_place,
     path_under, system_temp_roots,
 )
 from .process_prompt import _claude_dir
@@ -1160,7 +1161,85 @@ def _onedrive_ok(args):
     return args in (['//shutdown'], ['//background'])
 
 
+# ------------------------------------------------------------ icacls ---------
+_ICACLS_READ_SWITCHES = {'//t', '//c', '//l', '//q', '//verify'}
+_ICACLS_INHERITANCE_OFF = {'/inheritance:r', '//inheritance:r'}
+_ICACLS_GRANT_REPLACE = {'/grant:r', '//grant:r'}
+
+
+def _icacls_reads(args):
+    """True for help, or one local name shown, verified, or searched for a SID.
+    A network name prompts, since reading it can send the Windows sign-in to
+    that server. Git Bash rewrites a single-slash switch with no `:` into a
+    path, so the help, verify, search and walk switches count only as `//`."""
+    if args in ([], ['//?']):
+        return True
+    name, rest = args[0], iter(args[1:])
+    if is_network_path(name):
+        return False
+    for word in rest:
+        if word.lower() == '//findsid':
+            if next(rest, None) is None:
+                return False
+        elif word.lower() not in _ICACLS_READ_SWITCHES:
+            return False
+    return True
+
+
+def _icacls_locks_to_self(args):
+    """True for `FILE /inheritance:r /grant:r <you>:F [SYSTEM:F]`, the switches
+    and accounts in either order. Other spellings of those accounts
+    (`PC\\you`, `*S-1-5-18`) prompt."""
+    user = os.environ.get('USERNAME', '').lower()
+    # A network name is refused here, before realpath would contact the server.
+    if not user or is_network_path(args[0]) or any(mark in args[0] for mark in '*?'):
+        return False
+    switches, accounts, granting = [], set(), False
+    for word in args[1:]:
+        lowered = word.lower()
+        if lowered in _ICACLS_INHERITANCE_OFF:
+            switches.append('inheritance')
+            granting = False
+        elif lowered in _ICACLS_GRANT_REPLACE:
+            switches.append('grant')
+            granting = True
+        else:
+            account, _, right = lowered.rpartition(':')
+            if not granting or right not in ('f', '(f)') or account not in (user, 'system'):
+                return False
+            accounts.add(account)
+    if sorted(switches) != ['grant', 'inheritance'] or user not in accounts:
+        return False
+    # bash_words has expanded an unquoted `~`, so one still here is literal to
+    # icacls, while the path checks would read it as the home folder.
+    if args[0].startswith('~'):
+        return False
+    real = one_place(args[0])
+    return bool(real) and os.path.isfile(real) and path_under(real, os.path.expanduser('~'))
+
+
+def _icacls_ok(args):
+    """Approve reading permissions (_icacls_reads), and locking one of your own
+    files to yourself: an existing file in the home folder stops inheriting and
+    grants full control to you, and optionally SYSTEM. The only access it adds is
+    those two grants, which stay behind after `icacls FILE /inheritance:e` brings
+    the inherited entries back. A grant set on the file itself for another
+    account stays through the lock and the undo.
+
+    The change must be the command's first segment, so no earlier segment
+    swaps the file or folder it was judged by, and no later segment may name
+    `/inheritance` or `/grant`.
+
+    Every other change prompts: another account or right, a folder or wildcard,
+    `/t`, `/reset`, `/deny`, `/remove`, `/setowner`, `/setintegritylevel`,
+    `/substitute`, `/restore`, and `/save`, which writes a file."""
+    if _icacls_reads(args):
+        return True
+    return _icacls_locks_to_self(args) and _leads_command('icacls', args, r'/(inheritance|grant)')
+
+
 CHECKERS = {
+    'icacls': _icacls_ok,
     'ssh-keygen': _ssh_keygen_ok,
     'onedrive': _onedrive_ok,
     'rm': _rm_ok,
