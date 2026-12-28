@@ -16,11 +16,15 @@
     "paths_inside_repo": true
   },
   "eslint": {
+    "paths_inside_repo": true,
     "unless_flags": [
       "--cache-location",
       "--fix",
       "--fix-dry-run",
       "--fix-type",
+      "--init",
+      "--inspect-config",
+      "--mcp",
       "--output-file",
       "-o"
     ]
@@ -29,7 +33,13 @@
     "paths_inside_repo": true
   },
   "gcc": {
-    "paths_inside_repo": true
+    "at_files": true,
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--specs",
+      "--wrapper",
+      "-fplugin"
+    ]
   },
   "gofmt": {
     "unless_flags": [
@@ -40,9 +50,26 @@
     "paths_inside_repo": true
   },
   "magick": {
-    "paths_inside_repo": true
+    "at_files": true,
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--script",
+      "conjure"
+    ]
   },
   "mise": {
+    "subcommand_words": {
+      "env": [
+        "bash",
+        "elvish",
+        "fish",
+        "nu",
+        "powershell",
+        "pwsh",
+        "xonsh",
+        "zsh"
+      ]
+    },
     "subcommands": [
       "config",
       "current",
@@ -58,13 +85,20 @@
     ],
     "unless_flags": [
       "--install",
-      "-i"
+      "--yes",
+      "-i",
+      "-y",
+      "g",
+      "generate",
+      "project",
+      "set"
     ]
   },
   "mktemp": {
     "paths_inside_repo": true
   },
   "mypy": {
+    "paths_inside_repo": true,
     "unless_flags": [
       "--any-exprs-report",
       "--cache-dir",
@@ -88,6 +122,11 @@
       "-RR"
     ]
   },
+  "objdump": {
+    "unless_flags": [
+      "--offloading"
+    ]
+  },
   "pdfimages": {
     "paths_inside_repo": true
   },
@@ -104,10 +143,16 @@
     "paths_inside_repo": true
   },
   "prettier": {
+    "paths_inside_repo": true,
     "unless_flags": [
       "--cache-location",
       "--write",
       "-w"
+    ]
+  },
+  "py-spy": {
+    "subcommands": [
+      "dump"
     ]
   },
   "rg": {
@@ -119,6 +164,10 @@
     ]
   },
   "ruff": {
+    "file_only_flags": [
+      "--config"
+    ],
+    "paths_inside_repo": true,
     "subcommands": [
       "check",
       "linter",
@@ -126,11 +175,13 @@
       "version"
     ],
     "unless_flags": [
+      "--add-ignore",
       "--add-noqa",
       "--fix",
       "--fix-only",
       "--output-file",
-      "--unsafe-fixes"
+      "--unsafe-fixes",
+      "-o"
     ]
   },
   "sc": {
@@ -157,19 +208,30 @@
     ]
   },
   "soffice": {
-    "paths_inside_repo": true
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "--accept",
+      "--pt",
+      "-p"
+    ]
   },
   "tailscale": {
     "subcommands": [
       "ip",
       "netcheck",
+      "ping",
       "status",
       "version",
       "whois"
+    ],
+    "unless_flags": [
+      "--listen",
+      "--web"
     ]
   },
   "typeperf": {
     "unless_flags": [
+      "-O",
       "-cf",
       "-config",
       "-f",
@@ -177,7 +239,20 @@
       "-q",
       "-qx",
       "-s",
-      "-y"
+      "-y",
+      "/O",
+      "/cf",
+      "/config",
+      "/f",
+      "/o",
+      "/q",
+      "/qx",
+      "/s",
+      "/y"
+    ],
+    "value_flags": [
+      "-sc",
+      "-si"
     ]
   },
   "winget": {
@@ -188,6 +263,7 @@
       "show"
     ],
     "unless_flags": [
+      "--accept-source-agreements",
       "--log",
       "--logs",
       "--open-logs",
@@ -198,8 +274,17 @@
   },
   "yq": {
     "unless_flags": [
+      "--in-place",
       "--inplace",
-      "-i"
+      "--security-enable-system-operator",
+      "--split-exp",
+      "--split-exp-file",
+      "-i",
+      "-s"
+    ],
+    "value_flags": [
+      "-o",
+      "-p"
     ]
   }
 }

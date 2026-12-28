@@ -61,8 +61,9 @@ A trusted location is a folder where a command may run, write, edit, or delete w
   What lands there is throwaway.
 - **Any Git work tree**, outside its `.git` folder: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
 
-Every check that decides by where a path sits uses this one definition, `is_in_trusted_location` in `paths.py`, then adds or removes places by its own rule.
+Checks that decide by where a path sits, other than the `icacls` permission change, start from this one definition, `is_in_trusted_location` in `paths.py`, then add or remove places by their own rules.
 The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches.
+The `icacls` permission change is judged by the home folder alone (`_icacls_ok` in `program_forms.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
 

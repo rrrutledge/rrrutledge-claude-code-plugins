@@ -20,7 +20,8 @@ Use for: Confluence specs, how-to guides, PRDs, PR descriptions, Word docs, publ
   Even formal replies lead with the point and the few facts that matter, and let the reader ask for the full breakdown.
   Resist listing every permission, alternative, and implementation note.
 - **A document handed over takes a few high-level points at most** (the gist that **Leave what a handed-over link or attachment holds for the reader to open** under **Links** in the core allows).
-  Applies equally to a chat link that auto-unfurls a rich preview (Slack, Teams).
+  A new tab or section you add to a shared file is a document handed over.
+  The point limit applies equally to a chat link that auto-unfurls a rich preview (Slack, Teams).
   Point to the document and end there, with no follow-on offer and no restated checklist.
   **Holds in conversational/1on1 register too, not formal writing only** — even a warm email handing a contact a resource compresses to one gist sentence ("a cost model, in team hours, of what the shared tooling saves") rather than itemizing the document's sections, its methodology, or how it's meant to be read, and ends right after it with no closing "let me know what you think" unless their reaction is the ask (see **Handing off a finished deliverable**); otherwise the link and the one line are the whole message.
   **When the attachment itself is the answer, drop the summary too:** say what it is and point at it.
@@ -74,9 +75,15 @@ Builds on the formal-writing basics above.
   When the reader's reaction is what the message asks for, end on the invitation to react, ahead of only a closing thanks that **A single closing "Thank you!" when nothing was thanked at the open** calls for, or the warm close in the already-has-your-material case below.
   **Phrase that closing invitation as a short question about the look itself, worded for what the reader is judging** ("Take a look?", "see if that makes sense?" for an explanation to follow, "what do you think?" for choices in the work to weigh, per the read-on-a-choice sentence under **Asks** in the core), **which takes the place of the "let me know" statement close under Core voice except in the already-has-your-material case below; an artifact with its own public channel (a PR, a shared doc) keeps the channel-neutral close in either case.**
   **A piece the reader hasn't seen asks for their reaction before any meeting about it,** with the meeting an open offer after the question ("we can ... when you have time"), since asking only to meet skips the invitation to look; this holds over ending on the invitation to react above.
+  **Until they've seen it, the look is the only ask:** a change of yours built into the piece, and the OK you need on it, wait until they've looked.
   **When the reader wants to learn more and already has your material on the subject, name the material and ask in a "let me know" statement for their thoughts once they've looked at it;** the warm close per **Warm sandwich** still follows, except in a channel post or threaded channel reply, which closes as **Close on the ask** in `groups-and-org.md` sets.
   **Exception — a quick status flag that has supporting detail behind it:** state the findings plainly and stop; don't auto-attach the backing document unless handing it off is the actual point of the message. Share it separately, if and when it's asked for.
   **An inline image gets the same sentence-of-its-own treatment, adapted for something already visible rather than clicked open:** name what it shows in the sentence right before it ("and here's a picture of where I submitted") instead of letting it render silently after unrelated text with no pointer to it. **Place that pointer-plus-image pairing right after the claim it backs up, not saved for the end of the message** — evidence for a status update belongs next to the status line it supports, ahead of a separate closing paragraph, so the reader sees the claim and its proof together rather than having to hold the claim in mind across intervening text.
+
+- **Sharing something AI made: say so plainly.**
+  For a piece AI built, say you asked for it ("I asked Claude to ..."), so the reader knows it may still need checking.
+  For meeting notes, open with something like "Here are some AI notes:", and label each person's action items with their actual name.
+  Let that line itself be the opener.
 
 ## Core voice
 
