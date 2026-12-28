@@ -1846,6 +1846,17 @@ CASES = [
     {"id": 'onedrive_reset', "tool": "Bash", "command": 'OneDrive.exe //reset', "expect": "PROMPT"},
     {"id": 'onedrive_bare', "tool": "Bash", "command": 'OneDrive.exe', "expect": "PROMPT"},
     {"id": 'onedrive_two_switches', "tool": "Bash", "command": 'OneDrive.exe //shutdown //reset', "expect": "PROMPT"},
+    # icacls: showing permissions; locking a file to yourself is in test_program_forms.py.
+    {"id": 'icacls_show', "tool": "Bash", "command": "icacls '{HOME}/.ssh/id_ed25519'", "expect": "ALLOW"},
+    {"id": 'icacls_show_tree', "tool": "Bash", "command": 'icacls .tmp //t //q', "expect": "ALLOW"},
+    {"id": 'icacls_find_sid', "tool": "Bash", "command": 'icacls.exe .tmp //findsid Everyone', "expect": "ALLOW"},
+    {"id": 'icacls_network_path', "tool": "Bash", "command": "icacls '\\\\server\\share\\x'", "expect": "PROMPT"},
+    {"id": 'icacls_nt_network_path', "tool": "Bash", "command": "icacls '\\??\\UNC\\server\\share\\x'", "expect": "PROMPT"},
+    {"id": 'icacls_save', "tool": "Bash", "command": 'icacls .tmp //save acl.txt', "expect": "PROMPT"},
+    {"id": 'icacls_reset', "tool": "Bash", "command": 'icacls notes.txt //reset', "expect": "PROMPT"},
+    {"id": 'icacls_grant_everyone', "tool": "Bash", "command": "icacls notes.txt //grant:r 'Everyone:F'",
+     "files": {"notes.txt": "x"}, "expect": "PROMPT"},
+    {"id": 'cmd_c_icacls', "tool": "Bash", "command": 'cmd //c icacls notes.txt', "expect": "BLOCK"},
     {"id": "wt_exe_fullpath_launch_session", "tool": "Bash",
      "command": ('"{HOME}/AppData/Local/Microsoft/WindowsApps/wt.exe" -w 0 new-tab -d "{CWD}" '
                  '--title "x" powershell -NoExit -NoProfile -File '

@@ -144,7 +144,6 @@ CMD_REWRITE_MAP = {
     'set': 'printenv or export VAR=value',
     'where': 'which',
     'findstr': 'grep',
-    'icacls': 'stat (permissions)',
 }
 
 STANDARD_BASH_VARS = {

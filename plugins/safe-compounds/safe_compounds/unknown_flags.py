@@ -508,6 +508,7 @@ _HELP_FLAG = {'git': '-h', 'ssh-keygen': "'-?'", 'tofu': '-help', 'terraform': '
 # - fsutil, powercfg, reg, schtasks, setx, wevtutil: take `/` switches.
 # - notepad, onedrive: a window or client with `/` switches, so asking would
 #   open it.
+# - icacls: `/` switches, and no form that reads them all before acting.
 # - Nobody has tried the rest; give each a check where it is installed.
 NOT_CHECKED = {
     'arp', 'awk', 'aws', 'az',
@@ -518,7 +519,7 @@ NOT_CHECKED = {
     'ffmpeg', 'fsutil',
     'gcc', 'gcloud', 'grype', 'gsutil',
     'heif-convert',
-    'iconv',
+    'icacls', 'iconv',
     'kill', 'kubectl',
     'magick', 'mise', 'mypy',
     'nbtstat', 'notepad', 'npm', 'npx',
