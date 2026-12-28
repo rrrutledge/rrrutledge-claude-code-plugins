@@ -2,6 +2,7 @@
 
 A real person who messaged Russell and has waited 48 business hours with no word gets a short acknowledgement, while the real work keeps its place in the queue.
 The digest's daily task runs the once-a-day sweep that lists the conversations due an ack, and launches this session when that list is non-empty.
+Both wait while a session mode holds them (`poller-core.md`, "While a session mode is on").
 This session drafts the acks, stages them as drafts on the server, puts them in front of Russell as one batch, and sends exactly what he approves.
 
 The sweep, re-check, send, and ledger steps live in the ack script your seed names (`ack_sweep.py`, always run with `--repo <repo>`), whose module docstring lists them.

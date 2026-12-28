@@ -730,3 +730,59 @@ def test_calendar_delete_prompts(ai_on, tmp_path, tool_input):
     ai_on["text"] = "AUTHORIZED: delete the calendar test entry"
     assert ta.approves(delete_data(tmp_path, tool_input)) is False
     assert ai_on["prompts"] == []
+
+
+# ------------------------------------------------------- git push --delete ---
+
+@pytest.mark.parametrize("segment, branches", [
+    ("git push origin --delete trial/a trial/b", ["trial/a", "trial/b"]),
+    ("git push --delete origin trial/a", ["trial/a"]),
+    ("git push -qd origin refs/heads/trial/a", ["trial/a"]),
+    ("git -C ../other push origin -d trial/a --porcelain", ["trial/a"]),
+])
+def test_branch_delete_spellings_are_one_shape(segment, branches):
+    shape, entry, parsed = ta._parse_bash(segment)
+    assert (shape, entry["tier"]) == ("git push --delete", "strict")
+    assert parsed["targets"] == [(branch, "name") for branch in branches]
+
+
+def test_branch_delete_on_another_remote_names_it():
+    parsed = ta._parse_bash("git push upstream --delete trial/a")[2]
+    assert parsed["targets"] == [("upstream", "name"), ("trial/a", "name")]
+
+
+@pytest.mark.parametrize("segment", [
+    "git push origin trial/a",
+    "git push -h",
+    "git push origin --delete",
+    "git push origin --delete --no-delete trial/a",
+    "git push origin --delete --force trial/a",
+    "git push origin --delete --receive-pack=x trial/a",
+    "git push origin --delete +trial/a",
+    "git push origin --delete :trial/a",
+    "git push -n origin --delete trial/a",
+    "git push origin --delete --dry-run trial/a",
+    "git push --repo=../other origin --delete trial/a",
+    "git -c core.sshCommand=x push origin --delete trial/a",
+    "git --git-dir=../other/.git push origin --delete trial/a",
+])
+def test_other_pushes_are_not_the_delete_shape(segment):
+    assert ta._parse_bash(segment) is None
+
+
+def test_branch_delete_needs_each_whole_name(ai_on, tmp_path):
+    path = write_transcript(tmp_path, [human("u1", "delete the branches trial/a-2 and trial/b")])
+    command = "git push origin --delete trial/a trial/b"
+    assert ta.approves(data(command, path), [command]) is False
+    assert ai_on["prompts"] == []
+
+
+def test_branch_delete_he_named_runs(ai_on, tmp_path):
+    path = write_transcript(tmp_path, [human("u1", "delete the branches trial/a and trial/b")])
+    ai_on["text"] = "AUTHORIZED: delete the branches trial/a and trial/b"
+    command = "git -C ../other push origin --delete trial/a trial/b"
+    call = data(command, path)
+    call["cwd"] = str(tmp_path / "session")
+    assert ta.approves(call, [command]) is True
+    # The folder -C names, read from the call's own cwd.
+    assert json.dumps(str(tmp_path / "other")) in ai_on["prompts"][0][0]

@@ -1,17 +1,16 @@
 {
   "arp": {
+    "refused": "prompt",
     "unless_flags": [
       "--delete",
       "--file",
       "--set",
       "--use-device",
-      "-D",
-      "-Ds",
-      "-S",
       "-d",
       "-f",
       "-s"
-    ]
+    ],
+    "windows_switches": true
   },
   "docx2pdf": {
     "paths_inside_repo": true
@@ -31,15 +30,6 @@
   },
   "gcc": {
     "paths_inside_repo": true
-  },
-  "go": {
-    "subcommands": [
-      "doc",
-      "env",
-      "list",
-      "version",
-      "vet"
-    ]
   },
   "gofmt": {
     "unless_flags": [
@@ -131,7 +121,6 @@
   "ruff": {
     "subcommands": [
       "check",
-      "format",
       "linter",
       "rule",
       "version"

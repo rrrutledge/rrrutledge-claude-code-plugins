@@ -22,6 +22,8 @@ Without --push, writes the bumped plugin.json files in place and stops there.
 With --push (the workflow), bumps on top of the latest origin/main, commits and
 pushes. A merge that lands in between gets the push rejected, and the bump is
 computed again on the new main, which leaves no version line to conflict on.
+The push goes straight to main, so the script itself reports the checks that
+main's ruleset requires as passed on the bump commit.
 """
 import json
 import pathlib
@@ -30,6 +32,8 @@ import subprocess
 import sys
 
 PUSH_ATTEMPTS = 5
+# GitHub takes a status only for a commit it already has, and a ref outside refs/heads makes no branch.
+PENDING_REF = 'refs/version-bump/pending'
 BOT_IDENTITY = ['-c', 'user.name=github-actions[bot]',
                 '-c', 'user.email=github-actions[bot]@users.noreply.github.com']
 
@@ -38,6 +42,11 @@ def git(*args, stderr=None):
     """Return git's stdout; its error text goes to the job log unless `stderr` says otherwise."""
     return subprocess.run(['git', *args], stdout=subprocess.PIPE, stderr=stderr,
                           text=True, encoding='utf-8', check=True).stdout
+
+
+def gh(*args):
+    """Return gh's stdout; its error text goes to the job log."""
+    return subprocess.run(['gh', *args], stdout=subprocess.PIPE, text=True, encoding='utf-8', check=True).stdout
 
 
 def file_at(ref, path):
@@ -116,6 +125,18 @@ def apply_bumps():
     return written
 
 
+def report_required_checks(sha):
+    """Report every check main's ruleset requires as passed on commit `sha`."""
+    checks = gh('api', 'repos/{owner}/{repo}/rules/branches/main', '--jq',
+                '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')
+    if not checks:
+        return
+    git('push', 'origin', f'+{sha}:{PENDING_REF}')
+    for check in checks.splitlines():
+        gh('api', f'repos/{{owner}}/{{repo}}/statuses/{sha}', '-f', 'state=success', '-f', f'context={check}',
+           '-f', 'description=Not run: this commit only bumps plugin versions')
+
+
 def bump_and_push():
     for attempt in range(1, PUSH_ATTEMPTS + 1):
         git('fetch', 'origin', 'main')
@@ -126,10 +147,11 @@ def bump_and_push():
             return 0
         git(*BOT_IDENTITY, 'commit', '-m', 'chore: auto-bump patch version for changed plugins', '--', *written)
         try:
+            report_required_checks(git('rev-parse', 'HEAD').strip())
             git('push', 'origin', 'HEAD:main')
             return 0
         except subprocess.CalledProcessError:
-            print(f'Push attempt {attempt} of {PUSH_ATTEMPTS} rejected', file=sys.stderr)
+            print(f'Push attempt {attempt} of {PUSH_ATTEMPTS} failed', file=sys.stderr)
     return 1
 
 

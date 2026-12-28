@@ -5,7 +5,7 @@
 // bot/app token that doesn't need a cookie can set it to any non-empty value), and SLACK_TEAM_ID to the
 // workspace's team id. No npm deps of its own — uses Node's built-in fetch (Node 18+) — though on
 // invalid_auth it shells out to the sibling `slack-token-refresh.js` to self-heal (see `call()`), and
-// THAT script needs `playwright-core`; steady-state calls never take that path and never load it.
+// THAT script needs browser-chauffeur's install; steady-state calls never take that path.
 //
 // Auth glance:   node slack.js --check
 //                (calls auth.test; prints the signed-in user/team; non-zero exit on auth failure)
@@ -168,7 +168,8 @@ function refreshCreds() {
   try {
     const out = execFileSync(
       'node', [path.join(__dirname, 'slack-token-refresh.js'), `--team=${TEAM}`],
-      { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+      // Room for connectBrowser to recover a stalled connect and still read the page.
+      { encoding: 'utf8', timeout: 150000, stdio: ['ignore', 'pipe', 'pipe'] });
     const result = JSON.parse(out.trim());
     if (result.status !== 'ok' || !result.token || !result.cookie) return false;
     TOKEN = result.token;

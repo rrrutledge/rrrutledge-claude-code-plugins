@@ -46,7 +46,8 @@ Usage:
   python ship.py [--pr <n>] [--repo <path>] [--admin]   the whole chain
   python ship.py --sync-only                             step 9 alone
 
-`--admin` passes through to `gh pr merge` to override branch protection.
+`--admin` passes through to `gh pr merge` to override branch protection, and skips the wait for a required
+check that has yet to report.
 The repo is the main checkout of `--repo` if given, else of the git repo holding the current directory.
 `--repo` takes `--pr` with it, since the open PR for the current branch belongs to the current
 directory's repo.
@@ -226,22 +227,38 @@ def behind_by(pr):
     return json.loads(r.stdout).get('behind_by', 0)
 
 
-def checks_settled(pr):
-    """Probe: None while any check is pending; [] when all passed or there are none; else the names of
-    failed checks."""
+def required_checks(branch):
+    """Names of the checks the rulesets on `branch` require; empty for a private repo on a free plan, which
+    has no rulesets."""
+    r = run(['gh', 'api', f'repos/{GH_REPO}/rules/branches/{branch}'])
+    if r.returncode != 0:
+        if 'Upgrade to GitHub' in (r.stderr or '') + (r.stdout or ''):
+            return set()
+        raise ShipError(f'reading the checks {branch} requires: {last_line(r)}')
+    return {c['context'] for rule in json.loads(r.stdout or '[]') if rule['type'] == 'required_status_checks'
+            for c in rule['parameters']['required_status_checks']}
+
+
+def checks_settled(pr, required):
+    """Probe: None while any check is pending; the names of failed checks; None while one named in
+    `required` has yet to report; [] when all passed or there are none."""
     r = run(['gh', 'pr', 'checks', str(pr['number']), '--repo', GH_REPO, '--json', 'name,bucket'])
     if 'no checks reported' in (r.stderr or '') + (r.stdout or ''):
-        return []
-    try:
-        checks = json.loads(r.stdout or '[]')
-    except ValueError:
-        return None
+        checks = []
+    else:
+        try:
+            checks = json.loads(r.stdout or '[]')
+        except ValueError:
+            return None
     if any(c.get('bucket') == 'pending' for c in checks):
         return None
-    return [c['name'] for c in checks if c.get('bucket') in ('fail', 'cancel')]
+    failed = [c['name'] for c in checks if c.get('bucket') in ('fail', 'cancel')]
+    if not failed and required - {c['name'] for c in checks}:
+        return None
+    return failed
 
 
-def make_mergeable(pr):
+def make_mergeable(pr, admin):
     n = str(pr['number'])
     if pr.get('isDraft'):
         r = run(['gh', 'pr', 'ready', n, '--repo', GH_REPO])
@@ -260,7 +277,10 @@ def make_mergeable(pr):
                             'update the branch, resolving any conflicts, then rerun')
         print(f'updated: merged {behind} new {pr["baseRefName"]} commit(s) into the branch')
         time.sleep(POLL_SECONDS)
-    failed = wait_for(lambda: checks_settled(pr), CHECKS_TIMEOUT, 'checks')
+    # `--admin` overrides the ruleset, so a required check that never reports can't hold up the merge.
+    required = set() if admin else required_checks(pr['baseRefName'])
+    what = f'checks (required: {", ".join(sorted(required))})' if required else 'checks'
+    failed = wait_for(lambda: checks_settled(pr, required), CHECKS_TIMEOUT, what)
     if failed:
         raise ShipError(f'checks failed: {", ".join(failed)}')
     print('checks: green')
@@ -661,7 +681,7 @@ def ship(number, repo_arg, admin):
             elif held:
                 raise ShipError(f'local branch {pr["headRefName"]} has {held} commit(s) that are not on the '
                                 'PR - push them, then rerun')
-        make_mergeable(pr)
+        make_mergeable(pr, admin)
         merge(pr, admin)
     elif pr['state'] == 'CLOSED':
         raise ShipError(f'PR #{pr["number"]} was closed without merging')

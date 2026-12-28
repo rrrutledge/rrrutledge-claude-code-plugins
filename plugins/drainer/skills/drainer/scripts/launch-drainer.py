@@ -121,7 +121,7 @@ def main():
     # Russell's main account, so a worker session he opens (and drives from his phone's
     # Remote Control) is on the same account his phone is signed into. Only the
     # headless triage call moves to a background account, and it does that itself
-    # via the drainer.local.md `background_config_dir` knob (run-poller.py scopes
+    # via the drainer.local.md `background_config_dir` knob (headless.py scopes
     # CLAUDE_CONFIG_DIR to just that one call), so nothing is set process-wide here.
     cmd = [sys.executable, target, "--repo", args.repo, *passthrough]
     return subprocess.run(cmd).returncode

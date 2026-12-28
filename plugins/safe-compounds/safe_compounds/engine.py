@@ -140,13 +140,12 @@ from .commands import _dest_allowed
 from .log import log_debug
 from .paths import (convert_msys_path_to_windows, from_folder, is_dev_checkout, is_in_trusted_location,
                     is_path_within_cwd, note_new_worktree)
-from .shell import EXPANSIONS, bash_words
+from .shell import BRACE_LIST, EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
 PROGRAMS = frozenset(name[:-5] for name in os.listdir(SPEC_DIR) if name.endswith('.json'))
 
 _MARKS = {mark: char for char, mark in EXPANSIONS.items()}
-_BRACE_GROUP = re.compile('[^]*(,|\\.\\.)[^]*')
 _GLOB_MARKS = ('', '', '')
 _ROLES_THAT_PROMPT = {'runs_program', 'loads_code', 'prompts', 'deletes', 'forces'}
 
@@ -204,14 +203,19 @@ class Call:
         self.shadow_uses = []   # options read from a value that starts with `-`
         self.positionals = []   # (word, positional entry or None, after `--`)
         self.entries = []       # the subcommand entries the call passed through
-        self.chdirs = []
+
+    @property
+    def chdirs(self):
+        """The folders `chdir` options name, in call order."""
+        return [use.value or '' for use, _ in self.uses if use.entry.get('role') == 'chdir']
 
     def positional_words(self):
         return [word for word, _, _ in self.positionals]
 
-    def folder(self):
-        """Where the call acts: the working directory, moved by each chdir."""
-        folder = os.environ.get('CLAUDE_CWD', os.getcwd())
+    def folder(self, start=None):
+        """Where the call acts: the working directory (`start`, when given),
+        moved by each chdir."""
+        folder = start or os.environ.get('CLAUDE_CWD', os.getcwd())
         for value in self.chdirs:
             if value:
                 folder = os.path.join(folder, convert_msys_path_to_windows(os.path.expanduser(value)))
@@ -307,7 +311,7 @@ def _parse(spec, marked, lenient=False):
     """The Call for `marked` words, or raise _Stop. `lenient` reads past
     every unlisted word, for the search for a block form."""
     for word in marked:
-        if _BRACE_GROUP.search(word) and not lenient:
+        if BRACE_LIST.search(word) and not lenient:
             raise _Stop('block', f'BLOCKED: `{_literal(word)}` is a brace group bash expands into more words '
                         'before the program reads them. Write each word out, and re-run.')
         if any(mark in word for mark in _GLOB_MARKS) and not lenient:
@@ -440,7 +444,6 @@ def _config_changed(call):
 
 def _judge(spec, call, alone, run_checks):
     pending = []
-    call.chdirs = [use.value or '' for use, _ in call.uses if use.entry.get('role') == 'chdir']
     for use, _ in call.uses + call.shadow_uses:
         for form in _forms(use.entry):
             _judge_form(spec, form, use.value, call, pending, 'option')
@@ -520,6 +523,23 @@ def asks_usage(spec, words):
         if entry is None or entry.get('on_use') == 'block' or (depth and not entry.get('usage_flag')):
             return False
     return True
+
+
+def read_form(words, subcommand, option):
+    """The Call for `words` when the spec takes it and it runs `subcommand`
+    with `option` (under any of its names), else None. Runs no live check."""
+    if judge(words, run_checks=False).decision != 'allow':
+        return None
+    spec = load(_program(words[0]))
+    try:
+        call = _parse(spec, words)
+    except _Stop:     # a usage call (`-h`), which `judge` allows unparsed
+        return None
+    entry = spec['subcommands'][subcommand]
+    form = _Table(spec, entry).options[option]
+    if call.entries != [entry] or not any(use.entry is form for use, _ in call.uses):
+        return None
+    return call
 
 
 def judge(words, alone=True, run_checks=True):

@@ -1,5 +1,11 @@
 [
   {
+    "program": ["onedrive"],
+    "flags": ["/shutdown", "/background"],
+    "why": "Git Bash rewrites a single-slash switch into a file path, so OneDrive never receives it",
+    "message": "BLOCKED: Git Bash rewrites `{flag}` into a file path before OneDrive sees it. Run the program by the same path with the slash doubled (`/{flag}`), and drop any MSYS variable set ahead of it."
+  },
+  {
     "program": ["gh"],
     "api": [{"methods": ["PUT", "DELETE"], "path": "repos/<owner>/<repo>/contents<rest>"}],
     "why": "editing a file's bytes through the Contents API is never the right way to change another repo; the git-workflow skill says to clone it and use normal file tools",
@@ -69,14 +75,14 @@
     "words": ["show"],
     "flags": ["-json"],
     "why": "the JSON form prints every sensitive value in plaintext into the session, and a prompt asks Russell to judge a plan he can't read for secrets",
-    "message": "BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. Read the plan through the redacting viewer instead, which prints the same plan with every value the plan marks sensitive replaced by \"(sensitive)\": `python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py [-chdir=<dir>] <planfile>` (in a checkout of this repo, `python plugins/safe-compounds/tools/tofu_plan_view.py ...`)."
+    "message": "BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. Read the plan through the redacting viewer instead, which prints the same plan with every value the plan marks sensitive replaced by \"(sensitive)\": `python \"{plugin_root}/tools/tofu_plan_view.py\" [-chdir=<dir>] <planfile>`."
   },
   {
     "program": ["tofu", "terraform"],
     "words": ["state", "show"],
     "flags": ["-json"],
     "why": "same as `show -json`: the state's JSON prints sensitive values in plaintext",
-    "message": "BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. Read the plan through the redacting viewer instead, which prints the same plan with every value the plan marks sensitive replaced by \"(sensitive)\": `python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py [-chdir=<dir>] <planfile>` (in a checkout of this repo, `python plugins/safe-compounds/tools/tofu_plan_view.py ...`)."
+    "message": "BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. Read the plan through the redacting viewer instead, which prints the same plan with every value the plan marks sensitive replaced by \"(sensitive)\": `python \"{plugin_root}/tools/tofu_plan_view.py\" [-chdir=<dir>] <planfile>`."
   },
   {
     "program": ["tofu", "terraform"],

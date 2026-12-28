@@ -549,12 +549,17 @@ def read_script_file(filename):
         return None
 
 
+def names_scratch_file(path):
+    """True for a path in a `.tmp` folder. `.tmp` has to be written in the path:
+    a working directory under a `.tmp` folder would otherwise pass every file
+    in it."""
+    return '.tmp' in os.path.normpath(path).split(os.sep)
+
+
 def scratch_text(path):
     """The text of a `.tmp` file a command is to send to a server, or None for
-    any other file, whose content could be anything on disk. `.tmp` has to be
-    written in the path: a working directory under a `.tmp` folder would
-    otherwise pass every file in it."""
-    return read_script_file(path) if '.tmp' in os.path.normpath(path).split(os.sep) else None
+    any other file, whose content could be anything on disk."""
+    return read_script_file(path) if names_scratch_file(path) else None
 
 
 def system_temp_roots():
@@ -726,16 +731,19 @@ def is_in_trusted_location(path):
 # shell's: Claude Code sets them per plugin, so here they name safe-compounds.
 HOOK_ONLY_VARS = {'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA'}
 
+# Each names the folder a program reads its user's config and modules from.
+HOME_FOLDER_VARIABLES = frozenset({'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'})
+
 # Variables the current command assigns, so the hook can't know their value.
 _assigned_vars = set()
 
 
 def record_assigned_vars(segments):
-    """Note every NAME= assignment and `for` / `select` loop variable in this
-    command's segments."""
+    """Note every NAME= or NAME+= assignment, its name quoted or not, and
+    `for` / `select` loop variable in this command's segments."""
     _assigned_vars.clear()
     for seg in segments:
-        _assigned_vars.update(re.findall(r'(?:^|\s)(?:export\s+)?([A-Za-z_]\w*)=', seg))
+        _assigned_vars.update(re.findall(r'(?:^|\s)([A-Za-z_]\w*)\+?=', re.sub(r"""['"\\]""", '', seg)))
         _assigned_vars.update(re.findall(r'(?:^|[\s(])(?:for|select)\s+([A-Za-z_]\w*)', seg))
 
 
@@ -802,14 +810,14 @@ def is_in_trusted_script_dir(filename):
 # user can create a new folder there under a look-alike name. Git Bash's /usr
 # and /mingw64 are admin-only for a system-wide Git install under Program
 # Files; a per-user Git install is an accepted gap. C:/Windows counts only for programs directly in
-# it, System32, SysWOW64, or Windows PowerShell's own folder, because some of
+# it, System32, SysWOW64, or Windows PowerShell's or OpenSSH's own folder, because some of
 # its deeper folders (Temp, Tasks, spool) let ordinary users write. /usr/local
 # and /opt are left out because Homebrew makes them user-owned.
 ADMIN_ONLY_PROGRAM_TREES = re.compile(
     r'^(c:/program files( \(x86\))?|/usr/(bin|sbin|lib|libexec)|/bin|/sbin|/mingw64)/')
 ADMIN_ONLY_PROGRAM_FOLDERS = {
     'c:/windows', 'c:/windows/system32', 'c:/windows/syswow64',
-    'c:/windows/system32/windowspowershell/v1.0',
+    'c:/windows/system32/windowspowershell/v1.0', 'c:/windows/system32/openssh',
 }
 
 
@@ -840,15 +848,21 @@ def is_trusted_location_program(seg):
     return local is not None and is_in_trusted_location(local)
 
 
+def is_network_path(path):
+    r"""True for a path starting with two slashes or two backslashes, which names
+    a network share on Windows and in Git Bash, or with Windows' `\??\` prefix,
+    which can spell one."""
+    return bool(re.match(r'^([/\\]{2}|[/\\]\?\?[/\\])', path))
+
+
 def is_full_local_path(path):
     """True for a path spelled out from the root or a drive. A path built from a
     variable, a glob, or a brace names no folder until it runs, a quote left in
     the token means bash would read the path differently, and a `..` can climb
-    back out through a symlink or junction, so none of these qualifies. A path
-    starting with two slashes or two backslashes names a network share on
-    Windows and in Git Bash, so it doesn't either."""
+    back out through a symlink or junction, so none of these qualifies. A
+    network share (`is_network_path`) doesn't either."""
     return not (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:[\\/])', path)
-                or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path))
+                or is_network_path(path) or '..' in re.split(r'[/\\]', path))
 
 
 def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
