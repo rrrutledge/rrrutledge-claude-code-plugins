@@ -487,10 +487,13 @@ GH_API_WRITES = compile_api_rules([
 ], GH_API_PLACEHOLDERS)
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
+    'agent-tasks:*', 'agents:*', 'at:*',
+    'codespace:*', 'completion:*', 'cs:*',
     'help:*',
     'issue:list', 'issue:status', 'issue:view',
     'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:create', 'repo:edit', 'repo:list',
-    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'run:list', 'run:view', 'run:watch',
+    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'rs:*', 'run:download', 'run:list', 'run:view', 'run:watch',
+    'version:*',
     'workflow:list', 'workflow:view',
 }
 
@@ -1417,8 +1420,8 @@ def is_powershell_safe(seg):
 
 
 # ------------------------------------------------------------ taskkill --------
-# Viewer and restartable programs have their own rules (below). Any other
-# `/PID` target is approved in two shapes, both proven via a live OS
+# Programs in TASKKILL_ENDABLE_IMAGES are approved by image name (below).
+# Any other `/PID` target is approved in two shapes, both proven via a live OS
 # process-ancestry walk rather than trusting the argument:
 #   1. A drainer worker closing its own tab by killing the terminal's hosting
 #      process (see plugins/drainer/skills/drainer/engine/worker-core.md) -
@@ -1429,14 +1432,9 @@ def is_powershell_safe(seg):
 #      confirmed by `procs.is_own_descendant` (ancestry walk + a creation-time
 #      check on each hop, to rule out a reused PID faking the chain).
 # A target is a `/PID <n>` or an `/IM <name>`, with `/T` `/F` as the only other
-# flags. Beyond the two PID shapes above:
-#   - `/IM` may name a viewer in TASKKILL_VIEWER_IMAGES. Closing a viewer
-#     leaves its files on disk and loses at most an unsaved view edit (a crop
-#     or filter).
-#   - `/IM`, or the `/PID` of a process running it, may name a program in
-#     TASKKILL_RESTARTABLE_IMAGES: ending it loses no saved work and starting
-#     it again resumes where it was. Not with `/T`, which would also end
-#     whatever the program launched.
+# flags. Beyond the two PID shapes above, `/IM`, or the `/PID` of a process
+# running it, may name a program in TASKKILL_ENDABLE_IMAGES, with `/T` only
+# where its entry allows it.
 # `/S`, `/U`, `/P`, `/FI`, a wildcard, or any other target defers the whole
 # command to a manual prompt.
 #
@@ -1458,8 +1456,16 @@ def is_powershell_safe(seg):
 # simple variable expansion (and `for`/`while` loops) upstream and asks for a
 # `.tmp/` Python script instead.
 TASKKILL_NO_ARG_FLAGS = {'/t', '/f'}
-TASKKILL_VIEWER_IMAGES = {'photos.exe'}
-TASKKILL_RESTARTABLE_IMAGES = {'onedrive.exe'}
+# Programs safe to force-end: image name -> whether `/T` (which also ends
+# whatever the program launched) is safe too.
+TASKKILL_ENDABLE_IMAGES = {
+    # A viewer: its files stay on disk, losing at most an unsaved view edit
+    # (a crop or filter).
+    'photos.exe': True,
+    # A sync client: its files stay on disk and the sync resumes when it
+    # starts again. What it launched may hold unsaved work.
+    'onedrive.exe': False,
+}
 
 
 def _normalize_taskkill_flag(flag):
@@ -1473,12 +1479,12 @@ def is_taskkill_safe(seg):
     pids = []
     named = 0
     tree = any(_normalize_taskkill_flag(token) == '/t' for token in tokens)
-    restartable = set() if tree else TASKKILL_RESTARTABLE_IMAGES
+    endable = {image for image, tree_safe in TASKKILL_ENDABLE_IMAGES.items() if tree_safe or not tree}
     i = 1
     while i < len(tokens):
         flag = _normalize_taskkill_flag(tokens[i])
         if flag == '/im':
-            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES | restartable:
+            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in endable:
                 return False
             named += 1
             i += 2
@@ -1500,7 +1506,7 @@ def is_taskkill_safe(seg):
     for pid in pids:
         # is_absent goes last: a target can exit while the ancestry walk runs.
         if not (pid == host_pid or procs.is_own_descendant(pid)
-                or procs.image_name(pid) in restartable
+                or procs.image_name(pid) in endable
                 or procs.is_absent(pid)):
             log_debug(f"taskkill: PID {pid} not approved: {procs.ownership_gap(pid)}")
             return False
