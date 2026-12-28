@@ -2944,6 +2944,13 @@ CASES = [
     {"id": "write_new_bracket_folder_in_other_repo", "tool": "Write", "file_path": "{CWD}/../other/app/[id]/page.tsx",
      "files": {"../other/.git/HEAD": "x"}, "cwd": "plain", "expect": "PROMPT"},
 
+    # --- arp: listing and made-up switches run, table writes prompt in every spelling
+    {"id": "arp_slash_list", "tool": "Bash", "command": "arp //a -N 192.0.2.1", "expect": "ALLOW"},
+    {"id": "arp_made_up_switch", "tool": "Bash", "command": "arp -zz", "expect": "ALLOW"},
+    {"id": "arp_git_bash_delete", "tool": "Bash", "command": "arp //d 192.0.2.1", "expect": "PROMPT"},
+    {"id": "arp_upper_delete", "tool": "Bash", "command": "arp -D 192.0.2.1", "expect": "PROMPT"},
+    {"id": "arp_slash_add", "tool": "Bash", "command": "arp /S 192.0.2.1 00-11-22-33-44-55", "expect": "PROMPT"},
+
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},
 ]

@@ -27,9 +27,14 @@ it carries passes:
   A plain word counts as a file name in the working directory, which is harmless.
   `xargs` or `find -exec` adding names to such a program, or to one with a
   spec, is BLOCKed (enforce.detect_fed_file_names).
+- windows_switches: for a Windows program that reads its switches with `/` or
+  `-` in either case, `/x`, `//x` (Git Bash's way to pass `/x`) and `-X` are all read as `-x` before the
+  other keys are applied, so list each switch once, as `-x`.
+- refused: "prompt" makes a command the rule doesn't pass prompt. The README's
+  "Rule or code" section says which rules carry it.
 
-A command a rule doesn't pass goes to the AI, which judges that one call
-(commands.is_unknown_command_safe).
+Any other command a rule doesn't pass goes to the AI, which judges that one
+call (commands.is_unknown_command_safe).
 Rules reach this file through a reviewed PR, which tools/sync_learned.py
 proposes.
 """
@@ -123,14 +128,30 @@ def _paths_inside(args):
     return True
 
 
+def _as_dash_switch(arg):
+    """One argument as the `windows_switches` key reads it (module docstring).
+    A `--long` flag and a word that is no switch stay as written."""
+    switch = re.match(r'(?://?|-)([^-/].*)', arg, re.DOTALL)
+    return f'-{switch[1].lower()}' if switch else arg
+
+
+def prompts_when_refused(word):
+    """True when a form this program's rule doesn't pass must prompt."""
+    return load_rules().get(rule_key(word), {}).get('refused') == 'prompt'
+
+
 def passes(rule, args):
     """True when the argument list (program name excluded) satisfies every key of `rule`."""
     if not rule:
         return False
+    unless_flags = rule.get('unless_flags', [])
+    if rule.get('windows_switches'):
+        args = [_as_dash_switch(arg) for arg in args]
+        unless_flags = [_as_dash_switch(flag) for flag in unless_flags]
     if 'subcommands' in rule:
         if not args or args[0] not in rule['subcommands']:
             return False
-    if _has_flag(args, rule.get('unless_flags', [])):
+    if _has_flag(args, unless_flags):
         return False
     if rule.get('paths_inside_repo') and not _paths_inside(args):
         return False

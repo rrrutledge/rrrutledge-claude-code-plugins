@@ -747,7 +747,9 @@ def _is_written_segment_trusted(seg, trusted):
     # Ahead of the trusted names, so a name trusted in config or settings.json
     # is still judged by its rule.
     if not own_checker and rules.has_rule(word):
-        return rules.rule_allows(word, seg) or commands.is_unknown_command_safe(word, seg)
+        if rules.rule_allows(word, seg):
+            return True
+        return not rules.prompts_when_refused(word) and commands.is_unknown_command_safe(word, seg)
     if word in trusted:
         return True
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.
