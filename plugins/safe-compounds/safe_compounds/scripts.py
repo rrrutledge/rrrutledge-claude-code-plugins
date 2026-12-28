@@ -80,7 +80,7 @@ def _record_unsafe(filename, language, reason):
 
 def _record_missing_script(filename, language):
     global _last_block_reason
-    resolved = local_script_path(filename)
+    resolved = os.path.normpath(local_script_path(filename) or filename)
     _last_block_reason = (
         f'BLOCKED: Could not find the {language} script "{filename}" - looked for it at "{resolved}", '
         'which doesn\'t exist. A relative filename resolves against the current working directory, not '
@@ -480,8 +480,7 @@ def _is_env_chdir_pytest_safe(seg):
         args = value[1]
     else:
         return False
-    # The path checks collapse `..` as text, while the OS follows it from where
-    # a linked DIR really points.
+    # The args are matched as text for `::` and globs, so a `..`, whose place depends on DIR's links, doesn't pass.
     if any(re.search(r'\.\.([/\\\[]|::|$)', arg) for arg in args):
         return False
     return is_in_trusted_location(folder) and _pytest_stays_in_repo(args, folder)

@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from _runner import make_folder_link
 from safe_compounds import commands, transcript_approval as ta
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
@@ -786,3 +787,16 @@ def test_branch_delete_he_named_runs(ai_on, tmp_path):
     assert ta.approves(call, [command]) is True
     # The folder -C names, read from the call's own cwd.
     assert json.dumps(str(tmp_path / "other")) in ai_on["prompts"][0][0]
+
+
+def test_branch_delete_needs_one_folder(ai_on, tmp_path):
+    (tmp_path / "session").mkdir()
+    (tmp_path / "away" / "x").mkdir(parents=True)
+    make_folder_link(tmp_path / "away" / "x", tmp_path / "session" / "l")
+    path = write_transcript(tmp_path, [human("u1", "delete the branch trial/a")])
+    ai_on["text"] = "AUTHORIZED: delete the branch trial/a"
+    command = "git -C l/../other push origin --delete trial/a"
+    call = data(command, path)
+    call["cwd"] = str(tmp_path / "session")
+    assert ta.approves(call, [command]) is False
+    assert ai_on["prompts"] == []

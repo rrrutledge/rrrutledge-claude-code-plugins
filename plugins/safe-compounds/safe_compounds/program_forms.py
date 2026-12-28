@@ -20,9 +20,9 @@ from .config import get_config
 from .checks import _git_read, can_be_cloned_again, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
-    claude_temp_dirs, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, local_script_path,
-    path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
+    claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
+    is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, one_place,
+    path_under, system_temp_roots,
 )
 from .process_prompt import _claude_dir
 from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
@@ -53,8 +53,8 @@ def _repos_under(path, limit):
     tree, or None when that can't be told: a bare repo (HEAD, objects/ and
     refs/ together) is in there, a folder can't be read, or there are more than
     `limit` entries. A `.git` folder's own contents are left unread. The path
-    is read through paths.real_path_keep_last."""
-    real = real_path_keep_last(path)
+    is read at paths.one_place, a link as the link itself."""
+    real = one_place(path, keep_last=True)
     if not real:
         return None
 
@@ -83,7 +83,7 @@ def _temp_delete_ok(path, leads):
     repos = _repos_under(path, _TEMP_SCAN_LIMIT)
     if not repos:
         return repos == []
-    target = real_path_keep_last(path)
+    target = one_place(path, keep_last=True)
     return leads and all(can_be_cloned_again(repo, target) for repo in repos)
 
 
@@ -97,9 +97,9 @@ def _deletable(path, leads):
     since they can cover folders outside any repo, and neither does a worktree
     the same command adds, since `git worktree add <dir>; rm -rf <dir>` names
     any folder."""
-    if is_path_within_cwd(path) or is_path_within_claude_plugins(path):
+    if is_path_within_cwd(path, keep_last=True) or is_path_within_claude_plugins(path, keep_last=True):
         return True
-    if is_in_temp_location(path):
+    if is_in_temp_location(path, keep_last=True):
         return _temp_delete_ok(path, leads)
     return is_in_git_work_tree(path, keep_last=True) and _repos_under(path, _REPO_SCAN_LIMIT) == []
 
@@ -111,10 +111,8 @@ def _holds_protected_root(target):
     """True if `target` is, or is a folder above, the working directory, the
     plugins or jobs root, a system temp root, or Claude Code's own folder in
     system temp."""
-    resolved = resolve_against_cwd(target)
-    roots = [(_cwd(), True)] + [(os.path.expanduser(r), True) for r in _RM_PROTECTED_ROOTS]
-    roots += system_temp_roots() + claude_temp_dirs()
-    return any(path_under(root, resolved if resolve else target, resolve_cwd=False) for root, resolve in roots)
+    return any(could_hold(target, root) for root in
+               (_cwd(), *_RM_PROTECTED_ROOTS, *system_temp_roots(), *claude_temp_dirs()))
 
 
 _RM_NO_RECURSE_FLAGS = {'-f', '-v', '--force', '--verbose'}
@@ -148,11 +146,8 @@ def _is_own_worktree_tmp(target, leads):
     this session's (paths.is_own_linked_worktree) and may go as a temp folder
     (_temp_delete_ok). Links are followed, so a `.tmp` linking elsewhere is
     judged where it lands."""
-    local = local_script_path(os.path.expanduser(target))
-    if not local:
-        return False
-    real = os.path.realpath(local)
-    return (os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
+    real = one_place(target)
+    return (bool(real) and os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
             and _temp_delete_ok(target, leads))
 
 
@@ -194,7 +189,10 @@ def _rm_ok(args):
         if not (_deletable(target, leads) or (no_recurse and is_in_recoverable_delete_dir(target))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
-        if '.git' in parts or (parts[-1] == '.tmp' and not _is_own_worktree_tmp(target, leads)):
+        named = [parts, *(re.split(r'[\\/]+', place.lower()) for place in final_places(target, keep_last=True))]
+        if any('.git' in names for names in named):
+            return False
+        if any(names[-1] == '.tmp' for names in named) and not _is_own_worktree_tmp(target, leads):
             return False
         # Windows also opens a folder by its 8.3 short name (GIT~1) or with a
         # trailing dot or space, which would slip past the name checks above.
@@ -1143,7 +1141,7 @@ def _ssh_keygen_ok(args):
     if not (path_under(key, os.path.expanduser('~/.ssh')) or is_in_trusted_location(key)):
         return False
     for path in (key, key + '.pub'):
-        real = real_path_keep_last(path)
+        real = one_place(path, keep_last=True)
         if not real or os.path.lexists(real):
             return False
     return True
