@@ -1084,6 +1084,10 @@ def _check_segment(seg, command, language):
             return _runs_installed_module(seg, args, *unwanted)
         if name == 'venv':
             return _venv_writes_only_allowed(seg, args)
+        if name == 'zipfile':
+            from .archives import zipfile_args_ok
+            # A `$` prompts, as it does for unzip, tar, and zip.
+            return '$' not in seg and _runs_installed_module(seg, args) and zipfile_args_ok(args)
         return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)

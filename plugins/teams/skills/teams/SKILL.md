@@ -26,8 +26,8 @@ Composing a reply is the **`message-draft`** skill's `teams` mode (browser, draf
 
 Both tokens are **sniffed over CDP** (port 9222) from the live Teams web session and cached together at
 `~/.claude/drainer/teams-ic3-token.json` with their real JWT expiries; the script auto-re-sniffs on
-expiry or any 401. The one-time sniff needs `playwright` (the drainer adapter exports
-`NODE_PATH=<repo>/node_modules` so it resolves); once cached, reads run with no browser.
+expiry or any 401.
+The one-time sniff needs browser-chauffeur's install; once cached, reads run with no browser.
 
 **Why not Microsoft Graph:** the new Teams 2.0 web build (`teams.cloud.microsoft`) never calls
 `graph.microsoft.com` for chat - a live sniff presents no graph token - so `/me/chats` is unreachable.

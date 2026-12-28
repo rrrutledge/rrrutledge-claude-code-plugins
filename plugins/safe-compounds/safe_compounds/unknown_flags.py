@@ -32,6 +32,11 @@ the call itself, so each program is asked in a form verified to only print:
   where its stop goes and what has to be left out first. A BSD program stops
   reading flags at the first file name and would act on it, so only the GNU
   build named by `gnu` is asked.
+- `ssh-keygen`: `<flag> --sc-sentinel1 --sc-sentinel2`, one flag at a time.
+  It reads every flag before it acts, and a made-up one only prints usage, so
+  the sentinels stop it.
+- `ssh`: `<flag>` alone, one flag at a time. With no host it only prints
+  usage, and it names a flag it doesn't have.
 - The PDF tools in `_HELP_LISTED`: their parser takes a flag it doesn't know as
   a file name, so it never names one, but their help lists every flag and the
   kind of value each takes, so the call's flags are looked up there.
@@ -63,7 +68,8 @@ import tempfile
 from . import engine
 from .approve import HELP_GROUPS
 from .cloud import HELP_WORD
-from .shell import shell_tokenize, strip_redirections
+from .program_forms import SSH_KEYGEN_VALUED
+from .shell import shell_tokenize, split_options, strip_redirections
 
 _COBRA_GROUPS = {**HELP_GROUPS, 'glab': HELP_GROUPS['glab'] | {'api', 'auth'}}
 # Anchored to the line's start, since an error about a bad value echoes the value.
@@ -223,6 +229,18 @@ def _check_go_flags(program, args):
     return _ask_each_flag(program, words, args, _named_judge(program, words, _TF_UNKNOWN, '-'), flags_first=True)
 
 
+def _check_ssh(program, args):
+    """Only the dash words before the host are asked about, each by its first
+    flag letter."""
+    def judge(flag, asked):
+        answer = _ask(program, [flag[:2]])
+        if re.search(r'^(?:ssh: )?(?:unknown|illegal) option -- ', answer, re.M):
+            return flag[:2], False
+        return None, len(flag) == 2 and 'requires an argument' in answer
+
+    return _ask_each_flag(program, [], args, judge, flags_first=True)
+
+
 def _check_git(program, args):
     """Global options go unchecked. A nested subcommand is read as one only
     right after its parent. A nested subcommand's name anywhere later could be
@@ -244,6 +262,22 @@ def _check_git(program, args):
     # `git config` reads no flags after its first other word: a later `-1` is a value.
     return _ask_each_flag(program, words, rest, _named_judge(program, words, _GIT_UNKNOWN, '--'), flags_first=False,
                           stops_at_word=words[0] == 'config')
+
+
+_SSH_KEYGEN_UNKNOWN = re.compile(r'unknown option -- (\S)')
+
+
+def _check_ssh_keygen(program, args):
+    def judge(flag, asked):
+        found = _SSH_KEYGEN_UNKNOWN.search(_ask(program, [asked, '--sc-sentinel1', '--sc-sentinel2']))
+        # `-` is the answer to a long flag, and also to the sentinels themselves.
+        if found and (found[1] != '-' or flag.startswith('--')):
+            return (flag if found[1] == '-' else f'-{found[1]}'), False
+        # The next word is a value when the cluster's first value flag ends it.
+        name, value = split_options([flag], SSH_KEYGEN_VALUED)[0][-1]
+        return None, name in SSH_KEYGEN_VALUED and not value
+
+    return _ask_each_flag(program, [], args, judge, flags_first=False, stops_at_word=True)
 
 
 def _ask_each_flag(program, words, args, judge, flags_first, stops_at_word=False):
@@ -373,6 +407,9 @@ _REPLAYED = {
     # like `--print-default-template` can write to the call's `-o` file.
     'pandoc': {'args': _up_to_double_dash, 'before': ['--tab-stop=zz'],
                'unknown': r'^Unknown option -*([\w-]+)\.'},
+    # winget reads every flag before any command acts, and names the first it doesn't know as written.
+    'winget': {'args': _up_to_double_dash, 'after': ['--zz-not-a-flag', '--zz-not-a-flag'],
+               'unknown': r"^Argument (?:name|alias) was not recognized for the current command: '-*([^'=]+)"},
 }
 
 
@@ -440,14 +477,14 @@ def _check_help_listed(program, args):
 
 
 _CHECKS = {
-    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git,
+    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git, 'ssh': _check_ssh, 'ssh-keygen': _check_ssh_keygen,
     **dict.fromkeys(('tofu', 'terraform', 'gofmt'), _check_go_flags),
     **dict.fromkeys(_REPLAYED, _check_replayed),
     **dict.fromkeys(_HELP_LISTED, _check_help_listed),
 }
 # The flag that prints a program's help, for the block message.
 # `git <subcommand> --help` opens the manual.
-_HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help', 'gofmt': '-h',
+_HELP_FLAG = {'git': '-h', 'ssh-keygen': "'-?'", 'tofu': '-help', 'terraform': '-help', 'find': '-help', 'gofmt': '-h',
               **dict.fromkeys(_HELP_LISTED, '-h')}
 
 # Programs with no verified form that only prints:
@@ -462,20 +499,39 @@ _HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help
 # - iconv: answers an unknown flag and a missing value with the same bare usage
 #   text, so it never names the flag.
 # - kill: a signal is written as a flag (`-9`, `-TERM`).
+# - nbtstat: answers an unknown flag with its whole usage text, never naming it.
 # - npm: takes any flag as a config setting, so none is unknown.
 # - npx: takes any flag as a config setting too, and a replay could run a package.
+# - sc: takes `name= value` options and no flags.
 # - xxd: reads `-seek -16` and `-s16` alike, and answers a rejected value with
 #   the same usage text as an unknown flag.
 # - fsutil, powercfg, reg, schtasks, setx, wevtutil: take `/` switches.
 # - notepad, onedrive: a window or client with `/` switches, so asking would
 #   open it.
+# - gcc, typeperf: installed, but no form has been tried yet.
 # - The rest aren't installed here to try; give each a check once one is.
-NOT_CHECKED = frozenset("""
-    arp awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
-    fsutil notepad onedrive powercfg reg schtasks setx wevtutil
-    aws az bq bun docker docker-compose docx2pdf gcloud grype gsutil heif-convert kubectl pnpm
-    psql rg snyk trivy wmic yarn yt-dlp
-""".split())
+NOT_CHECKED = {
+    'arp', 'awk', 'aws', 'az',
+    'bq', 'bun',
+    'claude', 'curl',
+    'decktape', 'docker', 'docker-compose', 'docx2pdf',
+    'eslint',
+    'ffmpeg', 'fsutil',
+    'gcc', 'gcloud', 'grype', 'gsutil',
+    'heif-convert',
+    'iconv',
+    'kill', 'kubectl',
+    'magick', 'mise', 'mypy',
+    'nbtstat', 'notepad', 'npm', 'npx',
+    'onedrive',
+    'pip', 'pnpm', 'powercfg', 'prettier', 'psql',
+    'reg', 'rg', 'ruff',
+    'sc', 'schtasks', 'setx', 'shellcheck', 'snyk', 'soffice',
+    'tailscale', 'trivy', 'typeperf',
+    'wevtutil', 'wmic',
+    'xxd',
+    'yarn', 'yq', 'yt-dlp',
+}
 
 
 def find_unknown_flag_block(segments):
