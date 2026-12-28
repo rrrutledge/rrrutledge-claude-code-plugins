@@ -510,12 +510,28 @@ _HELP_FLAG = {'git': '-h', 'ssh-keygen': "'-?'", 'tofu': '-help', 'terraform': '
 #   open it.
 # - gcc, typeperf: installed, but no form has been tried yet.
 # - The rest aren't installed here to try; give each a check once one is.
-NOT_CHECKED = frozenset("""
-    arp awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
-    fsutil gcc nbtstat notepad onedrive powercfg reg sc schtasks setx typeperf wevtutil
-    aws az bq bun docker docker-compose docx2pdf eslint gcloud grype gsutil heif-convert kubectl magick mise mypy pnpm
-    prettier psql rg ruff shellcheck snyk soffice tailscale trivy wmic yarn yq yt-dlp
-""".split())
+NOT_CHECKED = {
+    'arp', 'awk', 'aws', 'az',
+    'bq', 'bun',
+    'claude', 'curl',
+    'decktape', 'docker', 'docker-compose', 'docx2pdf',
+    'eslint',
+    'ffmpeg', 'fsutil',
+    'gcc', 'gcloud', 'grype', 'gsutil',
+    'heif-convert',
+    'iconv',
+    'kill', 'kubectl',
+    'magick', 'mise', 'mypy',
+    'nbtstat', 'notepad', 'npm', 'npx',
+    'onedrive',
+    'pip', 'pnpm', 'powercfg', 'prettier', 'psql',
+    'reg', 'rg', 'ruff',
+    'sc', 'schtasks', 'setx', 'shellcheck', 'snyk', 'soffice',
+    'tailscale', 'trivy', 'typeperf',
+    'wevtutil', 'wmic',
+    'xxd',
+    'yarn', 'yq', 'yt-dlp',
+}
 
 
 def find_unknown_flag_block(segments):

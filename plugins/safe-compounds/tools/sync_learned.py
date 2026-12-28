@@ -384,6 +384,15 @@ def _plain_subcommand(key, parts):
     return name
 
 
+def _approves(p, command):
+    """True when the proposal would approve this command of its program."""
+    if p["scope"] == "rule":
+        return rules.passes(p["rule"], command.split()[1:])
+    if p["scope"] == "subcommands":
+        return _uses_subcommand(command, p["subcommands"], p["program"] == "gh")
+    return p["scope"] == "program"
+
+
 def _clean_reason(text):
     """The AI's reason, or a placeholder when it names a path or anything that
     could identify the user, since it goes into the public PR."""
@@ -430,8 +439,8 @@ def validate(raw, programs, exclude=frozenset()):
         current = programs[key].get("current_rule") or {}
         rule.update({k: current[k] for k in reviewer_keys if k in current})
         proposal["rule"] = rule
-        proposal["allow"] = [c for c in allow if rules.passes(rule, c.split()[1:])]
-        proposal["prompt"] = [c for c in prompt if not rules.passes(rule, c.split()[1:])]
+        proposal["allow"] = [c for c in allow if _approves(proposal, c)]
+        proposal["prompt"] = [c for c in prompt if not _approves(proposal, c)]
         return proposal
     if scope == "subcommands" and kind == "subcommand tool":
         subs = raw.get("subcommands")
@@ -451,7 +460,7 @@ def validate(raw, programs, exclude=frozenset()):
         proposal["subcommands"] = sorted(set(names))
         # What else a subcommand tool allows lives in code this can't run against
         # the branch, so a prompt example can't be checked and is left out.
-        proposal["allow"] = [c for c in allow if _uses_subcommand(c, names, key == "gh")]
+        proposal["allow"] = [c for c in allow if _approves(proposal, c)]
         proposal["prompt"] = []
         return proposal
     return None
@@ -466,11 +475,15 @@ def ask_for_proposals(programs, exclude):
 
 
 # ------------------------------------------------------------ apply edits ---
+def _subcommand_words(p):
+    return [s.replace(":*", "").replace(":", " ") for s in p["subcommands"]]
+
+
 def describe(p):
     if p["scope"] == "program":
         what = "whole program"
     elif p["scope"] == "subcommands":
-        what = "subcommands " + ", ".join(s.replace(":*", "").replace(":", " ") for s in p["subcommands"])
+        what = "subcommands " + ", ".join(_subcommand_words(p))
     else:
         r = p["rule"]
         parts = []
@@ -615,13 +628,14 @@ def read_file(sha, path):
 
 
 def commit_files(tip, original, files, message):
+    """Commit the edited files on top of `tip`, on no branch yet. Returns the commit's sha."""
     tree_base = gh_api(f"repos/{REPO}/git/commits/{tip}")["tree"]["sha"]
     entries = [{"path": p, "mode": "100644", "type": "blob", "content": t}
                for p, t in files.items() if t != original[p]]
     tree = gh_api("-X", "POST", f"repos/{REPO}/git/trees", payload={"base_tree": tree_base, "tree": entries})
     commit = gh_api("-X", "POST", f"repos/{REPO}/git/commits",
                     payload={"message": message, "tree": tree["sha"], "parents": [tip]})
-    gh_api("-X", "PATCH", f"repos/{REPO}/git/refs/heads/{BRANCH}", payload={"sha": commit["sha"], "force": False})
+    return commit["sha"]
 
 
 def publish(proposals, tip, pr, aside, original):
@@ -632,7 +646,8 @@ def publish(proposals, tip, pr, aside, original):
     if notes:
         batch += "\n\nNeeds a hand-written checker (nothing written):\n" + "\n".join(notes)
     if summary:
-        commit_files(tip, original, files, "safe-compounds: propose rules from judged commands\n\n" + batch)
+        commit = commit_files(tip, original, files, "safe-compounds: propose rules from judged commands\n\n" + batch)
+        gh_api("-X", "PATCH", f"repos/{REPO}/git/refs/heads/{BRANCH}", payload={"sha": commit, "force": False})
     if pr is None:
         # A commit from a run that stopped before opening its PR still gets one here.
         if not summary and not gh_api(f"repos/{REPO}/compare/main...{BRANCH}").get("ahead_by"):
