@@ -16,7 +16,7 @@ The card carries the deliverable's link and everything Russell comes back to, so
 
 ## Park and close
 
-1. **File the card** per the `session-mgr:phone-mode` skill's "Park the work", steps 2 and 3, which say what the card holds and which card it goes on.
+1. **File the card** per the `session-mgr:modes` skill's "Park the work", steps 2 and 3, which say what the card holds and which card it goes on.
    The card text also names who holds the next step.
-   Add `--on <YYYY-MM-DD>` to the park command, set to the day to ping them, tomorrow at the earliest.
+   Give the park command `--on <YYYY-MM-DD>` in place of `--mode`, set to the day to ping them, tomorrow at the earliest.
 2. **Close** per "Park the work", step 4.

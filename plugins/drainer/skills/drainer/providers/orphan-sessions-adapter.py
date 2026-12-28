@@ -26,7 +26,7 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (  # noqa: E402
-    NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, run_subprocess_bounded, slug)
+    NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, orphan_session_name, run_subprocess_bounded, slug)
 
 # The scan waits on `claude agents` once per account and on respawn/stop calls of up to 60s each,
 # so its own bounds exceed any short limit; this covers them.
@@ -114,6 +114,10 @@ class Provider(ProviderBase):
         # adapter uses baking a card's go-live date into its id.
         stamp = slug(item.get("ended_at") or item.get("started_at"), 32) or "unknown"
         return f"orphan-{item.get('session_id')}-{stamp}"
+
+    def triage_text(self, item):
+        """The session's own name, for a mode's check (opening.py): triage never runs on this source."""
+        return orphan_session_name(item.get("session_id")) or ""
 
     def capture(self, item, iid, runtime_dir):
         items_dir = os.path.join(runtime_dir, "items")

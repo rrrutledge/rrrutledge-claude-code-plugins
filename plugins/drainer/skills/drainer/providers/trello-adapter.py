@@ -689,6 +689,10 @@ class Provider(ProviderBase):
         # regardless of how many worker slots were actually free.
         return items
 
+    def triage_text(self, item):
+        """The whole description, for a mode's check (opening.py): triage never runs on this source."""
+        return f"[{item['board']} / {item['list']}] {item['desc']}"
+
     def conversation_key(self, item):
         """Every card is its own conversation, keyed on the card id. A card resurfaces as a new item each
         time its Start moves (see stable_id), so one that comes back while its worker is still open goes

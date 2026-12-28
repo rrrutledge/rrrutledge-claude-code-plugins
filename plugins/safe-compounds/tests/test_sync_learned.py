@@ -205,6 +205,7 @@ def test_branch_starts_from_main(env, monkeypatch, branch_sha, prs):
     ({"paths_inside_repo": True}, ["-i", "in.mp4", "-filter:v", "scale=1", "-qscale:a", "2", "out.mp4"], True),
     ({"unless_flags": ["--output"]}, ["--o=x", "in"], False),
     ({}, ["x"], False),
+    ({"unless_flags": ["-D"], "windows_switches": True}, ["//d", "x"], False),
 ])
 def test_rule_passes(env, rule, args, ok):
     assert rules.passes(rule, args) is ok
@@ -355,6 +356,26 @@ def test_rule_holds_when_settings_trust_the_name(env, monkeypatch):
     monkeypatch.setattr(commands, "is_unknown_command_safe", lambda word, seg: False)
     assert approve.is_segment_trusted("winget list", {"winget"})
     assert not approve.is_segment_trusted("winget install x", {"winget"})
+
+
+def test_refused_prompt_never_asks_the_judge(env, monkeypatch):
+    from safe_compounds import approve
+    asked = []
+    monkeypatch.setattr(rules, "_RULES", {"arp": {"unless_flags": ["-d"], "windows_switches": True,
+                                                  "refused": "prompt"}})
+    monkeypatch.setattr(commands, "is_unknown_command_safe", lambda word, seg: asked.append(seg) or True)
+    assert not approve.is_segment_trusted("arp //D 192.0.2.1", set())
+    assert not asked
+
+
+def test_a_new_proposal_keeps_the_reviewers_keys():
+    current = {"unless_flags": ["-d"], "windows_switches": True, "refused": "prompt"}
+    programs = {"arp": {"kind": "program", "current_rule": current}}
+    reply = {"program": "arp", "scope": "rule", "reason": "r", "allow": ["arp //d 192.0.2.1", "arp -a"],
+             "rule": {"unless_flags": ["-d", "-s"], "refused": "prompt"}}
+    proposal = sl.validate(reply, programs)
+    assert proposal["rule"] == {"unless_flags": ["-d", "-s"], "windows_switches": True, "refused": "prompt"}
+    assert proposal["allow"] == ["arp -a"]
 
 
 def test_rule_skips_a_leading_assignment(env, monkeypatch):
