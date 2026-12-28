@@ -119,6 +119,11 @@
       "-w"
     ]
   },
+  "py-spy": {
+    "subcommands": [
+      "dump"
+    ]
+  },
   "rg": {
     "unless_flags": [
       "--hostname-bin",
