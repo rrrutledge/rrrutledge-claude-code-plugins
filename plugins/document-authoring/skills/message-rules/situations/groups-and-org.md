@@ -7,6 +7,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 - Under **If you have options to resolve, pick the one you'd recommend and ask about that**: **Name tension with their earlier advice.**
   When you favor a step against advice your readers gave, set the step against the course their advice points to, say in a clause why yours feels right, state your concern that it goes against their view, and ask for their thoughts.
+  A step built into a piece they haven't seen waits for their look, per **Handing off a finished deliverable** in `reports-and-deliverables.md`.
 - **Exception — when you're genuinely unsure what to do next, ask for their read instead of proposing an action.**
   State the impasse plainly ("I don't know here at all"), lay out the live options as open questions rather than a decision you've made, and end on their judgment. This is for soliciting advice from someone closer to the situation, not for stacking multiple requests-for-action onto them.
   **State a reluctant option as your lean.**
@@ -76,9 +77,6 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **When you introduce a colleague to the people who do the work they're joining, word their role as helping with it** ("is helping to manage it"), since ownership wording hands one person what the group shares.
 - **Disclosing a gap in the org's own records that predates Russell's tenure: attribute it to the time before he led it, not a flat statement of the gap.**
   Frame it as inherited context from before he took the role, even while speaking for the org's current position in the same breath.
-- **Sharing AI-generated meeting notes with someone else: say so plainly, and label by name.**
-  Open with something like "Here are some AI notes:" rather than framing it as a recap you personally compiled ("here's the recap... so we've got it in writing"), and label each person's action items with their actual name, not "Yours/Mine".
-  Let that line itself be the opener — skip a separate warm-up sentence ("Good session today!") before it.
 
 ## Core voice
 
