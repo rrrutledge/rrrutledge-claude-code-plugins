@@ -1,5 +1,6 @@
 """blocks.json: every entry reads, and every entry has a BLOCK case in the corpus that fires it."""
 import os
+import re
 import sys
 
 import pytest
@@ -7,8 +8,9 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
 from corpus_def import CASES  # noqa: E402
-from safe_compounds.blocks import KNOWN_KEYS, find_block, load_blocks  # noqa: E402
+from safe_compounds.blocks import KNOWN_KEYS, block_message, find_block, load_blocks  # noqa: E402
 from safe_compounds.enforce import _launched_runs, enforce_bash  # noqa: E402
+from safe_compounds.scripts import check_python_segment  # noqa: E402
 
 ENTRIES = load_blocks()
 
@@ -36,6 +38,14 @@ def test_entry_has_a_block_case_in_the_corpus(entry):
     cases = [c for c in CASES if c['tool'] == 'Bash' and c['expect'] == 'BLOCK'
              and _fired(c['command']) is entry]
     assert cases, 'no BLOCK case in corpus_def.py fires this entry'
+
+
+@pytest.mark.parametrize('command', ['tofu show -json p', 'terraform state show -json'])
+def test_the_viewer_the_message_names_is_approved(command):
+    message = block_message(list(_launched_runs(command)))
+    suggested = re.search(r'`(python [^`]*)`', message).group(1)
+    assert os.path.isfile(re.search(r'"([^"]+)"', suggested).group(1))
+    assert check_python_segment(suggested.replace(' [-chdir=<dir>] <planfile>', ' p.tfplan'), 'python')
 
 
 @pytest.mark.parametrize('command, text', [

@@ -65,6 +65,7 @@ def load(paths):
 
 
 def judge(case, model, effort):
+    ai.forget_verdicts()  # each case is a measurement of its own
     start = time.time()
     verdict, reason = ai.call_ai(judge_prompt(case['seg'], case.get('cwd') or ''),
                                  effort=effort, model=model)

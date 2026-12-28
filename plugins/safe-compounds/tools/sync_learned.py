@@ -415,7 +415,9 @@ def validate(raw, programs, exclude=frozenset()):
         return proposal
     if scope == "rule" and kind == "program":
         r = raw.get("rule") if isinstance(raw.get("rule"), dict) else {}
-        r = {k: v for k, v in r.items() if v not in (False, [], None)}
+        # A proposal can't set these, so the ones a reviewer set stay.
+        reviewer_keys = ("windows_switches", "refused")
+        r = {k: v for k, v in r.items() if v not in (False, [], None) and k not in reviewer_keys}
         rule = {}
         if "subcommands" in r:
             rule["subcommands"] = _words(r["subcommands"], WORD_RE)
@@ -425,6 +427,8 @@ def validate(raw, programs, exclude=frozenset()):
             rule["paths_inside_repo"] = True
         if not rule or None in rule.values() or set(r) - set(rule):
             return None
+        current = programs[key].get("current_rule") or {}
+        rule.update({k: current[k] for k in reviewer_keys if k in current})
         proposal["rule"] = rule
         proposal["allow"] = [c for c in allow if rules.passes(rule, c.split()[1:])]
         proposal["prompt"] = [c for c in prompt if not rules.passes(rule, c.split()[1:])]

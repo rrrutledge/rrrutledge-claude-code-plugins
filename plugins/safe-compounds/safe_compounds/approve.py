@@ -156,14 +156,21 @@ def files_written_by(segments):
     return written
 
 
+def _launched(seg):
+    """The commands a segment runs: those behind its wrappers, else itself."""
+    runs = wrappers.unwrap(shell_tokenize(seg))
+    return [wrappers.join(run.tokens) for run in runs] if runs else [seg]
+
+
+def _is_tofu(command):
+    return cloud_tool_name(first_word(command)) in ('terraform', 'tofu')
+
+
 def leaves_test_files_alone(seg):
     """True for a segment that only reads, or runs tofu or terraform, wrapped or
     not: neither changes what the `run` blocks do in the test files a `tofu test`
     beside it would load (`tofu_tests.py`)."""
-    runs = wrappers.unwrap(shell_tokenize(seg))
-    launched = [wrappers.join(run.tokens) for run in runs] if runs else [seg]
-    return all(takes_unseen_args(c) or cloud_tool_name(first_word(c)) in ('terraform', 'tofu')
-               for c in launched)
+    return all(takes_unseen_args(c) or _is_tofu(c) for c in _launched(seg))
 
 
 # Script suffixes whose own checkers read the file's contents, so where the
@@ -589,7 +596,7 @@ def find_test_beside_change_block(segments, trusted):
     would be trusted if the files were fixed), else None. Run as two calls, the
     commands that make the files come first and the test is judged on the files
     that are there."""
-    if not tofu_tests.test_files_may_change():
+    if not (tofu_tests.test_files_may_change() and any(_is_tofu(c) for s in segments for c in _launched(s))):
         return None
     refused = [s for s in segments if not is_segment_trusted(s, trusted)]
     tofu_tests.set_test_files_may_change(False)
@@ -747,7 +754,9 @@ def _is_written_segment_trusted(seg, trusted):
     # Ahead of the trusted names, so a name trusted in config or settings.json
     # is still judged by its rule.
     if not own_checker and rules.has_rule(word):
-        return rules.rule_allows(word, seg) or commands.is_unknown_command_safe(word, seg)
+        if rules.rule_allows(word, seg):
+            return True
+        return not rules.prompts_when_refused(word) and commands.is_unknown_command_safe(word, seg)
     if word in trusted:
         return True
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.
