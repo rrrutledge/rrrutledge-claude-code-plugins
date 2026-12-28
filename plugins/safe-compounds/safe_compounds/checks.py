@@ -62,6 +62,11 @@ def _remote_refs(folder, remote):
     return default, refs
 
 
+def _is_ancestor(folder, commit, of):
+    """True when git, run in `folder`, says `of` contains `commit`."""
+    return _git_read(folder, 'merge-base', '--is-ancestor', commit, of) is not None
+
+
 def _commit_held(folder, commit, main_commit, pull_commits=frozenset()):
     """True when a local branch or the remote's default branch contains `commit`,
     or a pull request's head ref on the remote points at it."""
@@ -69,7 +74,7 @@ def _commit_held(folder, commit, main_commit, pull_commits=frozenset()):
         return True
     if (_git_read(folder, 'for-each-ref', '--count=1', '--contains', commit, 'refs/heads') or '').strip():
         return True
-    return bool(main_commit) and _git_read(folder, 'merge-base', '--is-ancestor', commit, main_commit) is not None
+    return bool(main_commit) and _is_ancestor(folder, commit, main_commit)
 
 
 def _own_pushed_work(folder, remote, branch, tip, default_commit):
