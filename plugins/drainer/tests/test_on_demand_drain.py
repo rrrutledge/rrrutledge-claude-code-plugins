@@ -20,6 +20,7 @@ sys.path.insert(0, SCRIPTS)
 spec = importlib.util.spec_from_file_location("run_poller", POLLER)
 poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
+poller.opening.modes_on = lambda: []  # never this machine's own modes
 
 failures = []
 
@@ -92,6 +93,9 @@ got = poller.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, 
                           resume_launcher="launcher-guid")
 check("with the instruction in place it launches", (got, len(launches)), (True, 1))
 check("and records the launcher's resume marker", [m[0] for m in marks], ["launcher-guid"])
+poller.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, {"_source": "slack"}, mode_note="Asked.\n")
+with open(os.path.join(rt, "seeds", "item-c.prompt.txt"), encoding="utf-8") as f:
+    check("the seed carries why no session mode holds the work", "\nAsked.\n" in f.read(), True)
 
 if failures:
     print(f"\n{len(failures)} check(s) FAILED")

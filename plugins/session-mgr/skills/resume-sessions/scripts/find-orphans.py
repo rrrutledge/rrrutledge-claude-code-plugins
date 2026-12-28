@@ -22,7 +22,7 @@ deliberately fast enough to run every drainer poll cycle (a few seconds' work, m
 
 Run directly, prints JSON to stdout:
     python find-orphans.py
-    [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456"}, ...]
+    [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456-05:00"}, ...]
 A session found through its job record also carries "ended_at", when the service last touched it,
 and "waiting", whether it ended on a message saying what it needs from Russell.
 When `claude agents` can't be read, it prints no list and exits 1 with the reason on stderr.
