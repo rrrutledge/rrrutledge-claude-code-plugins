@@ -19,7 +19,8 @@ jobs:
   safe-compounds-test:
     runs-on: windows-latest
     # The rule proposer tests each batch on a throwaway branch and reads this job's result itself.
-    # Counting that run as passed keeps GitHub from mailing about a batch it goes on to drop.
+    # Counting that run as passed keeps GitHub from mailing about a batch it goes on to drop,
+    # or about a failed setup step, after which it tries the batch again.
     continue-on-error: ${{ startsWith(github.ref_name, 'safe-compounds-learned-test-') }}
     steps:
       # The tests load other plugins' scripts, so only Markdown outside safe-compounds is sure to leave them alone.

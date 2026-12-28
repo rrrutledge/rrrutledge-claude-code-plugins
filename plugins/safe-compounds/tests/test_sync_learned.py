@@ -639,7 +639,7 @@ def test_a_failed_ai_call_puts_the_batch_back(batch, monkeypatch, name, value):
     assert not batch and os.path.exists(journal.journal_path())
 
 
-CHECK_BRANCH = f"{sl.BRANCH}-test-0123456789ab"
+TEST_BRANCH = f"{sl.BRANCH}-test-0123456789ab"
 FAILED_LOG = ("job\tstep\t2026-12-28T10:38:49.2Z FAILED tests/a.py::test_a[x y] - boom\n"
               "job\tstep\t2026-12-28T10:38:49.2Z E   assert 0\njob\tstep\t2026-12-28T10:38:49.2Z ERROR tests/b.py\n")
 
@@ -655,7 +655,7 @@ def github_run(monkeypatch):
             return "https://github.com/o/r/actions/runs/55\n"
         if "--json" not in args:
             return run["log"]
-        # A check branch's run reads as passed even when its job failed.
+        # A test branch's run reads as passed even when its job failed.
         answer = {"conclusion": "success", "jobs": [{"conclusion": c} for c in run["jobs"]]}
         return json.dumps({field: answer[field] for field in args[args.index("--json") + 1].split(",")})
 
@@ -674,10 +674,10 @@ def test_a_batch_is_tested_on_github_under_a_branch_that_is_removed(github_run, 
     assert sl.failing_tests("0123456789abcdef") == failed
     refs = f"repos/{sl.REPO}/git/refs"
     calls = github_run["calls"]
-    assert calls[0] == ("POST", refs, {"ref": f"refs/heads/{CHECK_BRANCH}", "sha": "0123456789abcdef"})
-    assert calls[1] == ("workflow", "run", sl.TEST_WORKFLOW, "--repo", sl.REPO, "--ref", CHECK_BRANCH)
+    assert calls[0] == ("POST", refs, {"ref": f"refs/heads/{TEST_BRANCH}", "sha": "0123456789abcdef"})
+    assert calls[1] == ("workflow", "run", sl.TEST_WORKFLOW, "--repo", sl.REPO, "--ref", TEST_BRANCH)
     assert calls[2][:3] == ("run", "watch", "55")
-    assert calls[3] == ("DELETE", f"{refs}/heads/{CHECK_BRANCH}", None)
+    assert calls[3] == ("DELETE", f"{refs}/heads/{TEST_BRANCH}", None)
 
 
 @pytest.mark.parametrize("jobs,log", [
