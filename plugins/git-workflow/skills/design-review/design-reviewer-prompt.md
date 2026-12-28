@@ -22,6 +22,7 @@ Then settle **The goal, the task, and the problem**, as step 1 of the `SKILL.md`
 Easing the task is usually the best way to the goal, so the sketch overcomes the problem directly, and checks whether easing the task that way could leave the person no closer to the goal or further from it.
 The three settle how to read his words: where they name one form of a result and another form serves the goal better in some case, the sketched feature gives, in each case, the form that best serves the goal among those the feature's data supports, within the rules at the end of this step.
 Where the data supports none, the feature reports empty or unknown.
+The same holds for sorting things into groups: a thing joins a group on what the data shows about that thing itself, and everything the data leaves open goes to the one place the project keeps for open cases, whichever source or rule it came through.
 The three choose among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
 Where his words agree to something a session proposed before any design review, they ask for the result the proposal was meant to bring; the way the proposal gets there is the session's inference, and the sketch picks its own.
 
@@ -35,6 +36,8 @@ When the change needs the same edit in several places that each hold their own c
 Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
+Each step of the work, one-time setup and every recurring run included, belongs to a script or the running session when the repo's tools or the installed skills can do it, a click or a download on a site he is signed in to included.
+Russell's steps are the ones only he can do: a choice that is his, a gate only he can clear, and an act his global `CLAUDE.md` reserves for him.
 The new code decides from the result a decision is about, read from its one source, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
 Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
 Where more than one result is possible, the code gets each one from that source and decides on them all.
@@ -107,6 +110,12 @@ Read the note, then report each of these:
   Name the module, what it reaches for or knows, and the caller or deciding module that takes it over.
 - **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
   Name the cases you foresee, the pattern they share, and where the next one is added.
+- **A session's step left to Russell.** The design, or an instruction it writes, gives Russell a step outside the ones Step 1 says are his.
+  Read the current text of the skill that owns the site or tool before accepting the note's reason that he has to do it.
+  Name the step and the skill or script that does it.
+- **An unknown filed as known.** An entry's own name, or the rule that puts it there, says the data doesn't show what the thing is, and the design files it in a group that says what it is, against Step 1's rule on sorting things into groups.
+  Go through every entry of each table, list, and rule set the design adds or carries over, approved ones included, since Russell's approval of a whole result settles the entries his words name.
+  Name the entry, the group, and the place for open cases it moves to.
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
   Name the identifier, the match, and the records it would wrongly join or split.
 - **A missed requirement.** Something Russell's words, read by the goal, the task, and the problem as Step 1 settles them, ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
