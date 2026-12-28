@@ -7,6 +7,7 @@ test suite and as a runtime kill-switch). Without credentials the call also
 returns None, so callers must treat None as "could not decide".
 """
 import contextlib
+import functools
 import json
 import os
 import re
@@ -154,8 +155,22 @@ def call_ai(prompt, effort='low', model=MODEL):
     DANGEROUS, a SAFE-led one included, so a self-contradicting reply fails
     closed; a SAFE reason saying "nothing dangerous" stays SAFE. Medium effort thinks
     first, so it gets a longer timeout."""
+    # With AI off `ask` answers None, which must not become the saved answer.
+    judge = _verdict.__wrapped__ if _ai_disabled() else _verdict
+    return judge(prompt, effort, model)
+
+
+@functools.cache
+def _verdict(prompt, effort, model):
+    """One answer per prompt until `forget_verdicts`. A hook run judges some
+    segments more than once and compares the results, and the model can answer
+    the same prompt differently each time."""
     timeout = _TIMEOUT.get(effort, _TIMEOUT['low'])
     return parse_verdict(ask(prompt, max_tokens=80, model=model, effort=effort, timeout=timeout))
+
+
+def forget_verdicts():
+    _verdict.cache_clear()
 
 
 def parse_verdict(text):
