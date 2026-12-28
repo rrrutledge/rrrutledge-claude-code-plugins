@@ -1051,8 +1051,22 @@ def _ssh_keygen_ok(args):
     return True
 
 
+# ------------------------------------------------------------ onedrive -------
+def _onedrive_ok(args):
+    """Approve stopping the OneDrive sync client (`//shutdown`) and starting it
+    again (`//background`): each undoes the other, and pending uploads resume.
+    Git Bash hands the program `/shutdown` for `//shutdown`; blocks.json
+    redirects the single slash.
+
+    Every other call prompts: `/reset` rebuilds the sync setup, the other
+    switches can change the account or the install, and a bare call opens the
+    client, which stopping and restarting don't need."""
+    return args in (['//shutdown'], ['//background'])
+
+
 CHECKERS = {
     'ssh-keygen': _ssh_keygen_ok,
+    'onedrive': _onedrive_ok,
     'rm': _rm_ok,
     'setx': _setx_ok,
     'pandoc': _pandoc_ok,
