@@ -2257,6 +2257,36 @@ class TestThrowawayClone:
         assert git_decision(f'git -C .tmp/clone {command}') == 'prompt'
 
 
+class TestResetHardForward:
+    """`git reset --hard` outside a throwaway clone passes to a commit that
+    contains HEAD (checks.work_tree_discard)."""
+
+    @pytest.fixture(autouse=True)
+    def _repo(self, tmp_path):
+        """`repo` on branch `work`, with `ahead` one commit past it, `behind`
+        one before it, and `side` sharing only that one."""
+        set_config()
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+        repo = tmp_path / 'repo'
+        _git('init', '-q', '-b', 'work', repo)
+        for step in (['commit', '-qm', 'one'], ['branch', 'behind'], ['commit', '-qm', 'two'],
+                     ['switch', '-qc', 'ahead'], ['commit', '-qm', 'three'],
+                     ['switch', '-qc', 'side', 'behind'], ['commit', '-qm', 'other'],
+                     ['switch', '-q', 'work']):
+            _git('-C', repo, *step, *(['--allow-empty'] if step[0] == 'commit' else []))
+
+    @pytest.mark.parametrize('target', ['ahead', 'work', 'ahead -q'])
+    def test_allowed_when_the_target_contains_head(self, target):
+        assert git_decision(f'git -C repo reset --hard {target}') == 'allow'
+
+    @pytest.mark.parametrize('target', ['behind', 'side', 'no-such-commit'])
+    def test_prompts_when_a_commit_could_leave_the_branch(self, target):
+        assert git_decision(f'git -C repo reset --hard {target}') == 'prompt'
+
+    def test_blocks_beside_another_command(self):
+        assert git_decision('git -C repo reset --hard ahead', alone=False) == 'block'
+
+
 class TestGitWorkTreeIsTrusted:
     """Any git work tree is a trusted location, wherever it sits, apart from its
     .git folder and a tree rooted at home (paths.git_work_tree_top)."""
@@ -2755,6 +2785,25 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).parent.mkdir(exist_ok=True)
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
+
+    @pytest.mark.parametrize('call', [
+        'json:dumps', '-d json.decoder', '--details multiprocessing.connection:Listener.accept', '--help',
+    ])
+    def test_inspect_prints_a_plain_target_when_isolated(self, cwd, call):
+        assert is_segment_trusted(f'python -I -m inspect {call}', set()) is True
+        assert is_segment_trusted(f'python -m inspect {call}', set()) is False
+
+    @pytest.mark.parametrize('call', [
+        'pip.__main__', '__main__', 'json os', './json', 'json:$X', 'js?n', '--det json',
+    ])
+    def test_inspect_prompts_outside_a_plain_target(self, cwd, call):
+        assert is_segment_trusted(f'python -I -m inspect {call}', set()) is False
+
+    def test_inspect_in_a_trusted_cwd_needs_no_isolation(self, cwd, monkeypatch):
+        (cwd / '.tmp').mkdir()
+        monkeypatch.setenv('CLAUDE_CWD', str(cwd / '.tmp'))
+        assert is_segment_trusted('python -m inspect psutil:Process', set()) is True
+        assert is_segment_trusted('python -m inspect pip.__main__', set()) is False
 
     @pytest.mark.parametrize('planted', ['json/__init__.py', 'argparse.py'])
     def test_json_tool_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):

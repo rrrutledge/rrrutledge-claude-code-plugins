@@ -19,7 +19,17 @@ it carries passes:
 - paths_inside_repo: every argument that isn't a flag, every `--flag=value`
   value, and every path attached to a single-dash flag (`-o../x`, `-out:C:/x`) is inside
   the working directory or a trusted location (paths.is_in_trusted_location),
-  and none is a URL or holds a variable. /dev/null passes too.
+  and none is a URL or holds a variable. /dev/null passes too. A script or
+  macro word and a `|command` never pass, and a `format:path` word needs its
+  path inside.
+- at_files: the program reads more arguments from an `@file` word, so one never
+  passes.
+- value_flags: an argument starting with one of these is that switch and its
+  value (`-ojson`, `-sc`), so the one-letter matching of unless_flags skips it.
+- subcommand_words: for each subcommand listed, every later word that isn't a
+  flag is one of its words (`mise env -s bash`, never `mise env node@24`).
+- file_only_flags: the value of each names a `.toml` file, never an inline
+  setting (`ruff --config fix=true`).
   A bundle can end in a flag that takes the value (`-co../x` is `-c -o ../x`),
   so the text after each character of a bundle is checked too, `=` or not.
   A word after `--`, and a dash with no flag letter after it (`-/../x`), count
@@ -70,6 +80,18 @@ def load_rules():
     return _RULES
 
 
+def _values_are_files(args, flags):
+    for i, arg in enumerate(args):
+        name, eq, value = arg.partition('=')
+        if name not in flags:
+            continue
+        if not eq:
+            value = args[i + 1] if i + 1 < len(args) else ''
+        if '=' in value or not value.endswith('.toml'):
+            return False
+    return True
+
+
 def _has_flag(args, flags):
     for arg in args:
         name = arg.split('=', 1)[0]
@@ -81,7 +103,7 @@ def _has_flag(args, flags):
             if flag.startswith('--') and len(name) > 2 and name.startswith('--') and flag.startswith(name):
                 return True
             if (len(flag) == 2 and flag[1] != '-' and arg.startswith('-')
-                    and not arg.startswith('--') and flag[1] in arg[1:]):
+                    and not arg.startswith('--') and flag[1] in name[1:]):
                 return True
     return False
 
@@ -95,6 +117,25 @@ def _path_ok(value):
     return is_path_within_cwd(value) or is_in_trusted_location(value)
 
 
+def _operand_ok(word, at_files):
+    """A word that is no flag. With `at_files`, `@file` takes more arguments
+    from a file this never reads. `format:path` (ImageMagick) names its file
+    after the colon, so both readings are checked. A script or macro (`msl:`,
+    a `.msl` file, `vnd.sun.star.script:`, `macro:`) and a `|command` never
+    pass."""
+    if at_files and word.startswith('@'):
+        return False
+    if word.startswith('|') or word.lower().endswith('.msl') or not _path_ok(word):
+        return False
+    prefix = re.match(r'[A-Za-z][\w.+-]+:', word)
+    if not prefix:
+        return True
+    name = prefix[0].lower()
+    if name in ('msl:', 'macro:') or name.startswith('vnd.'):
+        return False
+    return _operand_ok(word[prefix.end():], at_files)
+
+
 def _attached_ok(arg):
     """The value may follow any one-letter flag of a bundle (`-o../x`, `-co../x`,
     `-o../x=y`) or a multi-letter one after a colon (`-out:C:/x`). A bundle ends
@@ -105,14 +146,14 @@ def _attached_ok(arg):
     return not any((_ATTACHED_PATH.match(v) or re.search(r'[$`%]', v)) and not _path_ok(v) for v in attached)
 
 
-def _paths_inside(args):
+def _paths_inside(args, at_files=False):
     operands = False
     for arg in args:
         if arg == '--' and not operands:
             operands = True
             continue
         if not arg.startswith('-'):
-            if not _path_ok(arg):
+            if not _operand_ok(arg, at_files):
                 return False
             continue
         # A word after `--`, or a dash and no flag letter (`-/../x`, which can
@@ -151,9 +192,15 @@ def passes(rule, args):
     if 'subcommands' in rule:
         if not args or args[0] not in rule['subcommands']:
             return False
-    if _has_flag(args, unless_flags):
+    values = tuple(rule.get('value_flags', []))
+    if _has_flag([arg for arg in args if not (values and arg.startswith(values))], unless_flags):
         return False
-    if rule.get('paths_inside_repo') and not _paths_inside(args):
+    words = rule.get('subcommand_words', {}).get(args[0]) if args else None
+    if words is not None and any(not arg.startswith('-') and arg not in words for arg in args[1:]):
+        return False
+    if not _values_are_files(args, rule.get('file_only_flags', [])):
+        return False
+    if rule.get('paths_inside_repo') and not _paths_inside(args, rule.get('at_files', False)):
         return False
     return True
 
