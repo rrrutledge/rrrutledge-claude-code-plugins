@@ -946,5 +946,41 @@
   "tool": "Bash",
   "command": "arp -f entries.txt",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_allow_3",
+  "tool": "Bash",
+  "command": "tailscale ping peer-name",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_allow_4",
+  "tool": "Bash",
+  "command": "tailscale ping -c 3 --timeout 5s peer-name",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_allow_5",
+  "tool": "Bash",
+  "command": "tailscale status",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_prompt_4",
+  "tool": "Bash",
+  "command": "tailscale down",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_5",
+  "tool": "Bash",
+  "command": "tailscale up --ssh",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_6",
+  "tool": "Bash",
+  "command": "tailscale logout",
+  "expect": "PROMPT"
  }
 ]
