@@ -29,7 +29,7 @@ import string
 import subprocess
 import tempfile
 
-from .approve import SCRIPT_FILE_SUFFIXES, fixed_script_index, runs_unvetted_copy
+from .approve import SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
@@ -38,6 +38,7 @@ from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EX
                        is_launch_target_safe, sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
+    _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
     is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, path_under, read_script_file,
@@ -1729,9 +1730,10 @@ def detect_full_path_program(command):
 
 
 # Programs with their own argument rules, which `start` may be handed: script
-# interpreters, Notepad, and the browsers. The interpreters ending in `w` are
+# interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
-_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'} | HEADLESS_BROWSER_NAMES
+_DIRECT_ONLY_PROGRAMS = ({'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad', 'onedrive'}
+                         | HEADLESS_BROWSER_NAMES)
 
 
 def _start_targets(args):
@@ -1762,28 +1764,35 @@ def _app_path(name):
     return None
 
 
+def _per_user_path(name):
+    """The installed PER_USER_PROGRAMS file for `name`, or None."""
+    return next((path for path in per_user_paths() if _program(path) == name and os.path.isfile(path)), None)
+
+
 def detect_start_direct_only(command):
     """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
     hands to `start`, else None: the word as written, and what to run instead.
-    A browser's folder is usually off Git Bash's PATH, so for a browser named
-    bare the message names its installed file.
+    A browser's folder and OneDrive's are usually off Git Bash's PATH, so for a
+    browser or OneDrive named bare, the message names the installed file. It
+    replaces a `%VAR%` with its value, since Git Bash leaves it unexpanded.
     `start` hides the arguments from the checks a direct call gets, and looks
     in the launch folder for the program before PATH. `&` is the
     form that stands in for `start`: the process outlives the call, and it is
     not a background task, which the harness can stop when memory runs low.
-    A URL or folder named like one, with nothing after it, only opens, so it
-    passes."""
+    A URL, or a word bash would resolve to a folder, with nothing after it,
+    only opens, so it passes."""
     for words in _program_words(command):
         if words[0].lower() != 'start':
             continue
         targets = _start_targets(words[1:])
-        if not targets or (len(targets) == 1 and is_launch_target_safe(targets[0])):
+        if not targets or (len(targets) == 1 and (is_launch_target_safe(targets[0]) or is_folder(_expand_vars(targets[0])))):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
-            direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
+            written = re.sub(r'%([^%]+)%', lambda m: os.environ.get(m[1], m[0]), targets[0])
+            direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', written.replace('\\', '/'))
             name = _program(direct)
-            if name in HEADLESS_BROWSER_NAMES and '/' not in direct:
-                path = _app_path(name)
+            if name in HEADLESS_BROWSER_NAMES | {'onedrive'} and '/' not in direct:
+                path = _app_path(name) or _per_user_path(name)
                 direct = path.replace('\\', '/') if path else f'<full path of {name}>'
             return targets[0], f'"{direct}"' if '/' in direct else direct
     return None

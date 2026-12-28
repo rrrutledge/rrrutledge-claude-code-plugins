@@ -189,14 +189,18 @@ SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 PER_USER_PROGRAMS = ('AppData/Local/Microsoft/OneDrive/OneDrive.exe',)
 
 
+def per_user_paths():
+    """The full path of each PER_USER_PROGRAMS file."""
+    return [os.path.join(os.path.expanduser('~'), program) for program in PER_USER_PROGRAMS]
+
+
 def _is_per_user_program(token):
     """True when `token` is the full path of a PER_USER_PROGRAMS file."""
     if not is_full_local_path(token):
         return False
     local = local_script_path(token)
     return local is not None and os.path.normcase(local) in {
-        os.path.normcase(os.path.normpath(os.path.join(os.path.expanduser('~'), program)))
-        for program in PER_USER_PROGRAMS}
+        os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
 
 def runs_unvetted_copy(seg):

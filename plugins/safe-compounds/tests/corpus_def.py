@@ -1906,6 +1906,8 @@ CASES = [
     {"id": 'onedrive_single_slash_background', "tool": "Bash", "command": 'onedrive /background', "expect": "BLOCK"},
     {"id": 'onedrive_reset', "tool": "Bash", "command": 'OneDrive.exe //reset', "expect": "PROMPT"},
     {"id": 'onedrive_bare', "tool": "Bash", "command": 'OneDrive.exe', "expect": "PROMPT"},
+    {"id": 'start_onedrive_blocks', "tool": "Bash",
+     "command": 'start "" "{HOME}/AppData/Local/Microsoft/OneDrive/OneDrive.exe" //background', "expect": "BLOCK"},
     {"id": 'onedrive_two_switches', "tool": "Bash", "command": 'OneDrive.exe //shutdown //reset', "expect": "PROMPT"},
     # icacls: showing permissions; locking a file to yourself is in test_program_forms.py.
     {"id": 'icacls_show', "tool": "Bash", "command": "icacls '{HOME}/.ssh/id_ed25519'", "expect": "ALLOW"},
