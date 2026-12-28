@@ -2400,7 +2400,7 @@
     "--pathspec-file-nul --no-pathspec-file-nul": {"value": "none"},
     "-z": {"value": "none"},
     "--stdin --no-stdin": {"value": "none"},
-    "--hard": {"value": "none", "role": "deletes", "unless_first_positional": "origin/\\S+", "check": "work_tree_discard", "with_only": ["--hard", "-q", "--quiet"], "why": "discards uncommitted work; resetting to a remote branch keeps every commit reachable"}
+    "--hard": {"value": "none", "role": "deletes", "unless_first_positional": "origin/\\S+", "check": "work_tree_discard", "with_only": ["--hard", "-q", "--quiet"], "why": "discards uncommitted work, and can drop commits from the branch"}
    }
   },
   "read-tree": {

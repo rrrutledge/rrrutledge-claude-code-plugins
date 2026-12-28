@@ -2257,6 +2257,36 @@ class TestThrowawayClone:
         assert git_decision(f'git -C .tmp/clone {command}') == 'prompt'
 
 
+class TestResetHardForward:
+    """`git reset --hard` outside a throwaway clone passes to a commit that
+    contains HEAD (checks.work_tree_discard)."""
+
+    @pytest.fixture(autouse=True)
+    def _repo(self, tmp_path):
+        """`repo` on branch `work`, with `ahead` one commit past it, `behind`
+        one before it, and `side` sharing only that one."""
+        set_config()
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+        repo = tmp_path / 'repo'
+        _git('init', '-q', '-b', 'work', repo)
+        for step in (['commit', '-qm', 'one'], ['branch', 'behind'], ['commit', '-qm', 'two'],
+                     ['switch', '-qc', 'ahead'], ['commit', '-qm', 'three'],
+                     ['switch', '-qc', 'side', 'behind'], ['commit', '-qm', 'other'],
+                     ['switch', '-q', 'work']):
+            _git('-C', repo, *step, *(['--allow-empty'] if step[0] == 'commit' else []))
+
+    @pytest.mark.parametrize('target', ['ahead', 'work', 'ahead -q'])
+    def test_allowed_when_the_target_contains_head(self, target):
+        assert git_decision(f'git -C repo reset --hard {target}') == 'allow'
+
+    @pytest.mark.parametrize('target', ['behind', 'side', 'no-such-commit'])
+    def test_prompts_when_a_commit_could_leave_the_branch(self, target):
+        assert git_decision(f'git -C repo reset --hard {target}') == 'prompt'
+
+    def test_blocks_beside_another_command(self):
+        assert git_decision('git -C repo reset --hard ahead', alone=False) == 'block'
+
+
 class TestGitWorkTreeIsTrusted:
     """Any git work tree is a trusted location, wherever it sits, apart from its
     .git folder and a tree rooted at home (paths.git_work_tree_top)."""
