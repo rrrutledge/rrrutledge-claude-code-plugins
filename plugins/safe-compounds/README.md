@@ -269,10 +269,10 @@ A program safe in only some forms gets a `tool_rules.json` rule when one approve
 Two differences between the homes settle most cases:
 
 - **Where a refusal goes.**
-  A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
-  A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
-  A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
-  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the proposed rules land there for that reason.
+  A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`) unless the rule says `"refused": "prompt"`, and a form a `program_forms.py` rule refuses prompts.
+  A form that runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings must always prompt, so a `tool_rules.json` rule that leaves such a form unpassed carries `"refused": "prompt"`.
+  A write outside those folders is on that list because writing to a shell startup or config file changes settings.
+  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule without `"refused"` only approves some forms without a call; the proposed rules land there for that reason.
 - **What the `tool_rules.json` keys can read.**
   Its keys read a subcommand in first place, a flag by name, and every path argument.
   A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
@@ -309,7 +309,7 @@ safe_compounds/
   unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
   procs.py               live Windows process-ancestry walk behind the taskkill and kill rules
   process_prompt.py      names what a refused taskkill would stop, for its prompt
-  archives.py            unzip/tar/zip checkers: which options and destinations pass
+  archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint

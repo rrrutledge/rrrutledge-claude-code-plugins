@@ -32,6 +32,9 @@ the call itself, so each program is asked in a form verified to only print:
   where its stop goes and what has to be left out first. A BSD program stops
   reading flags at the first file name and would act on it, so only the GNU
   build named by `gnu` is asked.
+- `ssh-keygen`: `<flag> --sc-sentinel1 --sc-sentinel2`, one flag at a time.
+  It reads every flag before it acts, and a made-up one only prints usage, so
+  the sentinels stop it.
 - The PDF tools in `_HELP_LISTED`: their parser takes a flag it doesn't know as
   a file name, so it never names one, but their help lists every flag and the
   kind of value each takes, so the call's flags are looked up there.
@@ -63,7 +66,8 @@ import tempfile
 from . import engine
 from .approve import HELP_GROUPS
 from .cloud import HELP_WORD
-from .shell import shell_tokenize, strip_redirections
+from .program_forms import SSH_KEYGEN_VALUED
+from .shell import shell_tokenize, split_options, strip_redirections
 
 _COBRA_GROUPS = {**HELP_GROUPS, 'glab': HELP_GROUPS['glab'] | {'api', 'auth'}}
 # Anchored to the line's start, since an error about a bad value echoes the value.
@@ -244,6 +248,22 @@ def _check_git(program, args):
     # `git config` reads no flags after its first other word: a later `-1` is a value.
     return _ask_each_flag(program, words, rest, _named_judge(program, words, _GIT_UNKNOWN, '--'), flags_first=False,
                           stops_at_word=words[0] == 'config')
+
+
+_SSH_KEYGEN_UNKNOWN = re.compile(r'unknown option -- (\S)')
+
+
+def _check_ssh_keygen(program, args):
+    def judge(flag, asked):
+        found = _SSH_KEYGEN_UNKNOWN.search(_ask(program, [asked, '--sc-sentinel1', '--sc-sentinel2']))
+        # `-` is the answer to a long flag, and also to the sentinels themselves.
+        if found and (found[1] != '-' or flag.startswith('--')):
+            return (flag if found[1] == '-' else f'-{found[1]}'), False
+        # The next word is a value when the cluster's first value flag ends it.
+        name, value = split_options([flag], SSH_KEYGEN_VALUED)[0][-1]
+        return None, name in SSH_KEYGEN_VALUED and not value
+
+    return _ask_each_flag(program, [], args, judge, flags_first=False, stops_at_word=True)
 
 
 def _ask_each_flag(program, words, args, judge, flags_first, stops_at_word=False):
@@ -440,17 +460,18 @@ def _check_help_listed(program, args):
 
 
 _CHECKS = {
-    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git,
+    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git, 'ssh-keygen': _check_ssh_keygen,
     **dict.fromkeys(('tofu', 'terraform', 'gofmt'), _check_go_flags),
     **dict.fromkeys(_REPLAYED, _check_replayed),
     **dict.fromkeys(_HELP_LISTED, _check_help_listed),
 }
 # The flag that prints a program's help, for the block message.
 # `git <subcommand> --help` opens the manual.
-_HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help', 'gofmt': '-h',
+_HELP_FLAG = {'git': '-h', 'ssh-keygen': "'-?'", 'tofu': '-help', 'terraform': '-help', 'find': '-help', 'gofmt': '-h',
               **dict.fromkeys(_HELP_LISTED, '-h')}
 
 # Programs with no verified form that only prints:
+# - arp: answers an unknown switch with its whole usage text, never naming it.
 # - awk: a flag that takes a file reads it before `--version` is reached, and
 #   `--version` first hides an unknown flag; a probe left `awkprof.out` behind.
 # - claude: ignores a made-up flag beside `--version`.
@@ -466,11 +487,12 @@ _HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help
 # - xxd: reads `-seek -16` and `-s16` alike, and answers a rejected value with
 #   the same usage text as an unknown flag.
 # - fsutil, powercfg, reg, schtasks, setx, wevtutil: take `/` switches.
-# - notepad: a window with `/` switches, so asking would open it.
+# - notepad, onedrive: a window or client with `/` switches, so asking would
+#   open it.
 # - The rest aren't installed here to try; give each a check once one is.
 NOT_CHECKED = frozenset("""
-    awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
-    fsutil notepad powercfg reg schtasks setx wevtutil
+    arp awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
+    fsutil notepad onedrive powercfg reg schtasks setx wevtutil
     aws az bq bun docker docker-compose docx2pdf gcloud grype gsutil heif-convert kubectl pnpm
     psql rg snyk trivy wmic yarn yt-dlp
 """.split())

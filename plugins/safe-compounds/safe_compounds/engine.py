@@ -203,15 +203,19 @@ class Call:
         self.shadow_uses = []   # options read from a value that starts with `-`
         self.positionals = []   # (word, positional entry or None, after `--`)
         self.entries = []       # the subcommand entries the call passed through
-        self.chdirs = []
+
+    @property
+    def chdirs(self):
+        """The folders `chdir` options name, in call order."""
+        return [use.value or '' for use, _ in self.uses if use.entry.get('role') == 'chdir']
 
     def positional_words(self):
         return [word for word, _, _ in self.positionals]
 
-    def folder(self):
-        """Where the call acts: the working directory, moved by each chdir. Any `..`
-        stays, for the place checks to judge."""
-        folder = os.environ.get('CLAUDE_CWD', os.getcwd())
+    def folder(self, start=None):
+        """Where the call acts: the working directory (`start`, when given),
+        moved by each chdir. Any `..` stays, for the place checks to judge."""
+        folder = start or os.environ.get('CLAUDE_CWD', os.getcwd())
         for value in self.chdirs:
             if value:
                 folder = os.path.join(folder, convert_msys_path_to_windows(os.path.expanduser(value)))
@@ -440,7 +444,6 @@ def _config_changed(call):
 
 def _judge(spec, call, alone, run_checks):
     pending = []
-    call.chdirs = [use.value or '' for use, _ in call.uses if use.entry.get('role') == 'chdir']
     for use, _ in call.uses + call.shadow_uses:
         for form in _forms(use.entry):
             _judge_form(spec, form, use.value, call, pending, 'option')
@@ -520,6 +523,23 @@ def asks_usage(spec, words):
         if entry is None or entry.get('on_use') == 'block' or (depth and not entry.get('usage_flag')):
             return False
     return True
+
+
+def read_form(words, subcommand, option):
+    """The Call for `words` when the spec takes it and it runs `subcommand`
+    with `option` (under any of its names), else None. Runs no live check."""
+    if judge(words, run_checks=False).decision != 'allow':
+        return None
+    spec = load(_program(words[0]))
+    try:
+        call = _parse(spec, words)
+    except _Stop:     # a usage call (`-h`), which `judge` allows unparsed
+        return None
+    entry = spec['subcommands'][subcommand]
+    form = _Table(spec, entry).options[option]
+    if call.entries != [entry] or not any(use.entry is form for use, _ in call.uses):
+        return None
+    return call
 
 
 def judge(words, alone=True, run_checks=True):

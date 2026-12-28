@@ -26,6 +26,7 @@ Residual risk: the host is resolved once to check it is public and again by the
 fetch, so a DNS-rebinding host can aim that one anonymous GET of its own root at
 an internal address; the response only ever goes into the judge's prompt.
 """
+import functools
 import hashlib
 import http.client
 import ipaddress
@@ -224,6 +225,17 @@ def probe_origin(url):
     return f'GET {origin} -> HTTP {status}{redirect}\n{_page_excerpt(body)}'
 
 
+@functools.cache
+def _seen_origin(url):
+    """`probe_origin`, fetched once per URL until `forget_probes`, so a page that
+    changes between fetches can't change the prompt and so the saved verdict."""
+    return probe_origin(url)
+
+
+def forget_probes():
+    _seen_origin.cache_clear()
+
+
 def _prompt(segment, evidence):
     evidence_block = (evidence or '(the host could not be fetched; judge from the command alone)').replace('</', '<\\/')
     command = segment.replace('</', '<\\/')
@@ -276,7 +288,7 @@ def judge_curl(segment):
         return True
     if not ai.enabled():
         return False
-    verdict, reason = ai.call_ai(_prompt(segment, probe_origin(url)))
+    verdict, reason = ai.call_ai(_prompt(segment, _seen_origin(url)))
     if verdict is False:
         log_debug(f'curl judged DANGEROUS: {reason}')
     if verdict is True:

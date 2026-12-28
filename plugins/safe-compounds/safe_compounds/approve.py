@@ -1,6 +1,7 @@
 """Bash segment approval: decide whether one command segment uses only trusted
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
+import os
 import re
 import shlex
 
@@ -156,14 +157,21 @@ def files_written_by(segments):
     return written
 
 
+def _launched(seg):
+    """The commands a segment runs: those behind its wrappers, else itself."""
+    runs = wrappers.unwrap(shell_tokenize(seg))
+    return [wrappers.join(run.tokens) for run in runs] if runs else [seg]
+
+
+def _is_tofu(command):
+    return cloud_tool_name(first_word(command)) in ('terraform', 'tofu')
+
+
 def leaves_test_files_alone(seg):
     """True for a segment that only reads, or runs tofu or terraform, wrapped or
     not: neither changes what the `run` blocks do in the test files a `tofu test`
     beside it would load (`tofu_tests.py`)."""
-    runs = wrappers.unwrap(shell_tokenize(seg))
-    launched = [wrappers.join(run.tokens) for run in runs] if runs else [seg]
-    return all(takes_unseen_args(c) or cloud_tool_name(first_word(c)) in ('terraform', 'tofu')
-               for c in launched)
+    return all(takes_unseen_args(c) or _is_tofu(c) for c in _launched(seg))
 
 
 # Script suffixes whose own checkers read the file's contents, so where the
@@ -174,9 +182,27 @@ CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 
 
+# Programs that install under the home folder, which the user can write, and are
+# judged by name all the same. Each needs its own checker in program_forms.py. A
+# file planted at one of these paths runs unasked in the forms that checker passes
+# and can do anything, a risk the user accepted for each entry.
+PER_USER_PROGRAMS = ('AppData/Local/Microsoft/OneDrive/OneDrive.exe',)
+
+
+def _is_per_user_program(token):
+    """True when `token` is the full path of a PER_USER_PROGRAMS file."""
+    if not is_full_local_path(token):
+        return False
+    local = local_script_path(token)
+    return local is not None and os.path.normcase(local) in {
+        os.path.normcase(os.path.normpath(os.path.join(os.path.expanduser('~'), program)))
+        for program in PER_USER_PROGRAMS}
+
+
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
-    folders and trusted locations (is_trusted_location_program). The rest of the checks judge a program
+    folders, trusted locations (is_trusted_location_program) and
+    PER_USER_PROGRAMS. The rest of the checks judge a program
     by its file name, and a file elsewhere the user can write could carry any
     name.
 
@@ -189,7 +215,7 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES):
         return False
-    return not (is_admin_only_program(token) or is_trusted_location_program(seg))
+    return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(token))
 
 
 # Built-in command groups of `gh` and `glab`. The first word after the program
@@ -589,7 +615,7 @@ def find_test_beside_change_block(segments, trusted):
     would be trusted if the files were fixed), else None. Run as two calls, the
     commands that make the files come first and the test is judged on the files
     that are there."""
-    if not tofu_tests.test_files_may_change():
+    if not (tofu_tests.test_files_may_change() and any(_is_tofu(c) for s in segments for c in _launched(s))):
         return None
     refused = [s for s in segments if not is_segment_trusted(s, trusted)]
     tofu_tests.set_test_files_may_change(False)
@@ -747,7 +773,9 @@ def _is_written_segment_trusted(seg, trusted):
     # Ahead of the trusted names, so a name trusted in config or settings.json
     # is still judged by its rule.
     if not own_checker and rules.has_rule(word):
-        return rules.rule_allows(word, seg) or commands.is_unknown_command_safe(word, seg)
+        if rules.rule_allows(word, seg):
+            return True
+        return not rules.prompts_when_refused(word) and commands.is_unknown_command_safe(word, seg)
     if word in trusted:
         return True
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.

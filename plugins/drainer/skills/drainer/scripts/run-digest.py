@@ -1,5 +1,8 @@
 """Drainer EOD digest launcher - launches ONE interactive digest session, once a day.
 
+While a session mode that judges the work is on (opening.py), neither the digest nor the ack review launches:
+the queue carries over, and the next sweep finds the same people.
+
 The fast-loop poller (`run-poller.py`) is headless and silent; the digest is the OPPOSITE - it must
 be an interactive session Russell works in, because it empties the fyi/junk queue only AFTER he reviews
 and approves. So this launcher is deliberately thin: it launches a single background Claude session
@@ -28,6 +31,7 @@ from drainer_config import read_config, provider_search_dirs, ensure_main_worktr
 from provider_base import (run_node, ensure_session, load_providers,  # noqa: E402
                            ProviderError, load_seen)  # shared subprocess + background-session launch + adapter loader + seen-state reader
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
+import opening  # noqa: E402  (which session modes that judge the work are on)
 import auto_sent  # noqa: E402  (the digest's fixed "Sent without you" section)
 import reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
 
@@ -276,6 +280,9 @@ def main():
         print_brief(runtime_dir, cfg, repo)
         return
 
+    if on := opening.modes_on():
+        print(f"The digest and the ack review wait for {' and '.join(mode.name for mode in on)} mode to end.")
+        return
     auto_sent_block, auto_sent_ids = measure_auto_sent(_load_queue(runtime_dir))
     prompt_file = write_seed(runtime_dir, repo, cfg, measure_backlog(runtime_dir, cfg), auto_sent_block,
                              auto_sent_ids)

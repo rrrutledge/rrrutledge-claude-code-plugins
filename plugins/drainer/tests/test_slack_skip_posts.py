@@ -30,6 +30,7 @@ def load(name, path):
 
 slack_adapter = load("slack_adapter", os.path.join(DRAINER, "providers", "slack-adapter.py"))
 poller = load("run_poller", os.path.join(DRAINER, "scripts", "run-poller.py"))
+poller.opening.modes_on = lambda: []  # never this machine's own modes
 
 failures = []
 

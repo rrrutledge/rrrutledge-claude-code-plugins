@@ -91,6 +91,15 @@ def _own_pushed_work(folder, remote, branch, tip, default_commit):
     return all(a.strip().lower() == email for a in authors.splitlines())
 
 
+def delete_targets(call):
+    """(remote, branches) that `git push <remote> --delete <branch>...` names,
+    `refs/heads/` aside, or None without a remote and a branch."""
+    words = call.positional_words()
+    if len(words) < 2:
+        return None
+    return words[0], [w.removeprefix('refs/heads/') for w in words[1:]]
+
+
 def remote_branch_held(call):
     """A remote branch delete (`git push <remote> --delete <branch>...`)
     passes when every branch it names is unprotected, isn't the remote's
@@ -102,10 +111,10 @@ def remote_branch_held(call):
     qualifies, since its work lives on under the new name).
     A pull request's head ref (`refs/pull/<n>/head`, which GitHub keeps for
     closed and merged pull requests too) holds a tip as well."""
-    words = call.positional_words()
-    if len(words) < 2:
+    targets = delete_targets(call)
+    if targets is None:
         return False, 'a delete names its remote and at least one branch'
-    remote, branches = words[0], [w.removeprefix('refs/heads/') for w in words[1:]]
+    remote, branches = targets
     protected = PROTECTED_BRANCHES.intersection(branches)
     if protected:
         return False, f'{sorted(protected)[0]} is a protected branch'
