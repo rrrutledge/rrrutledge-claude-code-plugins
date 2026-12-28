@@ -646,27 +646,31 @@ FAILED_LOG = ("job\tstep\t2026-12-28T10:38:49.2Z FAILED tests/a.py::test_a[x y] 
 
 @pytest.fixture
 def github_run(monkeypatch):
-    """A stubbed test run: set its conclusion and log; `calls` records each request."""
-    run = {"conclusion": "success", "log": "", "calls": []}
+    """A stubbed test run: set its jobs' results and log; `calls` records each request."""
+    run = {"jobs": ["success"], "log": "", "calls": []}
 
     def gh_cli(*args, timeout=None):
         run["calls"].append(args)
         if args[:2] == ("workflow", "run"):
             return "https://github.com/o/r/actions/runs/55\n"
-        return json.dumps({"conclusion": run["conclusion"]}) if "--json" in args else run["log"]
+        if "--json" not in args:
+            return run["log"]
+        # A check branch's run reads as passed even when its job failed.
+        answer = {"conclusion": "success", "jobs": [{"conclusion": c} for c in run["jobs"]]}
+        return json.dumps({field: answer[field] for field in args[args.index("--json") + 1].split(",")})
 
     monkeypatch.setattr(sl, "gh_cli", gh_cli)
     monkeypatch.setattr(sl, "gh_api", lambda *a, payload=None: run["calls"].append((a[1], a[-1], payload)))
     return run
 
 
-@pytest.mark.parametrize("conclusion,log,failed", [
-    ("success", "", []),
-    ("failure", FAILED_LOG, ["FAILED tests/a.py::test_a[x y] - boom", "ERROR tests/b.py",
-                             "https://github.com/o/r/actions/runs/55"]),
+@pytest.mark.parametrize("jobs,log,failed", [
+    (["success"], "", []),
+    (["failure"], FAILED_LOG, ["FAILED tests/a.py::test_a[x y] - boom", "ERROR tests/b.py",
+                               "https://github.com/o/r/actions/runs/55"]),
 ])
-def test_a_batch_is_tested_on_github_under_a_branch_that_is_removed(github_run, conclusion, log, failed):
-    github_run.update(conclusion=conclusion, log=log)
+def test_a_batch_is_tested_on_github_under_a_branch_that_is_removed(github_run, jobs, log, failed):
+    github_run.update(jobs=jobs, log=log)
     assert sl.failing_tests("0123456789abcdef") == failed
     refs = f"repos/{sl.REPO}/git/refs"
     calls = github_run["calls"]
@@ -676,11 +680,19 @@ def test_a_batch_is_tested_on_github_under_a_branch_that_is_removed(github_run, 
     assert calls[3] == ("DELETE", f"{refs}/heads/{CHECK_BRANCH}", None)
 
 
-@pytest.mark.parametrize("conclusion,log", [("cancelled", ""), ("failure", "job\tstep\t2026Z pip install failed\n")])
-def test_a_run_with_no_failed_test_gives_no_answer(github_run, conclusion, log):
-    github_run.update(conclusion=conclusion, log=log)
+@pytest.mark.parametrize("jobs,log", [
+    ([], ""), (["cancelled"], ""), (["failure"], "job\tstep\t2026Z pip install failed\n")])
+def test_a_run_with_no_failed_test_gives_no_answer(github_run, jobs, log):
+    github_run.update(jobs=jobs, log=log)
     with pytest.raises(RuntimeError):
         sl.failing_tests("0123456789abcdef")
+
+
+def test_the_workflow_lets_a_check_branchs_run_pass():
+    path = os.path.join(TESTS_DIR, "..", "..", "..", ".github", "workflows", sl.TEST_WORKFLOW)
+    with open(path, encoding="utf-8") as f:
+        workflow = f.read()
+    assert f"continue-on-error: ${{{{ startsWith(github.ref_name, '{sl.BRANCH}-check-') }}}}" in workflow
 
 
 def test_a_branch_that_cannot_be_deleted_keeps_the_answer(env, github_run, monkeypatch):

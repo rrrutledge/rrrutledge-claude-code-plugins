@@ -18,6 +18,9 @@ permissions:
 jobs:
   safe-compounds-test:
     runs-on: windows-latest
+    # The rule proposer tests each batch on a throwaway branch and reads this job's result itself.
+    # Counting that run as passed keeps GitHub from mailing about a batch it goes on to drop.
+    continue-on-error: ${{ startsWith(github.ref_name, 'safe-compounds-learned-check-') }}
     steps:
       # The tests load other plugins' scripts, so only Markdown outside safe-compounds is sure to leave them alone.
       - name: Does this pull request change only Markdown outside safe-compounds?

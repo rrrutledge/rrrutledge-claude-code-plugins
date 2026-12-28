@@ -778,13 +778,16 @@ def failing_tests(sha):
             gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{branch}")
         except RuntimeError as e:
             log_debug(f"sync_learned: {branch} not deleted: {e}")
-    conclusion = json.loads(gh_cli("run", "view", run, "--repo", REPO, "--json", "conclusion"))["conclusion"]
-    if conclusion == "success":
+    # The workflow counts a check branch's run as passed even when its job fails, so ask the job.
+    jobs = json.loads(gh_cli("run", "view", run, "--repo", REPO, "--json", "jobs"))["jobs"]
+    results = {job["conclusion"] for job in jobs}
+    if results == {"success"}:
         return []
-    log = gh_cli("run", "view", run, "--repo", REPO, "--log-failed") if conclusion == "failure" else ""
+    log = gh_cli("run", "view", run, "--repo", REPO, "--log-failed") if "failure" in results else ""
     failed = re.findall(r"Z ((?:FAILED|ERROR) .*)", log)
     if not failed:
-        raise RuntimeError(f"the test run ended as {conclusion} with no failed test: {url}")
+        ended = ", ".join(sorted(results)) or "no job"
+        raise RuntimeError(f"the test job ended as {ended} with no failed test: {url}")
     return [*failed, url]
 
 
