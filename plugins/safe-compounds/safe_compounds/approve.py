@@ -7,7 +7,7 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
+    HOME_FOLDER_VARIABLES, is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
     is_one_trusted_folder, is_trusted_location_program, local_script_path,
 )
 from .go_tests import is_go_test_safe
@@ -18,7 +18,7 @@ from .scripts import (
 )
 from . import tofu_tests
 from .shell import (
-    EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
+    BRACE_LIST, EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, literal_words, shell_tokenize, split_leading_assignments, strip_redirections,
     unmark_wildcards,
 )
@@ -102,9 +102,36 @@ def takes_unseen_args(seg):
 _PLAIN_RELATIVE_FILE = re.compile(r'(?!.*\.\.)[\w.][\w./-]*')
 
 
+# Git subcommands that leave the files in the working tree as they are, unless
+# `--output` names one to write.
+_GIT_LEAVES_FILES = frozenset({
+    'add', 'branch', 'commit', 'diff', 'fetch', 'log', 'push', 'rev-parse', 'show', 'status'})
+
+
+def _writes_no_file(words):
+    """True for a READ_ONLY_FOR_UNSEEN_ARGS or _GIT_LEAVES_FILES command named
+    bare, since a path (`bin/test`) can name any script. `words` are the
+    segment's `literal_words`."""
+    if not words or '/' in words[0] or '\\' in words[0]:
+        return False
+    if words[0] == 'git':
+        return words[1:2] != [] and words[1] in _GIT_LEAVES_FILES and not any(w.startswith('--out') for w in words)
+    return takes_unseen_args(shlex.join(words))
+
+
+def after_first_writer(segments):
+    """The segments after the first one that could write a file. Those ahead of
+    it (`_writes_no_file`) leave every file as the hook read it, so the one they
+    lead up to is judged as if it came first."""
+    for i, seg in enumerate(segments):
+        if not _writes_no_file(literal_words(strip_redirections(seg) or '')):
+            return segments[i + 1:]
+    return []
+
+
 def files_written_by(segments):
     """The files that `segments` are treated as writing, or None when what one of
-    them writes is unknown. A one-word READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
+    them writes is unknown. A command `_writes_no_file` passes writes none, and
     `tee` writes the files it names. Redirections aren't counted: enforce.py
     blocks every one that writes a file before any approval.
 
@@ -124,7 +151,7 @@ def files_written_by(segments):
             if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
                 return None
             written += outputs
-        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS:
+        elif not _writes_no_file(words):
             return None
     return written
 
@@ -207,10 +234,6 @@ def is_help_request(seg):
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
-
-
-# Each names the folder a program reads its user's config and modules from.
-HOME_FOLDER_VARIABLES = frozenset({'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'})
 
 
 def _is_trusted_value_folder(folder):
@@ -481,6 +504,10 @@ def is_run_trusted(run, trusted, words):
     A CWD_FILE_COMMAND_CONFIG command (cp, mv and the like) is judged on text
     quoted from `words`, variables read, and prompts without them.
 
+    A `gh api` or `glab api` call prompts when bash could make several words of
+    one or its words aren't known: the rebuilt text would quote such a word and
+    hide a flag in it.
+
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds. When
     `words` is known and bash would expand nothing in it, a python or node call
@@ -493,6 +520,9 @@ def is_run_trusted(run, trusted, words):
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
+    if run.tokens and _program(run.tokens[0]) in ('gh', 'glab') and 'api' in run.tokens and (
+            words is None or any(map(BRACE_LIST.search, words.tokens))):
+        return False
     if run.tokens and _program(run.tokens[0]) in commands.CWD_FILE_COMMAND_CONFIG:
         # The paths are judged as bash hands them over: rebuilt text would quote
         # a `$HOME` into a folder name. `*` and `?` are judged as written.
@@ -717,7 +747,9 @@ def _is_written_segment_trusted(seg, trusted):
     # Ahead of the trusted names, so a name trusted in config or settings.json
     # is still judged by its rule.
     if not own_checker and rules.has_rule(word):
-        return rules.rule_allows(word, seg) or commands.is_unknown_command_safe(word, seg)
+        if rules.rule_allows(word, seg):
+            return True
+        return not rules.prompts_when_refused(word) and commands.is_unknown_command_safe(word, seg)
     if word in trusted:
         return True
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.

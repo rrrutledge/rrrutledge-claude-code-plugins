@@ -140,13 +140,12 @@ from .commands import _dest_allowed
 from .log import log_debug
 from .paths import (convert_msys_path_to_windows, from_folder, is_dev_checkout, is_in_trusted_location,
                     is_path_within_cwd, note_new_worktree)
-from .shell import EXPANSIONS, bash_words
+from .shell import BRACE_LIST, EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
 PROGRAMS = frozenset(name[:-5] for name in os.listdir(SPEC_DIR) if name.endswith('.json'))
 
 _MARKS = {mark: char for char, mark in EXPANSIONS.items()}
-_BRACE_GROUP = re.compile('[^]*(,|\\.\\.)[^]*')
 _GLOB_MARKS = ('', '', '')
 _ROLES_THAT_PROMPT = {'runs_program', 'loads_code', 'prompts', 'deletes', 'forces'}
 
@@ -307,7 +306,7 @@ def _parse(spec, marked, lenient=False):
     """The Call for `marked` words, or raise _Stop. `lenient` reads past
     every unlisted word, for the search for a block form."""
     for word in marked:
-        if _BRACE_GROUP.search(word) and not lenient:
+        if BRACE_LIST.search(word) and not lenient:
             raise _Stop('block', f'BLOCKED: `{_literal(word)}` is a brace group bash expands into more words '
                         'before the program reads them. Write each word out, and re-run.')
         if any(mark in word for mark in _GLOB_MARKS) and not lenient:

@@ -1,17 +1,16 @@
 {
   "arp": {
+    "refused": "prompt",
     "unless_flags": [
       "--delete",
       "--file",
       "--set",
       "--use-device",
-      "-D",
-      "-Ds",
-      "-S",
       "-d",
       "-f",
       "-s"
-    ]
+    ],
+    "windows_switches": true
   },
   "docx2pdf": {
     "paths_inside_repo": true
