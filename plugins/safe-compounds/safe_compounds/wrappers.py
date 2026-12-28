@@ -65,7 +65,7 @@ _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
 # Shells and `source` run a script string, file or stdin the hook can't read,
 # and the other runners here launch a command through options not listed in
 # WRAPPERS, so no call that can run or launch anything is approved, even under a
-# learned or configured name. A reviewed shell's lone `--help` or `--version`
+# learned or configured name. A reviewed program's lone `--help` or `--version`
 # runs nothing, so it passes (is_help_request in approve.py).
 # SCRIPT_SHELLS are the shells that take a script as text after `-c` or on
 # stdin, forms enforce.py BLOCKs.

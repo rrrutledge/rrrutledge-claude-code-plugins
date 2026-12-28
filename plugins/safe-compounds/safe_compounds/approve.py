@@ -240,7 +240,16 @@ HELP_GROUPS = {
 # `--version`. A program joins by name; one nobody reviewed may ignore the flag and act.
 # `bash` and `sh` join for these two flags alone: what else a shell runs is in the
 # comment on SHELLS in wrappers.py, and `-n`, which only checks syntax, prompts until reviewed.
-HELP_OR_VERSION_PROGRAMS = frozenset({*commands.CWD_FILE_COMMAND_CONFIG, *archives.CHECKERS, 'bash', 'sh'})
+# These reviewed programs stay off the list and prompt: `bzip2`, whose `--version` goes on to compress its input;
+# `go`, which may download and run the toolchain a go.mod names before it reads a
+# flag; and `dash`, `ffplay` and the `ssh` family, which reject one flag or both.
+HELP_OR_VERSION_PROGRAMS = frozenset({
+    *commands.CWD_FILE_COMMAND_CONFIG, *archives.CHECKERS, 'bash', 'sh',
+    'addr2line', 'ar', 'as', 'awk', 'c++', 'cmake', 'code', 'corepack', 'cpack', 'cpp', 'ctest', 'dlltool',
+    'dos2unix', 'env', 'envsubst', 'g++', 'gawk', 'gdb', 'gettext', 'gfortran', 'gh', 'glab', 'gpg', 'gpgconf',
+    'gzip', 'java', 'javac', 'ld', 'mingw32-make', 'nano', 'nice', 'ninja', 'nm', 'nohup', 'npx', 'objcopy',
+    'objdump', 'openssl', 'patch', 'perl', 'pip3', 'ranlib', 'readelf', 'size', 'stdbuf', 'strip', 'tig',
+    'timeout', 'unix2dos', 'vim', 'windres', 'winget', 'winpty', 'wsl', 'xargs', 'xz', 'zstd'})
 
 
 def is_help_request(seg):
