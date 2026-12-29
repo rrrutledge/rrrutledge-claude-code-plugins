@@ -89,7 +89,7 @@ When it is closed, stage nothing, close the cards that only existed to wait on t
 When the check can't decide, ask Russell to look.
 
 **`business_days.py` picks the day of every nudge.**
-A nudge is any message that presses someone for something Russell has already asked them for or is already owed - a follow-up, a reminder, a check-in - on any channel and for any source.
+A nudge is any message that presses someone to act for Russell, on any channel and for any source: a follow-up, reminder, or check-in on something he has already asked them for or is already owed, and a new request for work to someone he leads, since a request from the boss presses too.
 Before you set a nudge's date, and again before you stage a nudge, read **`engine/nudge-dates.md`** and use the day it gives.
 
 For an unknown mechanism internal to the user's organization, consult the user's designated internal knowledge source first (if their `context.md` names one) before asking the user directly.
