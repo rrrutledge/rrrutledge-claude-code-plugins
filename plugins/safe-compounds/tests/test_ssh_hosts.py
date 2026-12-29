@@ -33,6 +33,7 @@ def run(tmp_path, monkeypatch, trusted_json):
 
     def decide(command):
         command = command.replace('{PLAIN}', (tmp_path / 'plain').as_posix()).replace('{WORK}', work.as_posix())
+        command = command.replace('{HOME}', home.as_posix())
         data = {'tool_name': 'Bash', 'tool_input': {'command': command}}
         out = subprocess.run([sys.executable, HOOK], input=json.dumps(data), cwd=str(work),
                              capture_output=True, text=True).stdout
@@ -53,6 +54,8 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'cat .tmp/job.py | timeout -k 2 7s {BOX} "python -" 2>&1 | head -20',
     f'{BOX} "git status" && {FED} "python -"',
     f'# run the job\n{FED} "python -"',
+    f'{BOX} "~/.local/bin/claude.exe agents --json"',
+    f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
