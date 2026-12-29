@@ -24,15 +24,14 @@ SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
 
 
-def load_poller(name):
-    spec = importlib.util.spec_from_file_location(name, os.path.join(SCRIPTS, "run-poller.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+from load_script import load_poller  # noqa: E402
+def load_quiet_poller(name):
+    module = load_poller(name)
     module.opening.modes_on = lambda: []  # never this machine's own modes
     return module
 
 
-here, there = load_poller("poller_here"), load_poller("poller_there")
+here, there = load_quiet_poller("poller_here"), load_quiet_poller("poller_there")
 import computers  # noqa: E402
 import drainer_config  # noqa: E402
 import pending  # noqa: E402

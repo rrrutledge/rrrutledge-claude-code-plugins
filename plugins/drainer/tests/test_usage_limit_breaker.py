@@ -5,7 +5,6 @@ skip the AI step until the account can serve a call again.
 Run directly:
     python plugins/drainer/tests/test_usage_limit_breaker.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -15,12 +14,11 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import judging  # noqa: E402
 import headless  # noqa: E402
 import usage_limit  # noqa: E402
 
@@ -92,8 +90,8 @@ class FakeCompleted:
 real_run = headless.run_subprocess_bounded
 demo = {"_id": "x", "_source": "demo", "from": "", "subject": "", "preview": ""}
 
-for fn_name, call in (("triage", lambda: poller._triage_one(demo, "BRAIN", "R", "M", {})),
-                      ("screen", lambda: poller._screen_one(demo, "BRAIN", "R", "M", {}))):
+for fn_name, call in (("triage", lambda: judging._triage_one(demo, "BRAIN", "R", "M", {})),
+                      ("screen", lambda: judging._screen_one(demo, "BRAIN", "R", "M", {}))):
     for label, completed in (("an is_error result on a zero exit", FakeCompleted(0, envelope(LIMIT_TEXT))),
                              ("stderr on a nonzero exit", FakeCompleted(1, "", LIMIT_TEXT))):
         headless.run_subprocess_bounded = lambda *a, **k: completed
@@ -107,7 +105,7 @@ for fn_name, call in (("triage", lambda: poller._triage_one(demo, "BRAIN", "R", 
 
 headless.run_subprocess_bounded = lambda *a, **k: FakeCompleted(1, "", "rate limited")
 try:
-    poller._triage_one(demo, "BRAIN", "R", "M", {})
+    judging._triage_one(demo, "BRAIN", "R", "M", {})
 except headless.UsageLimitReached:
     check("an ordinary failure is not a UsageLimitReached", True, False)
 except headless.Unavailable:
@@ -132,22 +130,22 @@ def refusing_screen_one(it, brain, repo, model, providers_by_name, bg_config_dir
                                    "usage-limit", datetime.now().astimezone() + timedelta(hours=40))
 
 
-poller._triage_brain = lambda items, repo, local_dir, providers_by_name: "BRAIN"
-poller._screen_brain = lambda items, local_dir: "BRAIN"
-poller._triage_one, poller._screen_one = refusing_triage_one, refusing_screen_one
+judging._triage_brain = lambda items, repo, local_dir, providers_by_name: "BRAIN"
+judging._screen_brain = lambda items, local_dir: "BRAIN"
+judging._triage_one, judging._screen_one = refusing_triage_one, refusing_screen_one
 ids = [f"i{n}" for n in range(8)]
 batch = [{"_id": i, "_source": "demo", "from": "", "subject": "", "preview": ""} for i in ids]
 
 rt = tempfile.mkdtemp()
 breaker = headless.UsageBreaker(rt)
-verdicts, unavailable = poller.triage(batch, "R", "L", "M", {}, None, breaker)
+verdicts, unavailable = judging.triage(batch, "R", "L", "M", {}, None, breaker)
 check("only the first (cache-priming) call is launched", calls, [("triage", "i0")])
 check("no verdict comes back", verdicts, {})
 check("every item is reported unavailable, so it is held", unavailable, set(ids))
 check("the breaker is tripped", breaker.tripped, True)
 
 del calls[:]
-s_verdicts, s_unavailable = poller.screen_items(batch, "R", "L", "M", {}, None, breaker)
+s_verdicts, s_unavailable = judging.screen_items(batch, "R", "L", "M", {}, None, breaker)
 check("a tripped breaker launches no screen call either", calls, [])
 check("every item is held by the screen too", s_unavailable, set(ids))
 
@@ -166,7 +164,7 @@ check("a new cycle after the reset probes the account again",
 print("\ndry-run reads the backoff but never writes it")
 rt_dry = tempfile.mkdtemp()
 dry = headless.UsageBreaker(rt_dry, persist=False)
-poller.triage(batch, "R", "L", "M", {}, None, dry)
+judging.triage(batch, "R", "L", "M", {}, None, dry)
 check("the trip is held in memory", dry.tripped, True)
 check("no backoff file is written", os.path.exists(os.path.join(rt_dry, headless.BACKOFF_FILE)), False)
 
@@ -185,10 +183,10 @@ class Provider:
 
 
 PROVIDERS = {"demo": Provider()}
-cache = poller.VerdictCache(rt)
+cache = judging.VerdictCache(rt)
 now_utc = datetime.now(timezone.utc)
 cached_item = batch[0]
-h = poller.content_hash("", "", "")
+h = judging.content_hash("", "", "")
 cache.record(cached_item, h, now_utc, triage={"id": "i0", "bucket": "needs-you", "kind": "reply", "complexity": "simple"},
              screen={"flagged": False, "reason": ""})
 cache.save()
@@ -197,8 +195,8 @@ breaker = headless.UsageBreaker(rt)
 breaker.trip("usage-limit", datetime.now(timezone.utc) + timedelta(hours=3), LIMIT_TEXT)
 breaker = headless.UsageBreaker(rt)  # a later cycle loading the persisted state
 check("the persisted backoff trips the breaker", breaker.check(datetime.now(timezone.utc)) is not None, True)
-verdicts, t_unavail, screens, s_unavail = poller.judge_items(batch[:3], "R", CFG, PROVIDERS,
-                                                            poller.VerdictCache(rt), breaker)
+verdicts, t_unavail, screens, s_unavail = judging.judge_items(batch[:3], "R", CFG, PROVIDERS,
+                                                            judging.VerdictCache(rt), breaker)
 check("no claude call is made while backed off", calls, [])
 check("the cached item still has its verdicts", ("i0" in verdicts, "i0" in screens), (True, True))
 check("an uncached item is held for triage", t_unavail, {"i1", "i2"})
@@ -218,11 +216,11 @@ def fake_screen_one(it, brain, repo, model, providers_by_name, bg_config_dir=Non
     return {"flagged": False, "reason": ""}
 
 
-poller._triage_one, poller._screen_one = fake_triage_one, fake_screen_one
+judging._triage_one, judging._screen_one = fake_triage_one, fake_screen_one
 breaker = headless.UsageBreaker(rt)
 check("a check past the reset finds no backoff", breaker.check(datetime.now(timezone.utc) + timedelta(hours=4)), None)
-verdicts, t_unavail, screens, s_unavail = poller.judge_items(batch[:3], "R", CFG, PROVIDERS,
-                                                            poller.VerdictCache(rt), breaker)
+verdicts, t_unavail, screens, s_unavail = judging.judge_items(batch[:3], "R", CFG, PROVIDERS,
+                                                            judging.VerdictCache(rt), breaker)
 check("the uncached items are judged again", sorted(recovered),
       [("screen", "i1"), ("screen", "i2"), ("triage", "i1"), ("triage", "i2")])
 check("nothing is held", (t_unavail, s_unavail), (set(), set()))

@@ -1,4 +1,4 @@
-"""Tests for run-poller.py's triage resilience: triage() must not lose the rest of a batch's
+"""Tests for judging.py's triage resilience: triage() must not lose the rest of a batch's
 verdicts to a single item's Unavailable (a subprocess timeout or launch failure), and
 _triage_one() must turn a malformed or missing model reply into a Unavailable rather than
 a SystemExit that would kill the whole poller process.
@@ -6,7 +6,6 @@ a SystemExit that would kill the whole poller process.
 Run directly:
     python plugins/drainer/tests/test_triage_resilience.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -15,12 +14,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import judging  # noqa: E402
 import headless  # noqa: E402
 
 failures = []
@@ -50,11 +48,11 @@ def fake_triage_one(it, brain, repo, model, providers_by_name, bg_config_dir=Non
     return {"id": it["_id"], "bucket": "fyi", "kind": "read"}
 
 
-poller._triage_brain = lambda items, repo, local_dir, providers_by_name: "BRAIN"
-real_triage_one = poller._triage_one
-poller._triage_one = fake_triage_one
+judging._triage_brain = lambda items, repo, local_dir, providers_by_name: "BRAIN"
+real_triage_one = judging._triage_one
+judging._triage_one = fake_triage_one
 
-verdicts, unavailable = poller.triage(ITEMS, repo="R", local_dir="L", model="M", providers_by_name={})
+verdicts, unavailable = judging.triage(ITEMS, repo="R", local_dir="L", model="M", providers_by_name={})
 
 check("the 3 reachable items still got verdicts", sorted(verdicts.keys()), ["a", "b", "d"])
 check("the unreachable item is NOT silently defaulted into verdicts", "c" in verdicts, False)
@@ -70,8 +68,8 @@ def fake_first_fails(it, brain, repo, model, providers_by_name, bg_config_dir=No
     return {"id": it["_id"], "bucket": "junk", "kind": "read"}
 
 
-poller._triage_one = fake_first_fails
-verdicts2, unavailable2 = poller.triage(ITEMS, repo="R", local_dir="L", model="M", providers_by_name={})
+judging._triage_one = fake_first_fails
+verdicts2, unavailable2 = judging.triage(ITEMS, repo="R", local_dir="L", model="M", providers_by_name={})
 check("first item's failure is recorded, not raised", unavailable2, {"a"})
 check("the rest still got triaged despite the first item failing", sorted(verdicts2.keys()), ["b", "c", "d"])
 
@@ -83,16 +81,16 @@ def fake_all_fail(it, brain, repo, model, providers_by_name, bg_config_dir=None)
     raise headless.Unavailable(f"{it['_id']}: triage call timed out after 420s (likely a network drop)")
 
 
-poller._triage_one = fake_all_fail
-verdicts3, unavailable3 = poller.triage(ITEMS, repo="R", local_dir="L", model="M", providers_by_name={})
+judging._triage_one = fake_all_fail
+verdicts3, unavailable3 = judging.triage(ITEMS, repo="R", local_dir="L", model="M", providers_by_name={})
 check("no verdicts when every call is unavailable", verdicts3, {})
 check("every item id is reported unavailable", unavailable3, {"a", "b", "c", "d"})
 
-poller._triage_one = real_triage_one
+judging._triage_one = real_triage_one
 
 # --- empty batch is unaffected ---------------------------------------------------------------
 print("\nempty batch")
-check("empty items returns empty verdicts and empty unavailable set", poller.triage([], "R", "L", "M", {}), ({}, set()))
+check("empty items returns empty verdicts and empty unavailable set", judging.triage([], "R", "L", "M", {}), ({}, set()))
 
 
 # --- _triage_one's own response parsing: a malformed reply must raise Unavailable, never
@@ -111,7 +109,7 @@ def run_triage_one_with_stdout(model_reply_text, returncode=0, stderr=""):
     # Mirrors `claude --output-format json`, which wraps the model's raw reply in {"result": "..."}.
     envelope = json.dumps({"result": model_reply_text})
     headless.run_subprocess_bounded = lambda *a, **k: FakeCompleted(returncode, envelope, stderr)
-    return poller._triage_one({"_id": "x", "_source": "demo", "from": "", "subject": "", "preview": ""},
+    return judging._triage_one({"_id": "x", "_source": "demo", "from": "", "subject": "", "preview": ""},
                                "BRAIN", "R", "M", {})
 
 
@@ -167,7 +165,7 @@ demo_item = {"_id": "x", "_source": "demo", "from": "", "subject": "", "preview"
 
 headless.run_subprocess_bounded = capture_run
 try:
-    poller._triage_one(demo_item, "BRAIN", "R", "M", {}, r"C:\Users\russe\.claude-background")
+    judging._triage_one(demo_item, "BRAIN", "R", "M", {}, r"C:\Users\russe\.claude-background")
     env = captured["env"] or {}
     check("bg_config_dir sets CLAUDE_CONFIG_DIR on the triage subprocess env",
           env.get("CLAUDE_CONFIG_DIR"), r"C:\Users\russe\.claude-background")
@@ -178,7 +176,7 @@ finally:
 
 headless.run_subprocess_bounded = capture_run
 try:
-    poller._triage_one(demo_item, "BRAIN", "R", "M", {})
+    judging._triage_one(demo_item, "BRAIN", "R", "M", {})
     check("no bg_config_dir leaves the triage env unset, so the call inherits the ambient account",
           captured["env"], None)
 finally:
@@ -199,14 +197,14 @@ def record_call(cmd, **k):
     return FakeCompleted(0, json.dumps({"result": reply}), "")
 
 
-poller._screen_brain = lambda items, local_dir: "SCREEN BRAIN"
+judging._screen_brain = lambda items, local_dir: "SCREEN BRAIN"
 headless.run_subprocess_bounded = record_call
 try:
     with tempfile.TemporaryDirectory() as runtime_dir:
         orphan = os.path.join(runtime_dir, "triage-brain-killed.md")
         open(orphan, "w").close()
         os.utime(orphan, (0, 0))
-        for run, brain in ((poller.triage, "BRAIN"), (poller.screen_items, "SCREEN BRAIN")):
+        for run, brain in ((judging.triage, "BRAIN"), (judging.screen_items, "SCREEN BRAIN")):
             calls.clear()
             run([item("a"), item("b")], "R", "L", "M", {}, runtime_dir=runtime_dir)
             name = run.__name__

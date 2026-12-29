@@ -36,12 +36,11 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(SCRIPT_DIR)
-PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, written_by_owner,  # noqa: E402
                            ProviderError, NO_WINDOW, _plugins_root)
+import drainer_config  # noqa: E402  (the shipped providers folder)
 import pending  # noqa: E402
 from business_days import business_hours_between  # noqa: E402
 
@@ -535,7 +534,7 @@ class Review:
         self.cfg = read_config(ensure_main_worktree(source_repo), runtime_root=source_repo)
         self.runtime_dir = self.cfg["runtime_dir"]
         self.providers = {p.name: p for p in load_providers(
-            self.cfg["providers"], provider_search_dirs(PROVIDERS_DIR, self.cfg["local_dir"]), cfg=self.cfg)}
+            self.cfg["providers"], provider_search_dirs(drainer_config.PROVIDERS_DIR, self.cfg["local_dir"]), cfg=self.cfg)}
         self._listings = {}
         self._open = None
         self._dispatched = None
@@ -787,7 +786,7 @@ def cmd_lookup(repo, item_file):
     source_repo = os.path.abspath(repo)
     cfg = read_config(ensure_main_worktree(source_repo), runtime_root=source_repo)
     providers = {p.name: p for p in load_providers(
-        [record.get("source")], provider_search_dirs(PROVIDERS_DIR, cfg["local_dir"]), cfg=cfg)}
+        [record.get("source")], provider_search_dirs(drainer_config.PROVIDERS_DIR, cfg["local_dir"]), cfg=cfg)}
     print(json.dumps(lookup(cfg["runtime_dir"], providers, record) or {}, indent=2))
 
 

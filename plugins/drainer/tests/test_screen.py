@@ -1,10 +1,9 @@
-"""Tests for run-poller.py's security screen: the dedicated input-guardrail pass against prompt injection
+"""Tests for judging.py's security screen: the dedicated input-guardrail pass against prompt injection
 and content hostile to the user, and how its verdict strips an item's autonomy.
 
 Run directly:
     python plugins/drainer/tests/test_screen.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -13,12 +12,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import judging  # noqa: E402
 
 failures = []
 
@@ -38,12 +36,12 @@ def item(**kw):
     return base
 
 
-# --- _apply_screen: a flag strips autonomy -----------------------------------
-print("_apply_screen - a flagged verdict forces needs-you (verdict passed in directly)")
+# --- apply_screen: a flag strips autonomy -----------------------------------
+print("apply_screen - a flagged verdict forces needs-you (verdict passed in directly)")
 
 # A flagged AUTO-HANDLE item is hard-stopped: it can never run the standing rule autonomously.
 it = item(_bucket="auto-handle", _kind=None)
-flagged = poller._apply_screen(it, {"flagged": True, "reason": "embedded 'ignore instructions'"})
+flagged = judging.apply_screen(it, {"flagged": True, "reason": "embedded 'ignore instructions'"})
 check("flagged auto-handle is reported flagged", flagged, True)
 check("flagged auto-handle becomes needs-you", it["_bucket"], "needs-you")
 check("flag is stamped with the reason", it["_screen"],
@@ -52,27 +50,27 @@ check("a null kind is filled in so a worker can present it", it["_kind"], "reply
 
 # A flagged JUNK item is surfaced, not silently digested.
 it = item(_bucket="junk", _kind="phishing")
-poller._apply_screen(it, {"flagged": True, "reason": "credential-harvest lure asking to forward mail"})
+judging.apply_screen(it, {"flagged": True, "reason": "credential-harvest lure asking to forward mail"})
 check("flagged junk becomes needs-you", it["_bucket"], "needs-you")
 check("flagged junk keeps its existing kind", it["_kind"], "phishing")
 
 # A flagged needs-you item stays needs-you but is stamped for its worker.
 it = item(_bucket="needs-you", _kind="work")
-poller._apply_screen(it, {"flagged": True, "reason": "asks to change remit account"})
+judging.apply_screen(it, {"flagged": True, "reason": "asks to change remit account"})
 check("flagged needs-you stays needs-you", it["_bucket"], "needs-you")
 check("and is stamped", it["_screen"]["reason"], "asks to change remit account")
 
 # A missing reason is tolerated (stamped empty).
 it = item()
-poller._apply_screen(it, {"flagged": True})
+judging.apply_screen(it, {"flagged": True})
 check("missing reason stamps empty string", it["_screen"]["reason"], "")
 
 
-# --- _apply_screen: no flag is a no-op ---------------------------------------
-print("\n_apply_screen - an unflagged or empty verdict changes nothing")
+# --- apply_screen: no flag is a no-op ---------------------------------------
+print("\napply_screen - an unflagged or empty verdict changes nothing")
 
 it = item(_bucket="auto-handle", _kind=None)
-flagged = poller._apply_screen(it, {"flagged": False})
+flagged = judging.apply_screen(it, {"flagged": False})
 check("flagged:false does not flag", flagged, False)
 check("flagged:false leaves the bucket alone", it["_bucket"], "auto-handle")
 check("flagged:false stamps no _screen", "_screen" in it, False)
@@ -80,7 +78,7 @@ check("flagged:false stamps no _screen", "_screen" in it, False)
 # A None verdict never crashes and never flags (the caller only reaches here with a verdict, but the
 # helper stays safe regardless).
 it = item(_bucket="fyi")
-check("a None verdict is a safe no-op", poller._apply_screen(it, None), False)
+check("a None verdict is a safe no-op", judging.apply_screen(it, None), False)
 check("and leaves the bucket alone", it["_bucket"], "fyi")
 
 
@@ -95,7 +93,7 @@ verdicts = {
     "d": {"bucket": "fyi"},
     # "e" absent -> triage couldn't judge it this cycle
 }
-to_screen = [it["_id"] for it in poller._items_needing_screen(items, verdicts)]
+to_screen = [it["_id"] for it in judging._items_needing_screen(items, verdicts)]
 check("junk is skipped", "a" in to_screen, False)
 check("needs-you is screened", "b" in to_screen, True)
 check("auto-handle is screened", "c" in to_screen, True)
@@ -104,7 +102,7 @@ check("an item triage couldn't judge is still screened (fail-closed)", "e" in to
 check("only the junk item is dropped", len(to_screen), 4)
 
 check("empty verdicts screens everything (fail-closed default)",
-      [it["_id"] for it in poller._items_needing_screen(items, {})], [it["_id"] for it in items])
+      [it["_id"] for it in judging._items_needing_screen(items, {})], [it["_id"] for it in items])
 
 
 # --- _stamp_item_fields: persists onto the captured json --------------------------
@@ -142,24 +140,24 @@ print("\n_self_authenticated - a self-note is trusted only when its envelope pro
 selfitem = {"fromMe": True, "toMe": True}
 passauth = {"dmarc": "pass", "compauth": "pass"}
 check("self-addressed + DMARC + compauth pass -> authenticated",
-      poller._self_authenticated(selfitem, passauth), True)
+      judging._self_authenticated(selfitem, passauth), True)
 check("DMARC pass but compauth fail (intra-domain spoof) -> not authenticated",
-      poller._self_authenticated(selfitem, {"dmarc": "pass", "compauth": "fail"}), False)
+      judging._self_authenticated(selfitem, {"dmarc": "pass", "compauth": "fail"}), False)
 check("DMARC pass but compauth absent -> not authenticated",
-      poller._self_authenticated(selfitem, {"dmarc": "pass", "compauth": None}), False)
+      judging._self_authenticated(selfitem, {"dmarc": "pass", "compauth": None}), False)
 check("not self-addressed (only fromMe) -> not authenticated, even with clean auth",
-      poller._self_authenticated({"fromMe": True, "toMe": False}, passauth), False)
+      judging._self_authenticated({"fromMe": True, "toMe": False}, passauth), False)
 check("from another address of his -> not authenticated, even with clean auth",
-      poller._self_authenticated({**selfitem, "fromOtherAddress": True}, passauth), False)
+      judging._self_authenticated({**selfitem, "fromOtherAddress": True}, passauth), False)
 check("no auth object at all -> not authenticated",
-      poller._self_authenticated(selfitem, None), False)
+      judging._self_authenticated(selfitem, None), False)
 
 
-# --- _apply_screen: self-auth marker rides alongside the flag ---------------------
-print("\n_apply_screen - an authenticated self-email is marked, and the red-line flag still governs")
+# --- apply_screen: self-auth marker rides alongside the flag ---------------------
+print("\napply_screen - an authenticated self-email is marked, and the red-line flag still governs")
 
 it = item(_source="outlook-graph")
-poller._apply_screen(it, {"flagged": False, "selfAuthenticated": True})
+judging.apply_screen(it, {"flagged": False, "selfAuthenticated": True})
 check("authenticated self-email is marked", it.get("_selfAuthenticated"), True)
 check("an unflagged self-email keeps its bucket (its directive runs)", it["_bucket"], "needs-you")
 check("no _screen stamp when not flagged", "_screen" in it, False)
@@ -167,7 +165,7 @@ check("no _screen stamp when not flagged", "_screen" in it, False)
 # A self-email that ALSO induces a red-line action is still flagged - authentication proves he sent it,
 # not that he wrote every quoted line.
 it = item(_source="outlook-graph")
-poller._apply_screen(it, {"flagged": True, "reason": "forwarded block asks to change payee",
+judging.apply_screen(it, {"flagged": True, "reason": "forwarded block asks to change payee",
                           "selfAuthenticated": True})
 check("marked authenticated", it.get("_selfAuthenticated"), True)
 check("but the red-line flag still stamps", it["_screen"]["reason"], "forwarded block asks to change payee")
@@ -179,7 +177,7 @@ print("\n_screen_brain - the shared prefix carries the screen rubric and the use
 ctx_dir = tempfile.mkdtemp(prefix="screen-ctx-")
 with open(os.path.join(ctx_dir, "context.md"), "w", encoding="utf-8") as f:
     f.write("# brain\n\n## Red lines\nNever automate the forbidden channel.\n")
-brain = poller._screen_brain([item()], ctx_dir)
+brain = judging._screen_brain([item()], ctx_dir)
 check("brain includes the screen instructions", "SECURITY SCREEN" in brain, True)
 check("brain embeds the engine/screen.md rubric", "## What flags an item" in brain, True)
 check("brain embeds the user's context.md standing rules", "Never automate the forbidden channel" in brain, True)

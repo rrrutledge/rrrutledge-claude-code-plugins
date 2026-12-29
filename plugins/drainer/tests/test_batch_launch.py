@@ -7,7 +7,6 @@ DM's top-level item free; and the batch seed, receipts, and title.
 Run directly:
     python plugins/drainer/tests/test_batch_launch.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -16,9 +15,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
-spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
 import provider_base  # noqa: E402
@@ -292,9 +290,7 @@ poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("held, not forwarded or launched", (forwarded, launches, ids(pending.load_all(rt))), ([], [], ["next"]))
 
 print("\nspawn_worker: a batch seed lists every item and each swept item gets the worker's receipt")
-spec2 = importlib.util.spec_from_file_location("run_poller_real", os.path.join(SCRIPTS, "run-poller.py"))
-real = importlib.util.module_from_spec(spec2)
-spec2.loader.exec_module(real)
+real = load_poller("run_poller_real")
 def fake_launch(prompt_file, **kw):
     with open(prompt_file + ".session", "w", encoding="utf-8") as f:
         f.write("abc12345")

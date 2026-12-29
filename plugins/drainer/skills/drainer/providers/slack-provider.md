@@ -34,11 +34,11 @@ A new message/reply produces a new `ts`, so the conversation re-surfaces next cy
 
 **A known contact is never junk.**
 `slack.js --list-unread` stamps each DM/group-DM/thread item with `knownContact`: true when the conversation already has a message from Russell in it.
-`run-poller.py`'s `_apply_slack_overrides` enforces this deterministically after triage - a `knownContact` item triage bucketed `junk` is forced to `needs-you`/`reply` (not `fyi`, which also poll-time-clears silently).
+`judging.py`'s `apply_slack_overrides` enforces this deterministically after triage - a `knownContact` item triage bucketed `junk` is forced to `needs-you`/`reply` (not `fyi`, which also poll-time-clears silently).
 A first-ever message from a stranger can still be triaged junk normally.
 
 **No REPORT-PHISHING action here.**
-The phishing rubric in `../engine/triage.md` is email-shaped; Slack has no report-phishing capability to route to, so `_apply_slack_overrides` also clears any `phishing` kind on a Slack item to `null` after triage.
+The phishing rubric in `../engine/triage.md` is email-shaped; Slack has no report-phishing capability to route to, so `apply_slack_overrides` also clears any `phishing` kind on a Slack item to `null` after triage.
 Judge the content the same way triage always does - the marker itself just has no effect on this provider.
 
 ## AUTH-GLANCE
