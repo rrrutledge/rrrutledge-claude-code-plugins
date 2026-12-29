@@ -134,14 +134,12 @@ try:
     check("one that ended while the session was parking returns it in an hour", focus.returns(monday),
           monday + datetime.timedelta(hours=1))
     parked, real_park = [], modes.park
-    modes.park = lambda desc, due, **kw: parked.append(due) or laptop.append(kw["laptop_only"])
-    laptop = []
+    modes.park = lambda desc, due, **kw: parked.append(due)
     desc_file = MINE.parent / "desc.txt"
     desc_file.write_text("d", encoding="utf-8")
     for flags in ([], ["--mode", "phone"], ["--mode", "phone", "--mode", "focus"], ["--mode", "focus", "--mode", "phone"]):
         run("park", "--card", "C", "--desc-file", str(desc_file), *flags)
     check("park --mode takes the latest return", parked, [sunday + datetime.timedelta(hours=1)] * 2 + [monday] * 2)
-    check("and any mode that judges steps marks the card for Russell's own computer", laptop, [False, True, True, True])
     modes.park = real_park
     MARKER.unlink()
     modes.local_now = lambda: monday
@@ -235,7 +233,6 @@ finally:
 class FakeTrello:  # stands in for the trello_utils module
     def __init__(self, lists=("Unaware", "To Do", "In Progress", "Finished")):
         self.lists, self.calls = [{"id": f"id-{n}", "name": n} for n in lists], []
-        self.board_labels, self.worn = [], []
 
     def get_trello_session(self):
         return ("k", "t")
@@ -253,23 +250,6 @@ class FakeTrello:  # stands in for the trello_utils module
     def update_card(self, card, updates, session):
         self.calls.append(("update", card, updates))
         return {"shortUrl": "https://trello.com/c/old"}
-
-    def trello_request(self, method, path, session, params=None):
-        return {"idBoard": "B", "labels": [l for l in self.board_labels if l["id"] in self.worn]}
-
-    def ensure_labels_exist(self, board, labels, session):
-        self.board_labels += [{"id": f"id-{n}", "name": n} for n in labels]
-
-    def get_board_labels(self, board, session):
-        return self.board_labels
-
-    def add_label_to_card(self, card, label, session):
-        self.calls.append(("label", card, label))
-        self.worn.append(label)
-
-    def remove_label_from_card(self, card, label, session):
-        self.calls.append(("unlabel", card, label))
-        self.worn.remove(label)
 
 
 def park(trello, *, on=None, **kw):
@@ -340,23 +320,6 @@ check("prints the date", "starts 2026-12-03 08:00" in out, True)
 t = FakeTrello()
 park(t, board="B", name="n", on=DAY)
 check("a new card's Start", t.calls[0][2]["start"], want)
-
-print("\npark: the label for work only Russell's own computer can take")
-t = FakeTrello()
-park(t, card="C1", laptop_only=True)
-check("an existing card gets it, after it is parked", t.calls[2:], [("label", "C1", "id-Laptop only")])
-park(t, card="C1", laptop_only=True)
-check("a second such park leaves it", [c[0] for c in t.calls[3:]], ["comment", "update"])
-park(t, card="C1")
-check("a park that needs no such step takes it off", t.calls[-1], ("unlabel", "C1", "id-Laptop only"))
-t = FakeTrello()
-park(t, board="B", name="n", laptop_only=True)
-check("a new card gets it too", t.calls[1:], [("label", "new", "id-Laptop only")])
-t = FakeTrello()
-t.ensure_labels_exist = lambda *a: 1 / 0
-out = park(t, card="C1", laptop_only=True)
-check("a label that can't be set is said, and the card is parked anyway",
-      ("could not set the Laptop only label" in out, "parked: https://trello.com/c/old" in out), (True, True))
 
 print("\nthe trello plugin's own writers keep the hour, not just the day")
 trello = modes.load_trello()

@@ -72,8 +72,7 @@ Every P1, individual contributors included, sits at level 0, so a P1 that is not
 
 The referral band comes from a **`🤝 Referral` label** (a role at a company where someone in Russell's network will refer him): it breaks ties within a band+level, lifting a referral role ahead of a cold one of the **same level** - but a leadership role without a referral is still worked before an IC role even with one, because level leads referral.
 See the adapter's `_referral_band`.
-The `Laptop only` label keeps a card's next worker on this computer (`engine/poller-core.md`, "Workers on another computer"); the adapter takes it off once that worker opens.
-The priority, referral, `Laptop only`, and 👤 Contact labels, like ⛔/⏳ status labels, are held out of the contact parse so none is read as a person.
+The priority, referral, and 👤 Contact labels, like ⛔/⏳ status labels, are held out of the contact parse so none is read as a person.
 
 Build a stable id: `trello-<card-name-slug>-<last6 of cardId>-<startYYYYMMDDHHMM|nodue>` where the stamp is the card's Start to minute precision, or the fixed sentinel `nodue` when it has none.
 That stamp is part of the id on purpose: a card recurs every cycle (a nudge or CLEAR bumps its Start out), and seen-state keeps a drained id forever, so without the stamp a card would be marked seen on its first drain and never resurface.

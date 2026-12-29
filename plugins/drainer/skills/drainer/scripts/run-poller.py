@@ -3149,8 +3149,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             return True
         if route == "forward":
             home = home_of(open_convs[key][0])
-            if home and it.get("needsThisComputer"):
-                return False  # its step can't be taken there, so it gets its own worker here
             if home and (home not in reached or _refused(records[home]) or launcher_id):
                 # Its holder is on another computer that can't take it now, or the launching session waits on
                 # a worker, which only this computer can start for it.
@@ -3315,7 +3313,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 on_demand.append(f"launched auto-handle worker for {iid}")
                 if not away:  # another computer's sessions take no slot here
                     claim("launches", iid)
-                    prov[it["_source"]].opened_here(it)
             else:
                 tally["failed"] += 1
                 if channel or away:
@@ -3384,9 +3381,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         launches.append(Launch(iid, None, lambda job: spawn_resume(it["session_id"], it["cwd"], repo), finish,
                                {"items": [iid], "corrs": [corr] if corr else [], "slot": "needs"}))
 
-    def choose_batch(it, pos, provider, key, at):
-        """The later items sharing `it`'s conversation that its worker, opening at `at`, takes too (poller-core,
-        "One conversation, one worker")."""
+    def choose_batch(it, pos, provider, key):
+        """The later items sharing `it`'s conversation that its worker takes too (poller-core, "One
+        conversation, one worker")."""
         batch = []
         for other in needs[pos + 1:]:
             if len(batch) + 1 >= BATCH_MAX:
@@ -3395,8 +3392,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                     or provider.conversation_key(other) != key):
                 continue
             if held_for_correspondent(hold_identity(provider, other), active_correspondents):
-                continue
-            if at and other.get("needsThisComputer"):
                 continue
             batch.append(other)
         return batch
@@ -3420,8 +3415,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                                                                   if batch else ""))
                 if not away:  # another computer's sessions take no slot here
                     claim("launches", iid)
-                    for one in [it, *batch]:
-                        provider.opened_here(one)
                 # Each swept item is recorded and archived as its own launch is, under the one worker.
                 for other in batch:
                     recorded(other, "needs-you")
@@ -3548,7 +3541,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                     continue
                 plan_resume(it, corr, baseline)
             else:
-                batch = choose_batch(it, pos, provider, key, at) if "conversationKey" in stamp else []
+                batch = choose_batch(it, pos, provider, key) if "conversationKey" in stamp else []
                 plan_worker(it, batch, provider, key, corr, json_file, stamp, at)
         except Exception as e:  # one item that can't be captured or decided never stops the rest of the pass
             note(f"dispatch: {iid} skipped this pass - deciding it failed: {type(e).__name__}: {e}")

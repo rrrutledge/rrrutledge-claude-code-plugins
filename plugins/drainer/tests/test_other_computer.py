@@ -60,7 +60,7 @@ class Provider(provider_base.ProviderBase):
     holds_by_correspondent = True
 
     def __init__(self):
-        self.opened, self.finished = [], {}
+        self.finished = {}
 
     def conversation_key(self, it):
         return it.get("key")
@@ -81,9 +81,6 @@ class Provider(provider_base.ProviderBase):
 
     def clear(self, it):
         return None
-
-    def opened_here(self, it):
-        self.opened.append(it["_id"])
 
     def still_in_inbox_ids(self):
         return {f"m-{iid}" for iid in seen}
@@ -258,13 +255,11 @@ print("where a new worker opens")
 cfg = setup([item("a")])
 dispatch(cfg)
 check("this computer has room: here", where(), (["a"], []))
-check("the provider is told it opened here", prov["sheet"].opened, ["a"])
 
 cfg = setup([item("a")], slots=0)
 line = dispatch(cfg)
 check("this computer is full: there", where(), ([], ["a"]))
 check("recorded, and off the pending list", (seen, left(), holds()), ({"a": "needs-you"}, [], {}))
-check("the provider isn't told it opened here", prov["sheet"].opened, [])
 check("the summary line names the computer", f"1 launched and 0 held for another computer: {PC} 1/4" in line, True)
 check("this computer's receipt names the session there", here._session_guid(laptop.rt, "a")[0], "there-guid-1")
 with open(other.spawned[0].json_file, encoding="utf-8") as f:
@@ -347,9 +342,9 @@ cfg = setup([item("a")], slots=0)
 dispatch(cfg, channel="C", now=True, launcher_id="x", on_demand=[])
 check("a run that resumes its launcher opens here", where(), (["a"], []))
 cfg = setup([item("k1", "sheet|k", received="2026-12-01T10:00Z"), item("k2", "sheet|k"),
-             item("k3", "sheet|k", needsThisComputer=True)], slots=0)
+             item("k3")], slots=0)
 dispatch(cfg)
-check("a batch goes along, but for the item that needs this computer",
+check("a batch goes along, and the next launch there waits",
       (where(), other.spawned[0].batch, sorted(seen), left()), (([], ["k1"]), ["k2"], ["k1", "k2"], ["k3"]))
 
 print("\na launch that fails there")
@@ -532,10 +527,6 @@ check("and waits while that computer can't be reached", (where(), left()), (([],
 
 pending.remove(laptop.rt, "sheet", "c")
 link["up"] = True
-pending.put(laptop.rt, item("d", "sheet|k", "dee", needsThisComputer=True))
-cfg["max_concurrent"] = 40
-dispatch(cfg)
-check("one that needs this computer opens here instead", where(), (["d"], ["a", "b"]))
 with open(other.spawned[1].json_file, encoding="utf-8") as f:
     check("the follow-up's record there names the conversation, so it counts against a batch's cap",
           json.load(f).get("conversationKey"), "sheet|k")

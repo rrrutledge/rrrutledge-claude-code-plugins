@@ -20,8 +20,7 @@ test, and its frontmatter has two keys, both required:
 `on` also sends a note to every other live session, and `announce`, which the drainer's keeper calls, sends
 the same note once when a scheduled mode starts. `park` puts work on a Trello card whose Start is when the
 modes that parked it end, an hour from now for a mode with no set end, or the start of the `--on` day
-(PARK_ON_HOUR local), so the ordinary Trello drain picks it up again. A card parked by a mode that judges
-steps wears the label LAPTOP_ONLY until a park that needs none, or the drainer opening the card on Russell's own computer. `remind` is the awareness hook: one
+(PARK_ON_HOUR local), so the ordinary Trello drain picks it up again. `remind` is the awareness hook: one
 line for each mode that is on.
 """
 import argparse
@@ -70,9 +69,6 @@ PARK_ON_HOUR = 8
 # Where a new card goes: the first of these lists its board has. The Trello drain reads each of them,
 # including on a board whose initiative holds its intake lists out of the queue.
 PARK_LISTS = ("In Progress", "To Do", "Job Search Admin")
-# On a parked card, this keeps the drainer from opening its next session on another computer, whose
-# sessions would only park the same step again. The drainer's Trello adapter reads it by this name.
-LAPTOP_ONLY = "Laptop only"
 
 
 def local_now():
@@ -241,22 +237,9 @@ def load_trello():
     return trello_utils
 
 
-def label_laptop_only(trello, session, card, wanted):
-    """Put LAPTOP_ONLY on the card, or take it off, so it says what this park needs."""
-    found = trello.trello_request("GET", f"/cards/{card}", session, params={"fields": "idBoard,labels"})
-    worn = next((label["id"] for label in found["labels"] if label["name"] == LAPTOP_ONLY), None)
-    if wanted and not worn:
-        trello.ensure_labels_exist(found["idBoard"], {LAPTOP_ONLY: {"color": "black"}}, session)
-        label = next(l for l in trello.get_board_labels(found["idBoard"], session) if l["name"] == LAPTOP_ONLY)
-        trello.add_label_to_card(card, label["id"], session)
-    elif worn and not wanted:
-        trello.remove_label_from_card(card, worn, session)
-
-
-def park(desc, due, board=None, name=None, card=None, list_name=None, laptop_only=False):
+def park(desc, due, board=None, name=None, card=None, list_name=None):
     """Defer work until `due`: on the existing `card` (Start moved, `desc` added as a dated comment), else
-    on a new card `name` on `board` carrying `desc`. `laptop_only` when the work waits for a step that
-    needs Russell's own computer."""
+    on a new card `name` on `board` carrying `desc`."""
     trello = load_trello()
     session = trello.get_trello_session()
     start = due.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -264,7 +247,7 @@ def park(desc, due, board=None, name=None, card=None, list_name=None, laptop_onl
         stamp = local_now().strftime("%Y-%m-%d %H:%M %Z")
         # The comment lands first, so a card is never deferred without its note.
         trello.add_comment(card, f"Parked, {stamp}\n\n{desc}", session)
-        parked = trello.update_card(card, {"start": start}, session)
+        url = trello.update_card(card, {"start": start}, session)["shortUrl"]
     else:
         lists = trello.get_board_lists(board, session)
         wanted = (list_name,) if list_name else PARK_LISTS
@@ -273,12 +256,8 @@ def park(desc, due, board=None, name=None, card=None, list_name=None, laptop_onl
             sys.exit(f"modes: no list named {' or '.join(wanted)} on that board. Pass --list with one of: "
                      + ", ".join(lst["name"] for lst in lists))
         new = {"title": name, "description": desc, "start": start}
-        parked = trello.create_card(target["id"], new, session)
-    try:
-        label_laptop_only(trello, session, card or parked["id"], laptop_only)
-    except Exception as e:  # the card is parked either way
-        print(f"modes: could not set the {LAPTOP_ONLY} label: {e}")
-    print(f"parked: {parked['shortUrl']} - starts {due.astimezone().strftime('%Y-%m-%d %H:%M %Z')}.")
+        url = trello.create_card(target["id"], new, session)["shortUrl"]
+    print(f"parked: {url} - starts {due.astimezone().strftime('%Y-%m-%d %H:%M %Z')}.")
 
 
 def print_status(modes, problems):
@@ -333,8 +312,7 @@ def main(argv=None):
             (modes[name].returns(now) for name in a.mode), default=now + PARK_FOR)
         with open(a.desc_file, encoding="utf-8") as f:
             desc = f.read().strip()
-        park(desc, due, board=a.board, name=a.name, card=a.card, list_name=a.list_name,
-             laptop_only=any(modes[name].judges == "step" for name in a.mode))
+        park(desc, due, board=a.board, name=a.name, card=a.card, list_name=a.list_name)
     return 0
 
 

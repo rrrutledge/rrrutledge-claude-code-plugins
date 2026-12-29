@@ -129,9 +129,8 @@ It asks another computer over SSH to run the same drainer code at this computer'
 - **Where a new worker opens** (`place` in `dispatch_pass`): here, when a slot is free and this computer's CPU is under `BUSY_CPU`; else on another computer that has room; else here when a slot is free; else it waits.
   An auto-handle item opens here rather than wait.
   A computer has room when it is under `max_sessions`, its CPU is at most `ROOM_CPU`, `ROOM_MEMORY_GB` of physical and of commit memory are free, and no launch there is unfinished, so it takes one new worker at a time.
-  It takes no item from its `skip_sources`, and none its provider marks `needsThisComputer`: a crashed session, whose history is here, and a Trello card wearing `Laptop only`, which session-mgr's `modes.py park` puts on work waiting for a step at Russell's own computer.
+  It takes no item from its `skip_sources`, and none its provider marks `needsThisComputer`: a crashed session, whose history is here.
 - **A follow-up finds its worker**, on whichever computer that is, and waits while that computer leaves the pass's status request unanswered or is within `REFUSED_FOR` of a failed launch.
-  One marked `needsThisComputer` opens its own worker here.
 - **A launch on another computer** carries the item's files and its acknowledgement ledger entries, and runs in that computer's signed-in desktop through the same `spawn_worker`.
   Its launch id makes it safe to send twice.
   When the answer is lost, the in-flight record keeps the item held, and later passes send the same request again.

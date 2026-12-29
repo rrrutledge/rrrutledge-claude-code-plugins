@@ -71,8 +71,7 @@ def test_referral_label_held_out_of_contacts():
     print("test: the Referral label is not misread as a contact name")
     prov = adapter_mod.Provider.__new__(adapter_mod.Provider)
     prov.channels, prov.features, prov.status_labels = set(), set(), {"blocked", "waiting"}
-    _, _, contacts, _ = prov._classify_labels(card(labels=[{"name": "🤝 Referral"}, {"name": "Laptop only"},
-                                                           {"name": "Dana Whitfield"}]))
+    _, _, contacts, _ = prov._classify_labels(card(labels=[{"name": "🤝 Referral"}, {"name": "Dana Whitfield"}]))
     check("Referral held out; a real person stays a contact", contacts == ["Dana Whitfield"], contacts)
 
 
