@@ -60,7 +60,7 @@ A code emailed to a mailbox under **Readable mailboxes** is fetched, not returne
 **Screenshots with every button request.**
 In the same turn that a session reports a form staged, or asks the user to approve or press a button on a form the run has filled any of, the user gets screenshots of that form.
 This covers every button on such a form, whether or not pressing it is irreversible.
-The screenshots show every filled field; take them per **Screenshots for the User's Phone**.
+The screenshots show every filled field, and a value the run keeps out of them is covered per **Redacted Screenshots**; take them per **Screenshots for the User's Phone**.
 The screenshots carry the user's personal details, so the session talking to the user sends them to the user alone with `SendUserFile` (display `render`), ahead of any prompt that waits for an answer, and sends fresh ones whenever the form changes.
 Every file the form uploads or attaches goes in that same `SendUserFile` call, so the user reviews all the input together, and goes again when the file changes.
 A run inside a subagent returns the paths of the screenshots and files to the session above it; a session without `SendUserFile` gives each image's path, and opens each other file and gives its path.
@@ -697,6 +697,11 @@ Take one image per problem, and Read each before handing it over to confirm the 
 A full-page screenshot of a long form is unreadable on a phone.
 For a form, pass `{ selector: 'form' }` (or the selector of the element wrapping it) so the images hold just the form's fields.
 Send every image it returns, in order, and Read each first to confirm it shows the fields it should.
+
+**Redacted Screenshots** - Hide a sensitive value from a screenshot by taking it inside `withRedactions(page, targets, capture)` from `browser-chauffeur-helpers`, so the value sits under a black box that reads as your redaction.
+`capture` is any screenshot call, the ones above included (aim `captureEvidence` outside the covered targets), and each target is `{ text }` or `{ selector }` (HELPERS.md says what each covers).
+Keep a secret out of the script file: target it by `selector`, or by a `text` the script reads from the page.
+Target only the values the run keeps out of the image, so the user can review everything else, and Read each image to confirm every one is covered.
 
 **Virtualized Grid Scrolling** - To render off-screen rows in a virtualized grid/list (Vaadin Grid, react-window, ag-grid, and similar - they mount only visible rows and recycle DOM nodes as you scroll), call the component's own scroll-to API directly via `page.evaluate()`: `grid.scrollToIndex(n)` for Vaadin Grid, or the analogous method on whichever virtualization library the page uses. Verify the target content actually appears in `document.body.innerText` afterward before moving on. Scroll, locate the row's control, and click it with a locator all in the same script run - a virtualized grid's scroll position and recycled row contents can shift between runs, so measuring a position in one script and clicking it in the next can land on a different row than intended. When the resulting action is destructive or hard to undo, read back its confirmation dialog (or resulting state) to confirm it names the item you meant before proceeding.
 
