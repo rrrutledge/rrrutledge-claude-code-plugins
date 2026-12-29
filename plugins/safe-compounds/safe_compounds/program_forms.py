@@ -520,8 +520,9 @@ def _kill_ok(args):
 def _is_own_bash_pid(target):
     if not target.isdigit():
         return False
-    windows_pid = procs.windows_pid_for_bash_pid(int(target))
-    return windows_pid is not None and procs.is_own_descendant(windows_pid)
+    table = procs.git_bash_processes()
+    entry = table.get(int(target))
+    return entry is not None and procs.is_own_descendant(entry[1], bash_table=table)
 
 
 # -------------------------------------------------------------- fsutil --------

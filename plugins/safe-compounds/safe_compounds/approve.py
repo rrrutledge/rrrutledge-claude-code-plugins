@@ -13,7 +13,7 @@ from .paths import (
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
-    check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
+    check_batch_segment, check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
     classify_interpreter_call, is_env_chdir_safe,
     is_unread_script_call,
 )
@@ -178,6 +178,8 @@ def leaves_test_files_alone(seg):
 # file sits doesn't decide whether it's safe. Matched case-sensitively, as the
 # script dispatch in is_segment_trusted does.
 CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
+# Batch files, whose contents are checked too. Windows runs them in any letter case.
+BATCH_SUFFIXES = ('.cmd', '.bat')
 # Suffixes that mark the word after an interpreter as a script file.
 SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 
@@ -217,7 +219,7 @@ def runs_unvetted_copy(seg):
     token = command_token(seg)
     if '/' not in token and '\\' not in token:
         return False
-    if token.endswith(CONTENT_CHECKED_SUFFIXES):
+    if token.endswith(CONTENT_CHECKED_SUFFIXES) or token.lower().endswith(BATCH_SUFFIXES):
         return False
     return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(token))
 
@@ -689,11 +691,10 @@ def _is_written_segment_trusted(seg, trusted):
     if is_help_request(seg):
         return True
 
-    if word.lower().endswith(('.cmd', '.bat')):
-        # A batch file can hide what it runs behind & chains, %-expansion and
-        # call, so it always goes to a manual prompt. A scratch one Claude
-        # wrote is blocked earlier with a rewrite-in-Python message.
-        return False
+    if word.lower().endswith(BATCH_SUFFIXES):
+        # A scratch one Claude wrote is blocked earlier with a rewrite-in-Python message.
+        # One named for a cloud CLI forwards to a live system, so it prompts.
+        return not cloud_tool_name(word) and check_batch_segment(seg)
 
     # Ahead of every name-trust path below, so a configured name is judged by
     # the tool's subcommand rules, and a wrapper by what it runs, behind a
