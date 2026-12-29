@@ -9,7 +9,7 @@ import os
 import re
 import shlex
 
-from .paths import MAX_MATCHES, convert_msys_path_to_windows, is_in_trusted_location, local_script_path
+from .paths import MAX_MATCHES, convert_msys_path_to_windows, is_in_trusted_location, local_script_path, on_another_computer
 from .shell import WILDCARDS, bash_words, raw_words, shell_tokenize, unmark_wildcards
 
 # Quoting, expansions, other pattern forms, operators, and assignments all change
@@ -34,10 +34,11 @@ def trusted_matches(pattern, recursive=False):
     and every one is in a trusted location (paths.is_in_trusted_location, which
     follows links). None otherwise, and for a pattern this can't read the way
     its caller will: a `{`, a `[` outside a plain class (_CLASS), or a wildcard
-    in a name starting with a dot, which could match `..`. Without `recursive`, a match
+    in a name starting with a dot, which could match `..`. None too for a command on another
+    computer, where other files match. Without `recursive`, a match
     must agree in case too, since bash's matching is case-sensitive where Windows' is not. `recursive` makes `**` span folders, as node
     reads it; bash without globstar reads it as `*`."""
-    if '{' in pattern or '[' in _CLASS.sub('', pattern):
+    if on_another_computer() or '{' in pattern or '[' in _CLASS.sub('', pattern):
         return None
     if any(part.startswith('.') and has_wildcard(part) for part in pattern.replace('\\', '/').split('/')):
         return None

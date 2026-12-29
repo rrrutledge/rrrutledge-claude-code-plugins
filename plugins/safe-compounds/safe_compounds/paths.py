@@ -225,8 +225,16 @@ def is_in_git_repo(path):
         return False
 
 
+def on_another_computer():
+    """True when the command being judged runs on another computer over ssh
+    (ssh_hosts.py lists the proofs that then fail)."""
+    return os.environ.get('SAFE_COMPOUNDS_REMOTE') == '1'
+
+
 def is_path_within_cwd(path, keep_last=False):
     """True if `path` is within (or equal to) CLAUDE_CWD."""
+    if on_another_computer():
+        return False
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     return path_under(path, cwd, keep_last=keep_last)
 
@@ -577,8 +585,11 @@ def session_wrote_these_bytes(path):
     Write call of this session's put there, so a delete can be undone by
     writing it again from the transcript. The session's transcript and its
     subagents' are read, and only a Write with a result there that isn't an
-    error counts."""
+    error counts. A file on another computer never passes, since only this
+    computer's copy can be read."""
     from .prompts import current_call
+    if on_another_computer():
+        return False
     transcript = current_call().get('transcript_path')
     place = one_place(path, keep_last=True)
     if not transcript or not place or os.path.islink(place) or not os.path.isfile(place):
@@ -739,8 +750,9 @@ def names_scratch_file(path):
 
 def scratch_text(path):
     """The text of a `.tmp` file a command is to send to a server, or None for
-    any other file, whose content could be anything on disk."""
-    return read_script_file(path) if names_scratch_file(path) else None
+    any other file, whose content could be anything on disk, a file on another
+    computer included."""
+    return read_script_file(path) if names_scratch_file(path) and not on_another_computer() else None
 
 
 def system_temp_roots():

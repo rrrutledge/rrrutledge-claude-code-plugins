@@ -14,6 +14,8 @@ covers the call that turns into a request for two calls.
 import os
 import re
 
+from .paths import on_another_computer
+
 _HCL_SUFFIXES = ('.tftest.hcl', '.tofutest.hcl')
 _JSON_SUFFIXES = ('.tftest.json', '.tofutest.json')
 
@@ -126,7 +128,7 @@ def _every_run_plans(text):
 def every_run_plans(folders):
     """True when nothing can have changed the files and every test file directly
     in `folders` is one whose `run` blocks all plan. A missing folder holds none."""
-    if _may_change:
+    if _may_change or on_another_computer():
         return False
     try:
         for folder in folders:
