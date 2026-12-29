@@ -3,8 +3,8 @@ bg_session.spawn_bg, for every caller that isn't Python importing it: a handoff 
 interactive session, a scheduled script's worker, a resume-on-completion.
 
 Every session gets the same launch: Remote Control on (reachable from claude.ai/code and the phone),
-manual permission mode, the same disallowed tools, a clean top-level identity, and the current Claude
-account. Nothing opens a Windows Terminal tab.
+manual permission mode, the same disallowed tools, a clean top-level identity, and a Claude account
+picked by the rule under --account below. Nothing opens a Windows Terminal tab.
 
 Three ways to seed the session, all keeping the prose on disk so quotes and metacharacters never reach
 the command line:
@@ -22,6 +22,15 @@ Usage (via the Bash tool):
         --cwd "<repo dir>" --brief "<repo dir>/.tmp/handoff-<slug>.md" --model sonnet
     python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --resume <session guid> \
         --cwd "<its cwd>"
+
+--account NAME (fresh launches only) runs the session on the account registered under NAME in
+~/.claude/session-mgr/account-names.json, `{"NAME": "~/.claude-<name>"}`. Keep the account's
+folder in the home folder under a `.claude-` name, where the past-session search tools look. A name nobody registered runs on the general
+account, with a printed note. Without it, a launch from inside a session on a named account
+stays on that account, and any other runs on the general account. A resume
+runs where bg_session._resume_account says: a named account's session always on that account. Taking a name out of
+that file sends new work to the general account, and the sessions that name's account holds then resume
+on the general account too, moving their history with them.
 
 --worker-of <job folder> (fresh launches only) makes the session a worker of a coordinator: a copy of
 the seed file with the worker contract appended is written into the job folder and used as the seed,
@@ -170,7 +179,7 @@ When the result file is written, run this without waiting for anyone:
 """
 
 
-def _worker_seed_file(folder, slug, anchor, job):
+def _worker_seed_file(folder, slug, anchor, job, account):
     """A copy of the brief or prompt file with the before-you-start section and the worker contract
     appended, written into the job folder beside the worker's result so the original stays untouched
     for the coordinator's next worker. Returns the copy's path."""
@@ -182,7 +191,7 @@ def _worker_seed_file(folder, slug, anchor, job):
     path = os.path.join(folder, f"{slug}.brief.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(body)
-    add_duplicate_check(path, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    add_duplicate_check(path, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"), account=account)
     with open(path, "a", encoding="utf-8") as f:
         f.write(contract)
     return path
@@ -230,6 +239,9 @@ def main(argv=None):
     ap.add_argument("--report-file", help="with --resume and --prompt-file: a report to append to the "
                     "prompt file first, deleted once the launch succeeds (the command --resume-me builds names it)")
     ap.add_argument("--model", help="model alias (opus/sonnet), per the handoffs skill's model-choice rule")
+    ap.add_argument("--account", metavar="NAME",
+                    help="run a fresh launch on the account registered under NAME; without it, a session on "
+                         "a named account launches there and anything else on the general account")
     ap.add_argument("--worker-of", metavar="JOB_FOLDER",
                     help="launch this session as a worker of the coordinator whose job folder "
                          "(holding job.json) this is: appends the worker contract to the seed file "
@@ -254,6 +266,13 @@ def main(argv=None):
     if a.work and a.resume:
         print("ensure-session: --work names a fresh launch's work; a resume carries on its own.")
         return 1
+    if a.account is not None and a.resume:
+        print("ensure-session: --account picks a fresh launch's account; a resume's follows from the account "
+              "holding the session.")
+        return 1
+    if a.account is None and os.environ.get("CLAUDE_CODE_SESSION_ID"):  # a handoff stays on its parent's account
+        a.account = bg_session.account_name(os.environ.get("CLAUDE_CONFIG_DIR"))
+    a.account = a.account or bg_session.GENERAL
     note = None
     if a.note:
         if not a.work or a.resume_me or a.worker_of:
@@ -302,7 +321,7 @@ def main(argv=None):
             print("ensure-session: --resume-me runs from inside the launching session via the Bash tool, "
                   "so $CLAUDE_CODE_SESSION_ID names the session to resume; it is not set here.")
             return 1
-        add_duplicate_check(brief, parent_id=launcher_id)
+        add_duplicate_check(brief, parent_id=launcher_id, account=a.account)
         resume_me = _append_resume_me(brief, launcher_id, os.getcwd(), name)
         if not resume_me:
             print("ensure-session: --resume-me could not locate ensure-session.py to build the resume command.")
@@ -320,7 +339,7 @@ def main(argv=None):
             print(f"ensure-session: no readable job.json in {folder} ({e}).")
             return 1
         slug = worker_job.unique_slug(job, a.title or summary)
-        seed_file = _worker_seed_file(folder, slug, anchor, job)
+        seed_file = _worker_seed_file(folder, slug, anchor, job, a.account)
         if brief:
             brief = seed_file
         else:
@@ -330,7 +349,7 @@ def main(argv=None):
         _add_report(prompt_file, a.report_file)
     short_id, receipt = ensure_session(cwd=a.cwd, model=a.model, name=name, brief=brief,
                                prompt_file=prompt_file, lead=summary, resume=a.resume,
-                               work=a.work, note=note)
+                               work=a.work, note=note, account=a.account)
     if short_id == bg_session.HANDED:
         print(f"Handed to the running session {receipt}, which already holds this work; nothing was launched.")
         return 3

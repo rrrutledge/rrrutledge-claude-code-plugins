@@ -49,7 +49,7 @@ bg_session.session_address = lambda ident, agents: (
     (f"pipe-{ident}", None) if ident in live and ident not in mute else None)
 bg_session.send_note = lambda address, note, cwd: sent.append((address[0], note)) or deliver[0]
 bg_session.spawn_bg = lambda seed, model, cwd, name, **k: spawned.append(name) or NEW
-bg_session.add_duplicate_check = lambda path, parent_id=None: None
+bg_session.add_duplicate_check = lambda path, parent_id=None, account=None: None
 bg_session.write_receipt = lambda anchor, short_id: short_id
 bg_session.WORK_STARTING = datetime.timedelta(0)  # a launch is past starting at once, except where a test says
 

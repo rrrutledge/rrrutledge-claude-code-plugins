@@ -9,7 +9,7 @@ call is made. The caller told to wait keeps the work, and launching stays with i
 
 The command line asks about one session as it is about to launch, for a scheduled script outside this plugin:
 
-    python opening.py ask --repo <project> --title <text> --prompt-file <path>
+    python opening.py ask --repo <project> --title <text> --prompt-file <path> [--account <name>]
 
 It exits 0 when the session may open, 3 when a mode's test says it waits, and 4 when the work could not be
 judged, so it waits and the script can report a failure. Any other exit is a failure to ask.
@@ -23,7 +23,7 @@ from datetime import datetime
 import headless
 import pending
 from drainer_config import ensure_main_worktree, read_config
-from provider_base import modes as session_modes, received_dt
+from provider_base import GENERAL, item_account, modes as session_modes, received_dt, registered
 
 WAITS = 3
 UNJUDGED = 4
@@ -49,22 +49,23 @@ def _asking(mode):
     return f"{mode.version} {window and window[0].isoformat()}"
 
 
-def _judge(mode, items, describe, cfg, repo, keep=lambda item, verdict: None):
-    """Ask `mode`'s test of each item, one call each, on `describe(item)`. Returns `{item id: verdict}`, less
-    the ones that couldn't be judged. `keep` gets each verdict as it comes back, on the call's thread."""
+def _judge(mode, items, describe, cfg, repo, account_of, keep=lambda item, verdict: None):
+    """Ask `mode`'s test of each item, one call each, on `describe(item)` and the account `account_of(item)`
+    names. Returns `{item id: verdict}`, less the ones that couldn't be judged. `keep` gets each verdict as it
+    comes back, on the call's thread."""
     breaker = headless.UsageBreaker(cfg["runtime_dir"])
     now = datetime.now().astimezone()
     breaker.check(now)
     asking = _asking(mode)
 
-    def call(item, brain_file):
+    def call(item, brain_file, login):
         iid = item["_id"]
         try:
             work = json.dumps({"today": now.strftime("%A, %B %d, %Y"), **describe(item)}, indent=2)
         except Exception as e:
             raise headless.Unavailable(f"{iid}: its text could not be read: {e}")
         reply = headless.ask(iid, f"{mode.name} mode", f"## The work (JSON)\n{work}\n", brain_file,
-                             cfg["triage_model"], repo, cfg["background_config_dir"] or None)
+                             cfg["triage_model"], repo, login)
         answer = headless.json_object(reply, iid, f"{mode.name} mode")
         if not isinstance(answer.get("fits"), bool):
             raise headless.Unavailable(f"{iid}: {mode.name} mode call returned no verdict:\n{reply[:400]}")
@@ -72,9 +73,13 @@ def _judge(mode, items, describe, cfg, repo, keep=lambda item, verdict: None):
         keep(item, verdict)
         return verdict
 
-    return headless.run_per_item(items, lambda: f"{INSTRUCTIONS}\n\n## The mode's test\n{mode.test}\n", call,
-                                 f"{mode.name}-mode", "it waits, and the next cycle asks again.", breaker,
-                                 cfg["runtime_dir"])[0]
+    def run(group, login, group_breaker):
+        return headless.run_per_item(group, lambda: f"{INSTRUCTIONS}\n\n## The mode's test\n{mode.test}\n",
+                                     lambda item, brain_file: call(item, brain_file, login),
+                                     f"{mode.name}-mode", "it waits, and the next cycle asks again.",
+                                     group_breaker, cfg["runtime_dir"])
+
+    return headless.run_by_account(items, account_of, cfg["background_config_dir"] or None, breaker, run)[0]
 
 
 # ---------------------------------------------------------------------------- items on the pending list
@@ -108,8 +113,8 @@ def judge_pending(items, providers, cfg, repo):
                 if it["_source"] in providers and not _verdict(it, mode) and not _needs_no_answer(it, mode)]
         if not todo:
             continue
-        verdicts = _judge(mode, todo, describe, cfg, repo, keep=lambda it, verdict: pending.put_mode_verdict(
-            cfg["runtime_dir"], it, mode.name, verdict))
+        verdicts = _judge(mode, todo, describe, cfg, repo, lambda it: item_account(it, providers[it["_source"]]),
+                          keep=lambda it, verdict: pending.put_mode_verdict(cfg["runtime_dir"], it, mode.name, verdict))
         print(f"{mode.name} mode: judged {len(verdicts)} of {len(todo)} pending item(s), "
               f"{sum(v['fits'] for v in verdicts.values())} fit.")
 
@@ -126,11 +131,12 @@ def held_by(item, modes):
 
 # ---------------------------------------------------------------------------- one session
 
-def may_open(title, text, cfg, repo):
+def may_open(title, text, cfg, repo, account=GENERAL):
     """Whether a session called `title`, whose work `text` describes, may open now: True, False when a mode's
-    test says it waits, or None when a mode could not judge it."""
+    test says it waits, or None when a mode could not judge it. The test runs on `account`."""
     for mode in modes_on():
-        verdict = _judge(mode, [{"_id": title}], lambda _: {"subject": title, "text": text}, cfg, repo).get(title)
+        verdict = _judge(mode, [{"_id": title}], lambda _: {"subject": title, "text": text}, cfg, repo,
+                         lambda _: account).get(title)
         if not (verdict and verdict["fits"]):
             why = verdict["reason"] if verdict else "it could not be judged"
             print(f"{title}: waits for {mode.name} mode to end - {why}")
@@ -144,6 +150,7 @@ def main(argv=None):
     ask.add_argument("--repo", required=True, help="the project the drainer runs on, for its models and account")
     ask.add_argument("--title", required=True, help="the session's title")
     ask.add_argument("--prompt-file", required=True, help="the prompt the session would open with")
+    ask.add_argument("--account", default=GENERAL, help="the registered account the session would run on")
     a = ap.parse_args(argv)
     if not modes_on():
         return 0
@@ -151,7 +158,7 @@ def main(argv=None):
         text = f.read()
     repo = os.path.abspath(a.repo)
     cfg = read_config(ensure_main_worktree(repo), runtime_root=repo)
-    return {True: 0, False: WAITS, None: UNJUDGED}[may_open(a.title, text, cfg, repo)]
+    return {True: 0, False: WAITS, None: UNJUDGED}[may_open(a.title, text, cfg, repo, registered(a.account))]
 
 
 if __name__ == "__main__":

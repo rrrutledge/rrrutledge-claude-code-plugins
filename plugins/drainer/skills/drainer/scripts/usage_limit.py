@@ -1,4 +1,4 @@
-"""Recognise a `claude -p` call the background account refused because it is out of usage (or its login
+"""Recognise a `claude -p` call an account refused because it is out of usage (or its login
 lapsed), and work out when a retry can succeed.
 
 When the account can't serve a call, the CLI still returns a normal `--output-format json` envelope: the
@@ -93,7 +93,7 @@ def parse_reset(message, now):
 
 
 def retry_at(kind, message, now):
-    """When the poller should try the background account again: just after the stated reset for a usage
+    """When the poller should try the refusing account again: just after the stated reset for a usage
     limit, otherwise a fixed backoff for its kind."""
     if kind == AUTH:
         return now + AUTH_BACKOFF

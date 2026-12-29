@@ -20,7 +20,7 @@ Drafting the ack, the "deeply personal" call, the "does a short reply fully hand
 the drafts, and presenting the batch stay with the review session (engine/ack-review.md).
 
 CLI (the review session and workers run these):
-    python ack_sweep.py prepare   --repo <repo>                                  # re-check the due list, print the batch
+    python ack_sweep.py prepare   --repo <repo> [--account NAME]                 # re-check the due list, print the account's batch
     python ack_sweep.py send      --repo <repo> --key <k> --draft-id <id> --body-file <the staged body> [--handles]
     python ack_sweep.py skip      --repo <repo> --key <k> [--body-file <f>]
     python ack_sweep.py hand-done --repo <repo> --key <k> [--body-file <the text Russell sent>]
@@ -41,7 +41,7 @@ PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, self_directed,  # noqa: E402
-                           ProviderError, NO_WINDOW, _plugins_root)
+                           ProviderError, NO_WINDOW, _plugins_root, GENERAL, item_account, registered)
 import pending  # noqa: E402
 from business_days import business_hours_between  # noqa: E402
 
@@ -261,6 +261,12 @@ def load_due(runtime_dir):
     return _read_json(os.path.join(runtime_dir, DUE_FILE), {}).get("due") or []
 
 
+def due_account(entry):
+    """The account whose review holds this due entry: the one the sweep stored, or GENERAL once nobody has
+    it registered."""
+    return registered(entry.get("account"))
+
+
 # ---------------------------------------------------------------------------- the daily sweep
 
 def _public_item(item):
@@ -279,7 +285,7 @@ def apply_held_verdict(runtime_dir, item):
     entry = pending.get(runtime_dir, item["_source"], item["_id"])
     if not entry:
         return False
-    for k in ("_bucket", "_sender", "_chaser", "_screen"):
+    for k in ("_bucket", "_sender", "_chaser", "_screen", "_account"):
         if k in entry:
             item[k] = entry[k]
     return True
@@ -396,12 +402,13 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
             "link": info.get("link") or "", "hasDraft": bool(info.get("hasDraft")),
             "sendPath": "by-hand" if relay else "api",
             "received": target.get("received"), "item": _public_item(target), "covers": [],
+            **({"account": account} if (account := item_account(target, p)) else {}),
         })
 
-    # One ack per person per batch, on their most recent waiting thread; the rest ride along as covered.
+    # One ack per person per account's batch, on their most recent waiting thread; the rest ride along as covered.
     by_person = {}
     for c in candidates:
-        by_person.setdefault(c["correspondent"] or c["key"], []).append(c)
+        by_person.setdefault((c.get("account"), c["correspondent"] or c["key"]), []).append(c)
     due = []
     for group in by_person.values():
         group.sort(key=lambda c: c.get("received") or "", reverse=True)
@@ -514,9 +521,10 @@ def record_outcome(*args):
 
 
 def ledger_set(runtime_dir, key, entry):
-    tmp = os.path.join(runtime_dir, "ack-ledger-entry.tmp.json")
+    tmp = os.path.join(runtime_dir, f"ack-ledger-entry.{os.getpid()}.tmp.json")  # each account's review writes its own
     _write_json(tmp, entry)
     res = run_node([SEEN_STATE, "ack-set", runtime_dir, key, tmp])
+    os.remove(tmp)
     if res.returncode != 0:
         raise ProviderError(f"ledger write failed for {key}: {res.stderr.strip()[:300]}", kind="config")
 
@@ -578,7 +586,8 @@ class Review:
             def title(sid):
                 return ((poller.live_agent(sid, agents) or {}).get("name") or paused_names.get(sid) or sid).strip()
 
-            holders = {key: title(holder) for key, (holder, _) in poller.open_conversations(agents).items()}
+            holders = {poller.conversation_of(key): title(holder)
+                       for key, (holder, _) in poller.open_conversations(agents).items()}
             # A paused session holds its own conversation; only a live one holds the person's others too.
             for hits, rec in poller._worker_items(self.runtime_dir, live):
                 if rec.get("batch"):
@@ -609,7 +618,7 @@ class Review:
         current = max(waiting, key=lambda it: it.get("received") or "")
         prior = entry.get("item") or {}
         if current["_id"] == p.stable_id(prior):  # recomputed, so an entry stored under an old id still matches
-            for k in ("_bucket", "_kind", "_sender", "_chaser", "_screen", "_complexity"):
+            for k in ("_bucket", "_kind", "_sender", "_chaser", "_screen", "_complexity", "_account"):
                 if k in prior:
                     current[k] = prior[k]
         elif not current.get("_dispatched") and not apply_held_verdict(self.runtime_dir, current):
@@ -651,9 +660,13 @@ def _waited(hours):
     return f"{hours / 24:.1f} business days"
 
 
-def cmd_prepare(review):
+def cmd_prepare(review, account=GENERAL):
+    """Re-check and print `account`'s due entries, each numbered by its place in the whole due list, so two
+    accounts' reviews never name their draft files the same."""
     out = []
     for n, entry in enumerate(load_due(review.runtime_dir), 1):
+        if due_account(entry) != account:
+            continue
         current, reason, info = review.recheck(entry)
         row = {"n": n, "key": entry["key"], "source": entry["source"], "from": entry.get("from"),
                "subject": entry.get("subject"), "waited": _waited(entry.get("businessHours") or 0),
@@ -799,12 +812,13 @@ def main():
     ap.add_argument("--draft-id")
     ap.add_argument("--handles", action="store_true")
     ap.add_argument("--item")
+    ap.add_argument("--account", default=GENERAL, help="with prepare: the named account whose batch to print")
     args = ap.parse_args()
     if args.command == "lookup":
         return cmd_lookup(args.repo, args.item)
     review = Review(args.repo)
     if args.command == "prepare":
-        return cmd_prepare(review)
+        return cmd_prepare(review, registered(args.account))
     if not args.key:
         raise SystemExit(f"{args.command} needs --key")
     if args.command == "send":

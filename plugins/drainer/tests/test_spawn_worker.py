@@ -44,7 +44,7 @@ def spawn(triage, config_repo, bg_id="abc123ef", agents=(), kind=None):
     (error, prompt, summary_exists, calls, receipt)."""
     calls = []
 
-    def fake_spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
+    def fake_spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False, account=None):
         calls.append({"seed": seed, "model": model, "cwd": cwd, "name": name, "scratch_only": scratch_only})
         return bg_id
 

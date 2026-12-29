@@ -1,5 +1,6 @@
-"""The drainer's headless AI calls: one tool-less `claude -p` call per item, text in and text out, on the
-background account when one is configured. Callers supply the prompts and read the replies."""
+"""The drainer's headless AI calls: one tool-less `claude -p` call per item, text in and text out. A call for
+an item routed to a named account runs on that account, and any other on the background account when one is
+configured. Callers supply the prompts and read the replies."""
 import contextlib
 import glob
 import json
@@ -8,12 +9,17 @@ import re
 import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-import usage_limit  # recognises the background account refusing a call, and when to retry
-from provider_base import NO_WINDOW, ONE_SHOT_CACHE_FLAGS, remove_older_than, run_subprocess_bounded, write_json_atomic
+import usage_limit  # recognises an account refusing a call, and when to retry
+from provider_base import (GENERAL, NO_WINDOW, ONE_SHOT_CACHE_FLAGS, account_names, remove_older_than,
+                           run_subprocess_bounded, slug, write_json_atomic)
 
-BACKOFF_FILE = "background-backoff.json"
+BACKOFF_FILE = "background-backoff.json"  # a named account's own file adds its name
+# How long one answer to "can this account serve a call" holds, and how long to wait for it: the caller
+# holds the dispatch lock meanwhile.
+CHECK_EVERY = timedelta(minutes=5)
+CHECK_TIMEOUT = 60
 PARALLEL_CALLS = 5  # concurrency cap for the per-item calls after the first (cache-priming) one
 CALL_TIMEOUT = 420
 # Every call is pure text-in / text-out, so it runs with no settings sources and no built-in tools at all,
@@ -30,7 +36,7 @@ class Unavailable(Exception):
 
 
 class UsageLimitReached(Unavailable):
-    """The background account refused the call outright: it is out of usage, or its login lapsed. Unlike
+    """The account refused the call outright: it is out of usage, or its login lapsed. Unlike
     any other Unavailable this is not about one item - every further call would be refused too - so
     the batch runner stops launching calls, and `retry_at` says when the account can next serve one."""
 
@@ -43,25 +49,79 @@ class _BreakerSkip(Unavailable):
     """An item whose call was never launched because the breaker tripped earlier in the cycle."""
 
 
-# When the background account is out of usage (or its login lapsed) every call comes back refused, and
+# When an account is out of usage (or its login lapsed) every call on it comes back refused, and
 # retrying each held item every cycle only burns the calls that would have succeeded once the account is
 # back. The first refusal in a cycle trips this breaker: the cycle's remaining calls are skipped, and the
 # time the account can next serve a call is persisted so later cycles skip the AI step outright until then
 # (the first call after that time probes whether it is back).
 
 class UsageBreaker:
-    def __init__(self, runtime_dir=None, persist=True):
-        self.path = os.path.join(runtime_dir, BACKOFF_FILE) if runtime_dir else None
+    """One account's breaker: the background account's, or the one registered as `account`."""
+
+    def __init__(self, runtime_dir=None, persist=True, account=GENERAL):
+        root, ext = os.path.splitext(BACKOFF_FILE)
+        self.runtime_dir, self.account = runtime_dir, account
+        self.label = f"the '{account}' account" if account else "background account"
+        self.path = (os.path.join(runtime_dir, f"{root}-{slug(account, 60)}{ext}" if account else BACKOFF_FILE)
+                     if runtime_dir else None)
         self.persist = persist and self.path is not None
         self.tripped = False  # True once the AI step must be skipped this cycle
         self.until = None
         self.kind = None
+        self.checked = None  # when can_serve last got an answer
+        self._others = {}
+        self._load()
+
+    def _load(self):
+        """Take on the state saved in the breaker's file, when there is any."""
         try:
             with open(self.path, encoding="utf-8") as f:
                 state = json.load(f)
-            self.until, self.kind = datetime.fromisoformat(state["until"]), state.get("kind")
-        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            if state.get("until"):
+                self.until, self.kind = datetime.fromisoformat(state["until"]), state.get("kind")
+            if state.get("checked_ts"):
+                self.checked = datetime.fromisoformat(state["checked_ts"])
+        except (OSError, TypeError, ValueError, AttributeError):
             pass
+
+    def for_account(self, account):
+        """The breaker of `account`, one per account for as long as this one lives, so the cycle's steps
+        share it. Its persisted backoff is already checked."""
+        if account == self.account:
+            return self
+        if account not in self._others:
+            self._others[account] = UsageBreaker(self.runtime_dir, self.persist, account)
+            self._others[account].check(datetime.now(timezone.utc))
+        return self._others[account]
+
+    def can_serve(self, config_dir, cwd):
+        """Whether this account can take work now: False while it is backed off, else asked with one tiny
+        call, whose answer holds for CHECK_EVERY. A refusal trips the breaker. A call that fails any other
+        way says nothing about usage, so the work goes ahead.
+
+        Work that opens without an AI call of its own (a Trello card, an item judged earlier) would
+        otherwise launch sessions onto an account that is out of usage."""
+        now = datetime.now(timezone.utc)
+        if self.tripped or self.check(now):
+            return False
+        if self.checked and now - self.checked < CHECK_EVERY:
+            return True
+        try:
+            with _brain_file("Reply with OK.", "usage", self.runtime_dir) as brain_file:
+                ask(self.label, "usage", "OK?", brain_file, "haiku", cwd, config_dir, timeout=CHECK_TIMEOUT)
+        except UsageLimitReached as e:
+            self.trip(e.kind, e.retry_at, str(e))
+            print(f"{e} - its work waits until {local_time_str(e.retry_at)}.")
+            return False
+        except Unavailable as e:
+            print(f"{e} - its work goes ahead.")
+        self._load()
+        if self.check(now):  # another process met a refusal while this call ran; its saved backoff stands
+            return False
+        self.checked = now
+        if self.persist:
+            write_json_atomic(self.path, {"checked_ts": now.isoformat()})
+        return True
 
     def check(self, now):
         """The time a persisted backoff still runs until (and trips the breaker), or None once it has passed."""
@@ -82,7 +142,7 @@ def local_time_str(when):
     return when.astimezone().strftime("%b %d %I:%M %p %Z").replace(" 0", " ")
 
 
-def ask(item_id, what, prompt, brain_file, model, cwd, config_dir=None):
+def ask(item_id, what, prompt, brain_file, model, cwd, config_dir=None, timeout=CALL_TIMEOUT):
     """One call: `brain_file` as its system prompt, `prompt` on stdin. Returns the model's reply text, or
     raises Unavailable. `what` names the kind of call in its errors.
 
@@ -92,13 +152,13 @@ def ask(item_id, what, prompt, brain_file, model, cwd, config_dir=None):
     try:
         res = run_subprocess_bounded(
             [shutil.which("claude") or "claude", "-p", "--model", model, *FLAGS, "--system-prompt-file", brain_file],
-            input=prompt, timeout=CALL_TIMEOUT, cwd=cwd, env=env,
+            input=prompt, timeout=timeout, cwd=cwd, env=env,
             creationflags=NO_WINDOW,  # no console flash under pythonw
         )
     except OSError as e:
         raise Unavailable(f"{item_id}: couldn't launch the {what} call: {e}")
     if getattr(res, "timed_out", False):
-        raise Unavailable(f"{item_id}: {what} call timed out after {CALL_TIMEOUT}s (likely a network drop)")
+        raise Unavailable(f"{item_id}: {what} call timed out after {timeout}s (likely a network drop)")
     # Ahead of the exit-code check because a refusal arrives either way: as an is_error envelope on a zero
     # exit, or on stderr with a nonzero one.
     refused = usage_limit.detect(res.stdout, res.stderr)
@@ -151,6 +211,22 @@ def _brain_file(brain, kind, runtime_dir):
             os.remove(path)
 
 
+def run_by_account(items, account_of, config_dir, breaker, run):
+    """Split `items` by the account `account_of(item)` names and call `run(group, config_dir, breaker)` for
+    each group with that account's own login and breaker. The `config_dir` and `breaker` passed in are the
+    background account's, which general items use. Returns the groups' (results, unavailable_ids) merged."""
+    groups = {}
+    for it in items:
+        groups.setdefault(account_of(it), []).append(it)
+    results, unavailable = {}, set()
+    for account, group in groups.items():
+        login = account_names().get(account) if account else config_dir
+        got, missed = run(group, login, breaker.for_account(account))
+        results.update(got)
+        unavailable |= missed
+    return results, unavailable
+
+
 def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, runtime_dir=None):
     """Run `call(item, brain_file)` for every item against one shared brain, the text `make_brain()` returns.
     Returns (results_by_item_id, unavailable_ids).
@@ -176,7 +252,7 @@ def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, r
 
     def guarded(it, brain_file):
         if breaker.tripped:
-            raise _BreakerSkip(f"{it['_id']}: background account backed off")
+            raise _BreakerSkip(f"{it['_id']}: {breaker.label} backed off")
         return call(it, brain_file)
 
     def settle(it, get):
@@ -187,7 +263,7 @@ def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, r
         except UsageLimitReached as e:
             if not breaker.tripped:
                 breaker.trip(e.kind, e.retry_at, str(e))
-                print(f"{label}: {e} - background account backed off until "
+                print(f"{label}: {e} - {breaker.label} backed off until "
                       f"{local_time_str(e.retry_at)}; skipping this cycle's remaining calls.")
             unavailable.add(it["_id"])
         except Unavailable as e:

@@ -197,12 +197,7 @@ class Provider(ProviderBase):
             self.channels = self._list_knob(block, "channels")
             self.features = self._list_knob(block, "features")
         # Boards: the shared registry is authoritative; drainer.local.md's boards block is the fallback.
-        boards = []
-        try:
-            with open(os.path.join(repo, "trello-boards.yaml"), encoding="utf-8") as f:
-                boards = self._parse_registry(f.read())
-        except OSError:
-            pass
+        boards = self._registry(repo)
         if not boards and block:
             boards = self._parse_boards(block)
         if boards:
@@ -213,6 +208,19 @@ class Provider(ProviderBase):
                 b["name"]: {n.lower() for n in b["in_progress_lists"]}
                 for b in boards if b.get("in_progress_lists")}
 
+    def _registry(self, repo):
+        """The boards in `<repo>/trello-boards.yaml`, or [] when there is no repo or file."""
+        try:
+            with open(os.path.join(repo or "", "trello-boards.yaml"), encoding="utf-8") as f:
+                return self._parse_registry(f.read())
+        except OSError:
+            return []
+
+    def account_for(self, item):
+        """The account the card's board names in the registry, else the one the trello block names."""
+        board = next((b for b in self._registry(self.config_repo) if b["id"] == item.get("boardId")), {})
+        return board.get("account") or super().account_for(item)
+
     @staticmethod
     def _parse_registry(text):
         """Parse `<repo>/trello-boards.yaml` - a `boards:` list of board items, each a `- name:` at
@@ -220,13 +228,18 @@ class Provider(ProviderBase):
         keeps the parse robust against deeper nested fields (per-board `purpose`, `template_cards`, …)
         without needing a full YAML library (none ships with the poller's stdlib runtime). The
         optional four-space `initiative:` field is captured as a board's default initiative slug, and the
-        optional four-space inline list `in_progress_lists: [A, B]` as the board's in-progress list names."""
+        optional four-space inline list `in_progress_lists: [A, B]` as the board's in-progress list names.
+        The optional four-space `account:` field names the account the board's cards run on."""
         boards, cur = [], None
         for line in text.splitlines():
             m_name = re.match(r"^  -\s*name\s*:\s*(.+?)\s*$", line)
             m_id = re.match(r"^    id\s*:\s*(.+?)\s*$", line)
             m_init = re.match(r"^    initiative\s*:\s*(.+?)\s*$", line)
             m_prog = re.match(r"^    in_progress_lists\s*:\s*\[(.*)\]\s*$", line)
+            m_acct = re.match(r"^    account\s*:\s*(.+?)\s*(?:#.*)?$", line)
+            if m_acct and cur is not None:
+                cur["account"] = m_acct.group(1).strip().strip('"\'')
+                continue
             if m_prog and cur is not None:
                 cur["in_progress_lists"] = [
                     x.strip().strip('"\'') for x in m_prog.group(1).split(",") if x.strip()]

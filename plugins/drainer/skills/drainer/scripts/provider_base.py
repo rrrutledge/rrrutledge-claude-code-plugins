@@ -57,9 +57,10 @@ def band_rank(it):
             it.get("_referral_band", 0))
 
 
-def spawn_silent(prompt_file, model, cwd):
+def spawn_silent(prompt_file, model, cwd, account=""):
     """Run a Claude worker silently: a one-shot `claude --print` call, not a session, so nothing to
-    reach from the phone and no self-close needed.
+    reach from the phone and no self-close needed. It runs on the registered `account`, or for general
+    work on the account this process has.
 
     `--print` is single-turn non-interactive mode: Claude runs tools, completes the task, and exits.
     For background maintenance tasks (e.g. Teams mark-read) that need no human review.
@@ -69,7 +70,8 @@ def spawn_silent(prompt_file, model, cwd):
         args += ["--model", model]
     args += ONE_SHOT_CACHE_FLAGS
     args.append(prompt_seed(prompt_file))
-    _load_session_mgr("background_process").spawn_background(args, cwd=cwd)
+    login = {"env": {**os.environ, "CLAUDE_CONFIG_DIR": account_names()[account]}} if account else {}
+    _load_session_mgr("background_process").spawn_background(args, cwd=cwd, **login)
 
 
 class ProviderError(Exception):
@@ -468,11 +470,45 @@ write_receipt = bg_session.write_receipt
 prompt_seed = bg_session.prompt_seed
 session_name = bg_session.session_name
 claude_agents = bg_session.claude_agents
+# The accounts session-mgr has registered under a name, `{name: config dir}`, each dedicated to the work
+# routed to it. Every other account is the general pool, GENERAL. A session-mgr from before named accounts
+# has none, so the names in the config wait and all work runs in the general pool.
+NAMED_ACCOUNTS = hasattr(bg_session, "account_names")
+GENERAL = getattr(bg_session, "GENERAL", "")
+
+
+def account_names():
+    return bg_session.account_names() if NAMED_ACCOUNTS else {}
+
+
+def registered(name):
+    """`name` when an account is registered under it, else GENERAL."""
+    return name if isinstance(name, str) and name in account_names() else GENERAL
+
+
+def launch_on(account):
+    """The `account` keyword for a session-mgr call about a launch on `account`, a registered name or GENERAL."""
+    return {"account": account} if NAMED_ACCOUNTS else {}
+
+
+def session_account(session_guid):
+    """The registered account holding a session's transcript, or GENERAL."""
+    return bg_session.session_account(session_guid) if session_guid and account_names() else GENERAL
+
+
+def item_account(item, provider):
+    """The registered account an item's work runs on, or GENERAL: the name its source gives it
+    (ProviderBase.account_for), else the one triage gave it (`_account`)."""
+    if not account_names():
+        return GENERAL
+    return registered((provider.account_for(item) if provider else None) or item.get("_account"))
+
+
 # An older session-mgr has no one-shot cache flags, so those calls keep the default cache.
 ONE_SHOT_CACHE_FLAGS = getattr(bg_session, "ONE_SHOT_CACHE_FLAGS", [])
 # The launch-time duplicate check every launched session gets. The two plugins update separately, so an
 # installed session-mgr older than this builder adds no section rather than breaking every launch.
-duplicate_check_section = getattr(bg_session, "duplicate_check_section", lambda agents, parent_id=None: "")
+duplicate_check_section = getattr(bg_session, "duplicate_check_section", lambda agents, parent_id=None, **_: "")
 # The sessions that closed paused, waiting to be resumed, and every session that may now carry a
 # worker's item: the guid its history continues under, then each session it handed its work to. An
 # older session-mgr records no handoffs, or neither.
@@ -963,6 +999,7 @@ def load_providers(provider_names, search_dirs, cfg=None, on_error=None):
             spec.loader.exec_module(mod)
             prov = mod.Provider()
             if cfg is not None:
+                prov.config_repo = cfg.get("repo")
                 prov.configure(cfg)
             providers.append(prov)
         except ProviderError as e:
@@ -1001,6 +1038,15 @@ class ProviderBase:
     # is left to drain" signal; such a provider is skipped entirely by the barometer (its own listing is
     # never even fetched for the count).
     count_in_backlog = True
+    # The repo holding the drainer's config, set by load_providers.
+    config_repo = None
+
+    def account_for(self, item):
+        """The account name this source gives `item`, or None when it gives none and triage decides. The
+        default is the `account:` line of the source's own block in drainer.local.md, read at each call,
+        since the keeper loads its providers once and runs for days."""
+        own = [line for line in self._config_block(self.config_repo).splitlines() if re.match(r"    \S", line)]
+        return self._str_knob("\n".join(own), "account")
 
     def configure(self, cfg):
         """Optional hook: receive the parsed drainer config (incl. `repo`) after construction. Adapters

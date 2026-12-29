@@ -30,6 +30,7 @@ Read this when changing the adapter (`trello-adapter.py`), the queue policy (`pr
   `initiative-doc-template.md` covers when an initiative uses it.
 - **In-progress lists:** a four-space inline list `in_progress_lists: [A, B, ...]` on a board entry in `trello-boards.yaml` names that board's in-progress lists, matched case-insensitively against the card's list name.
   A card on one of them is pinned above neutral (see ENUMERATE).
+- **Account:** a four-space `account: <name>` on a board entry names the Claude account that board's cards run on (`../engine/poller-core.md`, "Which account an item runs on").
 - Drainer knobs in `.claude/drainer.local.md` → `providers.trello`:
   - `skip_lists` - terminal/parking lists to ignore (e.g. Abandoned, Finished, Adopted, Templates).
   - `skip_labels` - labels whose cards are suppressed (default `[Blocked]` → hides ⛔ Blocked cards).

@@ -138,7 +138,7 @@ rt2 = workspace([("item-full", FULL, "jane@example.com"),
                  ("item-short", "33ddd28a", "relay|securus|sam rivera"),
                  ("item-dead", "deadbeef", "bob@ex.com")])
 real_agents = poller.claude_agents
-poller.claude_agents = lambda: [
+poller.claude_agents = lambda **_: [
     {"kind": "background", "id": "6997ef2f", "sessionId": FULL, "pid": 1},
     {"kind": "background", "id": "33ddd28a", "sessionId": "33ddd28a-1111-2222-3333-444444444444", "pid": 2},
     {"kind": "background", "id": "deadbeef", "sessionId": "deadbeef-1111-2222-3333-444444444444"},  # no pid

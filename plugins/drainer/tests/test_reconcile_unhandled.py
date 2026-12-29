@@ -179,7 +179,7 @@ def run_agents(rt, providers, agents):
     """Drive the reconcile through the REAL live_session_ids, with `claude agents` stubbed to `agents`."""
     requeued = []
     real_agents, real_seen_state = poller.claude_agents, poller.seen_state
-    poller.claude_agents = lambda: agents
+    poller.claude_agents = lambda **_: agents
     poller.seen_state = _recording_seen_state(rt, requeued, real_seen_state)
     try:
         poller.reconcile_unhandled(rt, CFG, providers)

@@ -32,6 +32,8 @@ import opening  # noqa: E402
 import pending  # noqa: E402
 from provider_base import ProviderBase, modes as session_modes  # noqa: E402
 
+poller.bg_session.ACCOUNT_NAMES_PATH = ""  # never this machine's own named accounts
+
 failures = []
 
 
@@ -275,10 +277,10 @@ print("\nthe digest and the ack review wait on any mode that judges the work, wi
 sessions = []
 digest.ensure_main_worktree = lambda repo: repo
 digest.read_config = lambda repo, runtime_root=None: cfg
-digest.measure_auto_sent = lambda queue: ("", [])
+digest.measure_auto_sent = lambda *a: ("", [])
 digest.measure_backlog = lambda rt, c: None
 digest.ensure_session = lambda name, **kw: sessions.append(name) or ("id", "id")
-digest.launch_ack_review = lambda *a: sessions.append("ack review")
+digest.launch_ack_review = lambda *a, **k: sessions.append("ack review")
 sys.argv = ["run-digest.py", "--repo", cfg["runtime_dir"]]
 asked.clear()
 quiet(digest.main)

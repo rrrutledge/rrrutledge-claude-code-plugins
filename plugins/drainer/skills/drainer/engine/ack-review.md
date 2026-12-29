@@ -1,7 +1,7 @@
 # drainer ack-review - the end-of-day acknowledgement batch (interactive, approved per batch)
 
 A real person who messaged Russell and has waited 48 business hours with no word gets a short acknowledgement, while the real work keeps its place in the queue.
-The digest's daily task runs the once-a-day sweep that lists the conversations due an ack, and launches this session when that list is non-empty.
+The digest's daily task runs the once-a-day sweep that lists the conversations due an ack, and launches these sessions (`poller-core.md`, "Which account an item runs on", says for which accounts).
 Both wait while a session mode holds them (`poller-core.md`, "While a session mode is on").
 This session drafts the acks, stages them as drafts on the server, puts them in front of Russell as one batch, and sends exactly what he approves.
 
@@ -11,7 +11,7 @@ This doc holds the judgment and the order of the calls.
 
 ## 1. Re-check the batch
 
-Run `python <ack script> prepare --repo <repo>`.
+Run `python <ack script> prepare --repo <repo>`, with the `--account` your seed names when it names one.
 It re-checks every due conversation against the live source and prints one row per conversation: `status` `ready` with what the person said (`message`), the link, how long they've waited, the send path, whether a draft is already staged (`hasDraft`), and any other waiting threads from the same person it `covers`; or `status` `dropped` with the reason it stopped qualifying.Carry the dropped ones as a one-line count; the rest are your batch.
 
 ## 2. Sort and draft

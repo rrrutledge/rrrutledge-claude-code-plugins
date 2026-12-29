@@ -162,8 +162,9 @@ def read_config(repo, runtime_root=None):
         # CLAUDE_CONFIG_DIR unset, so those calls use the same account as everything else. Set it in the
         # machine-local drainer.local.md once that background account's CLI is authenticated under the
         # given directory. Background sessions - workers, diagnostics, the digest, orphan resumes -
-        # deliberately don't read it: session-mgr's launcher starts them on the account Russell last
-        # selected (`_resume_account` in `bg_session.py` holds the rule for a resume), since he works in them himself.
+        # deliberately don't read it, since Russell works in them himself: session-mgr's launcher starts
+        # them on the account their work belongs to, else the general one (`launch_config_dir` and, for a
+        # resume, `_resume_account` in `bg_session.py` hold the rules).
         "background_config_dir": scalar("background_config_dir", ""),
         # Reconcile grace: a dispatched item with no live worker session is treated as unfinished and
         # re-queued, but only once it's been launched at least this many minutes - so a just-dispatched

@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
 print("\n_spawn_diagnostic launches a background session and writes its receipt")
 calls, receipts = [], []
 real_spawn, real_receipt, real_agents = bg.spawn_bg, bg.write_receipt, bg.claude_agents
-bg.spawn_bg = lambda seed, model, cwd, name, resume=None, scratch_only=False: calls.append((seed, model, cwd, name)) or "d1a90000"
+bg.spawn_bg = lambda seed, model, cwd, name, resume=None, scratch_only=False, account=None: calls.append((seed, model, cwd, name)) or "d1a90000"
 bg.write_receipt = lambda anchor, sid: receipts.append((anchor, sid)) or sid
 bg.claude_agents = lambda: []
 try:
@@ -95,7 +95,7 @@ check("prompt file holds the body, then the before-you-start section",
 def _with_agents(agent_list):
     """Stub the poller's claude_agents (all accounts) to return `agent_list` (or None); restore after."""
     real = poller.claude_agents
-    poller.claude_agents = lambda: agent_list
+    poller.claude_agents = lambda **_: agent_list
     return real
 
 
