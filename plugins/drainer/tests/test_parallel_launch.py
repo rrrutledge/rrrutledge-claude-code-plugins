@@ -71,7 +71,7 @@ class Provider(provider_base.ProviderBase):
 seen = {}
 poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
 poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
-poller._claude_agents = lambda: []
+poller._claude_agents = lambda rt: []
 poller.work_holders = lambda prefix, agents: {}
 
 # The fake launch: how long each takes, what each returns, and what the pass handed it.
@@ -178,7 +178,7 @@ check("the raising one stays pending", ids(pending.load_all(rt)), ["boom"])
 
 print("\ndispatch_pass: a hand-over among the launches is recorded as handed, and takes no slot")
 real_open, real_live = poller.open_conversations, poller.live_session_ids
-poller.open_conversations = lambda agents: {"sheet|live": ("guid-live", "live")}
+poller.open_conversations = lambda rt, agents: {"sheet|live": ("guid-live", "live")}
 poller.live_session_ids = lambda agents: {"guid-live"}
 try:
     rt, cfg = setup([item("fwd", "sheet|live", "max"), item("new1", None, "ned")], target=1)
@@ -320,7 +320,7 @@ try:
     # Once the scan lists the slow launch's session by name, its slot counts once, from the scan.
     slow_title = poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]["slow"]["title"]
     real_agents = poller._claude_agents
-    poller._claude_agents = lambda: [{"name": slow_title, "pid": 1, "sessionId": "g-slow", "status": "busy"}]
+    poller._claude_agents = lambda rt: [{"name": slow_title, "pid": 1, "sessionId": "g-slow", "status": "busy"}]
     pending.put(rt, item("n3", None, "zak"))
     launched.clear()
     t0 = time.monotonic()

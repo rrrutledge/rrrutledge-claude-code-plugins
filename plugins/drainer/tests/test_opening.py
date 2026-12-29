@@ -149,7 +149,7 @@ poller.wake_baseline = lambda sid: (sid, 0)
 poller._stamp_item_fields = lambda *a, **k: None
 poller.work_holders = lambda prefix, agents: {}
 poller._worker_title = lambda iid, jf: iid
-poller._claude_agents = lambda: [{"pid": 1, "status": "idle", "kind": "interactive"}]
+poller._claude_agents = lambda rt: [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("dispatch: an item opens only once a verdict says it fits")
 cfg = setup(item("a"), item("b"), item("rule", bucket="auto-handle"), item("card", source="trello"))
@@ -291,7 +291,7 @@ on[:] = [mode()]
 print("\nthe scan repair waits too")
 poller.SCAN_FAILURE_ALERT_THRESHOLD = 1
 poller._spawn_scan_diagnostic = lambda *a: sessions.append("repair")
-real_agents, poller._claude_agents = poller._claude_agents, lambda: None
+real_agents, poller._claude_agents = poller._claude_agents, lambda rt: None
 for modes_now in ([mode()], []):
     on[:] = modes_now
     sessions.clear()
