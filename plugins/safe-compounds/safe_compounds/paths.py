@@ -232,10 +232,11 @@ def on_another_computer():
 
 
 def is_path_within_cwd(path, keep_last=False):
-    """True if `path` is within (or equal to) CLAUDE_CWD."""
-    if on_another_computer():
-        return False
+    """True if `path` is within (or equal to) CLAUDE_CWD. Nothing is when that
+    folder is too broad to grant anything (is_broad_folder)."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    if any(map(is_broad_folder, final_places(cwd))):
+        return False
     return path_under(path, cwd, keep_last=keep_last)
 
 
