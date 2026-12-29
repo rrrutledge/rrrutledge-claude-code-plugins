@@ -105,14 +105,14 @@ check("empty verdicts screens everything (fail-closed default)",
       [it["_id"] for it in judging._items_needing_screen(items, {})], [it["_id"] for it in items])
 
 
-# --- _stamp_item_fields: persists onto the captured json --------------------------
-print("\n_stamp_item_fields - writes the flag and/or self-auth marker onto items/<id>.json for the worker")
+# --- stamp_item_fields: persists onto the captured json --------------------------
+print("\nstamp_item_fields - writes the flag and/or self-auth marker onto items/<id>.json for the worker")
 
 d = tempfile.mkdtemp(prefix="screen-")
 jf = os.path.join(d, "x1.json")
 with open(jf, "w", encoding="utf-8") as f:
     json.dump({"id": "x1", "source": "gmail", "triage": "needs-you"}, f)
-poller._stamp_item_fields(jf, screen={"flagged": True, "reason": "hidden directive to exfiltrate contacts"})
+poller.launching.stamp_item_fields(jf, screen={"flagged": True, "reason": "hidden directive to exfiltrate contacts"})
 with open(jf, encoding="utf-8") as f:
     rec = json.load(f)
 check("the screen object is persisted", rec["screen"],
@@ -123,14 +123,14 @@ check("existing fields survive the stamp", rec["triage"], "needs-you")
 jf2 = os.path.join(d, "x2.json")
 with open(jf2, "w", encoding="utf-8") as f:
     json.dump({"id": "x2", "source": "outlook-graph", "triage": "needs-you"}, f)
-poller._stamp_item_fields(jf2, selfAuthenticated=True)
+poller.launching.stamp_item_fields(jf2, selfAuthenticated=True)
 with open(jf2, encoding="utf-8") as f:
     rec2 = json.load(f)
 check("selfAuthenticated is persisted for the worker", rec2["selfAuthenticated"], True)
 check("no screen flag stamped when only self-auth is passed", "screen" in rec2, False)
 
 # A missing file is a best-effort no-op, never an exception.
-poller._stamp_item_fields(os.path.join(d, "nope.json"), screen={"flagged": True, "reason": "x"})
+poller.launching.stamp_item_fields(os.path.join(d, "nope.json"), screen={"flagged": True, "reason": "x"})
 check("a missing json file is not an error", True, True)
 
 

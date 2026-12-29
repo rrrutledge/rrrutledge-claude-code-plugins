@@ -40,7 +40,8 @@ check("registered as sys.modules['bg_session']", bg is provider_base.bg_session,
 check("loaded from the session-mgr sibling", os.path.normcase(bg.__file__), os.path.normcase(want_path))
 for name in ("spawn_bg", "ensure_session", "write_receipt", "prompt_seed", "session_name", "claude_agents"):
     check(f"provider_base.{name} is bg_session's", getattr(provider_base, name) is getattr(bg, name), True)
-check("the poller launches through the same ensure_session", poller.ensure_session is bg.ensure_session, True)
+check("no module that launches binds a launcher of its own, so both go through provider_base",
+      [n for m in (poller.launching, poller.provider_health) for n in ("ensure_session", "spawn_bg") if hasattr(m, n)], [])
 check("session_mgr_script finds ensure-session.py",
       os.path.normcase(provider_base.session_mgr_script("ensure-session.py") or ""),
       os.path.normcase(os.path.join(os.path.dirname(want_path), "ensure-session.py")))
@@ -70,7 +71,7 @@ bg.write_receipt = lambda anchor, sid: receipts.append((anchor, sid)) or sid
 bg.claude_agents = lambda: []
 try:
     with tempfile.TemporaryDirectory() as tmp:
-        poller._spawn_diagnostic("scan-failure-diagnostic", "drainer: scan; failed", "Diagnose: scan failed",
+        poller.provider_health._spawn_diagnostic("scan-failure-diagnostic", "drainer: scan; failed", "Diagnose: scan failed",
                                  "BODY", "C:/repo", tmp, "opus")
         prompt_file = receipts[0][0] if receipts else ""
         body = open(prompt_file, encoding="utf-8").read() if os.path.exists(prompt_file) else None

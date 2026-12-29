@@ -11,7 +11,7 @@ id prefix: `orphan-`.
 ## Not like the other sources: no worker, no CLEAR, no draft
 
 Every other provider's needs-you item opens a **fresh** worker session that reads `../engine/worker-core.md` and drafts a reply.
-This source is different: resuming the session (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session in the session's own original `cwd`) IS the entire action, followed, unless it is waiting on Russell, by the wake note (see "The wake note" below).
+This source is different: resuming the session (via `launching.py`'s dedicated `spawn_resume()`, which reopens it as a background session in the session's own original `cwd`) IS the entire action, followed, unless it is waiting on Russell, by the wake note (see "The wake note" below).
 The resumed session carries the full history under a new session id, and the launcher drops the old id from session-mgr's live-session registry so it never reads as crashed again.
 Orphans take needs-you worker slots like any other item, so a backlog of them comes back a few at a time as the waiting pile drops below `target_reviewable` rather than all at once.
 An orphan that ended within the last week goes ahead of every other source; an older one waits behind every other needs-you item (`order_needs` in `run-poller.py`).
@@ -36,7 +36,7 @@ Every `orphan-sessions` item is needs-you by rule, with no AI triage call (`run-
 An orphan gets the orphan wake note (`orphan_wake_note` in session-mgr's `bg_session.py`, built around the same before-you-start section every launch prompt carries) from a later dispatch pass once it is reachable.
 One waiting on Russell (`waiting` in `find-orphans.py`'s output) comes back exactly as it was, with no note and no model turn, since its last message already says what it needs from him.
 The note ends on the outcomes in `ORPHAN_WAKE_OUTCOMES`; a session still waiting on Russell ends on a `blocked:` line, which makes the service label the turn `blocked` and sends Russell's phone notification.
-The note's delivery window lives in `deliver_wake_notes` in `run-poller.py`.
+The note's delivery window lives in `deliver_wake_notes` in `launching.py`.
 
 ## CAPTURE (needs-you)
 

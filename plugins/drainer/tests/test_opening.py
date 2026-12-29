@@ -147,12 +147,12 @@ launched, seen = [], {}
 sessions.seen_state = lambda cmd, rt, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
 provider_base.load_seen = lambda rt, source: dict(seen.get(source, {}))
 notes = []
-poller.spawn_worker = lambda iid, *a, mode_note="", **k: launched.append(iid) or notes.append(mode_note) or True
-poller.spawn_resume = lambda sid, cwd, repo: launched.append(sid)
-poller.wake_baseline = lambda sid: (sid, 0)
-poller._stamp_item_fields = lambda *a, **k: None
+poller.launching.spawn_worker = lambda iid, *a, mode_note="", **k: launched.append(iid) or notes.append(mode_note) or True
+poller.launching.spawn_resume = lambda sid, cwd, repo: launched.append(sid)
+poller.launching.wake_baseline = lambda sid: (sid, 0)
+poller.launching.stamp_item_fields = lambda *a, **k: None
 sessions.work_holders = lambda prefix, agents: {}
-poller._worker_title = lambda iid, jf: iid
+poller.launching.worker_title = lambda iid, jf: iid
 sessions.all_agents = lambda rt: [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("dispatch: an item opens only once a verdict says it fits")
@@ -293,8 +293,8 @@ check("both open with the mode off", opened, ["Drainer EOD digest", "ack review"
 on[:] = [mode()]
 
 print("\nthe scan repair waits too")
-poller.SCAN_FAILURE_ALERT_THRESHOLD = 1
-poller._spawn_scan_diagnostic = lambda *a: opened.append("repair")
+poller.provider_health.SCAN_FAILURE_ALERT_THRESHOLD = 1
+poller.provider_health.spawn_scan_diagnostic = lambda *a: opened.append("repair")
 real_agents, sessions.all_agents = sessions.all_agents, lambda rt: None
 for modes_now in ([mode()], []):
     on[:] = modes_now
@@ -382,7 +382,7 @@ check("the dry run holds the one that waits, with the reason", holds(cycle("--dr
 check("and dispatch does the same", dispatch(cfg | {"providers": ["trello"]})[0], ["yes"])
 
 check("an item handed to an open worker carries the note too",
-      poller.forward_note("a", "C:/a.json", "needs-you", "Let through.\n").endswith("\nLet through.\n"), True)
+      poller.launching.forward_note("a", "C:/a.json", "needs-you", "Let through.\n").endswith("\nLet through.\n"), True)
 
 if failures:
     print(f"\n{len(failures)} check(s) FAILED")

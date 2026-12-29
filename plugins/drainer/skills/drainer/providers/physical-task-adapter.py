@@ -178,7 +178,7 @@ class Provider(ProviderBase):
         # one - exactly like Trello's Start-stamped id scheme, just keyed on Graph's own instance id
         # instead of a date string.
         #
-        # This id becomes part of the worker's prompt-file NAME (run-poller.py's spawn_worker), which
+        # This id becomes part of the worker's prompt-file NAME (launching.py's spawn_worker), which
         # travels inside the background session's launch command line and its seed. Graph's event ids on
         # this (consumer) tenant always end in "="/"==" base64 padding, and "=" is exactly the kind of
         # character a command-line relay can split or truncate a path on (the earlier terminal-tab
