@@ -23,7 +23,7 @@ import subprocess
 from pathlib import Path
 
 from .log import log_debug
-from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd, local_script_path
+from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd, local_script_path, on_another_computer
 from .scripts import command_words
 
 _GO_BARE_FLAGS = {'-race', '-v', '-short', '-json', '-failfast', '-cover'}
@@ -53,7 +53,7 @@ def _stays_in_repo_code(directory):
     trusted location (paths.is_in_trusted_location), and that whole repo holds only build
     inputs git tracks."""
     path = local_script_path(directory)
-    if path is None or not os.path.isdir(path):
+    if path is None or on_another_computer() or not os.path.isdir(path):
         return False
     if not (is_path_within_cwd(path) or is_in_trusted_location(path)):
         return False

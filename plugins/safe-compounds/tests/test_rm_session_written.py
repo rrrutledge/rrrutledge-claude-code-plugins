@@ -60,6 +60,12 @@ def test_written_file_may_go(session, command, capsys):
     assert decide(session, command, capsys) == 'allow'
 
 
+def test_written_file_on_another_computer_prompts(session, monkeypatch, capsys):
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+    record(session['transcript'], session['target'])
+    assert decide(session, 'rm "{f}"', capsys) is None
+
+
 @pytest.mark.parametrize('command', [
     'rm -r "{f}"',
     'rm "{f}"*',

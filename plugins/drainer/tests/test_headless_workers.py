@@ -1,6 +1,6 @@
 """The drainer's side of the headless worker path: how it finds session-mgr's bg_session launcher, the
 diagnostic launch, the `claude agents --json` reads (live_session_ids / worker_counts), and the
-dynamic-concurrency dispatch rule (open_slots). The launcher's own command, env, and id parsing are
+dynamic-concurrency dispatch rule (worker_room). The launcher's own command, env, and id parsing are
 session-mgr's and tested there.
 
 Run directly:
@@ -92,13 +92,6 @@ check("prompt file holds the body, then the before-you-start section",
 
 
 # --------------------------------------------------------- agents-json reads: live_session_ids, worker_counts
-def _with_agents(agent_list):
-    """Stub the poller's claude_agents (all accounts) to return `agent_list` (or None); restore after."""
-    real = poller.claude_agents
-    poller.claude_agents = lambda: agent_list
-    return real
-
-
 AGENTS = [
     {"kind": "background", "id": "aaa", "sessionId": "aaa-1111-2222", "pid": 111, "status": "busy",
      "state": "working"},                                                                  # working -> not waiting
@@ -112,43 +105,31 @@ AGENTS = [
 ]
 
 print("\nlive_session_ids holds both the short id and the full guid of each live background session")
-real = _with_agents(AGENTS)
 check("short ids and guids of aaa/bbb/ccc, not the stopped ddd or the interactive session",
-      poller.live_session_ids(), {"aaa", "aaa-1111-2222", "bbb", "bbb-1111-2222", "ccc"})
-poller.claude_agents = real
+      poller.live_session_ids(AGENTS), {"aaa", "aaa-1111-2222", "bbb", "bbb-1111-2222", "ccc"})
 
 print("\nlive_session_ids fails safe to None when the scan fails")
-real = _with_agents(None)
-check("None when the scan returns None", poller.live_session_ids(), None)
-poller.claude_agents = real
+check("None when the scan returns None", poller.live_session_ids(None), None)
 
 print("\nworker_counts: waiting = any LIVE session not busy (bg OR interactive, any account); total = live only")
-real = _with_agents(AGENTS)
-check("(waiting=3, total=4) - the pid-less ddd counts toward neither", poller.worker_counts(), (3, 4))
-poller.claude_agents = real
+check("(waiting=3, total=4) - the pid-less ddd counts toward neither", poller.worker_counts(AGENTS), (3, 4))
 
 print("\nworker_counts fails safe to None")
-real = _with_agents(None)
-check("None when the scan fails", poller.worker_counts(), None)
-poller.claude_agents = real
+check("None when the scan fails", poller.worker_counts(None), None)
 
 
-# ---------------------------------------------------------------------------- dispatch rule: open_slots
+# ---------------------------------------------------------------------------- dispatch rule: worker_room
 cfg = {"target_reviewable": 5, "max_concurrent": 18}
 
-print("\nopen_slots tops the waiting pile up toward target_reviewable")
-check("empty buffer opens the full target", poller.open_slots(0, 0, 0, cfg), 5)
-check("2 already waiting -> open 3 more", poller.open_slots(2, 4, 0, cfg), 3)
-check("already at target -> open 0", poller.open_slots(5, 8, 0, cfg), 0)
-check("over target -> floored at 0", poller.open_slots(7, 9, 0, cfg), 0)
+print("\nworker_room: what is left of target_reviewable, and of max_concurrent")
+check("nothing open -> all of both", poller.worker_room(0, 0, cfg), (5, 18))
+check("2 waiting of 4 -> 3 more may wait, 14 more fit", poller.worker_room(2, 4, cfg), (3, 14))
+check("at target, with slots free", poller.worker_room(5, 8, cfg), (0, 10))
+check("over target reads below 0", poller.worker_room(7, 9, cfg), (-2, 9))
+check("at the cap, with nothing waiting", poller.worker_room(0, 18, cfg), (5, 0))
 
-print("\nopen_slots is bounded by the max_concurrent headroom")
-check("near the cap bounds below the review buffer", poller.open_slots(0, 16, 0, cfg), 2)
-check("at the cap opens 0", poller.open_slots(0, 18, 0, cfg), 0)
-check("auto workers opened this pass consume headroom", poller.open_slots(0, 15, 2, cfg), 1)
-
-print("\nopen_slots fails closed on an unreadable count")
-check("None waiting -> 0 (fail closed)", poller.open_slots(None, None, 0, cfg), 0)
+print("\nworker_room fails closed on an unreadable count")
+check("None -> no room (fail closed)", poller.worker_room(None, None, cfg), (0, 0))
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)
