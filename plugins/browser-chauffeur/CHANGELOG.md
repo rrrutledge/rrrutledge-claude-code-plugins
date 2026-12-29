@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0] - 2026-12-29
+
+### Added
+- **Hidden values show as redactions.**
+  `withRedactions` puts a black box labeled "redacted" over each value hidden from a screenshot, or a plain box where the word doesn't fit, and restores the page afterwards.
+  A target it can't find stops the capture.
+
 ## [1.29.0] - 2026-12-28
 
 ### Added
