@@ -59,7 +59,7 @@ back. An `rm` that removes only files is approved there (flags and exceptions:
 recovery window.
 
 `trusted_marketplaces` names plugin marketplaces whose updates run without a
-prompt (`program_forms.plugin_update_target` gives the forms). An update installs
+prompt (`program_forms.plugin_marketplace_call` gives the forms). An update installs
 whatever the marketplace holds now, hooks included, so list one only when you
 trust everyone who can change it.
 
