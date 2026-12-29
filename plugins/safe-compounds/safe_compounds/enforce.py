@@ -1575,7 +1575,10 @@ def detect_program_run_as_module(command):
     (_has_module), else None. The call then fails as written, with any
     arguments, ones xargs adds included. The `py` launcher's version word
     (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
-    it."""
+    it. A command for another computer gives None, since this computer's
+    modules say nothing about what is installed there."""
+    if on_another_computer():
+        return None
     for run in _program_runs(command):
         program, words = _program(run.tokens[0]), list(run.tokens)
         if program not in ('python', 'python3', 'py'):
@@ -1606,7 +1609,9 @@ def detect_missing_flake8(command):
     speak for the `python` it runs as, so a call that may find flake8 elsewhere
     is left alone: an interpreter under another name or a path, or a command
     that activates an environment, sets where Python looks, installs something,
-    or runs a tool that can do either."""
+    or runs a tool that can do either. So is a command for another computer."""
+    if on_another_computer():
+        return False
     if re.search(r'activate|install|PATH=|PYTHONHOME=', command):
         return False
     runs = list(_program_runs(command))
@@ -1850,7 +1855,10 @@ _OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
 
 def detect_own_marketplace_update(command):
     """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
-    it by hand, else None. None too where ship-plugin isn't installed."""
+    it by hand, else None. None too where ship-plugin isn't installed, and for a command that runs on
+    another computer, since the sync would update this one."""
+    if on_another_computer():
+        return None
     updates = (('marketplace update', _OWN_MARKETPLACE), ('update', _OWN_MARKETPLACE))
     if not any(_program(words[0]) == 'claude' and plugin_marketplace_call(words[1:]) in updates
                for words in _launched_runs(command)):

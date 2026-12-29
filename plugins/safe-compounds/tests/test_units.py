@@ -4116,6 +4116,12 @@ def test_flake8_block_needs_flake8_missing_and_pyflakes_installed(monkeypatch, t
     assert not detect_missing_flake8('python -m flake8 src')
 
 
+def test_flake8_on_another_computer_is_not_blocked(monkeypatch, tmp_path):
+    _install_only(monkeypatch, tmp_path, 'pyflakes')
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+    assert not detect_missing_flake8('python -m flake8 src')
+
+
 # Here rather than in the corpus: where PATH's `ssh` is this same file, the
 # hook as a whole asks for the bare name instead.
 def test_windows_openssh_path_is_judged_as_ssh():

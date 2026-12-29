@@ -155,7 +155,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `trusted_marketplaces` | Plugin marketplaces, by name, whose installs and updates are approved (the `plugin_marketplace_call` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
-| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision it would get here (the `ssh_hosts.py` docstring); the `config.py` docstring says when to list one |
+| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision it would get here (the `ssh_hosts.py` docstring gives the exception); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 

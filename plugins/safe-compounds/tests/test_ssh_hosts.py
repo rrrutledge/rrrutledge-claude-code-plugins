@@ -26,7 +26,8 @@ def run(tmp_path, monkeypatch, trusted_json):
     (work / '.tmp' / 'note.md').write_text('Body\n')
     (tmp_path / 'plain' / 'job.py').write_text('print(1)\n')
     config = tmp_path / 'config.json'
-    config.write_text(json.dumps({'trusted_ssh_hosts': ['box']}))
+    config.write_text(json.dumps({'trusted_ssh_hosts': ['box'],
+                                  'trusted_marketplaces': ['rrrutledge-claude-code-plugins']}))
     for name, value in {'HOME': home, 'USERPROFILE': home, 'CLAUDE_CWD': work, 'SAFE_COMPOUNDS_CONFIG_JSON': config,
                         'SAFE_COMPOUNDS_TRUSTED_JSON': trusted_json}.items():
         monkeypatch.setenv(name, str(value))
@@ -57,6 +58,9 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'# run the job\n{FED} "python -"',
     f'{BOX} "~/.local/bin/claude.exe agents --json"',
     f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
+    # Blocked here, where ship-plugin's sync would update this computer.
+    f'{BOX} "claude plugin marketplace update rrrutledge-claude-code-plugins"',
+    f'{BOX} "claude plugin update mytool@rrrutledge-claude-code-plugins --scope user"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
@@ -80,6 +84,7 @@ def test_what_runs_unasked_here_runs_unasked_there(run, command):
     f'{BOX} "node --test"',
     f'{BOX} "rm -f {{WORK}}/.t*/old.txt"',
     f'{BOX} "python -m platform"',
+    f'{BOX} "python -m py_spy dump --pid 1"',
     f'{BOX} "tofu -chdir={{WORK}} test"',
     f'cat {{PLAIN}}/job.py | {BOX} "python -"',
     # The connection's own options stay limited.

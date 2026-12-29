@@ -1,6 +1,7 @@
 """`ssh` to the user's own computers, the ones `trusted_ssh_hosts` in the config
 names: the remote command gets the decision this hook gives the same command
-here.
+here, except that a rule may skip a block that rests on what this computer has
+installed or whose fix would act on this computer.
 
 The whole hook runs again on the remote command, as a child process with the
 home folder, where ssh starts, as its working folder. An allow approves the ssh
