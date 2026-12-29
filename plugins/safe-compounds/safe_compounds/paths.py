@@ -819,10 +819,10 @@ def git_work_tree_top(path, keep_last=False):
     one work tree.
     A folder holding a repo marker (_holds_repo_marker) is a work tree top, a
     linked worktree included.
-    None when the path is in `.git`, or in a work tree whose top is the home
-    folder, a folder above it, a drive root, or inside a trusted destination
-    folder (~/Downloads and the config extras): Write/Edit and cp take a new
-    file there, a `.git` marker included, so a marker there proves nothing.
+    None when the path is in `.git`, or in a work tree whose top is too broad
+    (is_broad_folder) or inside a trusted destination folder (~/Downloads and
+    the config extras): Write/Edit and cp take a new file there, a `.git`
+    marker included, so a marker there proves nothing.
     None too for a path bash would expand (a variable or glob), a POSIX root
     this process can't map, and a name Windows could open as another one (an
     8.3 short name such as GIT~1, or a trailing dot or space).
@@ -849,11 +849,16 @@ def _work_tree_top_of(real):
         if folder == os.path.dirname(folder):
             return None
         folder = os.path.dirname(folder)
-    home = os.path.realpath(os.path.expanduser('~'))
-    if (path_under(home, folder) or re.fullmatch(r'([a-z]:)?/?', _canonical(folder))
-            or is_path_within_trusted_destination(folder)):
+    if is_broad_folder(folder) or is_path_within_trusted_destination(folder):
         return None
     return folder
+
+
+def is_broad_folder(folder):
+    """True if `folder` is the home folder, a folder above it, or a drive root,
+    so that sitting inside it says nothing about a path."""
+    home = os.path.realpath(os.path.expanduser('~'))
+    return path_under(home, folder) or bool(re.fullmatch(r'([a-z]:)?/?', _canonical(folder)))
 
 
 _GITHUB_REPO = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
