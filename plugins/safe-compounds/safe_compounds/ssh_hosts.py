@@ -20,6 +20,11 @@ Each proof below would read state only the other computer has, so it fails:
 - which files a wildcard matches, so no wildcard is written out as its matches
 - what the working folder holds, so `python -m` prompts
 - a folder holding no repo, so an `rm` that takes folders prompts
+- what a variable other than HOME and PWD holds, so a command judged by one
+  prompts (paths.unknown_variable)
+
+A `$` reaches the other computer only as this shell keeps it
+(program_forms.is_program_form_safe).
 
 `cat <file> | ssh <host> "python - <args>"` is judged as `python <file> <args>`,
 the file named by its full path here.
@@ -87,7 +92,10 @@ def is_remote_command_ok(remote):
     """True when the hook would approve `remote`, the command an ssh call sends
     to one of the user's own computers, as a local call. A block is recorded
     for hook.py to deny with."""
-    for command in _as_local_calls(remote):
+    calls = _as_local_calls(remote)
+    if calls is None:
+        return False
+    for command in calls:
         decision, reason = _judge(command)
         if decision == 'deny':
             scripts.record_block_reason(
@@ -101,12 +109,17 @@ def is_remote_command_ok(remote):
 
 def _as_local_calls(remote):
     """The local calls `remote` is judged as: itself, or, when it is a python
-    reading its code from a named feed, that python run on each fed file."""
-    words = bash_words(remote) or [] if len(split_segments(remote)) == 1 else []
-    if not _fed_files or '-' not in words or _program(words[0]) not in _PYTHONS:
+    reading its code from a named feed, that python run on each fed file. None
+    when a fed call reads a variable, whose value the other computer holds."""
+    single = len(split_segments(remote)) == 1
+    words = bash_words(remote) if single else None
+    if not _fed_files or not words or '-' not in words or _program(words[0]) not in _PYTHONS:
         return [remote]
     if scripts.classify_interpreter_call(remote, _program(words[0]))[0] != 'stdin':
         return [remote]
+    words = bash_words(remote, expand_variables=False)
+    if words is None:
+        return None
     at = words.index('-')
     return [shlex.join([_python_name(words[0]), *words[1:at], file.replace('\\', '/'), *words[at + 1:]])
             for file in sorted(_fed_files)]

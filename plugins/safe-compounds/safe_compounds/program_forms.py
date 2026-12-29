@@ -991,8 +991,9 @@ def _ssh_option_ok(name, value):
     if name in _SSH_SWITCHES:
         return True
     if name == '-i':
-        # A network path can send the Windows sign-in to that server.
-        return _is_local_file(value)
+        # A network path can send the Windows sign-in to that server, and ssh
+        # fills in `${NAME}` here itself, which could make one.
+        return '$' not in value and _is_local_file(value)
     if name == '-p':
         return re.fullmatch(r'[0-9]+', value) is not None
     if name == '-o':
@@ -1006,7 +1007,7 @@ def _ssh_ok(args):
     """Approve `ssh -V`, and `ssh [options] [user@]host <remote command>`.
 
     The options that pass shape how the connection is made: the switches in
-    `_SSH_SWITCHES`, `-i` naming a local file, `-p`, and the `-o` settings in
+    `_SSH_SWITCHES`, `-i` naming a local file with no `$` in the path, `-p`, and the `-o` settings in
     `_SSH_SETTINGS`. A new host's key lands in known_hosts, a line that can be
     removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
     remote machine your keys, display or credentials; `-L`, `-R`, `-D`, `-W`,
@@ -1333,10 +1334,10 @@ def is_program_form_safe(name, seg):
         return False
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
-    # setx stores what it is handed and ssh sends it to another machine, so an
-    # expanded variable could put a credential there.
-    if name in ('setx', 'ssh') and '$' in rest:
-        return False
+    # setx stores what it is handed and ssh sends it to another machine, so a
+    # variable bash fills in could put a credential there. A `$` bash keeps as
+    # written is plain text.
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
-                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
+                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'),
+                       expand_variables=name not in ('setx', 'ssh'))
     return words is not None and CHECKERS[name](words[1:])

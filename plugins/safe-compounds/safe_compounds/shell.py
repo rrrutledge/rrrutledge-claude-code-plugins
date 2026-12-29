@@ -301,8 +301,8 @@ def exports_are_harmless():
 
 
 def _variable_value(name):
-    from .paths import HOOK_ONLY_VARS, assigned_vars
-    if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS or name in assigned_vars():
+    from .paths import unknown_variable
+    if _variables_may_change or name == 'OLDPWD' or unknown_variable(name):
         return None
     if name == 'PWD':
         return os.environ.get('CLAUDE_CWD', os.getcwd())
@@ -359,7 +359,7 @@ def _ansi_c_string(segment, start):
     return None, None
 
 
-def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
+def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, expand_variables=True):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
     Applies what bash does before the program sees its arguments: quote removal,
@@ -373,7 +373,7 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
     names, and leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
-    variable or `~` after set_variables_may_change(True), an unquoted value that
+    variable paths.unknown_variable names, a variable or `~` after set_variables_may_change(True), an unquoted value that
     word splitting would break up or filename matching would rewrite, any other
     `$` form, `~+` / `~-` / `~user`, a
     backtick, an unquoted operator, brace or glob, or an unclosed quote.
@@ -383,6 +383,8 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
     EXPANSIONS mark, for a caller that judges where bash could rewrite a word.
     With `keep_quoted`, a variable in double quotes stays as its `$` text, since
     bash fills it in without splitting the word, and an unquoted one is unsure.
+    Without `expand_variables`, any variable bash would fill in is unsure, so
+    the words hold only `$` text bash keeps as written.
     """
     marks = EXPANSIONS if expansions else WILDCARDS if wildcards else {}
     words, current, in_word, quote = [], [], False, None
@@ -428,7 +430,7 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
                 current.append(kept)
                 i += len(kept)
                 continue
-            if not match or keep_quoted:
+            if not match or keep_quoted or not expand_variables:
                 return None
             value = _variable_value(match.group(1) or match.group(2))
             if value is None or (quote is None and (not value or re.search(r'[\s*?\[]', value))):
