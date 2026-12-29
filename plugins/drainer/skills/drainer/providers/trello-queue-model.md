@@ -23,6 +23,7 @@ Read this when changing the adapter (`trello-adapter.py`), the queue policy (`pr
     The four-space `initiative:` field is parsed by the adapter alongside `id`.
     The adapter writes the resolved slug as `initiative` on the item.
     See `trello-provider.md`'s INITIATIVE-LOOKUP for how the worker loads the content and STAGE-PLAYBOOK for the generic per-stage activity.
+- **Account:** a board entry can name the Claude account its cards' workers run on (`../docs/extending.md`, "Accounts").
 - **Initiative hold:** an initiative doc whose front matter carries an inline list `hold_lists: [A, B, ...]` holds that initiative's cards on those lists out of the queue, matched case-insensitively against the whole list name.
   Enumerate leaves a held card out, and nothing is written to it, so it keeps its own Start.
   The reconcile still counts a held card as outstanding, so a held card whose worker exited without CLEAR is re-queued, waits out the hold in enumerate, and dispatches once the hold lifts.

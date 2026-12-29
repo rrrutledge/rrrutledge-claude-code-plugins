@@ -96,7 +96,8 @@ print("\nload_providers")
 with tempfile.TemporaryDirectory() as d:
     with open(os.path.join(d, "good-adapter.py"), "w", encoding="utf-8") as f:
         f.write(
-            "class Provider:\n"
+            "from provider_base import ProviderBase\n"
+            "class Provider(ProviderBase):\n"
             "    name = 'good'\n"
             "    configured = False\n"
             "    def configure(self, cfg):\n"

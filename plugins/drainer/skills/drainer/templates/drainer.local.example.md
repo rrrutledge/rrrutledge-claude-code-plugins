@@ -19,6 +19,7 @@ providers:
       # any label not in channels/features is treated as a contact name
   # slack:                    # a Slack workspace (the slack skill's slack.js)
   #   skip_posts: ["<bot user id>:<text prefix>"]
+  #   account: <name>         # any source: the Claude account its work runs on (docs/extending.md, "Accounts")
   # Other shipped providers (gmail, outlook-rest, outlook-graph-junk, zoom, physical-task) enable
   # the same way; each provider's prose file names any config it reads.
 

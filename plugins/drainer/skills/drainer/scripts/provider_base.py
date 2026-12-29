@@ -468,6 +468,23 @@ write_receipt = bg_session.write_receipt
 prompt_seed = bg_session.prompt_seed
 session_name = bg_session.session_name
 claude_agents = bg_session.claude_agents
+# The Claude accounts registered under a name, `{name: config dir}`: none on an older session-mgr.
+account_names = getattr(bg_session, "account_names", lambda: {})
+
+
+def named_account(item):
+    """The registered account an item's work runs on, or None for the general one, which also takes a name
+    nobody has registered."""
+    name = item.get("account")
+    return name if name and name in account_names() else None
+
+
+def launch_on(item):
+    """The `account` keyword for a session-mgr call about a session on `item`: none for the general account."""
+    name = named_account(item)
+    return {"account": name} if name else {}
+
+
 # An older session-mgr has no one-shot cache flags, so those calls keep the default cache.
 ONE_SHOT_CACHE_FLAGS = getattr(bg_session, "ONE_SHOT_CACHE_FLAGS", [])
 # The launch-time duplicate check every launched session gets. The two plugins update separately, so an
@@ -964,6 +981,7 @@ def load_providers(provider_names, search_dirs, cfg=None, on_error=None):
             prov = mod.Provider()
             if cfg is not None:
                 prov.configure(cfg)
+                prov.account = prov._str_knob(prov._config_block(cfg.get("repo")), "account")
             providers.append(prov)
         except ProviderError as e:
             if on_error:
@@ -1001,6 +1019,14 @@ class ProviderBase:
     # is left to drain" signal; such a provider is skipped entirely by the barometer (its own listing is
     # never even fetched for the count).
     count_in_backlog = True
+
+    # The `account:` line of the provider's block in drainer.local.md, set by load_providers.
+    account = None
+
+    def account_for(self, item):
+        """The name of the Claude account `item`'s work runs on, or None for the general one. A provider whose
+        items don't all share the source's own account overrides this."""
+        return self.account
 
     def configure(self, cfg):
         """Optional hook: receive the parsed drainer config (incl. `repo`) after construction. Adapters
