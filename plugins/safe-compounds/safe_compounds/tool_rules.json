@@ -199,11 +199,16 @@
   "pdftoppm": {
     "paths_inside_repo": true,
     "unless_flags": [
-      "-cfg"
+      "-cfg",
+      "-opw",
+      "-upw"
     ]
   },
   "pdftotext": {
-    "paths_inside_repo": true
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "-cfg"
+    ]
   },
   "pdfunite": {
     "paths_inside_repo": true

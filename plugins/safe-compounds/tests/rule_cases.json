@@ -1090,5 +1090,11 @@
   "tool": "Bash",
   "command": "pdftoppm -cfg custom.cfg -png in.pdf out/page",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_pdftotext_prompt_2",
+  "tool": "Bash",
+  "command": "pdftotext -cfg custom.cfg in.pdf out.txt",
+  "expect": "PROMPT"
  }
 ]
