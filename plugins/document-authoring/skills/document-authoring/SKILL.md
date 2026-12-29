@@ -33,6 +33,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
 2. **Write** — draft the message.
    When the message is a follow-up on an open ask, look for news of your own on the initiative before drafting a question, per `message-rules`' **Follow-up nudges** (`situations/follow-ups.md`).
    Choose its channel first, per **Email or Slack beats a text message or LinkedIn** and **After two messages in a row go unanswered**, both in the Stage step.
+   **Before drafting a follow-up or a request for work, check it against the definition of a nudge in the `drainer` plugin's `skills/drainer/engine/worker-core.md` (under "`business_days.py` picks the day of every nudge"), and give a nudge the day that plugin's `engine/nudge-dates.md` gives.**
    When the Read step finds the message is part of a conversation already under way, anchor it there so the history stays together: in Teams, use Reply on a message in that topic; in email, reply into the existing thread on that subject.
    **When one template is filled for many recipients, or a reply Russell already sent to someone else is reused as one, run the Read step's conversation check for each person before filling the template, to resolve their form of address and latest personal tie, and word each reply to what that person's own message says.**
    Beyond that check, look at his calendar for a meeting in person and the transcript of any recent meeting with them.
