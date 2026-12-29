@@ -115,7 +115,8 @@ check("a no-reply address is vetoed even when triage says person",
 check("a donotreply relay with a person behind it is not vetoed",
       ack_sweep.veto(demo, item("a", "c1", OLD, fromAddress="donotreply@jpay.com", corr="relay|securus|sam rivera")), None)
 check("a bot sender is vetoed", ack_sweep.veto(demo, item("a", "c1", OLD, fromBot=True)), "bot or app sender")
-check("a self-email is vetoed", ack_sweep.veto(demo, item("a", "c1", OLD, fromMe=True, toMe=True)), "self-email")
+check("a self-email is vetoed", ack_sweep.veto(demo, item("a", "c1", OLD, fromMe=True, toMe=True)), "Russell's own mail")
+check("his own mail to someone else is vetoed", ack_sweep.veto(demo, item("a", "c1", OLD, fromMe=True, ownMail=True)), "Russell's own mail")
 check("a screen-flagged item is vetoed",
       ack_sweep.veto(demo, item("a", "c1", OLD, _screen={"flagged": True})), "flagged by the security screen")
 check("an fyi item is vetoed", ack_sweep.veto(demo, item("a", "c1", OLD, _bucket="fyi")), "not needs-you")

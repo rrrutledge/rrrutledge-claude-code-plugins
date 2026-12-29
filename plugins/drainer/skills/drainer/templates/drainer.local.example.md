@@ -23,6 +23,9 @@ providers:
   # Other shipped providers (gmail, outlook-rest, outlook-graph-junk, zoom, physical-task) enable
   # the same way; each provider's prose file names any config it reads.
 
+# Every email address that is yours, on one line. Mail from one of them that goes only to them is a note to yourself.
+# own_addresses: [you@example.com, you@family.example]
+
 # Credentials never go here (docs/extending.md, "Credentials").
 
 # A folder holding context.md (your world + standing rules). Keep it a RELATIVE path (resolved against

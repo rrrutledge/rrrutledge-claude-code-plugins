@@ -24,6 +24,8 @@ Each heading names the core section its rules extend, and a pointer to a section
   The sentence saying when he'll tell them is the whole warm close.
 - **When the ask rested on your own mistake, own it plainly, release the other person, and don't pivot to a replacement ask.**
   Say you got mixed up, tell them not to bother, and stop.
+- **When a step they asked for is so late they may no longer need it, ask whether you should still take it,** so the question rests on your action.
+  This holds over the plain "I'll" under **When Russell owns the next step** in the core and over **Deferring work you had said you'd do**.
 - **Confirming a root cause or closing out an inquiry with an outside party, on any topic: don't assert the specific finding until it's verified on Russell's own side.**
   This holds even when the other party's own account or theory already points to one clean answer.
   Acknowledge what they found and, when the check can't be finished before you reply, say it'll be looked into.

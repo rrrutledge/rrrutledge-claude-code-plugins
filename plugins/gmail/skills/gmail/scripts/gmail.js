@@ -311,6 +311,7 @@ async function metaItem(gmailId, acct) {
     fromAddress: fromAddrs[0] ? fromAddrs[0].address : '',
     fromMe: !!(fromAddrs[0] && (fromAddrs[0].address || '').toLowerCase() === acct),
     toMe: toAddrs.some(a => (a.address || '').toLowerCase() === acct),
+    recipients: [...toAddrs, ...parseAddrs(hdrAll(idx, 'cc'))].map(a => a.address || ''),
     received,
     isRead: !labelIds.includes('UNREAD'),
     isDraft: isDraft(r.data),
@@ -354,7 +355,7 @@ function withGmailImap(fn) {
 }
 
 // IMAP counterpart to listFolder() above - same output shape (id/uid/subject/from/fromAddress/fromMe/
-// toMe/received/isRead/isDraft), fetched via imapflow with a Google App Password instead of the REST API, so
+// toMe/recipients/received/isRead/isDraft), fetched via imapflow with a Google App Password instead of the REST API, so
 // the drainer poller's recurring enumeration doesn't touch the Gmail API quota (see this file's header
 // comment for why). Envelope + flags only, no body fetch, to keep it cheap. GMAIL_ADDRESS stands in for
 // the account() lookup above since there's no OAuth profile to read the address from over IMAP.
@@ -381,6 +382,7 @@ async function listInboxImap() {
             fromAddress: e.from && e.from[0] ? e.from[0].address : '',
             fromMe: !!(e.from && e.from[0]) && (e.from[0].address || '').toLowerCase() === acct,
             toMe: (e.to || []).some(a => (a.address || '').toLowerCase() === acct),
+            recipients: [...(e.to || []), ...(e.cc || [])].map(a => a.address || ''),
             received: d.toISOString ? d.toISOString() : String(d),
             isRead: m.flags ? m.flags.has('\\Seen') : false,
             isDraft: m.flags ? m.flags.has('\\Draft') : false,

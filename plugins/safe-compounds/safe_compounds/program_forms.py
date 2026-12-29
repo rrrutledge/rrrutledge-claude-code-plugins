@@ -1113,7 +1113,13 @@ def _is_local_file(path):
     path = path.lstrip()
     if not path or path[0] in '-\\' or '"' in path or '://' in path:
         return False
-    return not path.startswith('/') or re.match(r'/[^/\\\s.?]+/', path) is not None
+    return not path.startswith('/') or is_slash_folder_path(path)
+
+
+def is_slash_folder_path(word):
+    """True for a Git Bash absolute path with a folder in it (`/c/x`), which a
+    leading `/` alone doesn't tell apart from a Windows program's `/switch`."""
+    return re.match(r'/[^/\\\s.?]+/', word) is not None
 
 
 # ------------------------------------------------------------ ssh-keygen -----
