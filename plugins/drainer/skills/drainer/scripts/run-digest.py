@@ -25,18 +25,19 @@ import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPT_DIR)
-PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 sys.path.insert(0, SCRIPT_DIR)
+import drainer_config  # noqa: E402  (the shipped providers folder)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
-from provider_base import (run_node, ensure_session, load_providers,  # noqa: E402
-                           ProviderError, load_seen)  # shared subprocess + background-session launch + adapter loader + seen-state reader
+import headless  # noqa: E402
+from provider_base import (account_names, run_node, ensure_session, load_providers,  # noqa: E402
+                           ProviderError, SEEN_STATE)  # shared subprocess + background-session launch + adapter loader + seen-state reader
+import provider_base  # noqa: E402  (load_seen, which several modules call)
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
 import computers  # noqa: E402  (what each other computer last answered)
 import opening  # noqa: E402  (which session modes that judge the work are on)
 import auto_sent  # noqa: E402  (the digest's fixed "Sent without you" section)
 import reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
 
-SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 # Page-size ceiling for each provider's own list call when the backlog barometer counts pending items -
 # the same generous bound the poller enumerates with, so the count reflects the whole current listing.
 ENUMERATE_PAGE_SIZE = 500
@@ -63,6 +64,21 @@ def silent_computers(runtime_dir):
     return "\n".join(lines)
 
 
+def stopped_accounts(runtime_dir):
+    """A line for each named account whose work is waiting, as its backoff file says, or for the mistake in the
+    names file that holds them all. "" when none is."""
+    now, lines = datetime.datetime.now(datetime.timezone.utc), []
+    try:
+        names = account_names()
+    except ValueError as e:
+        return f"    all of them: {e}"
+    for name, config_dir in names.items():
+        breaker = headless.UsageBreaker(runtime_dir, account=name, config_dir=config_dir)
+        if until := breaker.check(now):
+            lines.append(f"    {name}: {breaker.kind}, tried again {_fmt_local(until.isoformat())} - {breaker.message}")
+    return "\n".join(lines)
+
+
 def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent_ids):
     """Write the digest session's prompt file: a pointer to digest-core.md plus the few runtime
     facts it can't infer (where the queue/state live, the providers dir), the pre-computed
@@ -82,6 +98,8 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
                         f"it verbatim as the read-only barometer, do not recompute):\n{backlog_block}\n\n")
     silent = silent_computers(runtime_dir)
     silent_fact = f"- Computers out of reach (digest-core step 0):\n{silent}\n\n" if silent else ""
+    stopped = stopped_accounts(runtime_dir)
+    stopped_fact = f"- Named accounts whose work is waiting (digest-core step 0):\n{stopped}\n\n" if stopped else ""
     reported_fact = ""
     if auto_sent_ids:
         reported_fact = (f"- Sent without you reported command (digest-core step 1c): `python "
@@ -95,12 +113,12 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
             f"- runtime_dir: `{runtime_dir}` (holds digest-queue.json, seen.json, and items/).\n"
             f"- repo: `{repo}`.\n"
             f"- seen-state helper: `{SEEN_STATE}` (run with node).\n"
-            f"- providers dirs: `{PROVIDERS_DIR}` and `{os.path.join(cfg['local_dir'], 'providers')}` "
+            f"- providers dirs: `{drainer_config.PROVIDERS_DIR}` and `{os.path.join(cfg['local_dir'], 'providers')}` "
             "(machine-local providers) - each item's `source` names its `<source>-provider.md` in one of "
             "these (read it for CLEAR and JUNK-LEARNING).\n"
             f"- provider-health file: `{os.path.join(runtime_dir, 'provider-health.json')}` - read it FIRST "
             "(digest-core step 0) and surface any stuck provider; missing/empty means all healthy.\n"
-            + silent_fact + backlog_fact +
+            + silent_fact + stopped_fact + backlog_fact +
             "- Sent without you, built from send-confidence's log (digest-core step 1c):\n"
             f"{auto_sent_block}\n\n"
             + reported_fact +
@@ -156,13 +174,13 @@ def compute_backlog(runtime_dir, cfg):
     (a source's own listing is skipped entirely when it opts out via count_in_backlog)."""
     load_errors = {}
     providers = load_providers(
-        cfg["providers"], provider_search_dirs(PROVIDERS_DIR, cfg["local_dir"]), cfg=cfg,
+        cfg["providers"], provider_search_dirs(drainer_config.PROVIDERS_DIR, cfg["local_dir"]), cfg=cfg,
         on_error=lambda name, msg, kind: load_errors.__setitem__(name, (msg, kind)))
     sources, total, capped_total = [], 0, False
     for prov in providers:
         if not getattr(prov, "count_in_backlog", True):
             continue  # a standing-noise scanner (e.g. the Junk-folder net), not a work queue to drain
-        seen_ids = set(load_seen(runtime_dir, prov.name))  # the ids the poller has already started/queued
+        seen_ids = set(provider_base.load_seen(runtime_dir, prov.name))  # the ids the poller has already started/queued
         try:
             s = prov.pending_summary(exclude_ids=seen_ids, limit=ENUMERATE_PAGE_SIZE)
             sources.append({"name": prov.name, "count": s["count"], "capped": s.get("capped", False),
@@ -268,6 +286,8 @@ def print_brief(runtime_dir, cfg, repo):
               f"        {it.get('from')} | {it.get('subject')}")
     if silent := silent_computers(runtime_dir):
         print(f"  Computers out of reach:\n{silent}")
+    if stopped := stopped_accounts(runtime_dir):
+        print(f"  Named accounts whose work is waiting:\n{stopped}")
     print(measure_backlog(runtime_dir, cfg) or "Backlog depth: turned off (show_backlog_depth: false).")
     print(measure_auto_sent(q)[0])
     try:

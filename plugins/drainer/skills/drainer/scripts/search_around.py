@@ -46,10 +46,10 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
+import drainer_config
 from drainer_config import provider_search_dirs, read_config
 from provider_base import ProviderBase, find_skill_script, load_providers
 
-PROVIDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "providers")
 DAYS = 14
 CARDS_WITH_COMMENTS = 5
 MAX_SHOWN = 10
@@ -291,7 +291,7 @@ def search_provider(name, cfg, terms, found):
         if kind != "missing":
             found["unloaded"] = message
 
-    for prov in load_providers([name], provider_search_dirs(PROVIDERS_DIR, cfg["local_dir"]),
+    for prov in load_providers([name], provider_search_dirs(drainer_config.PROVIDERS_DIR, cfg["local_dir"]),
                                cfg=cfg, on_error=on_error):
         if type(prov).search_records is not ProviderBase.search_records:
             found["hits"] = prov.search_records(terms)

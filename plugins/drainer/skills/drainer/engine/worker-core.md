@@ -89,7 +89,8 @@ When it is closed, stage nothing, close the cards that only existed to wait on t
 When the check can't decide, ask Russell to look.
 
 **`business_days.py` picks the day of every nudge.**
-A nudge is any message that presses someone for something Russell has already asked them for or is already owed - a follow-up, a reminder, a check-in - on any channel and for any source.
+A nudge is a message Russell starts, on any channel and for any source, that presses someone to act for him: a follow-up, reminder, or check-in on something he has already asked them for or is already owed, or a new request for work to someone he leads, since a request from the boss presses too.
+A message answering one someone wrote to him is a reply rather than a nudge, including one that gives them work they asked for, so it takes no nudge day.
 Before you set a nudge's date, and again before you stage a nudge, read **`engine/nudge-dates.md`** and use the day it gives.
 
 For an unknown mechanism internal to the user's organization, consult the user's designated internal knowledge source first (if their `context.md` names one) before asking the user directly.
@@ -248,6 +249,7 @@ Route each piece of work by where it belongs:
 
 **Route every change to a repo-tracked file through a handoff - a skill, script, doc, or config edit, §7's source fixes included.**
 You run with Claude Code's background worktree guard off so your `.tmp/` scratch writes land in place; a handoff runs with it on, which keeps a source edit in its own worktree.
+A change to Russell's own tooling launches with `--account general`, per the `session-mgr:handoffs` skill.
 
 **Reset this item's own context at a boundary - the session-lifecycle hook tells you when.**
 Once the session has grown enough, the hook injects the live token count and the hand-off/compact/continue call at the start of your next turn, and it fires again as the session keeps growing.

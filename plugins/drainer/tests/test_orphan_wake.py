@@ -4,7 +4,6 @@ Every test stubs the session helpers, so nothing launches claude or touches real
 Run directly:
     python plugins/drainer/tests/test_orphan_wake.py
 """
-import importlib.util
 import os
 import shutil
 import sys
@@ -14,12 +13,11 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import provider_base  # noqa: E402
 
 failures = []
 
@@ -33,17 +31,18 @@ def check(name, got, want):
 
 
 print("delivering the wake note")
-names = ("live_agent", "session_address", "send_note", "_notes_in_transcript")
+names = ("session_address", "send_note", "_notes_in_transcript")
 saved = {n: getattr(poller, n) for n in names}
+real_live_agent = provider_base.live_agent
 tmp = tempfile.mkdtemp(prefix="test-orphan-wake-")
 try:
     notes_seen = {"guid-b": 1}  # b's note already landed; the others hold none yet
     sent = []
     poller._notes_in_transcript = lambda guid: notes_seen.get(guid, 0)
-    poller.live_agent = lambda short, agents: next((a for a in agents if a["id"] == short), None)
+    provider_base.live_agent = lambda short, agents: next((a for a in agents if a["id"] == short), None)
     # c is listed but has no inbox yet; d is not listed at all.
     poller.session_address = lambda short, agents: (
-        ("pipe-" + short, None) if short != "c" and poller.live_agent(short, agents) else None)
+        ("pipe-" + short, None) if short != "c" and provider_base.live_agent(short, agents) else None)
     messages = []
     poller.send_note = lambda address, message, cwd: sent.append(address) or messages.append(message) or True
     now = datetime.now(timezone.utc)
@@ -83,6 +82,7 @@ try:
 finally:
     for n, v in saved.items():
         setattr(poller, n, v)
+    provider_base.live_agent = real_live_agent
     shutil.rmtree(tmp, ignore_errors=True)
 
 

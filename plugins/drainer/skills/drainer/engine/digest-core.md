@@ -37,12 +37,13 @@ Before anything else:
 - **Heartbeat** - the `_poller` entry (`{ last_run_ts, last_drained_ts }`) is the poller's own liveness, stamped every cycle.
   Flag it ONLY when it's many hours stale and the machine wasn't just asleep - that means DrainerKeeper stopped firing or a poller instance hung (check `schtasks /query /tn DrainerKeeper /v` and running `pythonw`).
 
+- **Named accounts whose work is waiting** - when the runtime facts list any, report each: `auth` means Russell has to sign in to that account again, `usage-limit` clears by itself at the time given, and a mistake in the names file is his to have fixed.
 - **Computers out of reach** - when the runtime facts list any, report each with the time it last answered and the items its sessions hold, named from each one's `items/<id>.json`.
   Its items wait for it (`engine/poller-core.md`, "Workers on another computer").
   Tell Russell to turn it on, or to take it out of the `computers:` block, which puts its items in the next digest.
 
 This is informational - there's nothing to clear.
-It just makes a silently-dead provider or computer impossible to miss.
+It just makes a silently-dead provider, account, or computer impossible to miss.
 Then continue to the queue below.
 
 ## 1. Gather (deterministic - just read state)
@@ -199,6 +200,7 @@ An item dropped from the queue while its source object is still sitting in the i
 - **Dispatch execution work, don't run it in this session.**
   The digest summarizes, proposes, and clears.
   When the review surfaces a real task to *do* - a reply to draft, a PR to ship, a workflow to build, anything Russell raises mid-review - hand it off to a fresh session, per worker-core step 3's inline/subagent/handoff routing.
+  Work that carries on an item whose record has an `account` launches with `--account <that name>`, and a change to Russell's own tooling with `--account general` (`session-mgr:handoffs`).
   This session already holds the whole day's triaged queue, so an execution task's skills loaded on top of it would ride along on every later round.
   This session sends and posts nothing; any send follows worker-core's "Sending", in the session the work moved to.
 - **Clear nothing without Russell's review** - this is the whole point of the digest being interactive.

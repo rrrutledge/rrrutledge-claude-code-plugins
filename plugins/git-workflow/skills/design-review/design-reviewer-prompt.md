@@ -40,8 +40,11 @@ The design leaves the person as few steps as possible, even when that takes more
 Each step of the work, one-time setup and every recurring run included, belongs to a script or the running session when the repo's tools or the installed skills can do it.
 A person's steps are the ones only they can do: a choice or content that is theirs, a gate only they can clear, and, for Russell, an act his global `CLAUDE.md` reserves for him.
 The steps of the work include each act of using what the change makes, whoever uses it, and the same test sorts each act into the person's or the code's.
-The sketch walks through the whole task act by act, from the screen or prompt as it first appears to the person, before they have touched it, to the finished task, and keeps the acts that are the person's steps, joined into the fewest acts that still leave each of those steps in their hands.
+The sketch walks through the whole task act by act, from the screen or prompt as it first appears to the person, before they have touched it, to the finished task, where what they gave has taken effect and whatever waited on it has moved on, and keeps the acts that are the person's steps, joined into the fewest acts that still leave each of those steps in their hands.
 An act that only gets the interface ready for their next one belongs to the code, which does it as part of a step that is theirs.
+Sending an answer ends the person's part in the question it answers: whatever else they want in the answer goes in before the send, and each later act that confirms, submits, or moves on from it, other than a gate or a reserved act that is theirs, belongs to the code, which does it as part of the send.
+The walk then goes back over each control the change touches, in every state that using it can leave it in: used once, undone, and used again.
+A control is the same control in all of them, whatever its label or contents have become, and what Russell's words ask of it holds in each.
 The new code decides from the result a decision is about, read from its one source, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
 Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
 Where more than one result is possible, the code gets each one from that source and decides on them all.
@@ -132,6 +135,7 @@ Read the note, then report each of these:
   A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change; when Step 1 removes a known cause, this means a path where that cause still produces the problem.
   Name the path.
   Where his words cover every case, list the cases the project's data can produce, those at the edges and those where two conditions meet included, and check the design against each.
+  A condition in the design that limits what he asked for to one state of a control is a finding when Step 1's walk reaches the control in another state.
 - **A claim that doesn't hold.** The note says something about the project as it stands, that an existing rule covers a case or that something is unaffected, and the code does otherwise.
   Trace each such claim through the code with the inputs most likely to break it: nested, repeated, empty, combined with another feature, or arriving another way.
   Quote the claim, and name the input and what the code does with it.
@@ -154,5 +158,5 @@ When your sketch turns out bigger than the note's design, by Step 1's rule on wh
 ## Output
 
 Your sketch, in a few sentences with its net line count.
-Then, when a person uses what the change makes, Step 1's walk through the task as the note's design would have it: a numbered list of every act, read from the code that draws the screen and takes the input, each marked as the person's step or as one the code should take.
+Then, when a person uses what the change makes, Step 1's walk through the task as the note's design would have it: a numbered list of every act, read from the code that draws the screen and takes the input, each marked as the person's step or as one the code should take; and after it, each control in each state the walk goes back over, with what the design does there.
 Then one entry per finding, or `CLEAN` when Step 2 gives none.

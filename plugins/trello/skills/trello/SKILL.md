@@ -22,8 +22,8 @@ instructions: |-
 
   Board configuration - board names, IDs, purposes, per-board lists and labels, template-card notes - and
   the policy for **when and why** to open or advance a card live in the **`trello-outreach`** skill and
-  the project's `trello-boards.yaml` registry. This skill is the mechanics layer, plus "Ending a card",
-  the policy every Trello write applies.
+  the project's `trello-boards.yaml` registry. This skill is the mechanics layer, plus "Ending a card"
+  and "Money cards", policies that apply to every Trello write.
 
   ---
 
@@ -127,6 +127,15 @@ instructions: |-
   `trello_utils` refuses to archive or delete any card outside a terminal list (`TERMINAL_LIST_SUBSTRS` in `trello_utils.py` names them) and raises `ArchiveRefused`.
   The guard sits inside `trello_request`, so a call made directly through `trello_request` is refused too.
   Archiving a card that already sits in a terminal list goes through as usual.
+
+  ---
+
+  ## Money cards
+
+  A card where money is owed or paid wears the `💰 Money` label.
+  Add it when you create such a card, and when an existing card turns into one.
+  If the board has no label by that exact name, create it with `create_label`, colored `green`.
+  A drainer reading the board ranks the card higher for it (the drainer's `trello-queue-model.md`).
 
   ---
 

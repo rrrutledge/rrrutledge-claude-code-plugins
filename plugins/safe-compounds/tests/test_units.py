@@ -3108,6 +3108,20 @@ class TestBashWords(object):
     def test_escapes(self):
         assert bash_words(r'a\ b "c\$d" "e\f"') == ['a b', 'c$d', 'e\\f']
 
+    @pytest.mark.parametrize('segment, word', [
+        (r'"a$\b"', r'a$\b'),
+        (r'"a\\$\{x"', r'a\$\{x'),
+        (r'"a$\""', 'a$"'),
+        (r'a$\b', 'a$b'),
+    ])
+    def test_dollar_before_backslash_is_literal(self, segment, word):
+        assert bash_words(segment) == [word]
+        assert bash_words(segment, keep_quoted=True) == [word]
+
+    @pytest.mark.parametrize('segment', ['"a$\\\nHOME"', 'a$\\\nHOME'])
+    def test_dollar_before_line_continuation_is_unsure(self, segment):
+        assert bash_words(segment) is None
+
     @pytest.mark.parametrize('body, text', [
         (r'\a\b\e\E\f\v', '\a\b\x1b\x1b\f\v'),
         (r'\x1b[C', '\x1b[C'),

@@ -117,7 +117,7 @@ class ListingSkipped(ProviderError):
 # `subprocess.run` is exposed to it, not just node helpers. It first surfaced as a wedged node/ImapFlow
 # child in the gmail adapter (pipes stayed open 45+ minutes after being killed); the same signature
 # (MainThread blocked in `communicate -> _communicate -> join` against an alive-but-idle, 0%-CPU child)
-# then recurred independently ~20 minutes later in run-poller.py's headless `claude -p` triage call - a
+# then recurred independently ~20 minutes later in the poller's headless `claude -p` triage call - a
 # completely different code path, confirming this is a property of the pattern, not of node.exe.
 # A hung child stalls the feed cycle or dispatch pass that called it. The keeper kills a feed cycle at
 # `feed_timeout`, but a dispatch pass has no such kill, so bounding each child is what keeps dispatch
@@ -468,6 +468,23 @@ write_receipt = bg_session.write_receipt
 prompt_seed = bg_session.prompt_seed
 session_name = bg_session.session_name
 claude_agents = bg_session.claude_agents
+# The Claude accounts registered under a name, `{name: config dir}`: none on an older session-mgr.
+account_names = getattr(bg_session, "account_names", lambda: {})
+
+
+def named_account(item):
+    """The registered account an item's work runs on, or None for the general one, which also takes a name
+    nobody has registered."""
+    name = item.get("account")
+    return name if name and name in account_names() else None
+
+
+def launch_on(item):
+    """The `account` keyword for a session-mgr call about a session on `item`: none for the general account."""
+    name = named_account(item)
+    return {"account": name} if name else {}
+
+
 # An older session-mgr has no one-shot cache flags, so those calls keep the default cache.
 ONE_SHOT_CACHE_FLAGS = getattr(bg_session, "ONE_SHOT_CACHE_FLAGS", [])
 # The launch-time duplicate check every launched session gets. The two plugins update separately, so an
@@ -571,6 +588,12 @@ def self_directed(item):
     self-directed, so this reads False for them and the triage signal built on it stays email-only without
     any per-source branching."""
     return bool(item.get("fromMe") and item.get("toMe"))
+
+
+def written_by_owner(item):
+    """True for an inbox message Russell wrote, to himself or to anyone else (`ProviderBase.mark_own_mail`). A
+    bare `fromMe` is not enough: a Teams chat carries it to say he sent the chat's last message."""
+    return self_directed(item) or bool(item.get("ownMail"))
 
 
 # The header lines the email helpers' show output carries (ms-graph `mail.js --show`, gmail
@@ -738,24 +761,24 @@ def relay_correspondent(item, get_body):
     two distinct cases, both resolved here so `correspondent()` stays a plain two-way dispatch:
       - a RELAY: a shared no-reply that fronts many real people and so does not identify who wrote
         (e.g. Securus/JPay). Its identity has to be extracted from the subject/preview/body instead.
-      - a SELF-NOTE (`fromMe` and `toMe` both set): every self-note shares the account owner's own
-        address, so using that address as-is would collapse them all into one correspondent. Content
+      - Russell's OWN MAIL (a self-note, or `ownMail`): it all shares his own few
+        addresses, so using the address as-is would collapse it all into one correspondent. Content
         extraction is the wrong tool here too (recurring or near-duplicate subjects, e.g. two "Research
-        plane ticket prices" notes sent seconds apart, would collide) - a self-note has no correspondent.
+        plane ticket prices" notes sent seconds apart, would collide) - his own mail has no correspondent.
 
     Returns one of three things:
       - a namespaced identity string when the item is from a known relay and the correspondent's name is
         extractable from its subject / preview / body (e.g. Securus's "Message from: SAM RIVERA"),
-      - None when there is no identity - a relay whose name can't be extracted, or a self-note -
+      - None when there is no identity - a relay whose name can't be extracted, or his own mail -
         rather than the shared From address, which would wrongly collapse two different real people
-        (or every self-note) onto one key,
+        (or all his own mail) onto one key,
       - False when the sender is a plain direct sender, so the caller uses the ordinary from-address
         identity.
 
     The tag namespaces the extracted name so it can never collide with a real from-address, and the body
     (`get_body()`, an expensive per-item fetch) is consulted only after the cheap in-memory subject and
     preview both miss."""
-    if item.get("fromMe") and item.get("toMe"):
+    if written_by_owner(item):
         return None
     sender = item.get("fromAddress") or item.get("from") or ""
     for relay in RELAY_CORRESPONDENTS:
@@ -840,7 +863,7 @@ def parse_email_auth(from_address, auth_results, received_spf=None):
     spoofing that mailbox's From, since DKIM/DMARC there only prove the message came from *some*
     outlook.com sender (the signing domain is shared). A self-addressed message that passes both DMARC
     and compauth is genuinely from the owner's own mailbox - the basis the poller uses to mark an
-    authenticated self-email (see run-poller's `_self_authenticated`)."""
+    authenticated self-email (see judging's `_self_authenticated`)."""
     ar = " ; ".join(a for a in (auth_results or []) if a)
     spf_hdr = " ; ".join(s for s in (received_spf or []) if s)
     if not ar and not spf_hdr:
@@ -897,6 +920,9 @@ def parse_email_auth(from_address, auth_results, received_spf=None):
         "fromDomain": from_domain, "sendingDomain": sending_domain,
         "aligned": aligned, "summary": summary,
     }
+
+
+SEEN_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen-state.js")
 
 
 def load_seen(runtime_dir, source):
@@ -963,7 +989,9 @@ def load_providers(provider_names, search_dirs, cfg=None, on_error=None):
             spec.loader.exec_module(mod)
             prov = mod.Provider()
             if cfg is not None:
+                prov.own_addresses = cfg.get("own_addresses") or ()
                 prov.configure(cfg)
+                prov.account = prov._str_knob(prov._config_block(cfg.get("repo")), "account")
             providers.append(prov)
         except ProviderError as e:
             if on_error:
@@ -1001,6 +1029,18 @@ class ProviderBase:
     # is left to drain" signal; such a provider is skipped entirely by the barometer (its own listing is
     # never even fetched for the count).
     count_in_backlog = True
+
+    # The `account:` line of the provider's block in drainer.local.md, set by load_providers.
+    account = None
+
+    # Every email address that is Russell's: the top-level `own_addresses:` line of drainer.local.md, set by
+    # load_providers.
+    own_addresses = ()
+
+    def account_for(self, item):
+        """The name of the Claude account `item`'s work runs on, or None for the general one. A provider whose
+        items don't all share the source's own account overrides this."""
+        return self.account
 
     def configure(self, cfg):
         """Optional hook: receive the parsed drainer config (incl. `repo`) after construction. Adapters
@@ -1052,6 +1092,24 @@ class ProviderBase:
         """Return a list of candidate item dicts (newest-first, up to `limit`). A provider that skips its
         listing this cycle raises ListingSkipped rather than returning an empty list."""
         raise NotImplementedError
+
+    def mark_own_mail(self, msgs):
+        """An inbox listing with the mail Russell wrote marked, from any of `own_addresses`: `fromMe` and `toMe`
+        both set on a note to himself, one whose every recipient is an address of his, and `ownMail` on any
+        other. `fromOtherAddress` marks one sent from an address other than the mailbox's own. A Junk listing
+        stays unmarked: forging the owner's From is a common spam trick, and a mark argues for keeping it.
+        A listing with no `recipients`, from an older mail script, keeps the script's own `toMe`."""
+        own = {a.lower() for a in self.own_addresses}
+        for m in msgs:
+            sender = (m.get("fromAddress") or "").lower()
+            if not m.get("fromMe") and sender in own:
+                m["fromMe"] = m["fromOtherAddress"] = True
+            if m.get("fromMe"):
+                if "recipients" in m:
+                    to = [a.lower() for a in m["recipients"]]
+                    m["toMe"] = bool(to) and all(a in own or a == sender for a in to)
+                m["ownMail"] = not m["toMe"]
+        return msgs
 
     def skipped(self):
         """Items the last enumerate set aside as never to be read. They are in none of its results; a
@@ -1128,14 +1186,18 @@ class ProviderBase:
     def triage_signal(self, item):
         """A compact per-item signal the TRIAGE step weighs on top of the content, merged into the triage
         payload, or None when this source contributes none. The default surfaces the self-directed flag
-        (`{"selfEmail": True}` when the item is both FROM and TO the account owner) so triage never has to
+        (`{"selfEmail": True}` for a self-note, per `self_directed`) so triage never has to
         infer that a note is Russell-to-Russell by matching the From line against context.md - a self-note
         is flagged deterministically off the enumerate fields. It lives in the base (not an email-only
         override like screen_signal) because it needs no per-item fetch: `self_directed` reads fields the
         enumerate already carried, and a source with no such fields reads False, so platform sources
-        inherit None without any branching. An adapter with an additional triage signal overrides this and
+        inherit None without any branching. Mail he wrote to anyone else (`mark_own_mail`) gets
+        `{"ownMail": True, "recipients": [...]}` instead, so triage can tell a note to himself from mail to someone
+        else. An adapter with an additional triage signal overrides this and
         merges the base result in. Called only for items being triaged, so it stays cheap."""
-        return {"selfEmail": True} if self_directed(item) else None
+        if self_directed(item):
+            return {"selfEmail": True}
+        return {"ownMail": True, "recipients": item.get("recipients") or []} if item.get("ownMail") else None
 
     def screen_signal(self, item):
         """A compact per-item signal the security screen weighs ON TOP OF the content, or None when this
@@ -1162,7 +1224,7 @@ class ProviderBase:
         """A stable identity for WHO an item is from. The ack sweep sends one ack per person and skips a
         person with a worker open; a source with `holds_by_correspondent` also holds dispatch on it. A
         direct sender keys on their from-address; a sender whose address shouldn't be used as-is (a relay
-        fronting many real people, or a self-note) is resolved by `relay_correspondent` instead - see its
+        fronting many real people, or his own) is resolved by `relay_correspondent` instead - see its
         docstring. None means there is no identity."""
         relay = relay_correspondent(item, lambda: self._fetch_body(item))
         return relay if relay is not False else from_identity(item)

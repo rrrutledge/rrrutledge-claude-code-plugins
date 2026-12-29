@@ -12,7 +12,10 @@ import os
 import re
 import subprocess
 
-from provider_base import run_subprocess_bounded
+from provider_base import ProviderBase, run_subprocess_bounded
+
+# The provider adapters and docs shipped with the plugin.
+PROVIDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "providers")
 
 # The drainer-owned config worktree, pinned to origin/main. A stable, machine-local path next to the
 # scheduled-task launcher (`~/.claude/drainer/`), independent of where the repo itself lives.
@@ -157,6 +160,8 @@ def read_config(repo, runtime_root=None):
         "repo": repo,  # so adapters that drain configured targets (e.g. trello boards) can re-read this file
         "runtime_dir": runtime_dir,
         "local_dir": local_dir,
+        # Every email address that is Russell's, as an inline list (ProviderBase.mark_own_mail).
+        "own_addresses": ProviderBase._list_knob(text, "own_addresses"),
         # The worker buffer, expressed as two numbers the dispatch loop reads together (see `dispatch_pass`
         # in run-poller). The point of the buffer was never "N workers" - it is "whenever Russell turns
         # his attention there is always something waiting for his review, so he is never idle waiting on
@@ -192,9 +197,8 @@ def read_config(repo, runtime_root=None):
         # instead of the account Russell types into interactively. Empty (the default) leaves
         # CLAUDE_CONFIG_DIR unset, so those calls use the same account as everything else. Set it in the
         # machine-local drainer.local.md once that background account's CLI is authenticated under the
-        # given directory. Background sessions - workers, diagnostics, the digest, orphan resumes -
-        # deliberately don't read it: session-mgr's launcher starts them on the account Russell last
-        # selected (`_resume_account` in `bg_session.py` holds the rule for a resume), since he works in them himself.
+        # given directory. Background sessions - workers, diagnostics, the digest, orphan resumes - don't read
+        # it: session-mgr's launcher picks their account (engine/poller-core.md, "Which account an item runs on").
         "background_config_dir": scalar("background_config_dir", ""),
         # Reconcile grace: a dispatched item with no live worker session is treated as unfinished and
         # re-queued, but only once it's been launched at least this many minutes - so a just-dispatched

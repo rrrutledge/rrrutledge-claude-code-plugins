@@ -6,7 +6,6 @@ session scan.
 Run directly:
     python plugins/drainer/tests/test_pending_dispatch.py
 """
-import importlib.util
 import os
 import sys
 import tempfile
@@ -14,9 +13,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
-spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import provider_base  # noqa: E402
+import sessions  # noqa: E402
+import judging  # noqa: E402
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
 from provider_base import ProviderBase  # noqa: E402
@@ -75,17 +76,17 @@ rt = tempfile.mkdtemp(prefix="pending-")
 stored = item("m1", _screen={"flag": True, "reason": "odd"}, _triageReason="asks for a reply")
 pending.put(rt, stored)
 fresh = {"id": "m1", "subject": "subject m1", "received": stored["received"], "_id": "m1", "_source": "gmail"}
-check("an unchanged listing reuses", poller.reuse_pending_verdicts(rt, fresh), True)
+check("an unchanged listing reuses", judging.reuse_pending_verdicts(rt, fresh), True)
 check("the bucket comes back", fresh.get("_bucket"), "needs-you")
 check("the screen verdict comes back", fresh.get("_screen"), {"flag": True, "reason": "odd"})
 check("the join time is not copied onto the item", "_pendingSince" in fresh, False)
 changed = {"id": "m1", "subject": "a new subject", "received": stored["received"], "_id": "m1", "_source": "gmail"}
-check("a changed listing is judged again", poller.reuse_pending_verdicts(rt, changed), False)
+check("a changed listing is judged again", judging.reuse_pending_verdicts(rt, changed), False)
 check("an item not on the list is judged",
-      poller.reuse_pending_verdicts(rt, {"id": "zz", "_id": "zz", "_source": "gmail"}), False)
+      judging.reuse_pending_verdicts(rt, {"id": "zz", "_id": "zz", "_source": "gmail"}), False)
 
 judged = {"id": "m2", "subject": "subject m2", "_id": "m2", "_source": "gmail"}
-poller._apply_triage(judged, {"bucket": "needs-you", "kind": "reply", "sender": "person", "chaser": True})
+judging.apply_triage(judged, {"bucket": "needs-you", "kind": "reply", "sender": "person", "chaser": True})
 pending.put(rt, judged)
 entry = pending.get(rt, "gmail", "m2")
 check("triage's sender and chaser calls reach the pending entry, where the ack sweep reads them",
@@ -142,14 +143,14 @@ class Provider(ProviderBase):
 
 seen = {}
 launched = []
-poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
-poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
+sessions.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
+provider_base.load_seen = lambda rt_, source: dict(seen.get(source, {}))
 poller.spawn_worker = lambda iid, *a, **k: launched.append(iid) or True
 poller._stamp_item_fields = lambda *a, **k: None
-poller.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
+sessions.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
 poller._worker_title = lambda iid, jf: iid
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
-poller._claude_agents = lambda rt: agents_scan
+sessions.all_agents = lambda rt: agents_scan
 
 
 def setup(entries):

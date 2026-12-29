@@ -48,6 +48,7 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'{BOX} "git status" 2>&1 | head -20',
     f'{BOX} "rm {{WORK}}/.tmp/old.txt"',
     f'{BOX} "timeout 5 git status"',
+    f"timeout 30 {BOX} ls '*.log'",
     f'{FED} "python -"',
     f'{FED} "py -u - --count 3"',
     f'cat .tmp/job.py | timeout 7 {BOX} "python -"; cat .tmp/job.py | {BOX} "python -"',
@@ -111,6 +112,67 @@ def test_a_block_names_the_form_that_passes(run, command):
     decision, out = run(command)
     assert decision == 'BLOCK'
     assert 'python -' in out and '.tmp/' in out
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "powershell -NoProfile -Command \\"\\$o=1; \\$o\\""',
+    f"{BOX} 'powershell -NoProfile -Command \"$o=1\"'",
+    f'timeout 30 {BOX} "powershell -NoProfile -Command \\"\\$o=1\\""',
+])
+def test_a_dollar_sent_as_text_is_judged_there(run, command):
+    decision, out = run(command)
+    assert decision == 'BLOCK'
+    assert 'python -' in out
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "git log \\$HOME"',
+    f"{BOX} 'git log $HOME'",
+    f"timeout 30 {BOX} 'git log $HOME'",
+])
+def test_a_dollar_sent_as_text_passes_what_passes_here(run, command):
+    assert run(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    # This shell fills these in.
+    f'{BOX} "git log $HOME"',
+    f'{BOX} "git log ${{ANTHROPIC_API_KEY}}"',
+    f'timeout 30 {BOX} "git log $HOME"',
+    f'timeout 30 {BOX} "echo ${{ANTHROPIC_API_KEY}}"',
+    # ssh fills this one in itself.
+    "ssh -i '${KEYDIR}/id' me@box \"git status\"",
+    # The other computer's value is unknown.
+    f"{BOX} 'python ${{SCRIPTS}}/job.py'",
+])
+def test_a_filled_in_variable_prompts(run, monkeypatch, tmp_path, command):
+    monkeypatch.setenv('SCRIPTS', (tmp_path / 'work' / '.tmp').as_posix())
+    assert run(command)[0] == 'PROMPT'
+
+
+@pytest.mark.parametrize('command', [
+    # The other computer runs or fills in what the written text only names.
+    f'timeout 30 {BOX} "echo \\"\\$(rm -rf Documents)\\""',
+    f'timeout 30 {BOX} "echo \\$ANTHROPIC_API_KEY"',
+    f'timeout 30 {BOX} "echo \\`shutdown /s\\`"',
+    f"timeout 30 {BOX} echo $' hi\\nshutdown /s'",
+    f"{FED} 'python - $HOME'",
+    f"timeout 30 {BOX} rm '.tmp/*'",
+])
+def test_judged_text_is_the_text_sent(run, command):
+    assert run(command)[0] != 'ALLOW'
+
+
+def test_a_feed_leaves_another_call_judged_as_usual(run):
+    assert run(f'{FED} "python -" && {BOX} "git log \\$HOME"')[0] == 'ALLOW'
+
+
+def test_a_configured_folder_variable_expands_for_a_remote_call(monkeypatch):
+    from safe_compounds import paths
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+    monkeypatch.setenv('DEV', '/dev-root')
+    assert paths._expand_vars('$DEV/x', from_config=True) == '/dev-root/x'
+    assert paths._expand_vars('$DEV/x') == '$$DEV/x'
 
 
 @pytest.mark.parametrize('command', [f'{SSH} me@other "git status"', f'cat .tmp/job.py | {SSH} me@other "python -"'])

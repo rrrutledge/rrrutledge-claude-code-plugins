@@ -54,7 +54,8 @@ Every sign-in along the way is a gate, parked as above.
    Re-stage up to the final button with one capture script in `.tmp/`, each run writing into its own new folder.
    On every page it takes a screenshot and writes that page's JSON file, a flat object of label to value: each field that will be submitted, and each amount, name, date, and term the page shows, leaving out per-session tokens, IDs, and clocks.
    Give each field its own label, adding the field name or row number where labels repeat.
-   Keep secrets out of the screenshot and the JSON: mask passwords, security codes, and all but the last four digits of card and bank numbers.
+   Keep secrets out of the screenshot and the JSON: hide passwords, security codes, and all but the last four digits of card and bank numbers.
+   In the screenshot, hide them per browser-chauffeur's **Redacted Screenshots**.
    Save the batch, naming the pages in order and every file staged for upload:
    `python <skill>/scripts/submit_batch.py save --manifest <path> --page <page1.json> --page <page2.json> --file <upload>`
    Send every screenshot and every uploaded file to Russell in one `SendUserFile` call, and ask for his go-ahead on this submission.

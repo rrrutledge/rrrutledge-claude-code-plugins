@@ -2,16 +2,16 @@
 
 The drainer runs as **the poller**: one long-running process that holds each source at **zero un-started actionable items**.
 Its feed cycle finds and judges new items, and its dispatch loop opens workers for them (see "How the poller runs" below).
-Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
+Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/judging.py`, `scripts/sessions.py`, `scripts/reconcile.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
 This doc is the *contract*: what the script does and where AI is (and isn't) used.
 Every other drainer file that describes the poller points here.
 
 ## Where AI is used (and where it isn't)
 
 The script owns everything deterministic.
-AI is invoked for exactly four judgments, plus the judgment-free sessions in items 5 and 6 of this list:
+AI is invoked for exactly four judgments, plus the judgment-free sessions in items 5 and 6 of this list and the usage check in "Which account an item runs on" below:
 
-1. **One triage call per new item, once** (a held item's verdict is cached, step 4c) - `run-poller.py` builds the general-rules brain once per cycle (`engine/triage.md`, the local `context.md`, each provider's AUTO-HANDLE rules - gated against the whole cycle's batch), then sends `claude -p` one call per item with that brain as the system prompt and the single item's payload as the whole user message.
+1. **One triage call per new item, once** (a held item's verdict is cached, step 4c) - `judging.py` builds the general-rules brain once per cycle (`engine/triage.md`, the local `context.md`, each provider's AUTO-HANDLE rules - gated against the whole cycle's batch), then sends `claude -p` one call per item with that brain as the system prompt and the single item's payload as the whole user message.
    Full model attention lands on one item at a time instead of splitting across a whole cycle's items, and prompt caching keeps the repeated brain cheap (see `_brain_file` in `headless.py`).
    The first item runs alone (to finish writing the cache); the rest run concurrently, capped at `PARALLEL_CALLS`.
 2. **One security-screen call per new item triage didn't already bucket junk, once** (cached like triage, step 4c) - a **separate** `claude -p` pass from triage, its own focused brain (`engine/screen.md` + `context.md`).
@@ -80,7 +80,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 4c. **Verdict cache.**
     An item already on the pending list whose listing fields are unchanged takes its stored verdicts from its entry, with no text fetch and no cache lookup, however long it has waited.
     The entry stores triage's `sender` and `chaser` verdicts alongside the bucket and the screen flag.
-    Every other item that comes back to judging (the cases listed above `VerdictCache` in `run-poller.py`) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
+    Every other item that comes back to judging (the cases listed above `VerdictCache` in `judging.py`) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
     A cached verdict is used only while the text the model saw (the adapter's triage text, subject, sender) is unchanged and the verdict is under 24 hours old; changed content or an expired verdict is judged afresh.
     Only verdicts a model actually returned are cached - an item whose call was unavailable, or whose triage the fail-safe defaulted, is judged again next cycle.
     A cached `flagged` screen verdict forces needs-you exactly as a fresh one does.
@@ -129,7 +129,7 @@ It asks another computer over SSH to run the same drainer code at this computer'
 - **Where a new worker opens** (`place` in `dispatch_pass`): here, when a slot is free and this computer's CPU is under `BUSY_CPU`; else on another computer that has room; else here when a slot is free; else it waits.
   An auto-handle item opens here rather than wait.
   A computer has room when it is under `max_sessions`, its CPU is at most `ROOM_CPU`, `ROOM_MEMORY_GB` of physical and of commit memory are free, and no launch there is unfinished, so it takes one new worker at a time.
-  It takes no item from its `skip_sources`, and none its provider marks `needsThisComputer`: a crashed session, whose history is here.
+  It takes no item from its `skip_sources`, and none marked `needsThisComputer`: a crashed session, whose history is here, or an item of a registered account ("Which account an item runs on" below).
 - **A follow-up finds its worker**, on whichever computer that is, and waits while that computer leaves the pass's status request unanswered or is within `REFUSED_FOR` of a failed launch.
 - **A launch on another computer** carries the item's files and its acknowledgement ledger entries, and runs in that computer's signed-in desktop through the same `spawn_worker`.
   Its launch id makes it safe to send twice.
@@ -141,6 +141,18 @@ It asks another computer over SSH to run the same drainer code at this computer'
 - **A finished worker over there** ("Close a parked worker whose item already finished") is found here and stopped there, by the same test.
 - **Digest entries queued over there** move to this computer's queue.
 - **Taking a computer out of the block** forgets it, and puts the items it held on the digest queue.
+
+## Which account an item runs on
+
+An item's worker runs on the Claude account its source or Trello board names (`docs/extending.md`, "Accounts"), and on the general account when neither names one or nobody has registered the name.
+A crashed session resumes on the named account that holds it.
+The feed reads the name when it lists the item, and saves it on the item's record as `account`.
+
+- **A stopped account's items wait**: while a registered account is out of usage or signed out, they stay on the pending list.
+  A pass with such an item asks the account for one tiny call, at most every `ACCOUNT_CHECK_EVERY`, and a refusal is kept in `<account folder>-background-backoff.json` until the account can serve again (`can_serve` in `scripts/headless.py`).
+  The digest names an account that is stopped.
+- **Named-account items open here**, on the computer where the account is registered.
+- **Other calls ignore an item's account:** triage, the screen, and session-mode calls run on the background account, and the one digest and one acknowledgement review cover every account's items.
 
 ## While a session mode is on
 
@@ -253,7 +265,7 @@ When the conversation's worker handed its work to another session, the item wait
 When the conversation's worker launched in the last few minutes and may not take a message yet, the item waits unrecorded on the pending list too.
 Each provider names the conversation (`conversation_key()`), and each worker's launch names that conversation to session-mgr as its work.
 session-mgr keeps the record of which session holds which work and answers who holds a conversation now, following resumes and handoffs (`bg_session.work_holders`).
-The drainer's hold policy lives in `run-poller.py` (`open_conversations`, `conversation_route`, and `routed` in its dispatch).
+The drainer's hold policy lives in `sessions.py` (`open_conversations`, `conversation_route`) and in `routed` in `run-poller.py`'s dispatch.
 The hand-over itself is session-mgr's too: an item routed to a live worker launches with a note, which goes to that worker, and a note that can't be delivered launches the item's own worker (`bg_session.ensure_session` documents both), so the worst case is a duplicate.
 
 **A batch launches as one worker.**
@@ -264,7 +276,7 @@ The worker runs a batch by `engine/batch.md`.
 
 A source keys a batch of like items on one conversation and names it through `batch_title()`, which also titles the session.
 Forwarding into a named batch's live worker holds a later item back by the batch cap, so one session's context stays bounded, and, for a source that holds by correspondent, by its identity's open worker outside the batch; both holds are at `BATCH_MAX` in `run-poller.py`.
-Same work arriving by another source shares no key; the launch-time duplicate check that session-mgr gives every launched session catches it (`resume-sessions/duplicate-sessions.md`).
+Same work arriving by another source shares no key; the launch-time duplicate check that session-mgr gives every launched session catches it when the running session is in that check's list (`resume-sessions/duplicate-sessions.md`).
 
 ## On demand: drain one Slack conversation now
 

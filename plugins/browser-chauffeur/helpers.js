@@ -21,6 +21,7 @@ const { captureFullPageScreenshot } = require('./skills/browser-chauffeur/templa
 const { connectBrowser } = require('./skills/browser-chauffeur/templates/connect-browser');
 const { captureEvidence } = require('./skills/browser-chauffeur/templates/evidence-screenshot');
 const { capturePhoneSections } = require('./skills/browser-chauffeur/templates/phone-screenshots');
+const { withRedactions } = require('./skills/browser-chauffeur/templates/redact');
 
 // --- Process guard (installed on require) ---
 // A chauffeur script connects to the browser over a live CDP WebSocket, and that
@@ -97,4 +98,5 @@ module.exports = {
   captureFullPageScreenshot,
   captureEvidence,
   capturePhoneSections,
+  withRedactions,
 };
