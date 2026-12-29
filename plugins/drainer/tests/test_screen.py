@@ -149,6 +149,8 @@ check("DMARC pass but compauth absent -> not authenticated",
       poller._self_authenticated(selfitem, {"dmarc": "pass", "compauth": None}), False)
 check("not self-addressed (only fromMe) -> not authenticated, even with clean auth",
       poller._self_authenticated({"fromMe": True, "toMe": False}, passauth), False)
+check("from another address of his -> not authenticated, even with clean auth",
+      poller._self_authenticated({**selfitem, "fromOtherAddress": True}, passauth), False)
 check("no auth object at all -> not authenticated",
       poller._self_authenticated(selfitem, None), False)
 
