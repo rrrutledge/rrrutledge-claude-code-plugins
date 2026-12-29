@@ -275,16 +275,17 @@ check("its seed says which computer's sessions it can't search",
 check("the saved request is gone", [n for n in os.listdir(os.path.join(laptop.rt, "opens"))], [])
 
 for name, change, room in (
-        ("its CPU is over the limit", {"cpu": 85.1}, False), ("its CPU is at the limit", {"cpu": 85}, True),
+        ("a session would take its CPU over the limit", {"cpu": 80.1}, False),
+        ("a session would take its CPU to the limit", {"cpu": 80}, True),
         ("its CPU isn't measured yet", {"cpu": None}, False),
-        ("it is short of physical memory", {"free_physical_gb": 3.9}, False),
+        ("it is short of physical memory", {"free_physical_gb": 4.4}, False),
         ("it is short of commit memory", {"free_commit_gb": 1.3}, False)):
     cfg = setup([item("a")])
     laptop_load.update(change)
     dispatch(cfg)
     check(f"{name}: {'here' if room else 'there'}", where(), (["a"], []) if room else ([], ["a"]))
 for name, change, room in (
-        ("over its own limit", {"cpu": 60.1}, False), ("at its own limit", {"cpu": 60}, True),
+        ("too close to its own limit", {"cpu": 55.1}, False), ("just within its own limit", {"cpu": 55}, True),
         ("not measured yet", {"cpu": None}, False), ("short of physical memory", {"free_physical_gb": 3.9}, False),
         ("short of commit memory", {"free_commit_gb": 1.3}, False)):
     cfg = setup([item("a"), item("b", _bucket="auto-handle")], full=True)
@@ -308,10 +309,35 @@ check("which the summary line says", f"{PC} out of reach" in line, True)
 cfg = setup([item("a")], target=0, full=True)
 dispatch(cfg)
 check("a full waiting pile holds it on both", (where(), left()), (([], []), ["a"]))
-cfg = setup([item("a"), item("b"), item("c")])
-dispatch(cfg)
-check("one here, one there, and the third waits", (len(laptop.spawned), len(other.spawned), len(left())), (1, 1, 1))
+cfg = setup([item(i) for i in "abcdef"], target=9)
+laptop_load["cpu"], load["cpu"] = 70, 49
+line = dispatch(cfg)
+check("three fit here and two there, all in one pass, and the sixth waits",
+      (len(laptop.spawned), len(other.spawned), len(left())), (3, 2, 1))
+check("the summary line says how many fitted", f"room for 3 on {os.environ['COMPUTERNAME']}, 2 on {PC};" in line, True)
 check("each computer's load is measured afresh for its launch", set(measured_afresh), {laptop.rt, other.rt})
+cfg = setup([item(i) for i in "abc"], block=False)
+laptop_load["free_physical_gb"] = 5
+dispatch(cfg)
+check("memory bounds a batch too", (len(laptop.spawned), len(left())), (2, 1))
+HUNG = '{"type":"custom-title"}\n{"type":"mode"}\n'
+transcript = os.path.join(tempfile.mkdtemp(prefix="transcript-"), "s1.jsonl")
+for name, minutes, written, room in (
+        ("with no transcript yet", 10, None, False), ("stuck starting", 10, HUNG, False),
+        ("begun", 10, HUNG + '{"type":"user","message":{}}\n', True),
+        ("connected and waiting for a first message", 10, HUNG + '{"type":"system","subtype":"bridge_status"}\n', True),
+        ("only just opened", 1, HUNG, True), ("dead for hours", 90, HUNG, True)):
+    with open(transcript, "w", encoding="utf-8") as f:
+        f.write(written or "")
+    for module, computer, there_too in ((here, laptop, False), (there, other, True)):
+        cfg = setup([item("a")], full=there_too, block=there_too)
+        computer.session("s1", startedAt=int((time.time() - 60 * minutes) * 1000))
+        real_file = module.bg_session.transcript_file
+        module.bg_session.transcript_file = lambda sid: transcript if written else None
+        dispatch(cfg)
+        module.bg_session.transcript_file = real_file
+        check(f"with a session {name} {'there' if there_too else 'here'}, {'one opens' if room else 'nothing opens'}",
+              len(computer.spawned), int(room))
 cfg = setup([item("a")])
 laptop.result = False
 dispatch(cfg)
@@ -325,6 +351,10 @@ cfg = setup([item("a")], full=True)
 laptop.agents = None
 dispatch(cfg)
 check("a failed scan here opens nothing anywhere", (where(), left()), (([], []), ["a"]))
+cfg = setup([item("a", _bucket="auto-handle")], block=False)
+laptop.agents = None
+dispatch(cfg)
+check("not even an auto-handle item here", (where(), left()), (([], []), ["a"]))
 
 cfg = setup([item("a")], block=False)
 line = dispatch(cfg)
@@ -340,10 +370,15 @@ dispatch(cfg)
 check("an auto-handle item goes there when this computer has no room, however many wait for Russell",
       (where(), seen), (([], ["a"]), {"a": "auto-handle"}))
 cfg = setup([item("a", _bucket="auto-handle"), item("n")], block=False)
+laptop_load["cpu"] = 80
 dispatch(cfg)
 check("with nothing waiting for Russell, a needs-you item takes the one opening", (where(), left()), ((["n"], []), ["a"]))
+cfg = setup([item("a", None, "ann", _bucket="auto-handle"), item("n", None, "ann")], block=False)
+dispatch(cfg)
+check("and an auto-handle item from the same person waits behind it", (where(), left()), ((["n"], []), ["a"]))
 cfg = setup([item("a", _bucket="auto-handle"), item("n")], block=False)
 laptop.session("s1")
+laptop_load["cpu"] = 80
 dispatch(cfg)
 check("with something waiting, the auto-handle item does", (where(), left()), ((["a"], []), ["n"]))
 for bucket in ("needs-you", "auto-handle"):
@@ -356,8 +391,9 @@ dispatch(cfg, channel="C", now=True, launcher_id="x", on_demand=[])
 check("a run that resumes its launcher opens here", where(), (["a"], []))
 cfg = setup([item("k1", "sheet|k", received="2026-12-01T10:00Z"), item("k2", "sheet|k"),
              item("k3")], full=True)
+load["cpu"] = 55
 dispatch(cfg)
-check("a batch goes along, and the next launch there waits",
+check("one conversation's items go along as one worker, and the next waits for room",
       (where(), other.spawned[0].batch, sorted(seen), left()), (([], ["k1"]), ["k2"], ["k1", "k2"], ["k3"]))
 
 print("\na launch that fails there")
@@ -557,6 +593,7 @@ with open(other.spawned[1].json_file, encoding="utf-8") as f:
           json.load(f).get("conversationKey"), "sheet|k")
 
 cfg = setup([item("p", None, "pat"), item("q", None, "quin")])
+laptop_load["cpu"] = 80
 laptop.session("mine", status="busy", name="my session", state="working")
 other.session("theirs", status="busy", name="their session", state="working")
 dispatch(cfg)

@@ -98,7 +98,7 @@ import sessions  # noqa: E402  (what is open, what each session holds, and the s
 HEALTH_FILE = "provider-health.json"
 # A page-size ceiling for each provider's own API list call - not a per-cycle work throttle. There is
 # no such throttle: every cycle enumerates everything currently eligible from every source, and the
-# room for another worker (target_reviewable, and has_room) is the only thing that gates how much of it
+# room for another worker (target_reviewable, and openings) is the only thing that gates how much of it
 # actually gets dispatched (held items wait on the pending list). This constant only bounds how many rows
 # one API call asks for, generous enough that a real inbox/board/channel backlog fits in a single page; if
 # a source's backlog ever exceeds it, that source's overflow carries to the next cycle.
@@ -1012,11 +1012,18 @@ def order_needs(needs_you_items, now=None):
 # The rules are in engine/poller-core.md, "Workers on another computer". This computer asks (dispatch_pass,
 # refresh_computers), and the other one answers with the functions a local pass uses (answer_request).
 
-# What a computer needs before one more worker opens on it (has_room). Its CPU limit is lower elsewhere than here,
+# What decides how many workers may open on a computer at once (openings). Its CPU limit is lower elsewhere than here,
 # since another computer is mostly someone else's to use.
 CPU_LIMIT_HERE = 85   # percent, averaged (computers.load)
 CPU_LIMIT_THERE = 60
-ROOM_MEMORY_GB = 4    # of physical and of commit memory, free
+ROOM_MEMORY_GB = 4    # of physical and of commit memory, left free
+# A guess at what one working session takes. A waiting one takes almost no CPU.
+SESSION_CPU = 5
+SESSION_MEMORY_GB = 0.5
+# A session that hasn't begun this long after it opened is stuck: they begin in seconds, and something CPU and
+# memory don't show, such as a hung file sync, can hold them. Past STUCK_FOR it is taken for dead, and holds nothing.
+STUCK_AFTER = timedelta(minutes=2)
+STUCK_FOR = timedelta(hours=1)
 STATUS_FRESH = timedelta(minutes=2)   # how old a status the crashed-session pass still goes by
 RESEND_AFTER = timedelta(minutes=5)   # how long an unanswered launch waits before the same request goes again
 REFUSED_FOR = timedelta(minutes=15)   # how long a computer whose launch failed gets nothing more
@@ -1055,7 +1062,7 @@ def _item_files(runtime_dir, iid):
 def own_status(runtime_dir):
     """What another computer's poller needs to know about this one, or None when the session scan failed."""
     agents = sessions.all_agents(runtime_dir)
-    load = computers.load(runtime_dir)
+    load = own_load(runtime_dir, agents)
     computers.add_reading(runtime_dir)
     if agents is None:
         return None
@@ -1125,15 +1132,38 @@ def _refused(record):
     return bool(record.get("failed")) and datetime.now(timezone.utc) - datetime.fromisoformat(record["failed"]) < REFUSED_FOR
 
 
-def has_room(load, cpu_limit):
-    """Whether one more session may open on a computer with this load (computers.load)."""
-    return (load["cpu"] is not None and load["cpu"] <= cpu_limit
-            and min(load["free_physical_gb"], load["free_commit_gb"]) >= ROOM_MEMORY_GB)
+def _has_begun(session_id):
+    """Whether a session has finished starting: its transcript holds its Remote Control connection, which comes at
+    the end of its startup, or a message."""
+    try:
+        with open(bg_session.transcript_file(session_id) or "", encoding="utf-8", errors="replace") as f:
+            return any('"subtype":"bridge_status"' in line or '"type":"user"' in line for line in f)
+    except OSError:
+        return False
 
 
-def room_there(record):
-    """Whether one more session may open on another computer, by its saved record."""
-    return not _refused(record) and has_room(record["status"], CPU_LIMIT_THERE)
+def own_load(runtime_dir, agents):
+    """This computer's load (computers.load), and how many of its background sessions are `stuck` starting: None
+    when the session scan failed (`agents` None)."""
+    now = time.time()
+    return {**computers.load(runtime_dir), "stuck": None if agents is None else sum(
+        1 for a in agents if a.get("kind") == "background" and a.get("pid") and not a.get("computer")
+        and STUCK_AFTER.total_seconds() < now - (a.get("startedAt") or 0) / 1000 < STUCK_FOR.total_seconds()
+        and not _has_begun(a["sessionId"]))}
+
+
+def openings(load, cpu_limit):
+    """How many sessions may open at once on a computer with this load (own_load): as many as fit under the CPU
+    limit and leave ROOM_MEMORY_GB free, by the guess at what each takes."""
+    if load["cpu"] is None or load.get("stuck") != 0:
+        return 0
+    free = min(load["free_physical_gb"], load["free_commit_gb"]) - ROOM_MEMORY_GB
+    return max(0, int(min((cpu_limit - load["cpu"]) / SESSION_CPU, free / SESSION_MEMORY_GB)))
+
+
+def openings_there(record):
+    """How many sessions may open at once on another computer, by its saved record."""
+    return 0 if _refused(record) else openings(record["status"], CPU_LIMIT_THERE)
 
 
 def launching_on(entries):
@@ -1144,7 +1174,8 @@ def launching_on(entries):
 def load_text(load):
     """A computer's load, for a summary line."""
     cpu = "CPU still being measured" if load["cpu"] is None else f"CPU {load['cpu']:.0f}%"
-    return f"{cpu}, {min(load['free_physical_gb'], load['free_commit_gb']):.1f} GB free"
+    stuck = f", {load['stuck']} stuck starting" if load.get("stuck") else ""
+    return f"{cpu}, {min(load['free_physical_gb'], load['free_commit_gb']):.1f} GB free{stuck}"
 
 
 def resume_crashed_there(cfg, agents):
@@ -1158,7 +1189,7 @@ def resume_crashed_there(cfg, agents):
     for name, computer in cfg["computers"].items():
         record = records.get(name) or {}
         room = (wanted and name not in launching and computers.age(record) < STATUS_FRESH
-                and "orphan-sessions" not in computer["skip_sources"] and room_there(record))
+                and "orphan-sessions" not in computer["skip_sources"] and openings_there(record) > 0)
         # A run longer than the wait goes on there, and the next status shows what it opened.
         computers.ask(computer, ["--once", "--source", "orphan-sessions", "--max-launches", int(room)])
 
@@ -1180,9 +1211,9 @@ def open_here(request, cfg, repo, config_repo):
     result_file = _open_file(runtime_dir, request["launch"], "result")
     remove_older_than(os.path.join(glob.escape(os.path.dirname(result_file)), "*.json"), 60 * 24 * 3600)
     lead = request["items"][0]["_id"]
-    lock = keeper.InstanceLock(os.path.join(runtime_dir, "open.lock"))
+    lock = keeper.InstanceLock(_open_file(runtime_dir, request["launch"], "lock"))
     if not lock.acquire(timeout=OPEN_TIMEOUT):
-        raise RuntimeError("another request is still opening a worker")
+        raise RuntimeError("an earlier try at this launch is still running")
 
     def receipt(since):
         """The session a launch since then left a receipt for."""
@@ -1271,8 +1302,14 @@ def answer_request(args, repo):
                 and not _saved_result(runtime_dir, request["launch"])):
             computers.answer({"result": "failed", "error": output})
     else:
-        config_repo = ensure_main_worktree(repo)
-        computers.answer(open_here(request, read_config(config_repo, runtime_root=repo), repo, config_repo))
+        lock = keeper.InstanceLock(os.path.join(runtime_dir, "config.lock"))
+        lock.acquire(timeout=OPEN_TIMEOUT)  # launches come several at once, and each updates the one main worktree
+        try:
+            config_repo = ensure_main_worktree(repo)
+            cfg = read_config(config_repo, runtime_root=repo)
+        finally:
+            lock.release()
+        computers.answer(open_here(request, cfg, repo, config_repo))
 
 
 def collect_new(provider, cfg):
@@ -1573,8 +1610,8 @@ def main():
 
     if args.dry_run:
         waiting = sessions.waiting_count(agents)
-        load = computers.load(cfg["runtime_dir"])
-        room = has_room(load, CPU_LIMIT_HERE)
+        load = own_load(cfg["runtime_dir"], agents)
+        room = openings(load, CPU_LIMIT_HERE)
         active_correspondents = sessions.open_correspondents(cfg["runtime_dir"], live)
         open_convs = sessions.open_conversations(cfg["runtime_dir"], agents)
         claimed_convs = set()
@@ -1615,13 +1652,14 @@ def main():
                        for group in (auto, needs))
         if auto:
             print("  auto-handle (autonomous worker):")
+            kept = min(len(needs), sessions.waiting_room(waiting, cfg)) if waiting == 0 else 0  # for needs-you, first then
             for it in auto:
                 c = sessions.hold_identity(prov[it["_source"]], it)
                 if c:
                     active_correspondents.add(c)  # a same-cycle needs-you item sharing it waits behind it
                 model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
-                opens = room and not (needs and waiting == 0)  # then a needs-you item goes first
-                room = room and not opens
+                opens = room > kept
+                room -= opens
                 action = f"spawn auto-worker [{it['_complexity']} -> {model}]" if opens else "HOLD (no room)"
                 print(f"    [{it['_source']:20}] {it['_id']}  ->  {action}\n"
                       f"        {it.get('received')} | {it.get('from')} | {it.get('subject')}")
@@ -1632,7 +1670,7 @@ def main():
                       f"        {it.get('from')} | {it.get('subject')}")
         print("  needs-you (recent orphan-sessions first, then priority band, then level band, then referral band, "
               "then newest-first, then older orphan-sessions):")
-        slots = min(sessions.waiting_room(waiting, cfg), int(room))
+        slots = min(sessions.waiting_room(waiting, cfg), room)
         for it in needs:
             key = prov[it["_source"]].conversation_key(it)
             if print_route(it, key):
@@ -1969,14 +2007,14 @@ def load_launch_holds(runtime_dir, now):
 
 def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, launcher_id=None, on_demand=None,
                   log=None, leave_running=False):
-    """Open workers for the top judged items, one on each computer that has room. The only code that opens
+    """Open workers for the top judged items, as many as the computers have room for. The only code that opens
     item workers.
 
     Drops any item already recorded seen from the pending list, sets aside the ones a session mode holds
     (opening.py; an on-demand --channel run is work someone asked for, so no mode holds its items), then
     reads every computer's sessions once and decides, item by item, auto-handle items and then needs-you items
     in order_needs order (needs-you first while nothing waits for Russell), while a computer has room, with
-    the correspondent hold and the conversation routing applied to each item. Each launch takes its computer, correspondent, conversation and
+    the correspondent hold and the conversation routing applied to each item. Each launch takes its room, correspondent, conversation and
     batch as it is decided, so deciding stays in one thread and needs no launch to have finished. Then every
     decided launch runs together (run_launches).
     An item that opens a worker, or is handed to a live one, is recorded seen and leaves the pending list;
@@ -2005,7 +2043,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         _mark_in_flight(runtime_dir, [job for job, _ in _IN_FLIGHT])
     reached = refresh_computers(cfg, merged=config_repo != repo)  # the same when git failed (ensure_main_worktree)
     records = computers.load_all(runtime_dir)
-    load = computers.load(runtime_dir)
     computers.add_reading(runtime_dir)
     started = datetime.now(timezone.utc)
     if not channel and _load_wake_notes_owed(runtime_dir):
@@ -2240,14 +2277,16 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     starting = sum(1 for entry in unlisted if entry.get("slot") == "needs"
                    and not (entry.get("computer") and computers.out_of_reach(records.get(entry["computer"], {}))))
     waiting_budget = sessions.waiting_room(None if waiting is None else waiting + starting, cfg)
-    # The computers a launch is already going to, "" for this one: each takes one at a time. This computer counts
-    # only the launches this process still runs, so a record a dead keeper left can't close it. A hand-over (no
-    # `slot`) takes none.
-    taking = launching_on(inflight) | {"" for job, _ in _IN_FLIGHT if job.hold.get("slot") and not job.hold.get("computer")}
-    # The computers that can take one this pass, this one first.
-    rooms = [""] if "" not in taking and has_room(load, CPU_LIMIT_HERE) else []
-    rooms += [name for name in cfg.get("computers") or {}
-              if name in reached and name not in taking and room_there(records[name])]
+    # The computers an earlier pass's launches are still going to, "" for this one: each gets nothing more until
+    # they end. This computer counts only the launches this process still runs, so a record a dead keeper left
+    # can't close it. A hand-over (no `slot`) isn't one.
+    unfinished = launching_on(inflight) | {"" for job, _ in _IN_FLIGHT if job.hold.get("slot") and not job.hold.get("computer")}
+    # How many more workers each computer can take this pass, this one first, one fewer for each decided below.
+    load = own_load(runtime_dir, agents)
+    room = {"": openings(load, CPU_LIMIT_HERE),
+            **{name: openings_there(records[name]) for name in cfg.get("computers") or {} if name in reached}}
+    room = {at: 0 if at in unfinished else n for at, n in room.items()}
+    can_open = ", ".join(f"{n} on {at or os.environ['COMPUTERNAME']}" for at, n in room.items())
 
     def place(it, must_open):
         """Where a new worker on `it` opens: "" for this computer, another computer's name, or None to wait. An
@@ -2255,7 +2294,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if "max_launches" in cfg:
             return "" if sum(bool(job.hold["slot"]) for job in launches) < cfg["max_launches"] else None
         only_here = it.get("needsThisComputer") or launcher_id
-        at = next((at for at in rooms if at not in taking and not (
+        at = next((at for at, n in room.items() if n > 0 and not (
             at and (only_here or it["_source"] in cfg["computers"][at]["skip_sources"]))), None)
         return "" if at is None and must_open else at
 
@@ -2379,13 +2418,18 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     def open_auto():
         for it in auto:
             try:
+                if needs_first and sessions.held_for_correspondent(
+                        sessions.hold_identity(prov[it["_source"]], it), active_correspondents):
+                    tally["held_corr"] += 1  # behind the needs-you item sharing it, decided before it
+                    on_demand.append(f"held {it['_id']} - an open worker on the same correspondent holds it, retry shortly")
+                    continue
                 at = place(it, must_open=now)
                 if at is None:
                     tally["held_room"] += 1
                     on_demand.append(f"held {it['_id']} - no computer has room (--now skips this wait)")
                     continue
                 plan_auto(it, at)
-                taking.add(at)
+                room[at] -= 1
             except Exception as e:  # one item that can't be captured never stops the rest of the pass
                 note(f"dispatch: {it['_id']} skipped this pass - deciding it failed: {type(e).__name__}: {e}")
                 on_demand.append(f"drain failed - could not prepare {it['_id']}: {e}")
@@ -2588,12 +2632,12 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             note(f"dispatch: {iid} skipped this pass - deciding it failed: {type(e).__name__}: {e}")
             on_demand.append(f"drain failed - could not prepare {iid}: {e}")
             continue
-        # The launch takes its computer and its correspondent now, while it is decided, so the items after it
-        # this pass count it whether or not it has started yet. A hand-over takes no computer, but it holds its
+        # The launch takes its room and its correspondent now, while it is decided, so the items after it
+        # this pass count it whether or not it has started yet. A hand-over takes no room, but it holds its
         # correspondent too: its note may not be delivered, and then it launches its own worker.
         if "_handTo" not in it:
             waiting_budget -= 1
-            taking.add(at)
+            room[at] -= 1
         if corr:
             active_correspondents.add(corr)
 
@@ -2624,13 +2668,13 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if silent := [name for name in others if name not in reached]:
             rest += f"; {', '.join(silent)} out of reach"
         loads += [f"{name} {load_text(records[name]['status'])}" for name in others if name in reached]
-    line = (f"dispatch: {len(rooms)} computer(s) with room; {outcome}, in {launch_secs:.1f}s; {rest}; "
+    line = (f"dispatch: room for {can_open}; {outcome}, in {launch_secs:.1f}s; {rest}; "
             f"{', '.join(loads)}")
     print(line)
     # The keeper dispatches every minute, so a pass whose line matches the last one logged (its timing
-    # and the computers' loads aside) is left out of the log, keeping a long stretch of identical held passes
+    # and the computers' room and loads aside) is left out of the log, keeping a long stretch of identical held passes
     # from rolling it over.
-    same = (len(rooms), outcome, rest)
+    same = (outcome, rest)
     if log and _LAST_LOGGED_PASS[0] != same:
         _LAST_LOGGED_PASS[0] = same
         log(line)

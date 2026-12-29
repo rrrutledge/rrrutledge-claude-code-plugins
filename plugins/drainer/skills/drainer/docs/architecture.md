@@ -17,7 +17,7 @@ Outlook / Teams / outreach are all the **same loop** with different **sources**.
 The drainer runs as one long-running process, the **poller**, that holds each source at **zero un-started actionable items** all day: its feed cycle judges new items, and its dispatch pass opens a worker for each one that needs one (`engine/poller-core.md`).
 
 - **needs-you →** a headless worker opens for it, or the item goes to the live worker already on its conversation.
-  How many sessions already wait for the user, and each computer's measured CPU and free memory, decide when the next one opens (`engine/poller-core.md` step 5).
+  How many sessions already wait for the user, and each computer's measured CPU and free memory, decide when more open and how many (`engine/poller-core.md` step 5).
 - **auto-handle →** a standing-rule item; its worker acts autonomously per `engine/auto-handle.md`.
 - **fyi / junk →** queued for the daily digest's once-a-day review.
 - **A person waiting 48 business hours →** the daily digest's acknowledgement sweep lists the conversation, and an end-of-day review session sends a short ack on the user's approval while the item keeps its place in the queue (`engine/ack-review.md`).

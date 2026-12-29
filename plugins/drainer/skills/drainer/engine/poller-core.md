@@ -120,16 +120,16 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 
 ## When a computer has room
 
-A new worker opens only on a computer with room, by the same test on every computer (`has_room` and `place` in `run-poller.py`).
+A new worker opens only on a computer with room, by the same test on every computer (`openings` and `place` in `run-poller.py`).
 With no room anywhere, the item waits on the pending list.
 
-- **Its CPU average is within limit**: `CPU_LIMIT_HERE` on this computer, and the lower `CPU_LIMIT_THERE` on another.
-  The average covers at least the last `MEASURED_OVER` (`load` in `scripts/computers.py`).
-- **It has `ROOM_MEMORY_GB` free**, of physical and of commit memory.
-- **No launch there is unfinished.**
+- **Its CPU has room**: each new worker adds `SESSION_CPU` to the computer's CPU average, and the total stays within `CPU_LIMIT_HERE` on this computer, or the lower `CPU_LIMIT_THERE` on another.
+  The CPU average covers at least the last `MEASURED_OVER` (`load` in `scripts/computers.py`).
+- **Its memory has room**: each new worker counts as `SESSION_MEMORY_GB`, and `ROOM_MEMORY_GB` of physical and of commit memory stays free.
+- **Its earlier launches have started**: no launch there is unfinished, and no session there is stuck starting (`own_load`).
 
-So each computer takes one new worker at a time.
-Each launch starts its computer's CPU average over, so the next worker opens only after an average that includes the last one.
+So a pass opens as many workers on each computer as fit, all at once.
+Each launch starts its computer's CPU average over, so more open there only after an average that includes it.
 
 A computer with no CPU reading newer than `READINGS_KEPT`, as after a sleep or a restart, has no room until the average is back.
 A manual `--once`, or a `--channel` run without `--now`, therefore opens workers only when the poller has been running.

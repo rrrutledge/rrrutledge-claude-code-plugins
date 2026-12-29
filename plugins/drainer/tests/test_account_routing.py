@@ -208,7 +208,7 @@ check("with no account registered, everything is general and nothing is asked", 
 register(acme=ACME)
 
 reachable = {"asked": datetime.now(timezone.utc).isoformat(), "status": {
-    "agents": [], "cpu": 1, "free_physical_gb": 64, "free_commit_gb": 64}}
+    "agents": [], "cpu": 1, "free_physical_gb": 64, "free_commit_gb": 64, "stuck": 0}}
 real = poller.refresh_computers, poller.computers.load_all, poller.computers.ask
 poller.refresh_computers = lambda cfg, merged=True: {"PC"} if cfg.get("computers") else set()
 poller.computers.load_all = lambda rt: {"PC": reachable}
