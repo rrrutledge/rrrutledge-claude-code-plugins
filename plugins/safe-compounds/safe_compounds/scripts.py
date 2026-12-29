@@ -1099,10 +1099,12 @@ def _check_segment(seg, command, language):
     # node runs its preloads even for a syntax check.
     if kind not in ('unknown', 'stdin') and not all(_check_script_file(path, seg, language) for path in preloads):
         return False
-    # Each loads what the working folder holds.
-    if on_another_computer() and kind in ('test-runner', 'module'):
+    # A test runner and a `-m` module each load what the working folder holds.
+    if on_another_computer() and kind == 'module':
         return False
-    if kind in ('no-code', 'test-runner'):
+    if kind == 'test-runner':
+        return is_path_within_cwd(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if kind == 'no-code':
         return True
     if kind == 'test-files':
         return all(map(_node_test_target_is_trusted, value))

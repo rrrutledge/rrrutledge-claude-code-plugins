@@ -19,8 +19,8 @@ from .scripts import (
 )
 from . import tofu_tests
 from .shell import (
-    BRACE_LIST, EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
-    find_redirections, first_word, literal_words, shell_tokenize, split_leading_assignments, strip_redirections,
+    BRACE_LIST, EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, bash_words, command_token, find_url_with_unquoted_glob,
+    find_redirections, first_word, literal_words, raw_words, shell_tokenize, split_leading_assignments, strip_redirections,
     unmark_wildcards,
 )
 from .wildcards import write_out_wildcards
@@ -188,7 +188,10 @@ SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 # judged by name all the same. Each needs its own checker in program_forms.py. A
 # file planted at one of these paths runs unasked in the forms that checker passes
 # and can do anything, a risk the user accepted for each entry.
-PER_USER_PROGRAMS = ('AppData/Local/Microsoft/OneDrive/OneDrive.exe',)
+PER_USER_PROGRAMS = (
+    'AppData/Local/Microsoft/OneDrive/OneDrive.exe',
+    '.local/bin/claude.exe', '.local/bin/claude',
+)
 
 
 def per_user_paths():
@@ -196,11 +199,16 @@ def per_user_paths():
     return [os.path.join(os.path.expanduser('~'), program) for program in PER_USER_PROGRAMS]
 
 
-def _is_per_user_program(token):
-    """True when `token` is the full path of a PER_USER_PROGRAMS file."""
-    if not is_full_local_path(token):
+def _is_per_user_program(seg):
+    """True when the program `seg` starts with is the full path of a
+    PER_USER_PROGRAMS file once bash expands it, so `~` and `$HOME` count where
+    bash would read them as the home folder."""
+    body = split_leading_assignments(strip_redirections(seg) or '')[1]
+    start, end = next(raw_words(body), (0, 0))
+    program = bash_words(body[start:end])
+    if not program or not is_full_local_path(program[0]):
         return False
-    local = local_script_path(token)
+    local = local_script_path(program[0])
     return local is not None and os.path.normcase(local) in {
         os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
@@ -221,7 +229,7 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES) or token.lower().endswith(BATCH_SUFFIXES):
         return False
-    return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(token))
+    return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(seg))
 
 
 # Built-in command groups of `gh` and `glab`. The first word after the program

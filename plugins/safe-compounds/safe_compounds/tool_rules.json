@@ -30,6 +30,62 @@
     ]
   },
   "ffmpeg": {
+    "new_file_output": {
+      "bare_flags": [
+        "-an",
+        "-dn",
+        "-hide_banner",
+        "-n",
+        "-nostdin",
+        "-shortest",
+        "-sn",
+        "-vn"
+      ],
+      "extensions": [
+        "aac",
+        "flac",
+        "gif",
+        "m4a",
+        "m4v",
+        "mkv",
+        "mov",
+        "mp3",
+        "mp4",
+        "ogg",
+        "opus",
+        "wav",
+        "webm"
+      ],
+      "value_flags": [
+        "-ab",
+        "-ac",
+        "-acodec",
+        "-ar",
+        "-b",
+        "-c",
+        "-codec",
+        "-crf",
+        "-frames",
+        "-i",
+        "-id3v2_version",
+        "-loglevel",
+        "-map",
+        "-map_chapters",
+        "-map_metadata",
+        "-metadata",
+        "-movflags",
+        "-pix_fmt",
+        "-preset",
+        "-q",
+        "-r",
+        "-s",
+        "-ss",
+        "-t",
+        "-to",
+        "-v",
+        "-vcodec"
+      ]
+    },
     "paths_inside_repo": true
   },
   "gcc": {

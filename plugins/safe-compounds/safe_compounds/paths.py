@@ -232,10 +232,11 @@ def on_another_computer():
 
 
 def is_path_within_cwd(path, keep_last=False):
-    """True if `path` is within (or equal to) CLAUDE_CWD."""
-    if on_another_computer():
-        return False
+    """True if `path` is within (or equal to) CLAUDE_CWD. Nothing is when that
+    folder is too broad to grant anything (is_broad_folder)."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    if any(map(is_broad_folder, final_places(cwd))):
+        return False
     return path_under(path, cwd, keep_last=keep_last)
 
 
@@ -468,8 +469,8 @@ def _has_tmp_folder(place):
     return '.tmp' in _canonical(place).split('/')
 
 
-# Built into the plugin: dirs cp/mv/ln/link/mkdir may write to even though they're
-# outside the repo. Downloads is a personal-computer staging area (build
+# Built into the plugin: trusted destination dirs on every machine
+# (is_path_within_trusted_destination says what may write there). Downloads is a personal-computer staging area (build
 # outputs, exported PDFs, attachments) rather than org-specific data, so it's
 # trusted by default -- unlike curl_domains/trusted_script_dirs, which really
 # are consumer-specific and belong in safe-compounds-config.json instead.
@@ -479,8 +480,9 @@ TRUSTED_DESTINATION_DIRS = ['~/Downloads']
 def is_path_within_trusted_destination(path, keep_last=False):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
-    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir
-    may write to even though they're outside the repo."""
+    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir,
+    `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
+    the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
     return path_under(path, *bases, keep_last=keep_last)
@@ -818,10 +820,10 @@ def git_work_tree_top(path, keep_last=False):
     one work tree.
     A folder holding a repo marker (_holds_repo_marker) is a work tree top, a
     linked worktree included.
-    None when the path is in `.git`, or in a work tree whose top is the home
-    folder, a folder above it, a drive root, or inside a trusted destination
-    folder (~/Downloads and the config extras): Write/Edit and cp take a new
-    file there, a `.git` marker included, so a marker there proves nothing.
+    None when the path is in `.git`, or in a work tree whose top is too broad
+    (is_broad_folder) or inside a trusted destination folder (~/Downloads and
+    the config extras): Write/Edit and cp take a new file there, a `.git`
+    marker included, so a marker there proves nothing.
     None too for a path bash would expand (a variable or glob), a POSIX root
     this process can't map, and a name Windows could open as another one (an
     8.3 short name such as GIT~1, or a trailing dot or space).
@@ -848,11 +850,16 @@ def _work_tree_top_of(real):
         if folder == os.path.dirname(folder):
             return None
         folder = os.path.dirname(folder)
-    home = os.path.realpath(os.path.expanduser('~'))
-    if (path_under(home, folder) or re.fullmatch(r'([a-z]:)?/?', _canonical(folder))
-            or is_path_within_trusted_destination(folder)):
+    if is_broad_folder(folder) or is_path_within_trusted_destination(folder):
         return None
     return folder
+
+
+def is_broad_folder(folder):
+    """True if `folder` is the home folder, a folder above it, or a drive root,
+    so that sitting inside it says nothing about a path."""
+    home = os.path.realpath(os.path.expanduser('~'))
+    return path_under(home, folder) or bool(re.fullmatch(r'([a-z]:)?/?', _canonical(folder)))
 
 
 _GITHUB_REPO = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
