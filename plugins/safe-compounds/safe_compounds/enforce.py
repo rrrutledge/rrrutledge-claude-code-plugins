@@ -29,7 +29,7 @@ import string
 import subprocess
 import tempfile
 
-from .approve import SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths, runs_unvetted_copy
+from .approve import BATCH_SUFFIXES, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
@@ -547,15 +547,13 @@ def detect_own_batch_file(command):
     Scratch means a file directly in a `.tmp` folder, where Claude writes its
     own scripts, so it can be a Python script instead. A batch file deeper
     under `.tmp` belongs to something unpacked or cloned there (a venv, a
-    downloaded tool, a repo) and prompts like any other. A bare name is looked
-    up on PATH, so it is never scratch."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        while tokens and re.match(r'^\w+=', tokens[0]):
-            tokens = tokens[1:]
-        if not tokens or not tokens[0].lower().endswith(('.cmd', '.bat')):
+    downloaded tool, a repo) and goes to the script check like any other
+    (scripts.check_batch_segment). A bare name is looked up on PATH, so it is
+    never scratch."""
+    for words in _launched_runs(command):
+        path = words[0]
+        if not path.lower().endswith(BATCH_SUFFIXES):
             continue
-        path = tokens[0]
         if '/' not in path and '\\' not in path:
             continue
         folder = os.path.dirname(os.path.normpath(resolve_against_cwd(path)))
@@ -570,17 +568,17 @@ def detect_cloud_batch_spelling(command):
     through its batch-file spelling (`gcloud.cmd`, or a full path ending in
     `az.cmd`), else None.
 
-    A batch file always prompts, since `&` chains, `%`-expansion and `call`
-    hide what it runs, while the bare name (`gcloud`) finds the same wrapper
-    on PATH and is judged by the tool's subcommand rules. Asking for the bare
-    name lets a read-only call pass, and a call the rules refuse still
-    prompts there. A wrapper's command (`timeout 5 gcloud.cmd ...`) is read
-    the same way. A relative path (`.tmp/az.cmd`, `./scripts/az.cmd`)
-    is the project's own script, so it is left to the own-batch-file check
-    and the normal prompt."""
+    A batch file named for one of these tools prompts, while the bare name (`gcloud`) finds
+    the same wrapper on PATH and is judged by the tool's subcommand rules.
+    Asking for the bare name lets a read-only call pass, and a call the rules
+    refuse still prompts there. A wrapper's command (`timeout 5 gcloud.cmd ...`) is read
+    the same way. A relative path (`./scripts/az.cmd`) is the
+    project's own file, so this check leaves it alone; approve.py prompts
+    for it, since it is named for a cloud CLI. One directly in `.tmp` gets
+    the own-batch-file block."""
     for words in _launched_runs(command):
         word = words[0]
-        if word.lower().endswith(('.cmd', '.bat')) and not _is_relative_path(word):
+        if word.lower().endswith(BATCH_SUFFIXES) and not _is_relative_path(word):
             name = cloud_tool_name(word)
             if name:
                 return name
@@ -1892,8 +1890,7 @@ def enforce_bash(command, written=None):
 
     cloud_batch = detect_cloud_batch_spelling(command)
     if cloud_batch:
-        return (f'BLOCKED: `{cloud_batch}` is run through its batch file. A batch file always '
-                'prompts, since it can chain commands and expand variables the hook can\'t read. '
+        return (f'BLOCKED: `{cloud_batch}` is run through its batch file, which the tool\'s own rules don\'t cover. '
                 f'Run the same call as plain `{cloud_batch}` (no path, no .cmd): PATH finds the '
                 'same tool, and the hook judges it by the tool\'s own rules.')
 
@@ -2140,8 +2137,8 @@ def enforce_bash(command, written=None):
 
     batch_file = detect_own_batch_file(command)
     if batch_file:
-        return (f'BLOCKED: "{batch_file}" is a batch file, and batch files cannot be '
-                'safety-checked (& chains, %-expansion and call hide what they run). Rewrite it as a '
+        return (f'BLOCKED: "{batch_file}" is a batch file in a scratch folder. Write your own scripts '
+                'in Python: rewrite it as a '
                 f'Python script at .tmp/<name>.py (for {batch_file}, port what it does), using '
                 'client libraries (urllib/requests) rather than subprocess where possible, then '
                 'run: python .tmp/<name>.py')
