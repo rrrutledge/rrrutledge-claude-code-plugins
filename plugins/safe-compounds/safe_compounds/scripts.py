@@ -34,7 +34,7 @@ from .log import log_debug
 from .cloud import _program
 from .paths import (
     ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
-    is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path,
+    is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, on_another_computer, overlaps_sensitive_read_path,
     read_script_file, stray_root_entry,
 )
 from .shell import (
@@ -56,6 +56,11 @@ def reset_block_reason():
     global _last_block_reason, _last_unsafe_reason
     _last_block_reason = None
     _last_unsafe_reason = None
+
+
+def record_block_reason(reason):
+    global _last_block_reason
+    _last_block_reason = reason
 
 
 def get_block_reason():
@@ -1043,10 +1048,10 @@ def _pin_plugin_cache_glob(seg):
     the rest as its arguments. A path that matches no file records a block asking
     the caller to check the path, since bash would pass the pattern to the
     interpreter as written and the interpreter could not open it either. Any
-    other set of matches prompts."""
+    other set of matches prompts, as does a path on another computer."""
     home = bash_words('~')
     match = _plugin_cache_script_match(seg, home[0]) if home else None
-    if not match or '*' not in match[1]:
+    if not match or '*' not in match[1] or on_another_computer():
         return seg
     start, tail, end = match
     base = local_script_path(home[0])
@@ -1093,6 +1098,9 @@ def _check_segment(seg, command, language):
     kind, value = classify_interpreter_call(seg, command, preloads)
     # node runs its preloads even for a syntax check.
     if kind not in ('unknown', 'stdin') and not all(_check_script_file(path, seg, language) for path in preloads):
+        return False
+    # Each loads what the working folder holds.
+    if on_another_computer() and kind in ('test-runner', 'module'):
         return False
     if kind in ('no-code', 'test-runner'):
         return True
@@ -1192,6 +1200,8 @@ def _check_script_file(filename, seg, language):
     if _runs_unread(filename):
         log_debug(f"Script in trusted directory, allowing: {filename}")
         return True
+    if on_another_computer():
+        return False
     if content is None:
         # node also tries name.js, name/index.js and more for a name with no extension.
         node_fills_in = language == 'javascript' and not os.path.splitext(filename)[1]

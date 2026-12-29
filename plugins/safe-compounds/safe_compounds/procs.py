@@ -13,6 +13,8 @@ import os
 import subprocess
 from ctypes import wintypes
 
+from .paths import on_another_computer
+
 TH32CS_SNAPPROCESS = 0x00000002
 MAX_ANCESTOR_DEPTH = 32
 # The Claude Code CLI's own process name - the anchor we climb from. Everything
@@ -39,8 +41,9 @@ class PROCESSENTRY32(ctypes.Structure):
 
 def _snapshot():
     """Return {pid: (ppid, lowercase_exe_name)} for every running process, or
-    {} on failure (wrong platform, API error)."""
-    if os.name != 'nt':
+    {} on failure (wrong platform, API error) or for a command that runs on
+    another computer."""
+    if os.name != 'nt' or on_another_computer():
         return {}
     kernel32 = ctypes.windll.kernel32
     snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)

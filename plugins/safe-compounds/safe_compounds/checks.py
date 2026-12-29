@@ -15,7 +15,9 @@ import os
 import re
 import subprocess
 
-from .paths import is_in_git_work_tree, is_in_temp_location, is_in_trusted_location, is_path_within_cwd
+from .paths import (
+    is_in_git_work_tree, is_in_temp_location, is_in_trusted_location, is_path_within_cwd, on_another_computer,
+)
 
 # Branches a remote delete never takes without a prompt, whatever the remote
 # says is its default.
@@ -29,6 +31,8 @@ LISTING_TIMEOUT = 60
 
 def _git_read(folder, *git_args, timeout=10):
     """The stdout of a read-only git call run in `folder`, or None when it fails."""
+    if on_another_computer():
+        return None
     try:
         result = subprocess.run(['git', *git_args], cwd=folder, capture_output=True, text=True, timeout=timeout,
                                 stdin=subprocess.DEVNULL,
