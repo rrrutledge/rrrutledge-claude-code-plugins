@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory() as rt:
     poller.ensure_main_worktree = lambda repo: repo
     poller.read_config = lambda repo, runtime_root=None: {"runtime_dir": rt, "providers": ["slack"]}
     poller.load_providers = lambda cfg, health: [Fake()]
-    poller._claude_agents = lambda: []
+    poller._claude_agents = lambda rt: []
     poller.sweep_lock_leftovers = lambda: 0  # a feed cycle would sweep this machine's real config dirs
     poller.reconcile_unhandled = poller.close_finished_workers = lambda *a, **k: 0
     for mode, want in (("--dry-run", []), ("--feed", ["CRECAP"])):

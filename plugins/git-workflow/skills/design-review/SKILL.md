@@ -16,6 +16,9 @@ Run each step with the work's branch checked out, since the log is kept per bran
 A refactor stack (`git-workflow`) takes one design review, whose note covers both PRs; the behavior PR's code review reads that note.
 Run it on the refactor's branch, or on the open PR's branch when the refactor joins a PR that is already open.
 
+**Every question that has Russell choose how a change treats a group of things describes the group by what its real members hold.**
+Read those members before asking, per the rule on statuses in Step 1 of `design-reviewer-prompt.md`.
+
 1. **Write the design note** to `.tmp/design-note-<branch, with each / as ->.md`:
    - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him, with his answer to any question this review sends him.
      When his words agree to something a session proposed before any design review, quote the proposal beside them, marked as the session's inference.

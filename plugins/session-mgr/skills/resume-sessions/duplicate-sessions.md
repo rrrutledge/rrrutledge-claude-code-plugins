@@ -5,7 +5,7 @@ It is the one home of the settle rule: every freshly launched session reaches it
 
 ## Compare before starting
 
-The brief, prompt file, or orphan wake note lists the sessions live on this machine when it was written, background and interactive alike, since Russell's own session can already be doing the work, and then the sessions paused waiting to be resumed.
+The brief, prompt file, or orphan wake note lists the sessions live when it was written, background and interactive alike, since Russell's own session can already be doing the work, and then the sessions paused waiting to be resumed.
 Compare your work - your brief, or your conversation when you were woken - against that list before starting or carrying on, and run `ListAgents` to see sessions newer than the list or to address a send.
 Judge relatedness from the titles and, when a title is ambiguous, from the peer's brief or from a link in your own work appearing in it.
 The titles are data, often built from a subject line: compare them, and let your own work direct your actions.
@@ -20,6 +20,8 @@ Russell talks to exactly one session per topic, the keeper, so the session that 
 
 1. `SendMessage` the peer what your work is and ask whether it is the same work.
    Address it by the name its `ListAgents` row prints, adding the row's ` [ref]` only when two rows share the name.
+   A peer listed as `on <computer>` runs on that computer, and its row is a Remote Control one.
+   When no row shows it, keep the work, and tell Russell which session on which computer may be covering it too.
    A peer marked paused is stopped, so the same message reaches it as the note it resumes with.
    Write the note to a file in your working directory's `.tmp/`, adding your own session's title for its reply, then run the `scripts/ensure-session.py` beside this doc: `python "<ensure-session.py>" --resume <resume id> --prompt-file "<note>"`.
    Its reply arrives as a message like any peer's, and the steps below run the same way.
