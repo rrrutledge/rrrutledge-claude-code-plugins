@@ -108,6 +108,7 @@ Don't present a menu of options or stack a numbered list of questions.
 - **A nudge covers every open ask,** per **When more than one ask is still open** in `follow-ups.md`.
 - **One decision's two points stay one ask**, worded per the split rule under **Warm, direct, humble** in **Core voice**.
 - **A long-gap check-in joins the ask** (see the long-gap rule in the `1on1` persona under **Persona modes**).
+- **A rival-tool question may join the ask** (see the rival-tool rule in the `1on1` persona under **Persona modes**).
 - **Name the concrete need, not the options.**
   State the specific gap and what the help would actually involve, rather than thinking out loud about possible approaches.
   **When what you want from the reader is help, say you want their help and what it's for.**
@@ -363,6 +364,8 @@ The specifics that most often separate a message that reads as Russell's from on
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
     Write it into the draft, even beside a slot left for Russell's own greeting.
     A later repeat referral ask takes a well-wish instead, per `job-search.md`.
+  - **Hope their time away was good.**
+    When they say they're just back, welcome them back, then hope they had a good break, and keep any holiday closing line the next bullet calls for.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     A later repeat referral ask skips this, per `job-search.md`.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
@@ -493,6 +496,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Plain warmth expecting nothing back is fine to add.
   A follow-on concern, another question still open with them, or a forward-looking line that hands them new work stays out.
   A concern or open question that still matters goes in its own later message.
+  **Exception - a question on how they're finding a rival tool** may go in, per **A rival tool may get a question** in the `1on1` persona under **Persona modes**.
   A concern about a temporary fix waits until the fix has been in use long enough to show the problem.
   An alternative their answer leaves open is your own drafting call, and one that is theirs to make waits for a later message.
   Don't comment on or walk back through their individual points either, even to react positively - that reads as grading the answer rather than accepting it, so a generic "Thank you!" covers a multi-part answer the same way a bare "correct" covers a single one.
@@ -544,7 +548,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
 - **Email subject**: a short noun phrase naming the concrete topic, no trailing `?` even when the email asks a question. Name what the email is actually about ("Contoso renewal invoice") rather than a vague framing word (see **Plain words over corporate and AI filler** in `authoring-rules`).
   **An introduction ask's subject names the introduction: each person to be introduced, joined by "or" when the reader picks among them, and their company.**
 - **Energizing close** — how to execute a warm close, when **Register** calls for one: end with a brief forward-looking note instead of a helper-offer tail.
-  A warm closing line about the contact themselves ends on an exclamation mark and is the whole close.
+  A warm closing line about the contact themselves ends on an exclamation mark and is the whole close, apart from a question under **A rival tool may get a question**.
   **Light, genuine appreciation** sets when a second thanks follows a note about the work.
   Skip the note when sharing news into someone else's channel or group, when the message already states a settled, dated next step between you and the recipient (a call, a follow-up date), when the message is itself a completed-task status report and Russell doesn't lead the recipient (the "Reporting a completed task" rule's own "cut... the editorial wrap-up" instruction governs there instead - see the leader override just below), when the note would restate something the recipient hasn't agreed to yet - see the "When a contact declines" rule in `declines-setbacks-feedback.md`, when the note would need a commitment **Commitments** rules out (the close is then thanks for what they just said or offered, even where Russell leads the recipient), or when you're acknowledging a mass or administrative notice (a system change, a process step) rather than something personal to the two of you - warm by default (Register's bullet above) doesn't override this; a plain thanks, or a brief word that all is fine, still closes the message.
   A next step that's only conditional on someone else's action (e.g. "once the rest sign off", or offered times they still have to confirm) isn't settled, so it still earns a brief hedged note of hope afterward - a next step drops the note only once it is itself already settled and dated between you and the recipient.
@@ -570,6 +574,9 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   The check-in is warmth, so it sits beside the message's one ask; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
   The news reaction goes in even where **Brevity** and **Energizing close** keep the reply to the thanks; its content follows **React to the specific thing they shared**.
   **When the reply wraps up a rare exchange with such a person, where Register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again,** since it may be a long time before they do; this closing line takes the place of any how-are-you check-in.
+- **A rival tool may get a question.**
+  Where Register calls for warmth and their message mentions using a tool that competes with one Russell uses, a question on how they're finding it may go in or stay out, since he is comparing the two.
+  Like the long-gap check-in, this question is warmth, so it sits beside the message's one ask and may follow the closing well-wish.
 - Short, conversational, considerate of their time and life.
 - *Samples:*
   - "Hi Paige - thanks and totally makes sense.  Meeting later sounds good - let me know when you're ready or I can reach out in July."
