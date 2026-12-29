@@ -4,7 +4,6 @@ orphans wait behind every other needs-you item, and each group runs most recentl
 Run directly:
     python plugins/drainer/tests/test_orphan_order.py
 """
-import importlib.util
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -12,9 +11,8 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(os.path.abspath(os.path.join(HERE, "..")), "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 failures = []
 NOW = datetime(2026, 11, 5, 3, 0, tzinfo=timezone.utc)

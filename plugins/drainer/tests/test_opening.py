@@ -25,7 +25,8 @@ def load(name, filename):
     return module
 
 
-poller = load("run_poller", "run-poller.py")
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 digest = load("run_digest", "run-digest.py")
 import headless  # noqa: E402
 import opening  # noqa: E402

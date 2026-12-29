@@ -6,7 +6,6 @@ keeps two items sharing a hold identity in one pass from both spawning.
 Run directly:
     python plugins/drainer/tests/test_correspondent_hold.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -15,13 +14,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller and provider_base import their siblings by bare name
 import provider_base  # noqa: E402
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 failures = []
 
@@ -93,6 +90,8 @@ selfnote_b = ProviderStub().correspondent({"from": "Russell Rutledge <russell.ru
                                             "fromMe": True, "toMe": True})
 check("a self-note has no correspondent identity to hold on", selfnote_a, None)
 check("two self-notes from the same address both get None, not a shared key", selfnote_b, None)
+check("his own mail to someone else has none either",
+      ProviderStub().correspondent({"fromAddress": "me@example.com", "fromMe": True, "ownMail": True}), None)
 
 print("\ndirect sender: the correspondent IS the From address, so two of their messages share it")
 a = ProviderStub().correspondent({"from": "Jane Q <jane@example.com>", "fromAddress": "jane@example.com"})

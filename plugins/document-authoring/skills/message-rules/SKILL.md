@@ -75,7 +75,7 @@ A rendered preview hides which words carry a link, so spell out the URL next to 
 
 **Represent every person, channel, event, document, or call a message references — never leave it as bare text.**
 - **A person on a platform with @-mentions (Slack, Teams)** - reference them by a real @-mention (Teams: the mention picker; Slack: a `<@U...>` token carrying that person's own id, sourced by the `slack` skill's **Mentions** rule under Send), never their plain name and never a typed `@Name` (which doesn't notify them).
-  This is the default for every reference to them on that platform, the opening address or greeting included ("Hi @dana", not "Hi Dana") - not only when notifying them is the point, and a recipient's own coworkers included.
+  This is the default for every reference to them on that platform, the opening address or greeting included ("Hi @dana", not "Hi Dana") - not only when notifying them is the point, and a recipient's own coworkers included, as is a third person the reader brought up themselves.
 - **A person not reachable by an @-mention** — someone off that platform, or in a medium with no mentions — link their name to their profile on whatever platform they are on, otherwise to their LinkedIn profile.
 - **A channel on a platform with channel mentions (Slack, Teams)** — reference it by a real channel mention, never typed text.
 - **An event** — link its name to the event's own page URL, the one on the organizer's site.
@@ -108,6 +108,7 @@ Don't present a menu of options or stack a numbered list of questions.
 - **A nudge covers every open ask,** per **When more than one ask is still open** in `follow-ups.md`.
 - **One decision's two points stay one ask**, worded per the split rule under **Warm, direct, humble** in **Core voice**.
 - **A long-gap check-in joins the ask** (see the long-gap rule in the `1on1` persona under **Persona modes**).
+- **A rival-tool question may join the ask** (see the rival-tool rule in the `1on1` persona under **Persona modes**).
 - **Name the concrete need, not the options.**
   State the specific gap and what the help would actually involve, rather than thinking out loud about possible approaches.
   **When what you want from the reader is help, say you want their help and what it's for.**
@@ -120,6 +121,7 @@ Don't present a menu of options or stack a numbered list of questions.
   - **Exception - when the choice is theirs because it turns on their own convenience, relationships, or division of work** (which of several equally fine mechanisms is easiest on their end, a mailed check or an ACH, or how two peers divide joint work): name the acceptable options rather than picking one for them, since there is no decision there to steer.
   - **Exception - when someone else already raised or owns the idea, keep it an open two-way question rather than resolving to one recommended ask.**
     Ask whether they still want to carry it through, naming yourself as the fallback only for a genuine timing crunch, since picking one for them upfront would steamroll their initiative.
+    A step of yours they asked for, so late they may no longer need it, goes by **When a step they asked for is so late** in `declines-setbacks-feedback.md`.
     When they have already undertaken the idea and nothing suggests it has stalled, leave the idea out of a message about something else; raising it restates their own commitment back to them (the reasoning under **Let the reply itself acknowledge their stated next step**).
     A follow-up sent to check on an undertaking of theirs, stalled or not, goes by the follow-up rules in `follow-ups.md`.
   - **Exception — a lighter fallback tucked onto the harder ask costs the reader nothing to skip.** When one option is what you actually want (restore my account access) and the other satisfies the same underlying need with less effort on their end (just send me this one document), keep both rather than picking a single ask — the fallback isn't a menu item competing for a decision, it's an escape hatch that makes the harder ask easier to say yes to.
@@ -201,8 +203,9 @@ A single clear sentence ending in a question is usually the whole message — re
 - **Include the figures the reader will use.**
   A number, date, or amount goes in when they act on it, when it answers what they asked, when it confirms something of theirs, when it helps them decide on your ask, or when it backs a claim the message rests on.
   A figure that does none of these comes out, along with any fact that is only that figure.
-  Where the size alone matters, give it roughly and as one total.
   A rule that leaves out a particular figure holds over this one.
+- **Give details only the needed precision.**
+  A date, time, count, amount, or description finer than its job in the message sounds unhuman, so give each at the coarsest grain that still does that job, and where the size alone matters give it roughly and as one total.
 - **Accepting an opportunity or proposal about an idea earns one short sentence of your own view of the idea or its goal after the yes.**
   The acceptance then reads as engaged rather than bare; a reply confirming a booked call and an accepted introduction ("When a contact firmly offers to connect you with a specific named person" in `outreach-and-introductions.md`) take no added sentence.
   **A request that you turn in your own piece of work is an assignment, so its yes takes no view sentence** and goes by **Short acknowledgements stand alone**.
@@ -361,6 +364,8 @@ The specifics that most often separate a message that reads as Russell's from on
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
     Write it into the draft, even beside a slot left for Russell's own greeting.
     A later repeat referral ask takes a well-wish instead, per `job-search.md`.
+  - **Hope their time away was good.**
+    When they say they're just back, welcome them back, then hope they had a good break, and keep any holiday closing line the next bullet calls for.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     A later repeat referral ask skips this, per `job-search.md`.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
@@ -416,7 +421,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Quoted fragments stand alone:** when a quoted line opens on a pronoun or other word that points back to something outside the quote, replace it with a bracketed referent so the reader needs no surrounding thread to follow it.
 - **1:1s often open with no greeting at all, or the person's name.**
   **Replying to someone who just messaged in an active Slack or Teams 1:1 thread, open with a terse contextual acknowledgment of what they said** ("Ah, got it.", "Ah - thanks for letting me know.") instead of a named warm greeting plus explicit thanks ("Hey Nora, thanks for the nudge on this") - the existing thread already carries the context, so a fuller opener reads as over-warm for a reply that's continuing a conversation already in progress. **This is a chat-surface pattern, not an email one** - an email reply keeps the `1on1` persona's **Email greeting** even inside an active back-and-forth, since a threaded email reply doesn't carry the same immediate, in-progress feel a Slack/Teams thread does.
-  **Exception - a short email granting a request, taking up an offer, or answering yes to a question from an established collaborator or referrer** (it overrides the `1on1` "Email greeting" bullet too): it opens on the terse acknowledgment or the yes itself ("For sure!") and then hands over what they asked for ("Here is the code:"), what their offer of help was for (a hedged offer, or an offer to connect you with someone, keeps its own reply, per the contact-offer bullets in `outreach-and-introductions.md`), or the rest of what they asked to know. A personal friend's greeting follows `family-friends-church.md`. **This terse opener is only for replying soon after they messaged - once their message has sat for weeks, "the same thread" is no longer "just messaged," even though no one else has posted since**: use the delayed-reply apology opener below instead ("Sorry I missed this thread:"), which the elapsed time calls for regardless of how the thread otherwise looks. **The same elapsed-time break governs nudging into someone else's long silence, not just replying into your own delay** - a repeat nudge sent well after they've gone quiet earns a name greeting ("Hi Ingrid:") even on a chat-style surface like a client portal's chat tab, rather than the terse live-thread opener.
+  **Exception - a short email granting a request, taking up an offer, or answering yes to a question from an established collaborator or referrer** (it overrides the `1on1` "Email greeting" bullet too): it opens on the terse acknowledgment or the yes itself ("For sure!") and then hands over what they asked for ("Here is the code:"), what their offer of help was for (a hedged offer, or an offer to connect you with someone, keeps its own reply, per the contact-offer bullets in `outreach-and-introductions.md`), or the rest of what they asked to know. A personal friend's greeting follows `family-friends-church.md`. **This terse opener is only for replying soon after they messaged - once their message has sat for weeks, "the same thread" is no longer "just messaged," even though no one else has posted since**: use the delayed-reply apology opener below instead ("Sorry I missed this thread:"), which the elapsed time calls for regardless of how the thread otherwise looks. **The same elapsed-time break governs nudging into someone else's long silence, not just replying into your own delay** - a repeat nudge sent well after they've gone quiet earns a name greeting ("Hi Ingrid!") even on a chat-style surface like a client portal's chat tab, rather than the terse live-thread opener.
   **Exception - a follow-up on an email thread whose latest message is your own, sent within a week of it, opens straight on its content with no greeting** (it overrides the `1on1` "Email greeting" bullet too, while a personal friend's greeting follows `family-friends-church.md`, and a repeat nudge well into their silence keeps the name greeting above), since your earlier message sits right below and the follow-up reads as its continuation.
   In Slack or Teams, that terse acknowledgment can be a single emoji shorthand standing in for the words entirely ("🆒 - did you hear anything from Priya?") rather than a typed phrase - the emoji carries the same "got it" beat a word would, so it doesn't have to be spelled out too.
 - **Address people by name mid-message** — "Thanks for looking at this, Robin" (see **Links** for representing the name itself).
@@ -491,6 +496,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Plain warmth expecting nothing back is fine to add.
   A follow-on concern, another question still open with them, or a forward-looking line that hands them new work stays out.
   A concern or open question that still matters goes in its own later message.
+  **Exception - a question on how they're finding a rival tool** may go in, per **A rival tool may get a question** in the `1on1` persona under **Persona modes**.
   A concern about a temporary fix waits until the fix has been in use long enough to show the problem.
   An alternative their answer leaves open is your own drafting call, and one that is theirs to make waits for a later message.
   Don't comment on or walk back through their individual points either, even to react positively - that reads as grading the answer rather than accepting it, so a generic "Thank you!" covers a multi-part answer the same way a bare "correct" covers a single one.
@@ -535,13 +541,14 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   **"Hello" takes the place of "Hi" when "Hi" would alliterate or rhyme with the name,** in email and chat alike.
   **Exception - the short-email terse opener and a follow-up on your own latest message** drop the greeting; see **Core voice**'s "1:1s often open with no greeting" bullet.
   **A reply you're writing to more than one person takes its greeting from `groups-and-org.md`.**
+- **Chat greeting**: end a "Hi [Name]" that opens a Slack or Teams 1:1 message on an exclamation mark and start the message as its own sentence.
 - **Email reply flow**: **Reply All**, keeping every CC, and plain Reply when the message is meant for the sender alone; a person handing you off moves to BCC per **When someone hands you off to a third party** in `outreach-and-introductions.md`.
   Whether to reply into an existing thread follows `document-authoring`'s Read-step conversation check.
 - **Email sign-off**: `Russ` alone on its own line. The full mechanics - no valediction or fused closing word, the auto-appended-signature-block case, and the family, LDS, and third-party forms - live in **Core voice**'s sign-off rule.
 - **Email subject**: a short noun phrase naming the concrete topic, no trailing `?` even when the email asks a question. Name what the email is actually about ("Contoso renewal invoice") rather than a vague framing word (see **Plain words over corporate and AI filler** in `authoring-rules`).
   **An introduction ask's subject names the introduction: each person to be introduced, joined by "or" when the reader picks among them, and their company.**
 - **Energizing close** — how to execute a warm close, when **Register** calls for one: end with a brief forward-looking note instead of a helper-offer tail.
-  A warm closing line about the contact themselves ends on an exclamation mark and is the whole close.
+  A warm closing line about the contact themselves ends on an exclamation mark and is the whole close, apart from a question under **A rival tool may get a question**.
   **Light, genuine appreciation** sets when a second thanks follows a note about the work.
   Skip the note when sharing news into someone else's channel or group, when the message already states a settled, dated next step between you and the recipient (a call, a follow-up date), when the message is itself a completed-task status report and Russell doesn't lead the recipient (the "Reporting a completed task" rule's own "cut... the editorial wrap-up" instruction governs there instead - see the leader override just below), when the note would restate something the recipient hasn't agreed to yet - see the "When a contact declines" rule in `declines-setbacks-feedback.md`, when the note would need a commitment **Commitments** rules out (the close is then thanks for what they just said or offered, even where Russell leads the recipient), or when you're acknowledging a mass or administrative notice (a system change, a process step) rather than something personal to the two of you - warm by default (Register's bullet above) doesn't override this; a plain thanks, or a brief word that all is fine, still closes the message.
   A next step that's only conditional on someone else's action (e.g. "once the rest sign off", or offered times they still have to confirm) isn't settled, so it still earns a brief hedged note of hope afterward - a next step drops the note only once it is itself already settled and dated between you and the recipient.
@@ -567,6 +574,9 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   The check-in is warmth, so it sits beside the message's one ask; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
   The news reaction goes in even where **Brevity** and **Energizing close** keep the reply to the thanks; its content follows **React to the specific thing they shared**.
   **When the reply wraps up a rare exchange with such a person, where Register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again,** since it may be a long time before they do; this closing line takes the place of any how-are-you check-in.
+- **A rival tool may get a question.**
+  Where Register calls for warmth and their message mentions using a tool that competes with one Russell uses, a question on how they're finding it may go in or stay out, since he is comparing the two.
+  Like the long-gap check-in, this question is warmth, so it sits beside the message's one ask and may follow the closing well-wish.
 - Short, conversational, considerate of their time and life.
 - *Samples:*
   - "Hi Paige - thanks and totally makes sense.  Meeting later sounds good - let me know when you're ready or I can reach out in July."

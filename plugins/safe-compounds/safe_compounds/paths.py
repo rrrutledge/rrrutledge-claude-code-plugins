@@ -936,13 +936,24 @@ def assigned_vars():
     return _assigned_vars
 
 
-def _expand_vars(path):
+def unknown_variable(name):
+    """True when this process's value of `name` may differ from the one the
+    command reads: the command assigns it, only the hook holds it, or the
+    command runs on another computer (HOME and PWD there are taken to match,
+    as the folder rules take its disk to)."""
+    return (name in _assigned_vars or name in HOOK_ONLY_VARS
+            or (on_another_computer() and name not in ('HOME', 'PWD')))
+
+
+def _expand_vars(path, from_config=False):
     """Expand environment variables, reading an unset HOME as the home folder
     (Windows often leaves HOME unset in the hook's own environment). A path
-    naming a variable the command assigns or one only the hook holds is left
-    unexpanded, and so is a leading ~ when the command assigns HOME."""
+    from the command naming an unknown_variable is left unexpanded, and so is
+    a leading ~ when the command assigns HOME. A `from_config` entry names this
+    computer's folders, so it expands even for a command run elsewhere."""
     names = {a or b for a, b in re.findall(r'\$\{?([A-Za-z_]\w*)|%([^%]+)%', path)}
-    if names & (_assigned_vars | HOOK_ONLY_VARS) or (path.startswith('~') and 'HOME' in _assigned_vars):
+    unknown = names & (_assigned_vars | HOOK_ONLY_VARS) if from_config else any(map(unknown_variable, names))
+    if unknown or (path.startswith('~') and 'HOME' in _assigned_vars):
         return '$' + path
     if 'HOME' not in os.environ:
         path = re.sub(r'\$\{HOME\}|\$HOME\b', lambda _: os.path.expanduser('~').replace('\\', '/'), path)
@@ -983,7 +994,7 @@ def is_in_trusted_script_dir(filename):
     if is_in_trusted_location(expanded):
         return True
     for entry in config.get_config().get('trusted_script_dirs', []):
-        entry = _expand_vars(os.path.expanduser(entry))
+        entry = _expand_vars(os.path.expanduser(entry), from_config=True)
         if (os.path.isabs(entry) or entry.startswith(('/', '\\'))) and path_under(path, entry):
             return True
     return False

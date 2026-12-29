@@ -1,12 +1,11 @@
-"""Tests for run-poller.py's judged-verdict cache: an item that comes back to judging
-(any of the cases listed above `VerdictCache` in run-poller.py) must not be triaged and
+"""Tests for judging.py's judged-verdict cache: an item that comes back to judging
+(any of the cases listed above `VerdictCache` in judging.py) must not be triaged and
 screened again while its text is unchanged. judge_items() reads a cached verdict back when the item's text is unchanged and the verdict is
 under a day old, and caches only verdicts a model really returned.
 
 Run directly:
     python plugins/drainer/tests/test_verdict_cache.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -16,12 +15,11 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import judging  # noqa: E402
 import headless  # noqa: E402
 
 failures = []
@@ -71,10 +69,10 @@ def fake_screen_one(it, brain, repo, model, providers_by_name, bg_config_dir=Non
     return {"flagged": False, "reason": ""}
 
 
-poller._triage_brain = lambda items, repo, local_dir, providers_by_name: "BRAIN"
-poller._screen_brain = lambda items, local_dir: "BRAIN"
-real_ones = poller._triage_one, poller._screen_one
-poller._triage_one, poller._screen_one = fake_triage_one, fake_screen_one
+judging._triage_brain = lambda items, repo, local_dir, providers_by_name: "BRAIN"
+judging._screen_brain = lambda items, local_dir: "BRAIN"
+real_ones = judging._triage_one, judging._screen_one
+judging._triage_one, judging._screen_one = fake_triage_one, fake_screen_one
 
 
 def reset():
@@ -87,10 +85,10 @@ def reset():
 
 def cycle(items, runtime_dir, persist=True):
     """One poller cycle's AI step against the on-disk state, exactly as main() drives it."""
-    cache = poller.VerdictCache(runtime_dir, persist=persist)
+    cache = judging.VerdictCache(runtime_dir, persist=persist)
     breaker = headless.UsageBreaker(runtime_dir, persist=persist)
     cache.prune({}, datetime.now(timezone.utc))
-    out = poller.judge_items(items, "R", CFG, PROVIDERS, cache, breaker)
+    out = judging.judge_items(items, "R", CFG, PROVIDERS, cache, breaker)
     cache.save()
     return out
 
@@ -122,7 +120,7 @@ def no_claude(*a, **k):
 
 
 # With the real _triage_one/_screen_one back, a stray call for a cached item trips no_claude.
-poller._triage_one, poller._screen_one = real_ones
+judging._triage_one, judging._screen_one = real_ones
 real_run = headless.run_subprocess_bounded
 headless.run_subprocess_bounded = no_claude
 try:
@@ -130,7 +128,7 @@ try:
     check("cached verdicts are served with claude unreachable", sorted(verdicts3), ["a", "b"])
 finally:
     headless.run_subprocess_bounded = real_run
-    poller._triage_one, poller._screen_one = fake_triage_one, fake_screen_one
+    judging._triage_one, judging._screen_one = fake_triage_one, fake_screen_one
 
 # --- changed content or an expired TTL re-judges -----------------------------------------------------------
 print("\nchanged content re-judges")
@@ -152,7 +150,7 @@ print("\nan expired verdict re-judges")
 reset()
 rt = tempfile.mkdtemp()
 cycle([item("a")], rt)
-path = os.path.join(rt, poller.VERDICTS_FILE)
+path = os.path.join(rt, judging.VERDICTS_FILE)
 with open(path, encoding="utf-8") as f:
     stored = json.load(f)
 old = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
@@ -168,10 +166,10 @@ check("a 25-hour-old screen verdict is re-judged", screen_calls, ["a"])
 reset()
 rt = tempfile.mkdtemp()
 cycle([item("a")], rt)
-with open(os.path.join(rt, poller.VERDICTS_FILE), encoding="utf-8") as f:
+with open(os.path.join(rt, judging.VERDICTS_FILE), encoding="utf-8") as f:
     stored = json.load(f)
 stored["a"]["triage"]["ts"] = (datetime.now(timezone.utc) - timedelta(hours=23)).isoformat()
-with open(os.path.join(rt, poller.VERDICTS_FILE), "w", encoding="utf-8") as f:
+with open(os.path.join(rt, judging.VERDICTS_FILE), "w", encoding="utf-8") as f:
     json.dump(stored, f)
 del triage_calls[:], screen_calls[:]
 cycle([item("a")], rt)
@@ -184,7 +182,7 @@ rt = tempfile.mkdtemp()
 unavailable_triage.add("b")
 verdicts, t_unavail, screens, s_unavail = cycle([item("a"), item("b")], rt)
 check("b is reported unavailable", t_unavail, {"b"})
-with open(os.path.join(rt, poller.VERDICTS_FILE), encoding="utf-8") as f:
+with open(os.path.join(rt, judging.VERDICTS_FILE), encoding="utf-8") as f:
     stored = json.load(f)
 check("only a's verdict was cached", "b" in stored and "triage" in stored["b"], False)
 unavailable_triage.clear()
@@ -237,7 +235,7 @@ del triage_calls[:], screen_calls[:]
 verdicts, _, screens, _ = cycle([item("a")], rt)
 check("no calls on the second cycle", (triage_calls, screen_calls), ([], []))
 it = item("a")
-flagged = poller._apply_screen(it, screens.get("a"))
+flagged = judging.apply_screen(it, screens.get("a"))
 check("the cached flag is applied", flagged, True)
 check("the bucket is forced to needs-you", it["_bucket"], "needs-you")
 check("the flag reason is stamped", it["_screen"]["reason"], "asks to wire money")
@@ -247,13 +245,13 @@ print("\npruning")
 reset()
 rt = tempfile.mkdtemp()
 cycle([item("a"), item("b"), item("c")], rt)
-cache = poller.VerdictCache(rt)
+cache = judging.VerdictCache(rt)
 cache.prune({"demo": {"a": {}}}, datetime.now(timezone.utc))
 check("an item now recorded seen is dropped", sorted(cache.entries), ["b", "c"])
 cache.prune({}, datetime.now(timezone.utc) + timedelta(hours=25))
 check("entries past the TTL are dropped", cache.entries, {})
 cache.save()
-with open(os.path.join(rt, poller.VERDICTS_FILE), encoding="utf-8") as f:
+with open(os.path.join(rt, judging.VERDICTS_FILE), encoding="utf-8") as f:
     check("and the file shrinks with them", json.load(f), {})
 
 # --- dry-run never writes -----------------------------------------------------------------------------------
@@ -261,7 +259,7 @@ print("\ndry-run reads but never writes the cache")
 reset()
 rt = tempfile.mkdtemp()
 cycle([item("a")], rt, persist=False)
-check("no cache file is created", os.path.exists(os.path.join(rt, poller.VERDICTS_FILE)), False)
+check("no cache file is created", os.path.exists(os.path.join(rt, judging.VERDICTS_FILE)), False)
 
 # --- the sender field rides in the cached verdict ------------------------------------------------------------
 print("\nthe triage verdict's sender field is cached with the bucket")
@@ -273,13 +271,13 @@ del triage_calls[:]
 verdicts, _, _, _ = cycle([item("p")], rt)
 check("a held item's cached verdict still says sender=person", verdicts["p"].get("sender"), "person")
 check("and was read back, not re-judged", triage_calls, [])
-check("the triage instructions ask for the sender field", "sender = person | automated" in poller.TRIAGE_INSTRUCTIONS, True)
-check("and the chaser field", "chaser = true | false" in poller.TRIAGE_INSTRUCTIONS, True)
+check("the triage instructions ask for the sender field", "sender = person | automated" in judging.TRIAGE_INSTRUCTIONS, True)
+check("and the chaser field", "chaser = true | false" in judging.TRIAGE_INSTRUCTIONS, True)
 
 # --- a corrupt file reads as empty --------------------------------------------------------------------------
 print("\ncorrupt cache file")
 rt = tempfile.mkdtemp()
-with open(os.path.join(rt, poller.VERDICTS_FILE), "w", encoding="utf-8") as f:
+with open(os.path.join(rt, judging.VERDICTS_FILE), "w", encoding="utf-8") as f:
     f.write("{not json")
 reset()
 cycle([item("a")], rt)
