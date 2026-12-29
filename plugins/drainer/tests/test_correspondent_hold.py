@@ -93,6 +93,8 @@ selfnote_b = ProviderStub().correspondent({"from": "Russell Rutledge <russell.ru
                                             "fromMe": True, "toMe": True})
 check("a self-note has no correspondent identity to hold on", selfnote_a, None)
 check("two self-notes from the same address both get None, not a shared key", selfnote_b, None)
+check("his own mail to someone else has none either",
+      ProviderStub().correspondent({"fromAddress": "me@example.com", "fromMe": True, "ownMail": True}), None)
 
 print("\ndirect sender: the correspondent IS the From address, so two of their messages share it")
 a = ProviderStub().correspondent({"from": "Jane Q <jane@example.com>", "fromAddress": "jane@example.com"})
