@@ -86,6 +86,12 @@ CASES = [
     {"id": "git_stash_show_unified_then_output", "tool": "Bash", "command": "git stash show --unified --output ~/.profile", "expect": "PROMPT"},
     {"id": "git_show_output_value_is_option", "tool": "Bash", "command": "git show --output -q ~/.profile", "expect": "PROMPT"},
     {"id": "git_show_output_taken_as_value", "tool": "Bash", "command": "git show -S -q --grep --output ~/.profile", "expect": "PROMPT"},
+    # A git call that names its own output stream as the output file is blocked with the plain form to use.
+    {"id": "git_show_output_stdout_blocks", "tool": "Bash", "command": "git -C repo show origin/main:README.md --output=/dev/stdout -s", "expect": "BLOCK"},
+    {"id": "git_log_output_stderr_blocks", "tool": "Bash", "command": "git log -1 --output /dev/stderr", "expect": "BLOCK"},
+    {"id": "git_diff_output_proc_fd_blocks", "tool": "Bash", "command": "git diff --output=/proc/self/fd/1", "expect": "BLOCK"},
+    {"id": "git_archive_o_stdout_blocks", "tool": "Bash", "command": "git archive -o /dev/stdout HEAD", "expect": "BLOCK"},
+    {"id": "git_format_patch_o_stdout_blocks", "tool": "Bash", "command": "git format-patch -1 -o /dev/fd/1", "expect": "BLOCK"},
     {"id": "git_commit", "tool": "Bash", "command": "git commit -m hello", "expect": "ALLOW"},
     {"id": "git_push_plain", "tool": "Bash", "command": "git push", "expect": "ALLOW"},
     {"id": "git_reset_soft", "tool": "Bash", "command": "git reset --soft HEAD~1", "expect": "ALLOW"},
