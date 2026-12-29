@@ -115,8 +115,8 @@ class Provider(ProviderBase):
     def triage_signal(self, item):
         """Merge the base self-email signal with Slack's own `knownContact` flag, so the model's own
         reasoning (and the one-line `reason` it returns) already reflects that Russell has messaged
-        this person/thread before - not just the deterministic post-triage override in run-poller.py
-        that guarantees the outcome either way (see `_apply_slack_overrides`)."""
+        this person/thread before - not just the deterministic post-triage override in judging.py
+        that guarantees the outcome either way (see `apply_slack_overrides`)."""
         base = super().triage_signal(item)
         signal = dict(base or {})
         if item.get("knownContact"):

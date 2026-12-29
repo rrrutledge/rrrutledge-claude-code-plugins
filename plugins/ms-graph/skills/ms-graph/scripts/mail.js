@@ -252,12 +252,12 @@ async function listInbox(client) {
   const data = await client.api('/me/mailFolders/inbox/messages')
     .orderby('receivedDateTime desc')
     .top(parseInt(args.top || '50', 10))
-    .select('id,conversationId,subject,from,toRecipients,receivedDateTime,bodyPreview,webLink,isRead,hasAttachments')
+    .select('id,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,bodyPreview,webLink,isRead,hasAttachments')
     .get();
   const msgs = data.value || [];
   if (args.json) {
     // The mailbox owner's own address, so a consumer can tell a message he sent from inbound mail. On any
-    // lookup failure myAddr stays empty → fromMe/toMe are false → nothing is treated as own-outbound.
+    // lookup failure myAddr stays empty → fromMe/toMe are false.
     let myAddr = '';
     try {
       myAddr = await myAddress(client);
@@ -269,6 +269,7 @@ async function listInbox(client) {
       from: addr(m.from), fromAddress: m.from?.emailAddress?.address || '',
       fromMe: !!myAddr && (m.from?.emailAddress?.address || '').toLowerCase() === myAddr,
       toMe: !!myAddr && (m.toRecipients || []).some(r => (r.emailAddress?.address || '').toLowerCase() === myAddr),
+      recipients: [...(m.toRecipients || []), ...(m.ccRecipients || [])].map(r => r.emailAddress?.address || ''),
       received: m.receivedDateTime, isRead: m.isRead, webLink: m.webLink,
       hasAttachments: !!m.hasAttachments,
       preview: (m.bodyPreview || '').replace(/\s+/g, ' ').slice(0, 300),
@@ -297,7 +298,7 @@ async function listJunk(client) {
   const msgs = data.value || [];
   if (args.json) {
     // The mailbox owner's own address, so a consumer can tell a message he sent from inbound mail. On any
-    // lookup failure myAddr stays empty → fromMe/toMe are false → nothing is treated as own-outbound.
+    // lookup failure myAddr stays empty → fromMe/toMe are false.
     let myAddr = '';
     try {
       myAddr = await myAddress(client);

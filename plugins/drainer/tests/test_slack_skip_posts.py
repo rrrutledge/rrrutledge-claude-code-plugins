@@ -29,7 +29,10 @@ def load(name, path):
 
 
 slack_adapter = load("slack_adapter", os.path.join(DRAINER, "providers", "slack-adapter.py"))
-poller = load("run_poller", os.path.join(DRAINER, "scripts", "run-poller.py"))
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import reconcile  # noqa: E402
+import sessions  # noqa: E402
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 
 failures = []
@@ -184,9 +187,9 @@ with tempfile.TemporaryDirectory() as rt:
     poller.ensure_main_worktree = lambda repo: repo
     poller.read_config = lambda repo, runtime_root=None: {"runtime_dir": rt, "providers": ["slack"]}
     poller.load_providers = lambda cfg, health: [Fake()]
-    poller._claude_agents = lambda rt: []
+    sessions.all_agents = lambda rt: []
     poller.sweep_lock_leftovers = lambda: 0  # a feed cycle would sweep this machine's real config dirs
-    poller.reconcile_unhandled = poller.close_finished_workers = lambda *a, **k: 0
+    reconcile.reconcile_unhandled = reconcile.close_finished_workers = lambda *a, **k: 0
     for mode, want in (("--dry-run", []), ("--feed", ["CRECAP"])):
         cleared.clear()
         sys.argv = ["run-poller.py", "--repo", rt, mode]

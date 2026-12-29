@@ -5,17 +5,13 @@ The config dirs are fakes under a temp home, so no real account's files are touc
 Run directly:
     python plugins/drainer/tests/test_lock_leftovers.py
 """
-import importlib.util
 import os
 import sys
 import tempfile
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
-spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
-rp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(rp)
+from load_script import load_poller  # noqa: E402
+rp = load_poller()
 
 failures = []
 

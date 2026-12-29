@@ -111,6 +111,16 @@ When to use it: SKILL.md Common Patterns, **Screenshots for the User's Phone**.
 - **Parameters**: `page` - a Playwright page; `outPrefix` - the path each image's `-N.png` suffix is appended to; `opts.selector` - optional; capture only the vertical span of the matching element that holds the most form controls, such as `'form'`
 - **Returns**: Promise<string[]> - the saved image paths, top to bottom
 
+### `withRedactions(page, targets, capture)`
+
+Runs a screenshot call with sensitive values under a black box labeled "redacted" (unlabeled where the word doesn't fit), then restores the page.
+When to use it: SKILL.md Common Patterns, **Redacted Screenshots**.
+
+- **Parameters**: `page` - a Playwright page; `targets` - an array of `{ text }` (every occurrence within a text node or form field, boxing only that part; an `svg` drawing it is boxed whole) or `{ selector }` (every match, boxed whole); `capture` - an async function that takes the screenshot
+- **Returns**: Promise of whatever `capture` returns
+- **Throws** before capturing when a target has no visible match, and after capturing when the page re-rendered so a value may show - leave that image unsent
+- **`text` misses** a value split across text nodes, inside shadow DOM or an iframe, or drawn by CSS; target a date or time field by `selector`, since its value differs from what the screen shows
+
 ### `cancelScriptWatchdog()`
 
 Cancels the process watchdog that requiring the helpers installs (see **Process guard** below). Call it only in a script that legitimately needs to run past the watchdog window - for example, one that waits out a long media playback.

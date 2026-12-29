@@ -193,7 +193,7 @@ class Provider(ProviderBase):
     def correspondent(self, item):
         # Every physical task shares ONE identity, not a per-item one: Russell can only physically do
         # one task at a time, so a second eligible task must wait behind whichever one already has an
-        # open worker session. With holds_by_correspondent on, the poller's dispatch hold (run-poller.py's
+        # open worker session. With holds_by_correspondent on, the poller's dispatch hold (sessions.py's
         # hold_identity / held_for_correspondent) is that single-flight lock: once the open task's worker
         # session closes (started, finished, or deferred - see CLEAR), the hold releases and the
         # next-longest eligible task dispatches.

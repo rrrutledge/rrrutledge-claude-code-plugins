@@ -87,7 +87,7 @@ async function measureLayout(page, selector) {
       bottom = Math.ceil(docTop(r) + r.height);
     }
 
-    const LEAF_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'IMG', 'SVG', 'CANVAS', 'VIDEO', 'IFRAME', 'LABEL']);
+    const LEAF_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'IMG', 'SVG', 'CANVAS', 'VIDEO', 'IFRAME', 'LABEL', 'BC-REDACTION']);
     const HEADING = /^(H[1-6]|LEGEND)$/;
     const boxes = [];
     const headings = [];

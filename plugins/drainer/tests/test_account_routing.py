@@ -27,7 +27,9 @@ def load(name, *path):
     return module
 
 
-poller = load("run_poller", "scripts", "run-poller.py")
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import sessions  # noqa: E402
 digest = load("run_digest", "scripts", "run-digest.py")
 trello = load("trello_adapter", "providers", "trello-adapter.py")
 orphans = load("orphan_adapter", "providers", "orphan-sessions-adapter.py")
@@ -152,7 +154,7 @@ def fake_ask(item_id, what, prompt, brain_file, model, cwd, config_dir=None, tim
 
 
 poller.ensure_session = fake_ensure
-poller._claude_agents = lambda rt: AGENTS
+sessions.all_agents = lambda rt: AGENTS
 headless.ask = fake_ask
 accounts = {"mail": None, "acme-mail": "acme", "new-mail": "nobody"}
 prov = {name: Provider(name, account) for name, account in accounts.items()}
