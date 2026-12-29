@@ -458,8 +458,18 @@ def test_inheritance_e_undoes_the_approved_icacls_change(tmp_path):
     ('claude plugin update tool@listed --accept-command abc', False),
     ('claude plugin update tool@listed other@other', False),
     ('claude plugin marketplace add listed', False),
-    ('claude plugin install tool@listed', False),
+    ('claude plugin install tool@listed', True),
+    ('claude plugin i tool@listed -s user --json', True),
+    ('claude plugins install tool@listed --scope=project', True),
+    ('claude plugin install tool', False),
+    ('claude plugin install tool@other', False),
+    ('claude plugin install tool@listed other@other', False),
+    ('claude plugin install tool@listed -y', False),
+    ('claude plugin install tool@listed --accept-command abc', False),
+    ('claude plugin install tool@listed --config key=value', False),
+    ('claude plugin install tool@listed --marketplace owner/repo', False),
+    ('claude plugin uninstall tool@listed', False),
 ])
-def test_claude_update_of_a_trusted_marketplace(command, ok, monkeypatch):
+def test_claude_install_or_update_from_a_trusted_marketplace(command, ok, monkeypatch):
     monkeypatch.setattr(program_forms, 'get_config', lambda: {'trusted_marketplaces': ['listed']})
     assert program_forms._claude_ok(command.split()[1:]) is ok
