@@ -565,7 +565,8 @@ def is_run_trusted(run, trusted, words):
     is judged on text quoted from `words`, so a quoted `?` or `*` stays
     literal. A run holding a `$` or `~` doesn't qualify: `words` carries the
     expanded value, which would reach the debug log and the AI script check.
-    Any other run is judged on its rebuilt text (`wrappers.join`)."""
+    An `ssh` run is judged on its words, each one quoted. Any other run is
+    judged on its rebuilt text (`wrappers.join`)."""
     if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
         if run.env_set:
             return False
@@ -580,6 +581,10 @@ def is_run_trusted(run, trusted, words):
         if words is None or any(EXPANSIONS[char] in word for word in words.tokens for char in '[{}'):
             return False
         text = shlex.join(map(unmark_wildcards, words.tokens))
+    elif run.tokens and _program(run.tokens[0]) == 'ssh':
+        # These tokens are bash's words (_is_written_segment_trusted), so quoting
+        # every one keeps a `*` or `~` that ssh sends from being read here.
+        text = shlex.join(run.tokens)
     elif (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
             and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())
             and not any(re.search(r'[$~]', token) for token in run.tokens)):
@@ -730,6 +735,13 @@ def _is_written_segment_trusted(seg, trusted):
     if runs is not None:
         if runs is False:
             return False
+        # What ssh sends is judged, so its runs are built from the words bash
+        # hands over: shlex keeps the backslash of a `\$` that bash drops.
+        if any(run.tokens and _program(run.tokens[0]) == 'ssh' for run in runs):
+            sent = bash_words(seg, expand_variables=False)
+            runs = wrappers.unwrap(sent) if sent else None
+            if not runs:
+                return False
         words = engine.segment_words(seg)
         word_runs = wrappers.unwrap(words) if words else None
         if not word_runs or len(word_runs) != len(runs):
