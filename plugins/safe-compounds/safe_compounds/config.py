@@ -63,6 +63,9 @@ prompt (`program_forms.plugin_marketplace_call` gives the forms). An update inst
 whatever the marketplace holds now, hooks included, so list one only when you
 trust everyone who can change it.
 
+`ssh_hosts` maps an ssh destination (`user@host`) to the command that runs the
+hook on that computer, which then judges what `ssh` runs there (remote.py).
+
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
 it needs the session-mgr plugin.
@@ -88,6 +91,7 @@ _DEFAULTS = {
     "auto_explain_repo": "",
     "trusted_marketplaces": [],
     "transcript_approval_general": "off",
+    "ssh_hosts": {},
 }
 
 _CONFIG = None

@@ -62,6 +62,12 @@ def get_block_reason():
     return _last_block_reason
 
 
+def record_block(reason):
+    """Deny the command being judged with `reason`, for a check outside this module."""
+    global _last_block_reason
+    _last_block_reason = reason
+
+
 def get_unsafe_reason():
     return _last_unsafe_reason
 

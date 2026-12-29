@@ -16,7 +16,7 @@ import json
 import os
 import re
 
-from . import procs
+from . import procs, remote
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
@@ -993,7 +993,8 @@ def _ssh_option_ok(name, value):
 
 
 def _ssh_ok(args):
-    """Approve `ssh [options] [user@]host <report>`, and `ssh -V`.
+    """Approve `ssh [options] [user@]host <report>`, `ssh -V`, and a command the
+    hook on a listed host approves (remote.py).
 
     The options that pass shape how the connection is made: the switches in
     `_SSH_SWITCHES`, `-i` naming a local file, `-p`, and the `-o` settings in
@@ -1014,11 +1015,19 @@ def _ssh_ok(args):
 
     The remote command is required, since without one the remote shell runs
     whatever arrives on stdin. It is the words after the host joined by spaces,
-    as ssh sends them, and the remote shell may be sh, cmd or PowerShell, so it
-    holds only letters, digits, spaces, `-` and the separators `;`, `&&` and
-    `||`, which leaves nothing any of them could expand or quote differently.
-    Each part is a report in `_SSH_REPORTS`. Options go before the host; a `-`
-    word directly after the host prompts, since ssh would read it as its own.
+    as ssh sends them. Options go before the host; a `-` word directly after the
+    host prompts, since ssh would read it as its own.
+
+    On any host the command may be reports. The remote shell may be sh, cmd or
+    PowerShell, so it then holds only letters, digits, spaces, `-` and the
+    separators `;`, `&&` and `||`, which leaves nothing any of them could expand
+    or quote differently. Each part is a report in `_SSH_REPORTS`.
+
+    When `ssh_hosts` lists the host, any other command goes to the hook there.
+    The command must be one word holding a space, so quoted: the local shell would expand
+    a `~` path or a wildcard in a bare word before ssh sends it. It must not
+    start with `/`, since Git Bash rewrites such a word on its way to ssh. So the
+    hook there judges the text that will run.
 
     ~/.ssh/config still applies, as your own setting."""
     if args == ['-V']:
@@ -1032,10 +1041,20 @@ def _ssh_ok(args):
         return False
     if not re.fullmatch(f'(?:{_SSH_NAME}@)?{_SSH_NAME}', operands[0]):
         return False
-    remote = ' '.join(operands[1:])
-    if not re.fullmatch(r'[A-Za-z0-9 ;&|-]+', remote):
+    command = ' '.join(operands[1:])
+    if _ssh_reports_only(command):
+        return True
+    if (len(operands) != 2 or ' ' not in command or command.startswith('/')
+            or any(mark in command for mark in _WILDCARD_MARKS)):
         return False
-    for part in re.split(r';|&&|\|\|', remote):
+    return remote.approves(opts, operands[0], command)
+
+
+def _ssh_reports_only(command):
+    """True when `command` holds only reports, as _ssh_ok describes them."""
+    if not re.fullmatch(r'[A-Za-z0-9 ;&|-]+', command):
+        return False
+    for part in re.split(r';|&&|\|\|', command):
         words = part.split()
         if not words or '&' in part or '|' in part:
             return False
@@ -1315,6 +1334,8 @@ def is_program_form_safe(name, seg):
     # expanded variable could put a credential there.
     if name in ('setx', 'ssh') and '$' in rest:
         return False
-    words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
+    # An escaped quote neither opens nor closes a string, so a `;` or `{}` inside
+    # a string is left as written.
+    words = bash_words(re.sub(r'''("(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S])|(?<!\S)({}|;)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
     return words is not None and CHECKERS[name](words[1:])

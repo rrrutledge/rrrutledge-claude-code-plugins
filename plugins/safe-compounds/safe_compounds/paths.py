@@ -226,8 +226,12 @@ def is_in_git_repo(path):
 
 
 def is_path_within_cwd(path, keep_last=False):
-    """True if `path` is within (or equal to) CLAUDE_CWD."""
+    """True if `path` is within (or equal to) CLAUDE_CWD. When CLAUDE_CWD is the
+    home folder or a folder above it, nothing counts as within it, since that
+    folder holds every file the user has."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    if path_under(os.path.expanduser('~'), cwd):
+        return False
     return path_under(path, cwd, keep_last=keep_last)
 
 

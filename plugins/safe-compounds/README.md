@@ -157,6 +157,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `trusted_marketplaces` | Plugin marketplaces, by name, whose updates are approved (the `plugin_marketplace_call` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
+| `ssh_hosts` | Other computers of yours, each `user@host` mapped to the command that runs the hook there, so what `ssh` runs on it is judged by the same rules as a local command (the [`remote.py` docstring](safe_compounds/remote.py)) |
 
 ### Environment variables
 
@@ -313,6 +314,7 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
+  remote.py              asks the hook on another computer about a command `ssh` runs there
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
