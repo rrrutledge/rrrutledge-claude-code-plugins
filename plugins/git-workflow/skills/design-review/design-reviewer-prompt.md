@@ -37,7 +37,10 @@ Size is net lines added, lines added minus lines removed: a refactor edits many 
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
 Each step of the work, one-time setup and every recurring run included, belongs to a script or the running session when the repo's tools or the installed skills can do it.
-Russell's steps are the ones only he can do: a choice that is his, a gate only he can clear, and an act his global `CLAUDE.md` reserves for him.
+A person's steps are the ones only they can do: a choice or content that is theirs, a gate only they can clear, and, for Russell, an act his global `CLAUDE.md` reserves for him.
+The steps of the work include each act of using what the change makes, whoever uses it, and the same test sorts each act into the person's or the code's.
+The sketch walks through the whole task act by act, from the screen or prompt as it first appears to the person, before they have touched it, to the finished task, and keeps the acts that are the person's steps.
+An act that only gets the interface ready for their next one belongs to the code, which does it as part of a step that is theirs.
 The new code decides from the result a decision is about, read from its one source, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
 Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
 Where more than one result is possible, the code gets each one from that source and decides on them all.
@@ -115,9 +118,10 @@ Read the note, then report each of these:
   Name the module, what it reaches for or knows, and the caller or deciding module that takes it over.
 - **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
   Name the cases you foresee, the pattern they share, and where the next one is added.
-- **A session's step left to Russell.** The design, or an instruction it writes, gives Russell a step outside the ones Step 1 says are his.
-  Read the current text of the skill that owns the site or tool before accepting the note's reason that he has to do it.
-  Name the step and the skill or script that does it.
+- **A step left to the person.** The design, or an instruction it writes, gives Russell, or whoever uses what the change makes, a step outside the ones Step 1 says are theirs.
+  Check each act in the walk the Output section asks for, the acts the interface already asked for before the change included, and check the note's list of steps against that walk.
+  Read the current text of the skill that owns the site or tool before accepting the note's reason that the person has to do a step.
+  Name the step and the skill, script, or code that does it.
 - **An unknown filed as known.** An entry's own name, or the rule that puts it there, says the data doesn't show what the thing is, and the design files it in a group that says what it is, against Step 1's rule on sorting things into groups.
   Go through every entry of each table, list, and rule set the design adds or carries over, approved ones included, since Russell's approval of a whole result settles the entries his words name.
   Name the entry, the group, and the place for open cases it moves to.
@@ -148,5 +152,6 @@ When your sketch turns out bigger than the note's design, by Step 1's rule on wh
 
 ## Output
 
-Your sketch, in a few sentences with its net line count, then one entry per finding.
-When Step 2 gives no finding, reply `CLEAN` after the sketch.
+Your sketch, in a few sentences with its net line count.
+Then, when a person uses what the change makes, Step 1's walk through the task as the note's design would have it: a numbered list of every act, read from the code that draws the screen and takes the input, each marked as the person's step or as one the code should take.
+Then one entry per finding, or `CLEAN` when Step 2 gives none.
