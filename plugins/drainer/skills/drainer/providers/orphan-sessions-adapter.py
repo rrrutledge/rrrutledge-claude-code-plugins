@@ -97,6 +97,7 @@ class Provider(ProviderBase):
                 "started_at": o.get("started_at"),
                 "ended_at": o.get("ended_at"),
                 "waiting": o.get("waiting"),
+                "needsThisComputer": True,  # its history is here; another computer resumes its own
                 # Orders orphans against each other (most recently ended first) and decides
                 # which ones are recent enough to lead the needs-you queue - see order_needs
                 # in run-poller.py.

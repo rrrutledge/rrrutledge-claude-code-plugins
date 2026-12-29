@@ -106,8 +106,8 @@ bg.record_work(poller.WORK_PREFIX + "gmail|t2", "guid-dead")
 bg.record_work("safe-compounds:git push", "guid-live")
 live_scan = [{"sessionId": "guid-live", "pid": 1}]
 check("the live holder is found, with the drainer's prefix taken off, and nothing else",
-      poller.open_conversations(None, live_scan), {KEY: ("guid-live", "live")})
-check("a failed scan -> nothing held, every item launches", poller.open_conversations(None, None), {})
+      poller.open_conversations(HERE, live_scan), {KEY: ("guid-live", "live")})
+check("a failed scan -> nothing held, every item launches", poller.open_conversations(HERE, None), {})
 rt = workspace([("w1", "guid-live", {"conversationKey": KEY, "correspondent": "georg"}),
                 ("w3", "guid-live2", {"correspondent": "x@y.z"})])
 check("open_correspondents still reads the workers' items",
