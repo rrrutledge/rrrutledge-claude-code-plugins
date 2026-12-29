@@ -4,6 +4,8 @@ and a submit or a run that ends early leaves nothing to launch later. A stand-in
 
 Run directly: python plugins/session-mgr/tests/test_desktop_launch.py
 """
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -85,6 +87,19 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         check("submit returns the launcher's output and code, run from submit's folder",
               dl.submit(["one", "3"]), (3, f"launched \u00b7 one in {os.path.basename(tmp)}"))
 
+        print("\na named script")
+        with open("other.py", "w", encoding="utf-8") as f:
+            f.write("import sys; print('other', *sys.argv[1:]); sys.exit(5)")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = dl.main(["submit", "--script", "other.py", "--", "--open", "r.json"])
+        check("runs in place of the launcher, with its own flags, output and code",
+              (code, out.getvalue().strip()), (5, "other --open r.json"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = dl.main(["submit", "--", "plain", "0"])
+        check("with none named, the launcher runs", (code, launches(tmp).get("plain")), (0, 1))
+
         print("\nlaunches that overlap")
         names, answers = [f"n{i}" for i in range(8)], {}
         submits = [threading.Thread(target=lambda n=n: answers.__setitem__(n, dl.submit([n, "0"]))) for n in names]
@@ -94,7 +109,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             t.join()
         check("each submit gets its own answer", {n: (code, out.split()[2]) for n, (code, out) in answers.items()},
               {n: (0, n) for n in names})
-        check("each launched once", launches(tmp), {n: 1 for n in ["one", *names]})
+        check("each launched once", launches(tmp), {n: 1 for n in ["one", "plain", *names]})
 
         print("\na launch beside slow ones")
         slow = [threading.Thread(target=dl.submit, args=([f"slow{i}", "0"],)) for i in range(3)]

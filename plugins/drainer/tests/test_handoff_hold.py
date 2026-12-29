@@ -52,7 +52,7 @@ def convs(live, paused=()):
     for guid in paused:
         bg.record_pause(guid, "p", "")
     try:
-        return poller.open_conversations(None, [{"sessionId": s, "pid": 1} for s in live])
+        return poller.open_conversations(HERE, [{"sessionId": s, "pid": 1} for s in live])
     finally:
         for guid in paused:
             bg.record_resume(guid)

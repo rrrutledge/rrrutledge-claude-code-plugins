@@ -1,8 +1,9 @@
-"""Run ensure-session.py in this Windows computer's signed-in desktop, for a caller outside it, such as an SSH login.
+"""Run ensure-session.py, or the script --script names, in this Windows computer's signed-in desktop, for a caller
+outside it, such as an SSH login.
 
 A process started over SSH runs outside the desktop, where a session's browser can't open, and with
 administrator rights when the account has them. An on-demand scheduled task runs in the desktop without
-those rights, so `submit` starts the task, and the task's `run` launches the session with ensure-session.py,
+those rights, so `submit` starts the task, and the task's `run` runs the script: by default ensure-session.py,
 the same launcher every other session goes through.
 
 The whole launch runs there because the `claude daemon` that owns background sessions is started by
@@ -11,9 +12,10 @@ whichever launch finds none running, and passes its own desktop, rights and prio
 Usage:
     python desktop_launch.py install [--cpu-list 6-11]    register the task (once per computer)
     python desktop_launch.py submit -- <ensure-session.py flags>
+    python desktop_launch.py submit --script <path> -- <its flags>    run that Python script in place of ensure-session.py
     python desktop_launch.py uninstall
 
-`submit` prints ensure-session.py's output and exits with its code, or with 4 when the launch started and its
+`submit` prints the script's output and exits with its code, or with 4 when the script started and its
 outcome never came back. After a 4 or a dropped connection, look for the session's title in `claude agents`
 on this computer before trying again.
 Relative paths in the flags are read from submit's own folder. The launch runs without $CLAUDE_CODE_SESSION_ID, so
@@ -131,8 +133,8 @@ def _meet():
     return None
 
 
-def submit(args):
-    """Hand one launch to the desktop. Returns `(exit code, output)`."""
+def submit(args, script=None):
+    """Hand one run of `script`, ensure-session.py when omitted, to the desktop. Returns `(exit code, output)`."""
     if any(_outside_desktop(p.pid) or _administrator(p.pid) for p in _daemons()):
         return NOTHING_LAUNCHED, ("desktop_launch: nothing was launched. A running claude daemon is outside the desktop "
                                   "or has administrator rights, and a new session could join it. "
@@ -145,7 +147,7 @@ def submit(args):
                                   + (error or "The task never answered: check that someone is signed in, and that the file it runs is still there."))
     with conn:
         try:
-            conn.send_bytes(json.dumps({"args": args, "cwd": os.getcwd()}).encode())
+            conn.send_bytes(json.dumps({"script": script and os.path.abspath(script), "args": args, "cwd": os.getcwd()}).encode())
             answer = json.loads(conn.recv_bytes())
         except (OSError, EOFError):
             return UNKNOWN, "desktop_launch: the launch started and its outcome never came back."
@@ -153,7 +155,7 @@ def submit(args):
 
 
 def run(cpu_list=None):
-    """Serve one submit: launch its session, on the processors in `cpu_list` when given, and answer it."""
+    """Serve one submit: run its script, on the processors in `cpu_list` when given, and answer it."""
     with Listener(PIPES + PIPE_PREFIX + uuid.uuid4().hex, family="AF_PIPE") as listener:
         give_up = threading.Timer(MEET_WAIT, os._exit, [0])  # accept() has no timeout of its own
         give_up.start()
@@ -167,8 +169,8 @@ def run(cpu_list=None):
             return
         try:
             answer = _launch(request, cpu_list)
-        except (OSError, ValueError) as e:  # raised before ensure-session.py starts
-            answer = {"code": NOTHING_LAUNCHED, "output": f"desktop_launch: could not run ensure-session.py: {e}"}
+        except (OSError, ValueError) as e:  # raised before the script starts
+            answer = {"code": NOTHING_LAUNCHED, "output": f"desktop_launch: could not run the script: {e}"}
         try:
             conn.send_bytes(json.dumps(answer).encode())
         except OSError:  # submit ended during the launch; the launched session keeps running
@@ -179,7 +181,7 @@ def run(cpu_list=None):
 def _launch(request, cpu_list):
     if cpu_list:
         psutil.Process().cpu_affinity(cpu_list)  # everything the launch starts inherits it
-    res = subprocess.run([_python("python.exe"), ENSURE_SESSION, *request["args"]], cwd=request["cwd"],
+    res = subprocess.run([_python("python.exe"), request.get("script") or ENSURE_SESSION, *request["args"]], cwd=request["cwd"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
@@ -234,13 +236,15 @@ def main(argv=None):
     sub.add_parser("uninstall")
     for name in ("install", "run"):
         sub.add_parser(name).add_argument("--cpu-list", type=_cpu_list, help="logical processors sessions may use, as 6-11")
-    sub.add_parser("submit").add_argument("args", nargs=argparse.REMAINDER)
+    p = sub.add_parser("submit")
+    p.add_argument("--script", help="a Python script to run in place of ensure-session.py")
+    p.add_argument("args", nargs=argparse.REMAINDER)
     a = ap.parse_args(argv)
     if a.command == "run":
         run(a.cpu_list)
         return 0
     if a.command == "submit":
-        code, output = submit(a.args[1:] if a.args[:1] == ["--"] else a.args)
+        code, output = submit(a.args[1:] if a.args[:1] == ["--"] else a.args, a.script)
         print(output)
         return code
     error = install(a.cpu_list) if a.command == "install" else _schtasks("/delete", "/tn", TASK, "/f")
