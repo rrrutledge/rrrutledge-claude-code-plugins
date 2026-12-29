@@ -1060,5 +1060,29 @@
   "tool": "Bash",
   "command": "fltmc detach SomeFilter C:",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_allow_6",
+  "tool": "Bash",
+  "command": "tailscale ip",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_allow_7",
+  "tool": "Bash",
+  "command": "tailscale whois 100.64.0.1",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_prompt_7",
+  "tool": "Bash",
+  "command": "tailscale status --web",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_8",
+  "tool": "Bash",
+  "command": "tailscale serve status",
+  "expect": "PROMPT"
  }
 ]

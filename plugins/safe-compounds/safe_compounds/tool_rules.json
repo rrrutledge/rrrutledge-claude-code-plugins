@@ -288,6 +288,7 @@
       "whois"
     ],
     "unless_flags": [
+      "--browser",
       "--listen",
       "--web"
     ]
