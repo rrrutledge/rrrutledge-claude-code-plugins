@@ -338,9 +338,13 @@ def detect_wrapper_picks_script(command):
     string (`{}` for find). The hook never sees those names, while the same
     scripts named on the command line are each judged. A fixed script or module
     that the wrapper only feeds arguments to is left to the trust check, as are
-    the help, version and syntax-check flags."""
+    the help, version and syntax-check flags.
+
+    The interpreter is also found behind a second wrapper under `xargs -I` that
+    `unwrap` can't read (`xargs -I{} timeout 100 python {}`)."""
     interpreters = ('python', 'python3', 'py', 'node')
     for seg in command_segments(command):
+        seg = seg.replace('\\\n', '')  # bash drops a line continuation
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
         if not words or _program(words[0]) not in ('xargs', 'find'):
             continue
@@ -349,7 +353,11 @@ def detect_wrapper_picks_script(command):
         else:
             options = wrapper_options('xargs', words)
             replace = options[2] if options else None
-        for run in unwrap(words) or []:
+        runs = unwrap(words)
+        if runs is False and _program(words[0]) == 'xargs':
+            behind = _words_past_wrappers(words)
+            runs = [Run(behind, True, ())] if behind else []
+        for run in runs or []:
             if not run.appended or _program(run.tokens[0]) not in interpreters:
                 continue
             args = run.tokens[1:]
@@ -397,21 +405,22 @@ def detect_fed_file_names(command):
     for seg in command_segments(command):
         tokens = strip_command_prefixes(shell_tokenize(seg.strip()))
         if unwrap(tokens) is False and any(_program(token) == 'xargs' for token in tokens):
-            fed.append(_program(_word_past_wrappers(tokens)))
+            fed.append(_program(next(iter(_words_past_wrappers(tokens)), '')))
     return next((program for program in fed
                  if program in engine.PROGRAMS or rules.load_rules().get(program, {}).get('paths_inside_repo')),
                 None)
 
 
-def _word_past_wrappers(tokens):
-    """The first word after `tokens`' leading wrappers and their options, else ''."""
+def _words_past_wrappers(tokens):
+    """The words after `tokens`' leading wrappers and their options; empty when
+    there are none or a wrapper has an option that can't be read."""
     i = 0
     while i < len(tokens) and _program(tokens[i]) in WRAPPERS:
         options = wrapper_options(_program(tokens[i]), tokens[i:])
         if options is None:
-            return ''
+            return []
         i += options[0]
-    return tokens[i] if i < len(tokens) else ''
+    return tokens[i:]
 
 
 # The git subcommands `xargs` commonly feeds revisions to, each with the
