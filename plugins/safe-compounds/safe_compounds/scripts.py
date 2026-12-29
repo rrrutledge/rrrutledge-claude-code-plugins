@@ -1,4 +1,4 @@
-"""Safety analysis for node/python file scripts, and for Workflow tool scripts.
+"""Safety analysis for node/python/batch file scripts, and for Workflow tool scripts.
 
 Deny-by-default: a script is auto-approved only when it lives in a trusted
 directory (its safety is implied by where it is) or when the AI fallback
@@ -1152,6 +1152,35 @@ def check_direct_script_segment(seg, language):
         return bool(words) and _runs_unread(words[0])
     log_debug(f"Direct {language} script execution: {words[0]}")
     return _check_script_file(words[0], seg, language)
+
+
+# What cmd.exe reads as itself. It parses a batch file's command line a second time, so `&`, `|`,
+# `<`, `>`, `^`, `%`, `!`, a quote or a space in a word can start another command there. It also
+# splits a word at `=` and `,`: in a file name that would run a different file, while in an
+# argument it only gives the script more parameters.
+_BATCH_PATH = re.compile(r'[A-Za-z0-9_.:/\\-]+')
+_BATCH_ARGUMENT = re.compile(r'[A-Za-z0-9_.:/\\=,-]+')
+# cmd.exe gets the file's full path, so a folder name can split the line too. Spaces and
+# parentheses run as written there, and `~` is part of a Windows short name.
+_BATCH_FULL_PATH = re.compile(r'[A-Za-z0-9_.:/\\ ()~-]+')
+
+
+def check_batch_segment(seg):
+    """Handle a segment that runs a batch file, judged as a python script run directly is. The
+    file is named by a path, since a bare name is looked up on PATH, and the path, the full path
+    it resolves to and every argument are ones cmd.exe runs as written (_BATCH_PATH,
+    _BATCH_FULL_PATH, _BATCH_ARGUMENT). A leading assignment fails, as it does for a script
+    (command_words). A batch file that only forwards to another tool is judged as the file it
+    is, as a python script that does so is; approve.py holds back a cloud CLI's."""
+    words = command_words(seg)
+    if not words or not re.search(r'[/\\]', words[0]) or not _BATCH_PATH.fullmatch(words[0]):
+        return False
+    if not all(_BATCH_ARGUMENT.fullmatch(word) for word in words[1:]):
+        return False
+    full = local_script_path(words[0])
+    if not full or not _BATCH_FULL_PATH.fullmatch(full):
+        return False
+    return _check_script_file(words[0], seg, 'batch')
 
 
 def _check_script_file(filename, seg, language):
