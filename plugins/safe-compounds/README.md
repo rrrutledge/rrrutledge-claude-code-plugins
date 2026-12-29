@@ -279,8 +279,8 @@ Two differences between the homes settle most cases:
   A write outside those folders is on that list because writing to a shell startup or config file changes settings.
   Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule without `"refused"` only approves some forms without a call; the proposed rules land there for that reason.
 - **What the `tool_rules.json` keys can read.**
-  Its keys read a subcommand in first place, a flag by name, every path argument, and ffmpeg's new output file (`new_file_output`).
-  A program's rule goes in code when its safe forms turn on more than the keys can read (the shape of a positional argument, an option's value, a program text to parse, or a live process lookup) and its other forms should prompt.
+  Its keys read a subcommand in first place, a flag by name, every path argument, the paths inside an option's value (`paths_in_values`), and ffmpeg's existing input (`existing_inputs`) and new output file (`new_file_output`).
+  A program's rule goes in code when its safe forms turn on more than the keys can read (the shape of a positional argument, what an option's value means beyond the paths in it, a program text to parse, or a live process lookup) and its other forms should prompt.
   When its other forms should still reach the AI judge, the rule stays in `tool_rules.json`, and a new key reads the extra form.
 
 ## Architecture

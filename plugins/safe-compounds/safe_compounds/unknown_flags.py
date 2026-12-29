@@ -519,7 +519,7 @@ NOT_CHECKED = {
     'claude', 'curl',
     'decktape', 'docker', 'docker-compose', 'docx2pdf',
     'eslint',
-    'ffmpeg', 'fsutil',
+    'ffmpeg', 'ffprobe', 'fsutil',
     'gcc', 'gcloud', 'grype', 'gsutil',
     'heif-convert',
     'icacls', 'iconv',
