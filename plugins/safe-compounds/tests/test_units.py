@@ -442,7 +442,6 @@ class TestProgramByPath:
         '$HOME/.tmp/mytool',
         '.tmp/tofu/tofu apply',
         '.tmp/bin/bash -c ls',
-        '.tmp/x/run.bat',
         'PATH=.tmp .tmp/mytool',
         '.tmp/x/Git reset --hard',
         '.tmp/x/curl.EXE -X DELETE https://example.com',
@@ -1213,6 +1212,10 @@ class TestSelfTabHostPid:
 
 
 class TestIsOwnDescendant:
+    @pytest.fixture(autouse=True)
+    def _no_live_ps(self, monkeypatch):
+        monkeypatch.setattr(procs, 'git_bash_processes', dict)
+
     def _snapshot(self):
         # 100 (this hook, the anchor) -> 200 -> 300 (this session's claude.exe)
         # -> 400 (tab host) -> 500 (WindowsTerminal) -> 600 (services.exe)
@@ -1293,6 +1296,34 @@ class TestIsOwnDescendant:
                  310: (320, 'a.exe'), 320: (310, 'b.exe')}
         times = {300: 1000, 310: 100, 320: 100}
         assert procs.is_own_descendant(310, start_pid=100, snapshot=snap, creation_times=times) is False
+
+    @pytest.mark.parametrize('windows_parent, bash_table, approved', [
+        # The Windows parent exited, and Git Bash's parent is this session's shell.
+        (999, {7: (1, 310), 8: (7, 340)}, True),
+        # The Windows parent PID was reused by a newer process.
+        (350, {7: (1, 310), 8: (7, 340)}, True),
+        # Git Bash's parent belongs to another session.
+        (999, {7: (1, 910), 8: (7, 340)}, False),
+        # Git Bash's parent exited too.
+        (999, {8: (1, 340)}, False),
+        # The process Git Bash names is newer than the child.
+        (999, {7: (1, 350), 8: (7, 340)}, False),
+        # Git Bash doesn't list the process.
+        (999, {7: (1, 310)}, False),
+    ])
+    def test_git_bash_parent_stands_in_for_a_broken_windows_link(self, windows_parent, bash_table, approved):
+        snap = self._snapshot()
+        snap[340] = (windows_parent, 'tail.exe')
+        snap[350] = (300, 'bash.exe')
+        times = {**self._times(), 340: 1300, 350: 1400}
+        assert procs.is_own_descendant(
+            340, start_pid=100, snapshot=snap, creation_times=times, bash_table=bash_table) is approved
+
+    def test_git_bash_ps_rows_read_with_and_without_a_status_flag(self):
+        out = ('      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n'
+               '      128893       1  128893      21656  ?  197609 15:03:48 /usr/bin/bash\n'
+               'S     128905  128893  128893      21496  ?  197609 15:03:49 /usr/bin/tail\n')
+        assert procs.parse_git_bash_ps(out) == {128893: (1, 21656), 128905: (128893, 21496)}
 
 
 class TestOutputRedirectionSafe:
@@ -1852,26 +1883,65 @@ class TestBatchFiles:
 
     def test_scratch_batch_file_blocks_with_python_instruction(self):
         for cmd in ('.tmp/x.cmd', '.tmp/run.bat args', '.TMP/RUN.CMD', 'git status && .tmp/x.cmd',
-                    '2>/dev/null .tmp/x.cmd', '2> /dev/null .tmp/x.cmd','C:/Users/x/Dev/repo/.tmp/x.bat'):
+                    '2>/dev/null .tmp/x.cmd', '2> /dev/null .tmp/x.cmd','C:/Users/x/Dev/repo/.tmp/x.bat',
+                    '! .tmp/x.cmd', 'time .tmp/x.cmd', '( .tmp/x.cmd )', 'if true; then .tmp/x.cmd; fi',
+                    'timeout 5 .tmp/x.cmd'):
             reason = enforce_bash(cmd) or ''
             assert 'batch file' in reason and '.tmp/<name>.py' in reason, cmd
 
-    def test_other_batch_files_prompt(self):
+    def test_other_batch_files_prompt(self, monkeypatch):
+        from safe_compounds import scripts
+        # No folder is trusted here and the judge has no verdict.
+        monkeypatch.setattr(scripts, '_runs_unread', lambda target: False)
         trusted = get_trusted()
-        for cmd in ('./gradlew.bat build', './build.cmd', 'npm.cmd --version', 'C:/tools/x.bat',
-                    '.tmp/venv/Scripts/activate.bat', '.tmp/clone/gradlew.bat',
+        for cmd in ('./gradlew.bat build', './build.cmd', 'npm.cmd --version', 'C:/no/such/x.bat',
                     'tools/.tmp/../build.bat'):
             assert enforce_bash(cmd) is None, cmd
             assert is_segment_trusted(cmd, trusted) is False, cmd
 
-    def test_batch_file_contents_never_approve(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
+    def test_batch_file_in_trusted_folder_runs_unread(self, tmp_path):
+        folder = tmp_path / '.tmp' / 'repo'  # a .tmp folder is a trusted folder
+        folder.mkdir(parents=True)
         trusted = get_trusted()
-        for i, body in enumerate(self.BODIES):
-            for ext in ('.cmd', '.bat'):
-                name = f'b{i}{ext}'
-                (tmp_path / name).write_text(body + '\n')
-                assert is_segment_trusted(str(tmp_path / name), trusted) is False, body
+        for name in ('set-stack.cmd', 'RUN.BAT'):
+            (folder / name).write_text(self.BODIES[0] + '\n')
+            path = (folder / name).as_posix()
+            for cmd in (path, f'{path} 1 up-no-observability', f'{path} --port=8080 a,b 2>&1'):
+                assert is_segment_trusted(cmd, trusted) is True, cmd
+
+    def test_batch_file_words_cmd_would_reparse_prompt(self, tmp_path):
+        folder = tmp_path / '.tmp' / 'repo'  # a .tmp folder is a trusted folder
+        folder.mkdir(parents=True)
+        trusted = get_trusted()
+        (folder / 'x.cmd').write_text('@echo off\n')
+        (folder / 'a,b.cmd').write_text('@echo off\n')
+        path = (folder / 'x.cmd').as_posix()
+        for cmd in (f"{path} 'a&del'", f"{path} '%PATH%'", f"{path} 'a|b'", f"{path} 'two words'",
+                    f"{path} 'a^b'", f"{path} '!x!'", f"{path} ''", f'FOO=1 {path}', f'{path} $X',
+                    (folder / 'a,b.cmd').as_posix(), f"env {path} 'a&del'", f'xargs {path}',
+                    f'find . -exec {path} {{}} +'):
+            assert is_segment_trusted(cmd, trusted) is False, cmd
+        assert is_segment_trusted(path, trusted) is True
+
+    def test_batch_file_under_a_folder_cmd_would_split_prompts(self, tmp_path, monkeypatch):
+        for name, expected in (('a&b', False), ('a (old)', True)):
+            folder = tmp_path / '.tmp' / name
+            (folder / 'sub').mkdir(parents=True)
+            (folder / 'sub' / 'x.cmd').write_text('@echo off\n')
+            monkeypatch.setenv('CLAUDE_CWD', str(folder))
+            monkeypatch.chdir(folder)
+            assert is_segment_trusted('./sub/x.cmd', get_trusted()) is expected, name
+
+    def test_batch_file_elsewhere_is_judged_by_its_contents(self, tmp_path, monkeypatch):
+        from safe_compounds import scripts
+        (tmp_path / 'x.cmd').write_text('@echo off\n')
+        monkeypatch.setattr(scripts, '_runs_unread', lambda target: False)
+        seen = []
+        for verdict in (True, False, None):
+            monkeypatch.setattr(scripts, 'ask_ai_about_script',
+                                lambda text, language, command_line=None, v=verdict: seen.append(language) or (v, ''))
+            assert is_segment_trusted((tmp_path / 'x.cmd').as_posix(), get_trusted()) is (verdict is True)
+        assert seen == ['batch'] * 3
 
 
 class TestScratchpadTrustedScriptDir:
