@@ -41,6 +41,8 @@ Russell's steps are the ones only he can do: a choice that is his, a gate only h
 The new code decides from the result a decision is about, read from its one source, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
 Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
 Where more than one result is possible, the code gets each one from that source and decides on them all.
+A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
+Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
 Size is compared only between designs that decide from the result.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
@@ -89,6 +91,9 @@ Read the note, then report each of these:
   Quote the original and where it lives, name the case it gets wrong, and give your revised wording.
 - **A check on the route.** A check, or the concept it is named by, is about how a result comes about, against Step 1's rule that the code decides from the result.
   Name the result, the source the code reads it from, and two routes to that same result that the design answers differently.
+- **A result read from a status's name.** The note, or a finding you are about to report, does this, against Step 1's rule on statuses.
+  Open several real records that carry the status, and read what each one holds and what the person did with it next.
+  Name the status, the records you read, and the result each one shows; when you can't reach any, name the records the author has to read before the design settles.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
