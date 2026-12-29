@@ -30,14 +30,14 @@ import drainer_config  # noqa: E402  (the shipped providers folder)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
 import headless  # noqa: E402
 from provider_base import (account_names, run_node, ensure_session, load_providers,  # noqa: E402
-                           ProviderError, load_seen)  # shared subprocess + background-session launch + adapter loader + seen-state reader
+                           ProviderError, SEEN_STATE)  # shared subprocess + background-session launch + adapter loader + seen-state reader
+import provider_base  # noqa: E402  (load_seen, which several modules call)
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
 import computers  # noqa: E402  (what each other computer last answered)
 import opening  # noqa: E402  (which session modes that judge the work are on)
 import auto_sent  # noqa: E402  (the digest's fixed "Sent without you" section)
 import reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
 
-SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 # Page-size ceiling for each provider's own list call when the backlog barometer counts pending items -
 # the same generous bound the poller enumerates with, so the count reflects the whole current listing.
 ENUMERATE_PAGE_SIZE = 500
@@ -180,7 +180,7 @@ def compute_backlog(runtime_dir, cfg):
     for prov in providers:
         if not getattr(prov, "count_in_backlog", True):
             continue  # a standing-noise scanner (e.g. the Junk-folder net), not a work queue to drain
-        seen_ids = set(load_seen(runtime_dir, prov.name))  # the ids the poller has already started/queued
+        seen_ids = set(provider_base.load_seen(runtime_dir, prov.name))  # the ids the poller has already started/queued
         try:
             s = prov.pending_summary(exclude_ids=seen_ids, limit=ENUMERATE_PAGE_SIZE)
             sources.append({"name": prov.name, "count": s["count"], "capped": s.get("capped", False),

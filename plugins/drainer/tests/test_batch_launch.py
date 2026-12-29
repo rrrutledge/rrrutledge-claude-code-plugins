@@ -17,6 +17,7 @@ SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import sessions  # noqa: E402
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
 import provider_base  # noqa: E402
@@ -69,8 +70,8 @@ launches = []  # (lead id, [swept ids], title)
 forwarded = []  # items whose launch handed them to their conversation's live worker
 deliver = [True]  # whether that hand-over's note is delivered
 seen = {}
-poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
-poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
+sessions.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
+provider_base.load_seen = lambda rt_, source: dict(seen.get(source, {}))
 
 
 launch_work = {}  # lead id -> (work, own_only) its launch named
@@ -88,10 +89,10 @@ def fake_spawn(iid, json_file, repo, rt_, model, local, config, it, batch=(), ti
 
 poller.spawn_worker = fake_spawn
 agents_scan = []
-poller._claude_agents = lambda rt: agents_scan
+sessions.all_agents = lambda rt: agents_scan
 # session-mgr's answer to who holds each conversation, as `hold` below sets it up.
 conv_holders = {}
-poller.work_holders = lambda prefix, agents: {poller.WORK_PREFIX + k: v for k, v in conv_holders.items()}
+sessions.work_holders = lambda prefix, agents: {sessions.WORK_PREFIX + k: v for k, v in conv_holders.items()}
 
 prov = {"sheet": Provider()}
 
@@ -184,9 +185,9 @@ rt, cfg = setup([item("late", K, "zed")])
 for i in range(poller.BATCH_MAX):
     hold(rt, f"h{i}", "guid-batch", {"conversationKey": K, "correspondent": f"co{i}", "batch": True})
 agents_scan = [{"id": "guid-batch", "sessionId": "guid-batch", "pid": 9, "kind": "background", "status": "busy"}]
-real_live, real_resolver = poller.live_session_ids, poller.holder_resolver
-poller.live_session_ids = lambda agents: {"guid-batch"}
-poller.holder_resolver = lambda: lambda guid: [(guid, 0)]
+real_live, real_resolver = sessions.live_session_ids, sessions.holder_resolver
+sessions.live_session_ids = lambda agents: {"guid-batch"}
+sessions.holder_resolver = lambda: lambda guid: [(guid, 0)]
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("not forwarded, not launched", (forwarded, launches), ([], []))
 check("stays pending", ids(pending.load_all(rt)), ["late"])
@@ -222,7 +223,7 @@ print("\ndispatch_pass: a forward to a batch waits while its correspondent has a
 rt, cfg = setup([item("acme-cr", K, "acme"), item("bolt-cr", K, "co1")])
 hold(rt, "h1", "guid-batch", {"conversationKey": K, "correspondent": "co1", "batch": True})
 hold(rt, "acme-f", "guid-other", {"conversationKey": "sheet|foundation", "correspondent": "acme"})
-poller.live_session_ids = lambda agents: {"guid-batch", "guid-other"}
+sessions.live_session_ids = lambda agents: {"guid-batch", "guid-other"}
 forwarded.clear()
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("Acme waits for its Foundation worker; the holder's own correspondent still forwards",
@@ -255,7 +256,7 @@ poller.dispatch_pass(cfg, {"slack": SlackProvider()}, rt, rt, pending.load_all(r
                      on_demand=on_demand)
 check("launched, not held behind the thread's worker",
       ([entry[0] for entry in launches], forwarded, ids(pending.load_all(rt))), (["dm-top"], [], []))
-poller.live_session_ids, poller.holder_resolver = real_live, real_resolver
+sessions.live_session_ids, sessions.holder_resolver = real_live, real_resolver
 
 print("\ndispatch_pass: a batch the provider names marks every item as a batch's; an unnamed one marks none")
 prov["sheet"].subject = "Capture Rate check-ins"

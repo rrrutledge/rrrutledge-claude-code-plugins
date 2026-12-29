@@ -922,6 +922,9 @@ def parse_email_auth(from_address, auth_results, received_spf=None):
     }
 
 
+SEEN_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen-state.js")
+
+
 def load_seen(runtime_dir, source):
     """The `{id: {triage}}` map of every item the poller has already recorded for `source` in
     `<runtime_dir>/seen.json`; a missing or corrupt file reads as `{}` (fail-safe).

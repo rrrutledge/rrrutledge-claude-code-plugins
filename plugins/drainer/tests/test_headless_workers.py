@@ -19,6 +19,7 @@ sys.path.insert(0, SCRIPTS)  # run-poller and provider_base import their sibling
 import provider_base  # noqa: E402
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import sessions  # noqa: E402
 
 failures = []
 
@@ -103,30 +104,30 @@ AGENTS = [
 
 print("\nlive_session_ids holds both the short id and the full guid of each live background session")
 check("short ids and guids of aaa/bbb/ccc, not the stopped ddd or the interactive session",
-      poller.live_session_ids(AGENTS), {"aaa", "aaa-1111-2222", "bbb", "bbb-1111-2222", "ccc"})
+      sessions.live_session_ids(AGENTS), {"aaa", "aaa-1111-2222", "bbb", "bbb-1111-2222", "ccc"})
 
 print("\nlive_session_ids fails safe to None when the scan fails")
-check("None when the scan returns None", poller.live_session_ids(None), None)
+check("None when the scan returns None", sessions.live_session_ids(None), None)
 
 print("\nworker_counts: waiting = any LIVE session not busy (bg OR interactive, any account); total = live only")
-check("(waiting=3, total=4) - the pid-less ddd counts toward neither", poller.worker_counts(AGENTS), (3, 4))
+check("(waiting=3, total=4) - the pid-less ddd counts toward neither", sessions.worker_counts(AGENTS), (3, 4))
 
 print("\nworker_counts fails safe to None")
-check("None when the scan fails", poller.worker_counts(None), None)
+check("None when the scan fails", sessions.worker_counts(None), None)
 
 
 # ---------------------------------------------------------------------------- dispatch rule: worker_room
 cfg = {"target_reviewable": 5, "max_concurrent": 18}
 
 print("\nworker_room: what is left of target_reviewable, and of max_concurrent")
-check("nothing open -> all of both", poller.worker_room(0, 0, cfg), (5, 18))
-check("2 waiting of 4 -> 3 more may wait, 14 more fit", poller.worker_room(2, 4, cfg), (3, 14))
-check("at target, with slots free", poller.worker_room(5, 8, cfg), (0, 10))
-check("over target reads below 0", poller.worker_room(7, 9, cfg), (-2, 9))
-check("at the cap, with nothing waiting", poller.worker_room(0, 18, cfg), (5, 0))
+check("nothing open -> all of both", sessions.worker_room(0, 0, cfg), (5, 18))
+check("2 waiting of 4 -> 3 more may wait, 14 more fit", sessions.worker_room(2, 4, cfg), (3, 14))
+check("at target, with slots free", sessions.worker_room(5, 8, cfg), (0, 10))
+check("over target reads below 0", sessions.worker_room(7, 9, cfg), (-2, 9))
+check("at the cap, with nothing waiting", sessions.worker_room(0, 18, cfg), (5, 0))
 
 print("\nworker_room fails closed on an unreadable count")
-check("None -> no room (fail closed)", poller.worker_room(None, None, cfg), (0, 0))
+check("None -> no room (fail closed)", sessions.worker_room(None, None, cfg), (0, 0))
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

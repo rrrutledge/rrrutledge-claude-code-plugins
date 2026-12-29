@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as d:
 
 # --- compute_backlog: aggregate across providers, isolate a dark source, drop already-seen -----------
 print("\ncompute_backlog")
-# Monkeypatch load_providers + load_seen in the digest module so compute_backlog drives our fakes without
+# Monkeypatch load_providers in the digest module and load_seen in provider_base so compute_backlog drives our fakes without
 # file I/O. load_seen returns the ids the poller has already started/queued, which drop out of the count.
 mail = FakeProvider("mail", items)
 board = FakeProvider("trello", [{"id": "x", "received": "(no date)"}, {"id": "y", "received": "(no date)"}])
@@ -138,13 +138,13 @@ junk = FakeProvider("outlook-graph-junk", [{"id": f"j{i}", "received": "2026-01-
 junk.count_in_backlog = False  # a standing-noise scanner: skipped entirely by the barometer
 # mail ids "a" (queued for the digest) and "c" (a worker dispatched on it) are recorded seen -> both drop
 seen_map = {"mail": {"a": {"triage": "fyi"}, "c": {"triage": "needs-you"}}}
-orig_load, orig_seen = digest.load_providers, digest.load_seen
+orig_load, orig_seen = digest.load_providers, provider_base.load_seen
 digest.load_providers = lambda names, dirs, cfg=None, on_error=None: [mail, board, dark, junk]
-digest.load_seen = lambda rt, name: seen_map.get(name, {})
+provider_base.load_seen = lambda rt, name: seen_map.get(name, {})
 try:
     backlog = digest.compute_backlog("rt", {"providers": [], "local_dir": ""})
 finally:
-    digest.load_providers, digest.load_seen = orig_load, orig_seen
+    digest.load_providers, provider_base.load_seen = orig_load, orig_seen
 
 by_name = {s["name"]: s for s in backlog["sources"]}
 check("mail count drops the seen (started/queued) ids", by_name["mail"]["count"], 1)
