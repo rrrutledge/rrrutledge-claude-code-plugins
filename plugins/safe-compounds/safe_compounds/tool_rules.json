@@ -197,7 +197,10 @@
     "paths_inside_repo": true
   },
   "pdftoppm": {
-    "paths_inside_repo": true
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "-cfg"
+    ]
   },
   "pdftotext": {
     "paths_inside_repo": true

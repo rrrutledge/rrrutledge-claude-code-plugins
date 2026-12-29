@@ -1084,5 +1084,11 @@
   "tool": "Bash",
   "command": "tailscale serve status",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_pdftoppm_prompt_2",
+  "tool": "Bash",
+  "command": "pdftoppm -cfg custom.cfg -png in.pdf out/page",
+  "expect": "PROMPT"
  }
 ]
