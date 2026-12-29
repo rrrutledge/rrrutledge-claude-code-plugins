@@ -2624,6 +2624,7 @@ CASES = [
     {"id": "find_fprint_file_prompts", "tool": "Bash", "command": "find . -fprint out.txt", "expect": "PROMPT"},
     {"id": "find_fprint_null_then_delete_prompts", "tool": "Bash", "command": "find . -fprint /dev/null -delete", "expect": "PROMPT"},
     {"id": "ffmpeg_null_output", "tool": "Bash", "command": "ffmpeg -i .tmp/a.mp4 -f null /dev/null", "expect": "ALLOW"},
+    {"id": "ffmpeg_new_file_in_downloads", "tool": "Bash", "command": "ffmpeg -n -i .tmp/a.mp3 -c copy ~/Downloads/a.mp3", "expect": "ALLOW"},
     {"id": "tofu_plan_out_null", "tool": "Bash", "command": "tofu plan -out=/dev/null", "expect": "ALLOW"},
     {"id": "mv_to_null_prompts", "tool": "Bash", "command": "mv data.json /dev/null", "expect": "PROMPT"},
     {"id": "ln_over_null_prompts", "tool": "Bash", "command": "ln -f data.json /dev/null", "expect": "PROMPT"},

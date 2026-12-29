@@ -468,8 +468,8 @@ def _has_tmp_folder(place):
     return '.tmp' in _canonical(place).split('/')
 
 
-# Built into the plugin: dirs cp/mv/ln/link/mkdir may write to even though they're
-# outside the repo. Downloads is a personal-computer staging area (build
+# Built into the plugin: trusted destination dirs on every machine
+# (is_path_within_trusted_destination says what may write there). Downloads is a personal-computer staging area (build
 # outputs, exported PDFs, attachments) rather than org-specific data, so it's
 # trusted by default -- unlike curl_domains/trusted_script_dirs, which really
 # are consumer-specific and belong in safe-compounds-config.json instead.
@@ -479,8 +479,9 @@ TRUSTED_DESTINATION_DIRS = ['~/Downloads']
 def is_path_within_trusted_destination(path, keep_last=False):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
-    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir
-    may write to even though they're outside the repo."""
+    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir,
+    `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
+    the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
     return path_under(path, *bases, keep_last=keep_last)
