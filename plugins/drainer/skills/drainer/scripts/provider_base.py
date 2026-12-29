@@ -1222,6 +1222,11 @@ class ProviderBase:
         the inbox until the digest, which still clears it on Russell's review."""
         return None
 
+    def opened_here(self, item):
+        """A worker on this item just opened on this computer. A source that marks an item as needing this
+        computer (`needsThisComputer`, which keeps the poller from opening it on another one) for one step takes
+        its mark off here. The default does nothing."""
+
     def rescue(self, item):
         """Move a misfiled item out of a holding folder into the folder another provider enumerates, so that
         provider's normal path (triage, worker or digest) handles it. Only a provider whose folder is a

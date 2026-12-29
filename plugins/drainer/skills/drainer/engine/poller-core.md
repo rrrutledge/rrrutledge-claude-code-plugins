@@ -51,7 +51,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
   Until it returns, its in-flight record holds what it claims (`run_launches` and `dispatch_pass` in `run-poller.py`).
 - **Recycling.**
   The poller exits on age, on memory, or once a newer drainer version is installed, and the task starts a fresh one; it logs what it does to `<runtime_dir>/keeper.log` (the thresholds and the exit steps live in `scripts/keeper.py`, the version check in `run-poller.py`).
-  A launch still running then is cut off, so the new keeper starts on time; its in-flight record holds its items until the record lapses (`serve` in `run-poller.py`).
+  A launch still running then is cut off, so the new keeper starts on time; its in-flight record holds its items for as long as "Hold by correspondent" says (`serve` in `run-poller.py`).
 
 `--once` runs one feed cycle and then one dispatch pass, for a manual run; `--dry-run` reports what one cycle would do and touches no state.
 
@@ -60,7 +60,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 `python run-poller.py --repo <project> --feed` (or `--once`, or `--dry-run`)
 
 1. **Read config** from `<project>/.claude/drainer.local.md`: enabled providers, `runtime_dir`.
-   Also reads the worker buffer - `target_reviewable` (`DRAINER_TARGET_REVIEWABLE`, default 5) and `max_concurrent` (`DRAINER_MAX_CONCURRENT`, default 18) - the only per-pass throttle in the whole loop (see step 5).
+   Also reads the worker buffer - `target_reviewable` (`DRAINER_TARGET_REVIEWABLE`, default 5) and `max_concurrent` (`DRAINER_MAX_CONCURRENT`, default 18) - the per-pass throttle on this computer (see step 5; "Workers on another computer" holds the others').
 2. **Reconcile** (`reconcile_unhandled()`) - re-queue any item whose source object is still unhandled with no live worker session on it, for the sources that can report that, so it re-enumerates below.
    See the section after this list for the rule and its guards.
    Then stop any parked worker whose item already finished at its source ("Close a parked worker whose item already finished").
@@ -94,12 +94,12 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 5. **Dispatch** (deterministic) - the feed cycle files fyi and junk items itself and writes needs-you and auto-handle items to the pending list; the dispatch loop's pass then works the list, dropping any item already recorded seen before it decides:
    - **needs-you, first** → if a live worker already holds this item's conversation, hand the item to that worker instead of launching one, and if a paused worker, or a session its worker handed its work to, holds it, hold the item (see "One conversation, one worker" below).
    - **needs-you** → hold this item if its source holds by correspondent and an earlier item with the **same correspondent** is still open (see "Hold by correspondent" below); otherwise, while the worker buffer has room: capture to `items/<id>.json`, spawn a **headless worker** (a `claude --bg --remote-control` background session Russell reaches from the Claude app, phone included, or [claude.ai/code](https://claude.ai/code), so a spawn never steals desktop focus) **with an explicit model chosen by complexity** (`worker_model` for simple, `worker_model_complex` for complex - so a worker never inherits a 1M-context session default the account can't use), record its short id in the item's receipt, then record seen **after** the spawn succeeds.
-     The buffer is dynamic: each pass opens up to `target_reviewable` minus the sessions already **waiting for Russell** - anything in `claude agents --json` not actively busy: a blocked or idle background worker, and equally an interactive session he left sitting idle - capped so the TOTAL live-session count never exceeds `max_concurrent`.
-     Both counts treat a session's kind (background vs interactive) identically, because the two are indistinguishable to Russell in the Claude app: the cap counts every session there, and dispatch backs off when he already has a lot open or a lot already awaiting him, however each session was started.
+     The buffer is dynamic: each pass opens up to `target_reviewable` minus the sessions already **waiting for Russell** - anything in `claude agents --json` not actively busy: a blocked or idle background worker, and equally an interactive session he left sitting idle - capped so the live sessions on this computer never exceed `max_concurrent`, and those on another one its `max_sessions` ("Workers on another computer" below).
+     Both counts treat a session's kind (background vs interactive) identically, because the two are indistinguishable to Russell in the Claude app: each computer's cap counts every session on it, and dispatch backs off when he already has a lot open or a lot already awaiting him, however each session was started.
      The point is that whenever Russell turns his attention there is always something waiting for review, so he is never idle on the AI; while he is busy those waiting workers stay unresolved, so the buffer stays full and few new ones open.
      With no room: the item stays **unrecorded** on the pending list, and a later pass picks it up (throttle + fail-safe).
      If the `claude agents --json` scan itself fails, the pass fail-CLOSES (opens no new needs-you workers) rather than dispatching unbounded.
-   - **auto-handle** → capture + spawn a headless worker too (it needs a browser to act), but the worker runs the standing rule autonomously and clears the source right away, so it resolves fast and is dispatched without waiting for a slot in the worker buffer (though it still counts toward `max_concurrent`).
+   - **auto-handle** → capture + spawn a headless worker too (it needs a browser to act), but the worker runs the standing rule autonomously and clears the source right away, so it resolves fast and is dispatched without waiting for a slot in the worker buffer (though it still counts toward the session limit of the computer it opens on).
      It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch.
      The digest reports it under "Auto-handled."
    - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `dispatch_pass` and `run_launches` in `run-poller.py` hold the order, what each launch claims, and what a failed launch leaves pending.
@@ -115,6 +115,33 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
    A worker that dies after the clear is resumed by the orphan-sessions provider, the same backstop that covers a worker's early clear (worker-core §2d).
    The worker's own CLEAR for such an item is a harmless no-op.
    For a provider whose adapter has no `clear`, the worker does the CLEAR, per worker-core §2d.
+
+## Workers on another computer
+
+The config's `computers:` block names other computers this poller may open workers on; with no block, every worker opens here.
+One poller decides everything: this one.
+It asks another computer over SSH to run the same drainer code at this computer's plugin versions or newer ones (`scripts/computers.py`, `launch-drainer.py --at-version`), and that computer keeps no schedule of its own.
+
+- **One view of every computer.**
+  Each dispatch pass first asks every computer for its status: its sessions, the conversations and items they hold, its digest queue, its CPU and its free memory.
+  The poller saves the answer and adds it to its own scan, so every rule that reads the sessions covers all computers: one worker per conversation, the correspondent hold, reconcile, the duplicate check, and the acknowledgement sweep.
+  The waiting count covers all of them too, and each computer's session limit counts its own.
+- **Where a new worker opens** (`place` in `dispatch_pass`): here, when a slot is free and this computer's CPU is under `BUSY_CPU`; else on another computer that has room; else here when a slot is free; else it waits.
+  An auto-handle item opens here rather than wait.
+  A computer has room when it is under `max_sessions`, its CPU is at most `ROOM_CPU`, `ROOM_MEMORY_GB` of physical and of commit memory are free, and no launch there is unfinished, so it takes one new worker at a time.
+  It takes no item from its `skip_sources`, and none its provider marks `needsThisComputer`: a crashed session, whose history is here, and a Trello card wearing `Laptop only`, which session-mgr's `modes.py park` puts on work waiting for a step at Russell's own computer.
+- **A follow-up finds its worker**, on whichever computer that is, and waits while that computer leaves the pass's status request unanswered or is within `REFUSED_FOR` of a failed launch.
+  One marked `needsThisComputer` opens its own worker here.
+- **A launch on another computer** carries the item's files and its acknowledgement ledger entries, and runs in that computer's signed-in desktop through the same `spawn_worker`.
+  Its launch id makes it safe to send twice.
+  When the answer is lost, the in-flight record keeps the item held, and later passes send the same request again.
+  A launch that failed there leaves its item pending, and that computer gets nothing more for `REFUSED_FOR`.
+- **A computer that stops answering** keeps the items it held, so nothing opens twice.
+  After `computers.OUT_OF_REACH` its sessions stop counting as waiting, and the digest names it.
+- **Crashed sessions resume in place**: each feed cycle has every computer run its own orphan-sessions pass, with room for one more session when a new worker could open there, and for none otherwise.
+- **A finished worker over there** ("Close a parked worker whose item already finished") is found here and stopped there, by the same test.
+- **Digest entries queued over there** move to this computer's queue.
+- **Taking a computer out of the block** forgets it, and puts the items it held on the digest queue.
 
 ## While a session mode is on
 
@@ -148,7 +175,7 @@ Because the reconcile runs ahead of the enumerate, anything it re-queues is list
 
 Three guards keep it from re-queuing work that is fine:
 
-- **the digest queue is excluded** - an fyi/junk item is archived at triage (dispatch step 5) so it's normally already gone from the inbox, and it never had a worker session; excluding the queue is the belt-and-suspenders that keeps even an item whose triage-time archive failed - still sitting in the inbox, awaiting the digest by design - from re-queuing on every cycle
+- **the digest queue is excluded** - an fyi/junk item is archived at triage (dispatch step 5) so it's normally already gone from the inbox, and it never had a worker session; an item a computer held when it left the config is the digest's to hand off; excluding the queue is the belt-and-suspenders that keeps even an item whose triage-time archive failed - still sitting in the inbox, awaiting the digest by design - from re-queuing on every cycle
 - **a live worker session**, as the rule above defines one (the worker's id is recorded in `seeds/<id>.prompt.txt.session` and matched against the live background sessions in `claude agents --json`), means a worker is open on the item: being worked, or parked for Russell.
   Liveness is the whole test - a live worker is left alone however long it's up, so there is no timeout.
   The one live worker the cycle ends is one whose item already finished at its source ("Close a parked worker whose item already finished").
@@ -169,7 +196,7 @@ Every cycle records each provider's outcome to `<runtime_dir>/provider-health.js
 Because the poller is headless, this file is how a silently-dead provider becomes visible: the daily digest reads it and surfaces any provider with a sustained failure streak so Russell knows to refresh the credential.
 (Dry-run doesn't write it - it's often run without the live creds.)
 
-**Dry-run** (`--dry-run`) does steps 1–5 and prints a triage report (counts + per-item bucket + intended action, including any held at the cap or by a session mode) plus the count of items the reconcile would re-queue and of finished workers it would stop, with no spawns, no queueing, no records, no clears, no re-queues, and no stops.
+**Dry-run** (`--dry-run`) does steps 1–5 for this computer alone and prints a triage report (counts + per-item bucket + intended action, including any held at the cap or by a session mode) plus the count of items the reconcile would re-queue and of finished workers it would stop, with no spawns, no queueing, no records, no clears, no re-queues, and no stops.
 
 ## Close a parked worker whose item already finished
 
@@ -200,8 +227,9 @@ If one matches, the item is left **unrecorded** on the pending list - the same p
 Two stored records cover a worker launched within the last few minutes.
 The dispatcher's own launch record (`launch-holds.json`, written by `run-poller.py`) holds a launched worker's identity when its source holds by correspondent.
 While the launch runs, the launch's in-flight record holds it (see "The dispatch loop" above).
+A record lapses once nothing can still settle it: `INFLIGHT_MAX` after its launch was last seen running here, and, for a launch on another computer, only when that computer answers or the config drops the computer or the item's source.
 After the launch returns, its correspondent claim holds it until the session scan lists the worker, for at most `LAUNCH_HOLD`.
-Its slot counts against `max_concurrent` the same way.
+A launch on this computer also holds a slot against `max_concurrent`.
 session-mgr's record of which session holds which work holds its conversation as starting for its first few minutes (below).
 The signal is the same liveness test `reconcile_unhandled` trusts: an identity is held-open when one of its captured items has a live worker session on it, as the reconcile rule above defines one (`open_correspondents`), plus any identity already dispatched earlier in the same pass (so even two items sharing an identity on the list together don't both spawn - the first claims it, the rest wait).
 If a worker dies without clearing, the hold behind it goes false on the next pass, and reconcile re-queues *its* item within one feed cycle - both read the same liveness signal, not a separate flag.

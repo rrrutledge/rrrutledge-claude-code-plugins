@@ -37,7 +37,7 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (ProviderBase, ProviderError, slug, NEUTRAL_PRIORITY_BAND, band_rank,  # noqa: E402
-                           DUE_PRIORITY_BAND, TOP_PRIORITY_BAND, find_skill_script)
+                           DUE_PRIORITY_BAND, TOP_PRIORITY_BAND, find_skill_script, modes)
 import recurrence  # noqa: E402 - scripts/ is on sys.path above
 
 # A priority label is exactly "P1"/"P2"/"P3" (optionally with a 🎯 prefix), written by the job-board
@@ -64,6 +64,11 @@ _MONEY_RE = re.compile(r"^\s*💰 Money\s*$")
 # job's own progress and carries a P1/P2/P3 label instead. The two never share a card. Written as the
 # exact string "👤 Contact"; anchored so a role/company name containing "contact" never trips it.
 _CONTACT_RE = re.compile(r"^\s*👤 Contact\s*$")
+
+# The label session-mgr's `modes.py park` puts on a card parked for a step only Russell's own computer can
+# take. The drainer opens such a card here, and takes the label off once it has. None on a session-mgr that
+# puts no such label.
+_LAPTOP_ONLY = getattr(modes, "LAPTOP_ONLY", None)
 
 # THE priority policy - the one place it is defined; every other site that mentions a band points here.
 # It applies only to a job-search card (resolved initiative `job-search`: the card's initiative label,
@@ -280,13 +285,13 @@ class Provider(ProviderBase):
         initiative = next((l.get("name") for l in labels
                            if (l.get("color") or "").lower() == "yellow" and l.get("name")),
                           None)
-        # Hold status labels (⛔ Blocked / ⏳ Waiting), priority labels (🎯 P1/P2/P3), the 🤝 Referral
-        # and 💰 Money labels, and the 👤 Contact card-type label out of the name pool so none is ever
+        # Hold status labels (⛔ Blocked / ⏳ Waiting), priority labels (🎯 P1/P2/P3), the 🤝 Referral,
+        # 💰 Money and Laptop only labels, and the 👤 Contact card-type label out of the name pool so none is ever
         # read as a contact - a status label carries dependency state, a priority label carries fit rank,
         # the referral and money labels carry a queue promotion, and 👤 Contact marks the card as a
         # person-follow-up card, none of them a contact's name.
         names = [l.get("name") for l in labels
-                 if l.get("name") and l.get("name") != initiative
+                 if l.get("name") and l.get("name") not in (initiative, _LAPTOP_ONLY)
                  and not any(tok in l.get("name").lower() for tok in self.status_labels)
                  and not _PRIORITY_RE.match(l.get("name"))
                  and not _REFERRAL_RE.match(l.get("name"))
@@ -439,6 +444,22 @@ class Provider(ProviderBase):
         moving list - so telling it apart from a fresh application card sitting in the same list needs
         this label check, not the card's list."""
         return any(_CONTACT_RE.match(l.get("name") or "") for l in card.get("labels", []))
+
+    @staticmethod
+    def _laptop_only(card):
+        """The id of the card's Laptop only label, or None."""
+        return next((l["id"] for l in card.get("labels", []) if l.get("name") and l["name"] == _LAPTOP_ONLY), None)
+
+    def opened_here(self, item):
+        """Take the Laptop only label off a card whose worker opened here, so it covers that one step."""
+        if not item.get("needsThisComputer"):
+            return
+        try:
+            card = self._utils.trello_request("GET", f"/cards/{item['cardId']}", self.session, params={"fields": "labels"})
+            if label := self._laptop_only(card):
+                self._utils.remove_label_from_card(item["cardId"], label, self.session)
+        except Exception as e:
+            print(f"  trello: could not take the {_LAPTOP_ONLY} label off card {item['cardId']} ({e}).")
 
     @staticmethod
     def _parse_dt(value):
@@ -660,6 +681,7 @@ class Provider(ProviderBase):
                     "features": feats,
                     "contacts": contacts,
                     "initiative": initiative,
+                    **({"needsThisComputer": True} if self._laptop_only(card) else {}),
                     # Triage payload fields (mirror the inbox adapters):
                     "from": who,
                     "subject": card.get("name", ""),

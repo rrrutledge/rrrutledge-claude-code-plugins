@@ -72,6 +72,33 @@ def test_resurfaced_card_routes_to_its_worker():
     check("forwarded to the live worker", route == "forward", route)
 
 
+def test_opening_here_takes_the_laptop_only_label_off():
+    print("test: a worker opening on this computer takes the Laptop only label off its card")
+    p, removed = make_provider(), []
+    p._session = ("k", "t")
+
+    class Utils:
+        labels = [{"id": "L0", "name": "Dana"}, {"id": "L1", "name": "Laptop only"}]
+
+        def trello_request(self, method, path, session, params=None):
+            return {"labels": self.labels}
+
+        def remove_label_from_card(self, card, label, session):
+            removed.append((card, label))
+
+    p._utils = Utils()
+    p.opened_here(card_item("c1"))
+    check("a card without the mark is left alone", removed == [], removed)
+    p.opened_here({**card_item("c1"), "needsThisComputer": True})
+    check("a marked one loses that label alone", removed == [("c1", "L1")], removed)
+    p._utils.labels = []
+    p.opened_here({**card_item("c1"), "needsThisComputer": True})
+    check("one whose label is already gone is left alone", len(removed) == 1, removed)
+    p._utils = None
+    p.opened_here({**card_item("c1"), "needsThisComputer": True})
+    check("a Trello error is printed, never raised", True)
+
+
 def test_capture_writes_related_cards():
     print("test: capture writes the related-cards lookup, and a failed lookup says so")
     p = make_provider()
@@ -119,6 +146,7 @@ def test_capture_writes_related_cards():
 if __name__ == "__main__":
     test_each_card_is_its_own_conversation()
     test_resurfaced_card_routes_to_its_worker()
+    test_opening_here_takes_the_laptop_only_label_off()
     test_capture_writes_related_cards()
     print()
     if failures:
