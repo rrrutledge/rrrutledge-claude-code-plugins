@@ -8,7 +8,6 @@ summary line each pass writes to the keeper's log.
 Run directly:
     python plugins/drainer/tests/test_parallel_launch.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -19,9 +18,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
-spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
 import provider_base  # noqa: E402

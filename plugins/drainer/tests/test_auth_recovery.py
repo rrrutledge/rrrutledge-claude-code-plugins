@@ -22,13 +22,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 PROVIDERS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller / provider_base / the adapter import their siblings by bare name
 import provider_base  # noqa: E402
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 
 def _load(name, path):

@@ -14,6 +14,9 @@ import subprocess
 
 from provider_base import run_subprocess_bounded
 
+# The provider adapters and docs shipped with the plugin.
+PROVIDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "providers")
+
 # The drainer-owned config worktree, pinned to origin/main. A stable, machine-local path next to the
 # scheduled-task launcher (`~/.claude/drainer/`), independent of where the repo itself lives.
 DEFAULT_MAIN_WORKTREE = os.path.join(

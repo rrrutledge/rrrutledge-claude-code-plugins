@@ -2,7 +2,7 @@
 
 The drainer runs as **the poller**: one long-running process that holds each source at **zero un-started actionable items**.
 Its feed cycle finds and judges new items, and its dispatch loop opens workers for them (see "How the poller runs" below).
-Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
+Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/judging.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
 This doc is the *contract*: what the script does and where AI is (and isn't) used.
 Every other drainer file that describes the poller points here.
 
@@ -11,7 +11,7 @@ Every other drainer file that describes the poller points here.
 The script owns everything deterministic.
 AI is invoked for exactly four judgments, plus the judgment-free sessions in items 5 and 6 of this list and the usage check in "Which account an item runs on" below:
 
-1. **One triage call per new item, once** (a held item's verdict is cached, step 4c) - `run-poller.py` builds the general-rules brain once per cycle (`engine/triage.md`, the local `context.md`, each provider's AUTO-HANDLE rules - gated against the whole cycle's batch), then sends `claude -p` one call per item with that brain as the system prompt and the single item's payload as the whole user message.
+1. **One triage call per new item, once** (a held item's verdict is cached, step 4c) - `judging.py` builds the general-rules brain once per cycle (`engine/triage.md`, the local `context.md`, each provider's AUTO-HANDLE rules - gated against the whole cycle's batch), then sends `claude -p` one call per item with that brain as the system prompt and the single item's payload as the whole user message.
    Full model attention lands on one item at a time instead of splitting across a whole cycle's items, and prompt caching keeps the repeated brain cheap (see `_brain_file` in `headless.py`).
    The first item runs alone (to finish writing the cache); the rest run concurrently, capped at `PARALLEL_CALLS`.
 2. **One security-screen call per new item triage didn't already bucket junk, once** (cached like triage, step 4c) - a **separate** `claude -p` pass from triage, its own focused brain (`engine/screen.md` + `context.md`).
@@ -80,7 +80,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 4c. **Verdict cache.**
     An item already on the pending list whose listing fields are unchanged takes its stored verdicts from its entry, with no text fetch and no cache lookup, however long it has waited.
     The entry stores triage's `sender` and `chaser` verdicts alongside the bucket and the screen flag.
-    Every other item that comes back to judging (the cases listed above `VerdictCache` in `run-poller.py`) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
+    Every other item that comes back to judging (the cases listed above `VerdictCache` in `judging.py`) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
     A cached verdict is used only while the text the model saw (the adapter's triage text, subject, sender) is unchanged and the verdict is under 24 hours old; changed content or an expired verdict is judged afresh.
     Only verdicts a model actually returned are cached - an item whose call was unavailable, or whose triage the fail-safe defaulted, is judged again next cycle.
     A cached `flagged` screen verdict forces needs-you exactly as a fresh one does.

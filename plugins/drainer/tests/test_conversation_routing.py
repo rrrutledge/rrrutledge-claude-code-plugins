@@ -15,7 +15,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 PROVIDERS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)
 import provider_base  # noqa: E402
@@ -30,7 +29,8 @@ def load(path, name):
     return mod
 
 
-poller = load(POLLER, "run_poller")
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 failures = []
 
 

@@ -1,5 +1,5 @@
 """Tests for the self-directed (Russell-to-Russell) triage signal: provider_base.self_directed, the
-ProviderBase.triage_signal default that surfaces it, and run-poller's payload merge that carries it to
+ProviderBase.triage_signal default that surfaces it, and judging's payload merge that carries it to
 the triage model. Pure functions of the enumerate fields - no network or credentials needed.
 
 Run directly:
@@ -19,9 +19,9 @@ if SCRIPTS not in sys.path:
 # which do `from provider_base import ...`, share this exact module - the identity check below relies on it.
 import provider_base  # noqa: E402
 
-poller_spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
-poller = importlib.util.module_from_spec(poller_spec)
-poller_spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import judging  # noqa: E402
 
 failures = []
 
@@ -74,14 +74,14 @@ self_note = {"_id": "outlook-graph-1", "_source": "outlook-graph", "from": "Russ
              "subject": "New jobs", "received": "2026-09-10T12:00:00Z", "isRead": False,
              "fromMe": True, "toMe": True}
 signal = base.triage_signal(self_note)
-merged = poller._triage_payload_item(self_note, "stop applying to lower-level jobs", signal)
+merged = judging._triage_payload_item(self_note, "stop applying to lower-level jobs", signal)
 check("selfEmail lands in the triage payload", merged.get("selfEmail"), True)
 check("the body text is carried as preview", merged.get("preview"), "stop applying to lower-level jobs")
 check("the envelope from is preserved", merged.get("from"), "Russell <russell.rutledge@outlook.com>")
 
 ordinary = {"_id": "outlook-graph-2", "_source": "outlook-graph", "from": "Bob <bob@x.com>",
             "subject": "Lunch?", "received": "2026-09-10T12:00:00Z", "isRead": False}
-plain = poller._triage_payload_item(ordinary, "want to grab lunch?", base.triage_signal(ordinary))
+plain = judging._triage_payload_item(ordinary, "want to grab lunch?", base.triage_signal(ordinary))
 check("ordinary mail gets no selfEmail key", "selfEmail" in plain, False)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")

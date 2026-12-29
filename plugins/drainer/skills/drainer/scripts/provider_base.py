@@ -117,7 +117,7 @@ class ListingSkipped(ProviderError):
 # `subprocess.run` is exposed to it, not just node helpers. It first surfaced as a wedged node/ImapFlow
 # child in the gmail adapter (pipes stayed open 45+ minutes after being killed); the same signature
 # (MainThread blocked in `communicate -> _communicate -> join` against an alive-but-idle, 0%-CPU child)
-# then recurred independently ~20 minutes later in run-poller.py's headless `claude -p` triage call - a
+# then recurred independently ~20 minutes later in the poller's headless `claude -p` triage call - a
 # completely different code path, confirming this is a property of the pattern, not of node.exe.
 # A hung child stalls the feed cycle or dispatch pass that called it. The keeper kills a feed cycle at
 # `feed_timeout`, but a dispatch pass has no such kill, so bounding each child is what keeps dispatch
@@ -857,7 +857,7 @@ def parse_email_auth(from_address, auth_results, received_spf=None):
     spoofing that mailbox's From, since DKIM/DMARC there only prove the message came from *some*
     outlook.com sender (the signing domain is shared). A self-addressed message that passes both DMARC
     and compauth is genuinely from the owner's own mailbox - the basis the poller uses to mark an
-    authenticated self-email (see run-poller's `_self_authenticated`)."""
+    authenticated self-email (see judging's `_self_authenticated`)."""
     ar = " ; ".join(a for a in (auth_results or []) if a)
     spf_hdr = " ; ".join(s for s in (received_spf or []) if s)
     if not ar and not spf_hdr:
