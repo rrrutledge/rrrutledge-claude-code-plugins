@@ -171,12 +171,8 @@ def main():
 
     # Reuse the interpreter the task launched us with, so a run under pythonw (the
     # scheduled tasks) stays window-less and a run by hand under python prints.
-    # The poller and everything it spawns - worker sessions and the digest - run under
-    # Russell's main account, so a worker session he opens (and drives from his phone's
-    # Remote Control) is on the same account his phone is signed into. Only the
-    # headless triage call moves to a background account, and it does that itself
-    # via the drainer.local.md `background_config_dir` knob (headless.py scopes
-    # CLAUDE_CONFIG_DIR to just that one call), so nothing is set process-wide here.
+    # Each launch and each headless call picks its own account (engine/poller-core.md, "Which account an
+    # item runs on").
     cmd = [sys.executable, target, "--repo", args.repo, *passthrough]
     return subprocess.run(cmd).returncode
 

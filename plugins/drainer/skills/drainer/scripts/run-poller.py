@@ -80,7 +80,7 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (run_node, ProviderError, ListingSkipped, ProviderBase,  # noqa: E402
                            spawn_bg, ensure_session, HANDED, WORK_KEYS, work_holders, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
-                           duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
+                           duplicate_check_section, named_account, launch_on, account_names, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt, write_json_atomic, remove_older_than,
                            load_providers as base_load_providers, load_seen, load_ack_ledger, _load_session_mgr,
                            resolve_skill_dirs, session_mgr_script, bg_session, modes as session_modes, orphan_session_name)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
@@ -771,6 +771,14 @@ def _stamp_item_fields(json_file, **fields):
         pass
 
 
+def capture_item(provider, it, runtime_dir):
+    """Capture an item, with the `account` its source gave it (collect_new) on the record. Returns its json's path."""
+    json_file = provider.capture(it, it["_id"], runtime_dir)
+    if it.get("account"):
+        _stamp_item_fields(json_file, account=it["account"])
+    return json_file
+
+
 def _ack_item(it):
     """The item as the ack sweep reads it, stamped onto a needs-you item's captured record at dispatch
     (`ackItem`): the item exactly as enumerated, with triage's `_bucket`, `_kind`, `_sender`, `_chaser`
@@ -1281,7 +1289,7 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
         # instruction. A worker that dives straight into the work never runs ListAgents, so the live
         # sessions go in front of it. A conversation's own follow-ups are routed to its worker in code;
         # this list is for the same work arriving by another source, which only judgment can match.
-        f.write(duplicate_check_section(peers, os.environ.get("CLAUDE_CODE_SESSION_ID")))
+        f.write(duplicate_check_section(peers, os.environ.get("CLAUDE_CODE_SESSION_ID"), **launch_on(item)))
     # A one-line summary leads the seed so the first thing the worker reads says what the item is.
     # Written to a sibling file too so anything reading the item's summary off disk still finds it.
     summary_file = os.path.join(seeds, f"{iid}.summary.txt")
@@ -1310,7 +1318,7 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
         if item.get("_handTo"):
             named["note"] = forward_note(iid, json_file, item["_bucket"], mode_note)
     bg_id, ident = ensure_session(cwd=repo, model=worker_model, name=title, prompt_file=prompt_file,
-                          lead=summary_text, scratch_only=True, **named)
+                          lead=summary_text, scratch_only=True, **launch_on(item), **named)
     if bg_id == HANDED:
         return HANDED
     if bg_id:
@@ -1405,7 +1413,7 @@ def owe_wake_note(runtime_dir, short_id, it, agents, baseline, mode_note=""):
     note_file = os.path.join(runtime_dir, "seeds", f"wake-{short_id}.md")
     os.makedirs(os.path.dirname(note_file), exist_ok=True)
     with open(note_file, "w", encoding="utf-8") as f:
-        f.write(wake_note(agents) + (f"\n{mode_note}" if mode_note else ""))
+        f.write(wake_note(agents, **launch_on(it)) + (f"\n{mode_note}" if mode_note else ""))
     owed = _load_wake_notes_owed(runtime_dir)
     resumed, notes = baseline
     owed[short_id] = {"session_id": resumed, "item": it["_id"], "note_file": note_file,
@@ -1612,12 +1620,19 @@ def forward_note(iid, json_file, bucket, mode_note=""):
             "its source is still uncleared: run its provider's CLEAR on that item when you finish it.\n" + mode_note)
 
 
-def launched_peer(title, earlier=False):
+def account_dir(it):
+    """The folder of the named account an item runs on, or None for the general one."""
+    return account_names()[it["account"]] if named_account(it) else None
+
+
+def launched_peer(title, hold, earlier=False):
     """A `claude agents`-shaped entry for a worker this pass launches, or one an `earlier` pass started
     that is still launching, which the pass's one scan may not list, so the workers decided after it list
-    it in their duplicate checks too. Its launch may yet fail, so the entry says so."""
+    it in their duplicate checks too, with the account and computer its `hold` names. Its launch may yet fail, so
+    the entry says so."""
     when = "from an earlier pass" if earlier else "this pass"
-    return {"name": title, "pid": when, "kind": "background", "state": f"launching {when}, may not have started"}
+    return {"name": title, "pid": when, "kind": "background", "state": f"launching {when}, may not have started",
+            "configDir": hold.get("configDir"), "computer": hold.get("computer")}
 
 
 def hold_identity(provider, item):
@@ -2246,6 +2261,8 @@ def collect_new(provider, cfg):
     for it in raw:
         it["_id"] = provider.stable_id(it)
         it["_source"] = provider.name
+        if account := provider.account_for(it):
+            it["account"] = account
         if not provider.recorded(it, seen):
             new.append(it)
     return new, len(raw), seen
@@ -2637,7 +2654,7 @@ def main():
     for it in others:
         provider = prov[it["_source"]]
         iid = it["_id"]
-        json_file = provider.capture(it, iid, cfg["runtime_dir"])
+        json_file = capture_item(provider, it, cfg["runtime_dir"])
         seen_state("queue-add", cfg["runtime_dir"], it["_source"], iid, json_file)
         seen_state("record", cfg["runtime_dir"], it["_source"], iid, it["_bucket"])
         queued += 1
@@ -2811,7 +2828,8 @@ _IN_FLIGHT = []
 # `tally` of the pass that finishes it, on that pass's thread.
 # `title` is the name the other workers launching this pass list it under in their duplicate checks, or
 # None to leave it out. `hold` is what the launch holds while it runs, written to its in-flight record:
-# `items` (the lead and its batch), `corrs` (their hold identities), `conv` (the conversation it claims),
+# `items` (the lead and its batch), `corrs` (their hold identities), `conv` (the conversation it claims), `configDir`
+# (the named account's folder it runs on, if any),
 # and `slot` ("needs" for a needs-you worker, "auto" for an auto-handle one, None for a hand-over). A launch on
 # another computer also has `computer`, its name, and `launch`, the id its request goes by; its `launch(job)`
 # returns that computer's answer, or None when none came.
@@ -3015,10 +3033,21 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if opening.held_by(it, work_modes):  # it stays pending until the mode ends
             tally["held_mode"] += 1
             continue
+        try:
+            stopped = (account := named_account(it)) and not headless.can_serve(account, runtime_dir) and (
+                f"the {account} account is out of usage or signed out")
+        except ValueError as e:  # a mistake in the account names file, which the digest reports too
+            stopped = str(e)
+        if stopped:  # it stays pending until the account can serve again
+            tally["held_account"] += 1
+            on_demand.append(f"held {it['_id']} - {stopped}")
+            continue
+        if account:
+            it["needsThisComputer"] = True  # its account is registered, and its usage checked, on this one
         fresh.append(it)
     # A pass with only launches left to take over or ask about again still runs, to finish them, and one whose
-    # every item a mode holds still runs, to say so in its summary line.
-    if not fresh and not _IN_FLIGHT and not unanswered and not tally["held_mode"]:
+    # every item a mode or an account's limit holds still runs, to say so in its summary line.
+    if not fresh and not _IN_FLIGHT and not unanswered and not (tally["held_mode"] or tally["held_account"]):
         print("dispatch: nothing pending.")  # printed only, so a quiet day's empty passes don't roll keeper.log over
         return 0
 
@@ -3099,7 +3128,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # plus the workers this pass decided before this one (peers_for); None when the scan failed, so a seed
     # never claims a partial list is all the live sessions.
     peers = None if agents is None else list(agents) + [
-        {**launched_peer(entry["title"], earlier=True), "computer": entry.get("computer")}
+        launched_peer(entry["title"], entry, earlier=True)
         for entry in inflight if entry.get("title")]
     # The launches this pass decided on, run together once every item is decided (run_launches).
     launches = []
@@ -3112,8 +3141,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if peers is None:
             return None
         earlier = launches[:launches.index(job)] if job in launches else launches
-        listed = peers + [{**launched_peer(other.title), "computer": other.hold.get("computer")}
-                          for other in earlier if other.title]
+        listed = peers + [launched_peer(other.title, other.hold) for other in earlier if other.title]
         return [p if p.get("computer") == at else
                 {**p, "state": f"{p.get('state') or p.get('status')}, on {p.get('computer') or os.environ['COMPUTERNAME']}"}
                 for p in listed]
@@ -3329,7 +3357,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         iid = it["_id"]
         model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
         it["_correspondent"] = provider.correspondent(it)
-        json_file = provider.capture(it, iid, runtime_dir)
+        json_file = capture_item(provider, it, runtime_dir)
         corr = hold_identity(provider, it)
         if corr:
             active_correspondents.add(corr)
@@ -3342,7 +3370,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                                 peers=peers_for(job), resume_launcher=launcher_id, mode_note=mode_note)
 
         title, finish = _worker_title(iid, json_file), finish_auto(it, corr, bool(at))
-        hold = {"items": [iid], "corrs": [corr] if corr else [], "slot": "auto"}
+        hold = {"items": [iid], "corrs": [corr] if corr else [], "slot": "auto",
+                "configDir": account_dir(it)}
         launches.append(request_open(at, [it], model, title, hold, finish, title=title) if at
                         else Launch(iid, title, launch, finish, hold))
 
@@ -3448,7 +3477,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         batch_files = []
         for other in batch:
             other["_correspondent"] = provider.correspondent(other)
-            other_json = provider.capture(other, other["_id"], runtime_dir)
+            other_json = capture_item(provider, other, runtime_dir)
             _stamp_item_fields(other_json, conversationKey=key, **named, **_ack_item(other),
                                **({"selfAuthenticated": True} if other.get("_selfAuthenticated") else {}))
             batch_files.append((other["_id"], other_json, other))
@@ -3479,7 +3508,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         corrs = [c for c in [corr, *(hold_identity(provider, other) for other in batch)] if c]
         peer_title = None if it.get("_screen") or "_handTo" in it else title
         hold = {"items": [iid, *(other["_id"] for other in batch)], "corrs": corrs,
-                "conv": key if "conversationKey" in stamp else None, "slot": None if "_handTo" in it else "needs"}
+                "conv": key if "conversationKey" in stamp else None, "slot": None if "_handTo" in it else "needs",
+                "configDir": account_dir(it)}
         finish = finish_worker(it, batch, provider, key, corr, json_file, bool(at))
         launches.append(request_open(at, [it, *batch], model, peer_title, hold, finish, title=title, work=work,
                                      own_only=bool(named)) if at else Launch(iid, peer_title, launch, finish, hold))
@@ -3516,7 +3546,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             continue
         try:
             it["_correspondent"] = provider.correspondent(it)
-            json_file = provider.capture(it, iid, runtime_dir)
+            json_file = capture_item(provider, it, runtime_dir)
             stamp = _ack_item(it)
             if it.get("_screen"):
                 stamp["screen"] = it["_screen"]  # so the worker leads with the injection warning
@@ -3564,7 +3594,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     t = tally
     held = sum(t[k] for k in ("held_corr", "held_conv", "held_paused", "held_cap", "held_slot", "held_launching",
-                              "held_mode", "held_away"))
+                              "held_mode", "held_account", "held_away"))
     buf = ("scan failed" if wcounts is None
            else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
     outcome = (f"launched {t['launched']} worker(s) (+{t['batched']} batched item(s), {t['spawn_archived']} "
@@ -3574,7 +3604,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             f"{t['held_corr']} same correspondent, {t['held_conv']} conversation's worker still starting, "
             f"{t['held_paused']} paused or handed-off worker, {t['held_cap']} batch at {BATCH_MAX}, "
             f"{t['held_slot']} no slot, {t['held_launching']} launch still running, "
-            f"{t['held_mode']} by a session mode; buffer {buf}")
+            f"{t['held_mode']} by a session mode, {t['held_account']} on a named account that can't serve; buffer {buf}")
     if others := cfg.get("computers"):
         there = computers.load_all(runtime_dir)
         rest += (f"; {t['away']} launched and {t['held_away']} held for another computer: "
