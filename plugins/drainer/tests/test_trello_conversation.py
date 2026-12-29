@@ -20,7 +20,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 ADAPTER = os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers", "trello-adapter.py")
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
 
@@ -28,9 +27,8 @@ spec = importlib.util.spec_from_file_location("trello_adapter", ADAPTER)
 adapter_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter_mod)
 
-pspec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(pspec)
-pspec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 failures = []
 

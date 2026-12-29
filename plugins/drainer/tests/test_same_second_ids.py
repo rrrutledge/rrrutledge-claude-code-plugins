@@ -31,7 +31,9 @@ def load(path, name):
     return mod
 
 
-poller = load(os.path.join(SCRIPTS, "run-poller.py"), "run_poller")
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import judging  # noqa: E402
 failures = []
 
 
@@ -124,10 +126,10 @@ check("the backlog count leaves out a message queued under its old id",
       Listing(outlook, [approval, comment]).pending_summary(exclude_ids={OLD_ID}, limit=50)["count"], 0)
 
 print("\ntriage: each message is judged on its own content")
-poller._triage_brain = lambda *a, **k: ""
-poller._triage_one = lambda it, *a, **k: {
+judging._triage_brain = lambda *a, **k: ""
+judging._triage_one = lambda it, *a, **k: {
     "id": it["_id"], "bucket": "needs-you" if "merge to you" in it["preview"] else "fyi"}
-verdicts, unavailable = poller.triage(new, None, None, None, {"outlook-graph": outlook})
+verdicts, unavailable = judging.triage(new, None, None, None, {"outlook-graph": outlook})
 check("the approval is fyi, the comment needs Russell",
       (verdicts[outlook.stable_id(approval)]["bucket"], verdicts[outlook.stable_id(comment)]["bucket"]),
       ("fyi", "needs-you"))

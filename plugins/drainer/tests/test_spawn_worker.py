@@ -7,7 +7,6 @@ argument once made every worker spawn crash with a TypeError.
 Run directly:
     python plugins/drainer/tests/test_spawn_worker.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -16,12 +15,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 failures = []
 

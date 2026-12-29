@@ -23,7 +23,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 PROVIDERS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 ADAPTER = os.path.join(PROVIDERS, "trello-adapter.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller and the adapter import their siblings by bare name
@@ -36,7 +35,8 @@ def _load(mod_name, path):
     return mod
 
 
-poller = _load("run_poller", POLLER)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 trello = _load("trello_adapter", ADAPTER)
 Provider = trello.Provider
 

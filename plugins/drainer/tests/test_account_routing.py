@@ -27,7 +27,8 @@ def load(name, *path):
     return module
 
 
-poller = load("run_poller", "scripts", "run-poller.py")
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 digest = load("run_digest", "scripts", "run-digest.py")
 trello = load("trello_adapter", "providers", "trello-adapter.py")
 orphans = load("orphan_adapter", "providers", "orphan-sessions-adapter.py")
