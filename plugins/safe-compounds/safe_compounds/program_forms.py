@@ -713,7 +713,8 @@ _CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
-#                                           (an update from a `trusted_marketplaces` marketplace is approved)
+#                                           (an install or update from a `trusted_marketplaces`
+#                                           marketplace is approved)
 #   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #                                           (the exact `daemon stop --help|-h` is approved, below)
@@ -747,17 +748,19 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
 
 
 def plugin_marketplace_call(args):
-    """(subcommand, marketplace) for a `claude` call that updates from a named marketplace, given
-    its words after the program: `plugin marketplace update <name>`, or `plugin update <plugin>@<name>`
-    with an optional `--scope`/`-s`, each with an optional `--json`. The subcommand is `'marketplace
-    update'` or `'update'`. None for any other call, so one with no name, or with a flag such as `--yes`
-    or `--accept-command` that accepts a marketplace's own install command, is not one this reads."""
+    """(subcommand, marketplace) for a `claude` call that installs or updates from a named marketplace,
+    given its words after the program: `plugin marketplace update <name>`, or `plugin install|i|update
+    <plugin>@<name>` with an optional `--scope`/`-s`, each with an optional `--json`. The subcommand is
+    `'marketplace update'`, `'install'` (for `i` too) or `'update'`. None for any other call, so one
+    with no name, or with a flag such as `--yes` or `--accept-command` that accepts a marketplace's own
+    install command, is not one this reads."""
     if args[:1] not in (['plugin'], ['plugins']):
         return None
     if args[1:3] == ['marketplace', 'update']:
         subcommand, rest, valued = 'marketplace update', args[3:], ()
-    elif args[1:2] == ['update']:
-        subcommand, rest, valued = 'update', args[2:], ('-s', '--scope')
+    elif args[1:2] in (['install'], ['i'], ['update']):
+        subcommand = 'update' if args[1] == 'update' else 'install'
+        rest, valued = args[2:], ('-s', '--scope')
     else:
         return None
     names = []
