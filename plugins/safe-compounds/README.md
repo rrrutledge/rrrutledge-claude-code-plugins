@@ -263,7 +263,7 @@ That holds for every kind of rule: an allow, a block, and an entry approvable on
 The forms include the `gh api` or `glab api` call, its field and `--input` spellings, and any first-class subcommand.
 Say in the rule's comment which host or form has no counterpart or stays a prompt, and why.
 
-For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
+For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, then test and open a PR as [Tests](#tests) says.
 
 ### Rule or code
 
@@ -343,10 +343,22 @@ approve ordering, which the Write/Edit path depends on (a temp-named file
 
 ## Tests
 
+The `safe-compounds-test` workflow runs the full suite on every pull request that changes this plugin or any file other than Markdown, and again on `main` after the merge.
+On your own machine, run the example-command tests and the test files that cover what you changed:
+
 ```
 python -m pip install pytest
-python -m pytest plugins/safe-compounds
+python -m pytest plugins/safe-compounds/tests/test_characterization.py plugins/safe-compounds/tests/test_blocks.py <test files for your change>
 ```
+
+The example-command tests are `test_characterization.py` and `test_blocks.py`.
+Every change runs them, since a new rule can change the decision for another command.
+They take about 10 minutes, so run the command in the background.
+Run it in one process, which leaves the machine's other cores free.
+
+Then push, open a draft PR, and wait for the `safe-compounds-test` run with `gh pr checks <number> --watch` in the background.
+Fix a failure and push again.
+Ask for review once the run is green.
 
 `tests/corpus_def.py` is the behavior spec: each case carries the decision the
 hook must produce (`expect`). `test_characterization.py` runs the hook as a
@@ -355,7 +367,6 @@ decision; `test_units.py` covers the parsing/classification helpers. Everything
 is hermetic - the autouse fixture in `tests/conftest.py` keeps every test off
 this machine's `~/.claude` files and the AI, with the trusted set pinned (generated from `trust.py` at
 test time, so it can't drift), config from a fixture, temp working dirs.
-The `safe-compounds-test` workflow runs them on every pull request that changes this plugin or any file other than Markdown, and again on `main` after the merge.
 
 ## Requirements
 

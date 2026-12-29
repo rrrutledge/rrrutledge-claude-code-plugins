@@ -51,7 +51,7 @@ A call is handled when either of these holds:
   - **live**: that session keeps the work, per the duplicate-sessions rule from "Before you start".
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
   - **gone** or **unknown**: you adopt the branch.
-    Verify it by running `python -m pytest plugins/safe-compounds -q` on that branch (a worktree on it).
+    Verify it by running the local tests [Tests](README.md#tests) names on that branch (a worktree on it).
     Then review and push it (step 6, item 5), record its verdict with `--branch <that branch>` (step 7), and go on to step 8.
     A branch whose tests fail, or whose rule does not decide the call, stays unhandled: continue to step 4.
 
@@ -105,13 +105,13 @@ When he picks an allow rule, a block rule, or approvable on his word:
    The rule it settles on, with his answers to its questions, is the one the steps below build.
    When it leaves no rule worth keeping, tell him why and go to step 7 to record `stays-prompt`.
 2. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule or a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
-3. Run `python -m pytest plugins/safe-compounds -q` until it passes.
+3. Run the local tests [Tests](README.md#tests) names until they pass.
 4. Commit on the branch.
    Write the commit, comments, corpus cases, and PR text with generic commands and paths, since the repo is public.
 5. Run the reviews the `git-workflow` skill requires before a PR opens: `pr-code-review` for the code and `writing-review` for the prose.
    Read the rule against [Philosophy](README.md#philosophy) as well: narrow an allow rule until every form it approves is read-only or surely reversible.
    An entry approvable on his word covers an irreversible call by design.
-   Run the tests again, commit what the review changed, squash what isn't pushed yet into one commit, and push.
+   Run the local tests again, commit what the review changed, squash what isn't pushed yet into one commit, and push.
    When these checks leave no rule worth keeping, tell him why and record `stays-prompt` in step 7.
 
 ## 7. Record the verdict
@@ -132,8 +132,8 @@ Its body says what the rule allows or blocks, why that is safe, and an example c
 
 Run the `auto-merge` command from the `git-workflow` skill's **Auto Branch/Commit/PR**, and handle its output as that section says.
 Once the ship is finished, close with the `session-mgr:close` skill.
-On `WAITS`, say with the PR link (`/changes`) why it waits and what the reviews changed from the rule he picked.
-Answer his questions and push each round of changes as a new commit.
+On `WAITS`, wait for the `safe-compounds-test` run to go green as [Tests](README.md#tests) says, then say with the PR link (`/changes`) why it waits and what the reviews changed from the rule he picked.
+Answer his questions and push each round of changes as a new commit, waiting for green again before you ask him to look.
 When he says ship it, run the `ship-plugin` skill, then close with the `session-mgr:close` skill.
 When he drops the rule:
 
