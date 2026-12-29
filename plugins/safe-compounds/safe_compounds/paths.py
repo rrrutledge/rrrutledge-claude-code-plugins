@@ -225,8 +225,16 @@ def is_in_git_repo(path):
         return False
 
 
+def on_another_computer():
+    """True when the command being judged runs on another computer over ssh
+    (ssh_hosts.py lists the proofs that then fail)."""
+    return os.environ.get('SAFE_COMPOUNDS_REMOTE') == '1'
+
+
 def is_path_within_cwd(path, keep_last=False):
     """True if `path` is within (or equal to) CLAUDE_CWD."""
+    if on_another_computer():
+        return False
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     return path_under(path, cwd, keep_last=keep_last)
 
@@ -460,8 +468,8 @@ def _has_tmp_folder(place):
     return '.tmp' in _canonical(place).split('/')
 
 
-# Built into the plugin: dirs cp/mv/ln/link/mkdir may write to even though they're
-# outside the repo. Downloads is a personal-computer staging area (build
+# Built into the plugin: trusted destination dirs on every machine
+# (is_path_within_trusted_destination says what may write there). Downloads is a personal-computer staging area (build
 # outputs, exported PDFs, attachments) rather than org-specific data, so it's
 # trusted by default -- unlike curl_domains/trusted_script_dirs, which really
 # are consumer-specific and belong in safe-compounds-config.json instead.
@@ -471,8 +479,9 @@ TRUSTED_DESTINATION_DIRS = ['~/Downloads']
 def is_path_within_trusted_destination(path, keep_last=False):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
-    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir
-    may write to even though they're outside the repo."""
+    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir,
+    `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
+    the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
     return path_under(path, *bases, keep_last=keep_last)
@@ -570,6 +579,63 @@ def _session_made_worktree(folder):
         if entry.get('path') == target:
             maker = entry.get('session_id')
     return bool(maker) and maker == _session_id()
+
+
+def session_wrote_these_bytes(path):
+    """True if `path` is a regular file, not a link, holding exactly what a
+    Write call of this session's put there, so a delete can be undone by
+    writing it again from the transcript. The session's transcript and its
+    subagents' are read, and only a Write with a result there that isn't an
+    error counts. A file on another computer never passes, since only this
+    computer's copy can be read."""
+    from .prompts import current_call
+    if on_another_computer():
+        return False
+    transcript = current_call().get('transcript_path')
+    place = one_place(path, keep_last=True)
+    if not transcript or not place or os.path.islink(place) or not os.path.isfile(place):
+        return False
+    agents = os.path.join(glob.escape(os.path.splitext(transcript)[0]), 'subagents', 'agent-*.jsonl')
+    return any(_transcript_wrote(source, os.path.normcase(place))
+               for source in (transcript, *glob.glob(agents)))
+
+
+def _transcript_wrote(transcript, place):
+    """True if a successful Write in `transcript` put at `place`, a normcased
+    path, the bytes it holds now. Only lines naming Write, or the id of a
+    matching one, are parsed, since a transcript runs to many megabytes."""
+    pending = set()
+    try:
+        size = os.path.getsize(place)
+        with open(transcript, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if '"Write"' not in line and not any(use in line for use in pending):
+                    continue
+                try:
+                    blocks = json.loads(line)['message']['content']
+                except (ValueError, KeyError, TypeError):
+                    continue
+                for block in blocks if isinstance(blocks, list) else []:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get('type') == 'tool_result' and block.get('tool_use_id') in pending:
+                        if not block.get('is_error'):
+                            return True
+                    elif block.get('type') == 'tool_use' and block.get('name') == 'Write' and block.get('id'):
+                        tool_input = block.get('input') or {}
+                        named, content = tool_input.get('file_path'), tool_input.get('content')
+                        if not isinstance(named, str) or not isinstance(content, str):
+                            continue
+                        data = content.encode('utf-8', 'replace')
+                        real = one_place(named, keep_last=True)
+                        # The size goes first, so a large file is never read for nothing.
+                        if len(data) == size and real and os.path.normcase(real) == place:
+                            with open(place, 'rb') as held:
+                                if held.read() == data:
+                                    pending.add(block['id'])
+    except OSError:
+        return False
+    return False
 
 
 def is_path_within_git_worktree(path, keep_last=False):
@@ -685,8 +751,9 @@ def names_scratch_file(path):
 
 def scratch_text(path):
     """The text of a `.tmp` file a command is to send to a server, or None for
-    any other file, whose content could be anything on disk."""
-    return read_script_file(path) if names_scratch_file(path) else None
+    any other file, whose content could be anything on disk, a file on another
+    computer included."""
+    return read_script_file(path) if names_scratch_file(path) and not on_another_computer() else None
 
 
 def system_temp_roots():

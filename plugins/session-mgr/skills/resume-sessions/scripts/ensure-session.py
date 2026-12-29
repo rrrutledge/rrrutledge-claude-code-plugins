@@ -3,8 +3,8 @@ bg_session.spawn_bg, for every caller that isn't Python importing it: a handoff 
 interactive session, a scheduled script's worker, a resume-on-completion.
 
 Every session gets the same launch: Remote Control on (reachable from claude.ai/code and the phone),
-manual permission mode, the same disallowed tools, a clean top-level identity, and a Claude account
-picked by the rule under --account below. Nothing opens a Windows Terminal tab.
+manual permission mode, the same disallowed tools, a clean top-level identity, and a Claude
+account (--account, below). Nothing opens a Windows Terminal tab.
 
 Three ways to seed the session, all keeping the prose on disk so quotes and metacharacters never reach
 the command line:
@@ -23,14 +23,13 @@ Usage (via the Bash tool):
     python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --resume <session guid> \
         --cwd "<its cwd>"
 
---account NAME (fresh launches only) runs the session on the account registered under NAME in
-~/.claude/session-mgr/account-names.json, `{"NAME": "~/.claude-<name>"}`. Keep the account's
-folder in the home folder under a `.claude-` name, where the past-session search tools look. A name nobody registered runs on the general
-account, with a printed note. Without it, a launch from inside a session on a named account
-stays on that account, and any other runs on the general account. A resume
-runs where bg_session._resume_account says: a named account's session always on that account. Taking a name out of
-that file sends new work to the general account, and the sessions that name's account holds then resume
-on the general account too, moving their history with them.
+--account NAME (fresh launches only) runs the session on the Claude account registered under NAME in
+~/.claude/session-mgr/account-names.json, `{"NAME": "~/.claude-<name>"}`; `--account general` runs it on the
+general account: the current one, or the main one while the current one is named. Left out, a launch from inside a session on a named account
+stays there, since a handoff continues its work, unless --cwd is a checkout of the repo this plugin ships from:
+work on the tooling is general whichever session starts it. A resume stays on the named account holding the session.
+Taking a name out of the file makes its new work general, and its old sessions then resume on the general
+account, moving their history there.
 
 --worker-of <job folder> (fresh launches only) makes the session a worker of a coordinator: a copy of
 the seed file with the worker contract appended is written into the job folder and used as the seed,
@@ -50,8 +49,8 @@ See resume-on-completion.md.
 
 Every fresh launch, whichever flag carries its instructions, gets the before-you-start section in its
 brief or prompt file (bg_session.add_duplicate_check, which says where it sits relative to a resume
-instruction or worker contract): check where the work stands, then compare it against the sessions live
-at launch, minus the launching session (named as the parent), and settle any overlap by
+instruction or worker contract): check where the work stands, then compare it against the sessions
+duplicate-sessions.md says it lists, minus the launching session (named as the parent), and settle any overlap by
 duplicate-sessions.md.
 
 --work KEY with --note FILE (fresh launches only) names the work the session is for, such as one
@@ -78,6 +77,7 @@ Exit code 1 means nothing was launched; 3 means the work went to a running sessi
 import argparse
 import importlib.util
 import os
+import pathlib
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -179,6 +179,20 @@ When the result file is written, run this without waiting for anyone:
 """
 
 
+def _in_plugin_checkout(cwd):
+    """Whether `cwd` is in a checkout of the repo this plugin ships from: a folder above it holds the plugin's source."""
+    path = pathlib.Path(os.path.abspath(cwd))
+    return any((p / "plugins/session-mgr/.claude-plugin/plugin.json").is_file() for p in (path, *path.parents))
+
+
+def _launch_account(asked, cwd):
+    """The account name a fresh launch runs under: the one `asked` for, else the launching session's own
+    (the docstring's --account has the rule)."""
+    if asked or not os.environ.get("CLAUDE_CODE_SESSION_ID") or _in_plugin_checkout(cwd):
+        return asked or bg_session.GENERAL
+    return bg_session.account_name(os.environ.get("CLAUDE_CONFIG_DIR"))
+
+
 def _worker_seed_file(folder, slug, anchor, job, account):
     """A copy of the brief or prompt file with the before-you-start section and the worker contract
     appended, written into the job folder beside the worker's result so the original stays untouched
@@ -240,8 +254,8 @@ def main(argv=None):
                     "prompt file first, deleted once the launch succeeds (the command --resume-me builds names it)")
     ap.add_argument("--model", help="model alias (opus/sonnet), per the handoffs skill's model-choice rule")
     ap.add_argument("--account", metavar="NAME",
-                    help="run a fresh launch on the account registered under NAME; without it, a session on "
-                         "a named account launches there and anything else on the general account")
+                    help="run a fresh launch on the Claude account registered under NAME, or on the `general` one "
+                         "(default: the launching session's, as the docstring says)")
     ap.add_argument("--worker-of", metavar="JOB_FOLDER",
                     help="launch this session as a worker of the coordinator whose job folder "
                          "(holding job.json) this is: appends the worker contract to the seed file "
@@ -266,13 +280,9 @@ def main(argv=None):
     if a.work and a.resume:
         print("ensure-session: --work names a fresh launch's work; a resume carries on its own.")
         return 1
-    if a.account is not None and a.resume:
-        print("ensure-session: --account picks a fresh launch's account; a resume's follows from the account "
-              "holding the session.")
+    if a.account and a.resume:
+        print("ensure-session: --account picks a fresh launch's account; a resume picks its own.")
         return 1
-    if a.account is None and os.environ.get("CLAUDE_CODE_SESSION_ID"):  # a handoff stays on its parent's account
-        a.account = bg_session.account_name(os.environ.get("CLAUDE_CONFIG_DIR"))
-    a.account = a.account or bg_session.GENERAL
     note = None
     if a.note:
         if not a.work or a.resume_me or a.worker_of:
@@ -298,6 +308,7 @@ def main(argv=None):
     if not os.path.isdir(a.cwd):
         print(f"ensure-session: working directory not found: {a.cwd}")
         return 1
+    account = bg_session.GENERAL if a.resume else _launch_account(a.account, a.cwd)
 
     summary = _read_summary(a.summary_file)
     name = session_name(a.title or summary, "") or None
@@ -321,7 +332,7 @@ def main(argv=None):
             print("ensure-session: --resume-me runs from inside the launching session via the Bash tool, "
                   "so $CLAUDE_CODE_SESSION_ID names the session to resume; it is not set here.")
             return 1
-        add_duplicate_check(brief, parent_id=launcher_id, account=a.account)
+        add_duplicate_check(brief, parent_id=launcher_id, account=account)
         resume_me = _append_resume_me(brief, launcher_id, os.getcwd(), name)
         if not resume_me:
             print("ensure-session: --resume-me could not locate ensure-session.py to build the resume command.")
@@ -339,7 +350,7 @@ def main(argv=None):
             print(f"ensure-session: no readable job.json in {folder} ({e}).")
             return 1
         slug = worker_job.unique_slug(job, a.title or summary)
-        seed_file = _worker_seed_file(folder, slug, anchor, job, a.account)
+        seed_file = _worker_seed_file(folder, slug, anchor, job, account)
         if brief:
             brief = seed_file
         else:
@@ -349,7 +360,7 @@ def main(argv=None):
         _add_report(prompt_file, a.report_file)
     short_id, receipt = ensure_session(cwd=a.cwd, model=a.model, name=name, brief=brief,
                                prompt_file=prompt_file, lead=summary, resume=a.resume,
-                               work=a.work, note=note, account=a.account)
+                               work=a.work, note=note, account=account)
     if short_id == bg_session.HANDED:
         print(f"Handed to the running session {receipt}, which already holds this work; nothing was launched.")
         return 3

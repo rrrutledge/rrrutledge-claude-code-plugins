@@ -22,6 +22,7 @@ Then settle **The goal, the task, and the problem**, as step 1 of the `SKILL.md`
 Easing the task is usually the best way to the goal, so the sketch overcomes the problem directly, and checks whether easing the task that way could leave the person no closer to the goal or further from it.
 The three settle how to read his words: where they name one form of a result and another form serves the goal better in some case, the sketched feature gives, in each case, the form that best serves the goal among those the feature's data supports, within the rules at the end of this step.
 Where the data supports none, the feature reports empty or unknown.
+The same holds for sorting things into groups: a thing joins a group on what the data shows about that thing itself, and everything the data leaves open goes to the one place the project keeps for open cases, whichever source or rule it came through.
 The three choose among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
 Where his words agree to something a session proposed before any design review, they ask for the result the proposal was meant to bring; the way the proposal gets there is the session's inference, and the sketch picks its own.
 
@@ -35,9 +36,13 @@ When the change needs the same edit in several places that each hold their own c
 Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
+Each step of the work, one-time setup and every recurring run included, belongs to a script or the running session when the repo's tools or the installed skills can do it.
+Russell's steps are the ones only he can do: a choice that is his, a gate only he can clear, and an act his global `CLAUDE.md` reserves for him.
 The new code decides from the result a decision is about, read from its one source, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
 Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
 Where more than one result is possible, the code gets each one from that source and decides on them all.
+A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
+Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
 Size is compared only between designs that decide from the result.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
@@ -86,6 +91,9 @@ Read the note, then report each of these:
   Quote the original and where it lives, name the case it gets wrong, and give your revised wording.
 - **A check on the route.** A check, or the concept it is named by, is about how a result comes about, against Step 1's rule that the code decides from the result.
   Name the result, the source the code reads it from, and two routes to that same result that the design answers differently.
+- **A result read from a status's name.** The note, or a finding you are about to report, does this, against Step 1's rule on statuses.
+  Open several real records that carry the status, and read what each one holds and what the person did with it next.
+  Name the status, the records you read, and the result each one shows; when you can't reach any, name the records the author has to read before the design settles.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
@@ -107,6 +115,12 @@ Read the note, then report each of these:
   Name the module, what it reaches for or knows, and the caller or deciding module that takes it over.
 - **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
   Name the cases you foresee, the pattern they share, and where the next one is added.
+- **A session's step left to Russell.** The design, or an instruction it writes, gives Russell a step outside the ones Step 1 says are his.
+  Read the current text of the skill that owns the site or tool before accepting the note's reason that he has to do it.
+  Name the step and the skill or script that does it.
+- **An unknown filed as known.** An entry's own name, or the rule that puts it there, says the data doesn't show what the thing is, and the design files it in a group that says what it is, against Step 1's rule on sorting things into groups.
+  Go through every entry of each table, list, and rule set the design adds or carries over, approved ones included, since Russell's approval of a whole result settles the entries his words name.
+  Name the entry, the group, and the place for open cases it moves to.
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
   Name the identifier, the match, and the records it would wrongly join or split.
 - **A missed requirement.** Something Russell's words, read by the goal, the task, and the problem as Step 1 settles them, ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.

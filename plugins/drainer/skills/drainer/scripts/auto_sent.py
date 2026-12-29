@@ -9,7 +9,7 @@ nobody knows whether it went, is listed as that.
 The digest launcher (`run-digest.py`) renders the section into the digest seed. The session presents the
 entries, turns each `[raw context ...]` line into one sentence or drops it, and keeps the undo commands
 (listed under a line marking them for the session alone) from Russell. A send undone since (`reaction.py undo`, or `code_confidence.py undo` for a PR) is listed as undone. The section lists
-every auto-sent draft Russell hasn't seen from the sessions on the digest's account, and the digest session records the ids it listed as seen by
+every auto-sent draft Russell hasn't seen, and the digest session records the ids it listed as seen by
 running `reported` once he has answered the digest, so a digest that never reaches him leaves its sends
 for the next one.
 A queued auto-handle item with an `autoSent` list and an empty `dispositionReason` did nothing but send,
@@ -23,14 +23,12 @@ import json
 import os
 import sys
 
-from provider_base import GENERAL, session_account
-
 NOTHING = "Sent without you since the last digest: nothing."
 
 
-def collect(sc, account=GENERAL):
+def collect(sc):
     """Each send logged auto-sent that Russell hasn't seen, oldest first, with whether it was undone since, and
-    each whose release no outcome followed (`unsettled`). Only the sends of sessions on `account`."""
+    each whose release no outcome followed (`unsettled`)."""
     events = sc.load_events(sc.EVERY_LOG)
     drafts = sc.fold_drafts(events)
     out = []
@@ -44,8 +42,6 @@ def collect(sc, account=GENERAL):
         except (TypeError, ValueError):
             continue
         d = drafts[did]
-        if session_account((d["scored"] or {}).get("session_id")) != account:
-            continue
         out.append({"draft_id": did, "ts": ts, "scored": d["scored"] or {}, "unsettled": bool(d["unsettled"]),
                     "undone": (d["outcome"] or {}).get("disposition") == "discarded"})
     return sorted(out, key=lambda s: s["ts"])
@@ -193,12 +189,12 @@ def covered_queue_ids(queue):
             and not (entry["item"].get("dispositionReason") or "").strip()]
 
 
-def section(sc, queue, undo_command, call=slack_json, account=GENERAL):
+def section(sc, queue, undo_command, call=slack_json):
     """The seed's block for the digest's "Sent without you" section, and the draft ids it lists for
-    `reported` to record: the sends of sessions on `account`. With send-confidence missing nothing could have gone out on its own.
+    `reported` to record. With send-confidence missing nothing could have gone out on its own.
     The entries are what Russell sees; the undo commands follow under a line marking them for the digest
     session alone."""
-    sends = collect(sc, account) if sc else []
+    sends = collect(sc) if sc else []
     lines = [f"Sent without you since the last digest ({len(sends)}):"] if sends else [NOTHING]
     undos = []
     call = breaker(call)

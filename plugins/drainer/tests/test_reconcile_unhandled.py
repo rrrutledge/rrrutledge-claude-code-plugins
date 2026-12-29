@@ -57,7 +57,7 @@ def workspace(seen, items=None, queue=None, handled=None):
     os.makedirs(os.path.join(rt, "items"), exist_ok=True)
     for iid, rec in (items or {}).items():
         with open(os.path.join(rt, "items", f"{iid}.json"), "w", encoding="utf-8") as f:
-            json.dump(rec, f)
+            json.dump({"id": iid, **rec}, f)
     if queue is not None:
         with open(os.path.join(rt, "digest-queue.json"), "w", encoding="utf-8") as f:
             json.dump(queue, f)
@@ -91,13 +91,13 @@ def write_session(rt, iid, guid, launched_ago_s=3 * GRACE_S):
 def run(rt, providers, live=(), dry_run=False):
     """Drive the reconcile with a pinned live-session set, and report what it re-queued."""
     requeued = []
-    real_live, real_seen_state = poller.live_session_ids, poller.seen_state
-    poller.live_session_ids = lambda: set(live) if live is not None else None
+    real_seen_state = poller.seen_state
     poller.seen_state = _recording_seen_state(rt, requeued, real_seen_state)
     try:
-        n = poller.reconcile_unhandled(rt, CFG, providers, dry_run=dry_run)
+        n = poller.reconcile_unhandled(rt, CFG, providers, live=set(live) if live is not None else None,
+                                       dry_run=dry_run)
     finally:
-        poller.live_session_ids, poller.seen_state = real_live, real_seen_state
+        poller.seen_state = real_seen_state
     return n, requeued
 
 
@@ -175,16 +175,35 @@ n, requeued = run(rt, [FakeProvider(GMAIL, {"msg-a"})], live=["99999999-0000-000
 check("a dead session re-queues", requeued, [(GMAIL, "a")])
 
 
+class RewritingProvider(FakeProvider):
+    """Lists its inbox while a worker finishes rewriting its item's record."""
+
+    def still_in_inbox_ids(self):
+        with open(self.item_path, "w", encoding="utf-8") as f:
+            json.dump({"id": "a", **captured("msg-a")}, f)
+        return super().still_in_inbox_ids()
+
+
+rewriting = RewritingProvider(GMAIL, {"msg-a"})
+rewriting.item_path = os.path.join(rt, "items", "a.json")
+open(rewriting.item_path, "w").close()
+n, requeued = run(rt, [rewriting], live=["11111111-2222-3333-4444-555555555555"])
+check("a live worker caught rewriting its item's record still holds it", requeued, [])
+with open(rewriting.item_path, "w", encoding="utf-8") as f:
+    json.dump(captured("msg-a"), f)
+n, requeued = run(rt, [FakeProvider(GMAIL, {"msg-a"})], live=["11111111-2222-3333-4444-555555555555"])
+check("and one that wrote the record back without its id does too", requeued, [])
+
+
 def run_agents(rt, providers, agents):
-    """Drive the reconcile through the REAL live_session_ids, with `claude agents` stubbed to `agents`."""
+    """Drive the reconcile through the REAL live_session_ids, over the `claude agents` scan `agents`."""
     requeued = []
-    real_agents, real_seen_state = poller.claude_agents, poller.seen_state
-    poller.claude_agents = lambda **_: agents
+    real_seen_state = poller.seen_state
     poller.seen_state = _recording_seen_state(rt, requeued, real_seen_state)
     try:
-        poller.reconcile_unhandled(rt, CFG, providers)
+        poller.reconcile_unhandled(rt, CFG, providers, live=poller.live_session_ids(agents))
     finally:
-        poller.claude_agents, poller.seen_state = real_agents, real_seen_state
+        poller.seen_state = real_seen_state
     return requeued
 
 

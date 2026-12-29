@@ -46,8 +46,8 @@ run unattended but the server as a whole isn't (e.g. a Gmail label/trash
 tool whose effect is private and reversible, without blanket-trusting
 every other Gmail tool too).
 
-`trusted_destination_dirs` adds *extra* dirs `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n`, and the Write/Edit tools may write to
-outside the repo, on top of the built-in default (`~/Downloads` - see
+`trusted_destination_dirs` adds *extra* destination dirs outside the repo
+(`paths.is_path_within_trusted_destination` says what may write there), on top of the built-in default (`~/Downloads` - see
 `paths.TRUSTED_DESTINATION_DIRS`). Writing outside the repo is otherwise
 treated as elevated risk (an out-of-repo write can silently overwrite an
 existing file), so beyond the built-in default, only paths you list here are
@@ -58,10 +58,18 @@ back. An `rm` that removes only files is approved there (flags and exceptions:
 `program_forms._rm_ok`). List a folder only when you accept the folder's
 recovery window.
 
-`trusted_marketplaces` names plugin marketplaces whose updates run without a
-prompt (`program_forms.plugin_update_target` gives the forms). An update installs
-whatever the marketplace holds now, hooks included, so list one only when you
-trust everyone who can change it.
+`trusted_marketplaces` names plugin marketplaces whose installs and updates run
+without a prompt (`program_forms.plugin_marketplace_call` gives the forms).
+Either one puts on this machine whatever the marketplace holds now, hooks
+included, from any outside repo or package it lists and any other marketplace
+it lets a plugin depend on, so list one only when you trust everyone who can
+change it or those sources.
+
+`trusted_ssh_hosts` names your own computers, each by the host or `user@host`
+your `ssh` calls use. A command sent to one gets the decision it would get here
+(ssh_hosts.py). List a computer only when its ssh runs commands in bash (Git
+Bash on Windows, whose own default is cmd), since the hook reads them as bash,
+and when it keeps its repos at the same paths as this one.
 
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
@@ -87,6 +95,7 @@ _DEFAULTS = {
     "recoverable_delete_dirs": [],
     "auto_explain_repo": "",
     "trusted_marketplaces": [],
+    "trusted_ssh_hosts": [],
     "transcript_approval_general": "off",
 }
 

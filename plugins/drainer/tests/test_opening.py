@@ -32,8 +32,6 @@ import opening  # noqa: E402
 import pending  # noqa: E402
 from provider_base import ProviderBase, modes as session_modes  # noqa: E402
 
-poller.bg_session.ACCOUNT_NAMES_PATH = ""  # never this machine's own named accounts
-
 failures = []
 
 
@@ -151,7 +149,7 @@ poller.wake_baseline = lambda sid: (sid, 0)
 poller._stamp_item_fields = lambda *a, **k: None
 poller.work_holders = lambda prefix, agents: {}
 poller._worker_title = lambda iid, jf: iid
-poller._claude_agents = lambda: [{"pid": 1, "status": "idle", "kind": "interactive"}]
+poller._claude_agents = lambda rt: [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("dispatch: an item opens only once a verdict says it fits")
 cfg = setup(item("a"), item("b"), item("rule", bucket="auto-handle"), item("card", source="trello"))
@@ -277,10 +275,10 @@ print("\nthe digest and the ack review wait on any mode that judges the work, wi
 sessions = []
 digest.ensure_main_worktree = lambda repo: repo
 digest.read_config = lambda repo, runtime_root=None: cfg
-digest.measure_auto_sent = lambda *a: ("", [])
+digest.measure_auto_sent = lambda queue: ("", [])
 digest.measure_backlog = lambda rt, c: None
 digest.ensure_session = lambda name, **kw: sessions.append(name) or ("id", "id")
-digest.launch_ack_review = lambda *a, **k: sessions.append("ack review")
+digest.launch_ack_review = lambda *a: sessions.append("ack review")
 sys.argv = ["run-digest.py", "--repo", cfg["runtime_dir"]]
 asked.clear()
 quiet(digest.main)
@@ -293,7 +291,7 @@ on[:] = [mode()]
 print("\nthe scan repair waits too")
 poller.SCAN_FAILURE_ALERT_THRESHOLD = 1
 poller._spawn_scan_diagnostic = lambda *a: sessions.append("repair")
-real_agents, poller._claude_agents = poller._claude_agents, lambda: None
+real_agents, poller._claude_agents = poller._claude_agents, lambda rt: None
 for modes_now in ([mode()], []):
     on[:] = modes_now
     sessions.clear()

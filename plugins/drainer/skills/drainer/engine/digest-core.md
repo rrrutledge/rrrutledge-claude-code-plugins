@@ -4,15 +4,14 @@ The poller queues each fyi/junk item for this digest at triage (`engine/poller-c
 The daily digest empties that queue **with Russell in the loop**, once a day except while a mode that judges the work is on (poller-core.md, "While a session mode is on").
 It is the opposite of the poller in one way that governs everything below: **it is interactive and disposes of nothing without Russell's review.**
 
-You do not act on unfinished needs-you items here - the poller's own reconcile catches them every cycle, by re-queuing any item whose source object is still unhandled with no live worker on it, so a crashed or closed worker's item is back in the drain within minutes rather than waiting for you.
+You do not act on unfinished needs-you items here, apart from the `leftOn` entries in step 1 - the poller's own reconcile catches the rest every cycle, by re-queuing any item whose source object is still unhandled with no live worker on it, so a crashed or closed worker's item is back in the drain within minutes rather than waiting for you.
 You do still surface a count: step 1b reports, per source, how much is waiting to be started at all - a number to show rather than a queue to work.
 
 You are a single digest session, running in the background like every drainer session.
-Your launcher gave you the runtime facts (runtime_dir, repo, the seen-state helper path, the queue command, the providers dir, and the provider-health file).
-When they name an account, this digest covers that account's items alone, and the general digest carries steps 0 and 1b, so start at step 1 and skip 1b.
+Your launcher gave you the runtime facts (runtime_dir, repo, the seen-state helper path, the providers dir, and the provider-health file).
 Everything you read and clear is under `runtime_dir`.
 
-## 0. Provider health - surface any stuck source FIRST (the headless poller can't)
+## 0. Health - surface any stuck source or silent computer FIRST (the headless poller can't)
 
 The poller runs headless (no console - its output is discarded), so a provider whose credential expired fails **silently** every cycle unless a diagnostic session catches it (`engine/poller-core.md`, "Where AI is used", item 5).
 This daily digest is the guaranteed-visible channel that closes that gap.
@@ -22,8 +21,7 @@ Before anything else:
   It maps each provider to `{ consecutive_failures, last_error, last_error_kind, last_error_ts, last_ok_ts }`.
   The `_poller` key is not a provider - skip it in the scan below (see the heartbeat bullet).
 - Report **at the very top of the digest** every provider with `consecutive_failures >= 2` (one stray failure is just a blip; a sustained streak means it's stuck).
-  Report there too each stopped account your runtime facts name, whose work waits: reason `auth` means Russell has to sign in to that account again, and `usage-limit` clears by itself at the time given.
-  For each stuck provider, give Russell a one-step fix:
+  For each, give Russell a one-step fix:
   - Name the provider, when it last drained (`last_ok_ts`) and how many cycles it's been failing.
   - Quote `last_error` and read it as the action to take, keyed off `last_error_kind`:
     - **`auth`** (transient - self-heals once creds are refreshed): name the likely credential and how to refresh it. gmail → re-run the gmail skill's one-time OAuth sign-in (`node gmail-auth.js` via browser-chauffeur) to refresh its cached token; slack → `SLACK_BOT_TOKEN` / `SLACK_COOKIE_D`; outlook-graph → re-auth the ms-graph token cache; trello → `TRELLO_API_KEY` / `TRELLO_TOKEN`.
@@ -39,8 +37,13 @@ Before anything else:
 - **Heartbeat** - the `_poller` entry (`{ last_run_ts, last_drained_ts }`) is the poller's own liveness, stamped every cycle.
   Flag it ONLY when it's many hours stale and the machine wasn't just asleep - that means DrainerKeeper stopped firing or a poller instance hung (check `schtasks /query /tn DrainerKeeper /v` and running `pythonw`).
 
+- **Named accounts whose work is waiting** - when the runtime facts list any, report each: `auth` means Russell has to sign in to that account again, `usage-limit` clears by itself at the time given, and a mistake in the names file is his to have fixed.
+- **Computers out of reach** - when the runtime facts list any, report each with the time it last answered and the items its sessions hold, named from each one's `items/<id>.json`.
+  Its items wait for it (`engine/poller-core.md`, "Workers on another computer").
+  Tell Russell to turn it on, or to take it out of the `computers:` block, which puts its items in the next digest.
+
 This is informational - there's nothing to clear.
-It just makes a silently-dead provider impossible to miss.
+It just makes a silently-dead provider, account, or computer impossible to miss.
 Then continue to the queue below.
 
 ## 1. Gather (deterministic - just read state)
@@ -51,9 +54,11 @@ The headless poller keeps draining in the background - anything it adds *after* 
 Re-run `queue-list` only to confirm what you've already cleared, never to pull freshly-arrived items into the current pass.
 A digest ends when the snapshot it opened with is handled, not when the live queue happens to read empty.
 
-- **The digest queue:** run the queue command from your runtime facts (`queue-list`) → a JSON array of `{ id, source, item }`.
-  Each `item` carries at least `triage` (`fyi` | `junk` | `auto-handle`), `from`, `subject`, and `snippet`, plus whatever else that provider's capture recorded (e.g. a `url` and the ids its CLEAR needs).
+- **The digest queue:** `node <seen-state.js> queue-list <runtime_dir>` → a JSON array of `{ id, source, item }`.
+  Each `item` carries at least `triage` (`fyi` | `junk` | `auto-handle`, or any value on a `leftOn` entry), `from`, `subject`, and `snippet`, plus whatever else that provider's capture recorded (e.g. a `url` and the ids its CLEAR needs).
   Split it by `item.triage` into **fyi**, **junk**, **auto-handle** (what a worker already did on its own - see step 2b).
+  An entry whose item carries `leftOn` was held by a session on that computer when it was taken out of the config, and its work may be unfinished whatever its `triage` says.
+  These form a section of their own, each checked per "Before framing any item as still needing Russell" (step 2) and settled per step 4.
   An entry tagged `help-needed` is a stale gate record (`engine/browser-gate.md` says where a gate waits): `queue-clear` it silently (`node <seen-state.js> queue-clear <runtime_dir> <id>`, no provider CLEAR) and leave it out of the digest.
 - For richer fyi summaries, read each item's captured body when the provider wrote one (its capture writes the body alongside `items/<id>.json`) - don't summarize from the snippet alone when the full body is right there.
   A body that lists images is summarized with what they show, per worker-core §2 "Look at every image a message shows".
@@ -74,7 +79,7 @@ When a source reads "unavailable this run", say so plainly and move on - a listi
 
 The barometer is a per-machine toggle (`show_backlog_depth` in `drainer.local.md`, on by default).
 When the runtime facts say it's turned off, skip this step and leave the section out of the digest entirely - no heading, no placeholder.
-Stuck-provider health (step 0) is separate from this toggle and runs in every general digest.
+Stuck-provider health (step 0) is separate and always runs.
 
 ## 1c. Sent without you - every send and merge that went out on its own
 
@@ -169,11 +174,13 @@ Creating or appending the rule goes through the provider's JUNK-LEARNING section
 
 ## 4. Present, then clear ONLY on Russell's review
 
-Present the whole digest in your reply - anything step 0 reports at the very top, then the **Backlog depth** barometer (step 1b, when it's turned on), the **Sent without you** section (step 1c), the **Auto-handled** section (step 2b), fyi summaries, and grouped junk with stop-proposals - in one readable pass.
+Present the whole digest in your reply - every step 0 alert at the very top, then the `leftOn` section (step 1), the **Backlog depth** barometer (step 1b, when it's turned on), the **Sent without you** section (step 1c), the **Auto-handled** section (step 2b), fyi summaries, and grouped junk with stop-proposals - in one readable pass.
 Then **wait for Russell's go-ahead.**
 Nothing is disposed of silently.
 
 For **each auto-handled item** (already actioned + source-cleared by its worker), on his OK just remove it from the queue: `node <seen-state.js> queue-clear <runtime_dir> <id>` - no provider CLEAR.
+A `leftOn` entry goes the same way.
+When its item is still open at the source, an email still in the inbox or a card still startable, the poller then re-queues it on its own; hand off any other unfinished one first.
 
 On his OK, for **each fyi/junk item he approves clearing**:
 1. Read the item's `source` and ids from its `items/<id>.json` (or the queue entry).
@@ -193,6 +200,7 @@ An item dropped from the queue while its source object is still sitting in the i
 - **Dispatch execution work, don't run it in this session.**
   The digest summarizes, proposes, and clears.
   When the review surfaces a real task to *do* - a reply to draft, a PR to ship, a workflow to build, anything Russell raises mid-review - hand it off to a fresh session, per worker-core step 3's inline/subagent/handoff routing.
+  Work that carries on an item whose record has an `account` launches with `--account <that name>`, and a change to Russell's own tooling with `--account general` (`session-mgr:handoffs`).
   This session already holds the whole day's triaged queue, so an execution task's skills loaded on top of it would ride along on every later round.
   This session sends and posts nothing; any send follows worker-core's "Sending", in the session the work moved to.
 - **Clear nothing without Russell's review** - this is the whole point of the digest being interactive.

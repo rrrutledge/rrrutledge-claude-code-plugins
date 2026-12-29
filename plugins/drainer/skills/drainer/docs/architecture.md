@@ -24,6 +24,8 @@ The drainer runs as one long-running process, the **poller**, that holds each so
 
 Who clears an item, and when, is `engine/poller-core.md` steps 3, 5 and 6 for the poller and `engine/worker-core.md` §2d for the worker.
 
+When this computer is full or busy, the poller can open workers on another one (`engine/poller-core.md`, "Workers on another computer").
+
 ## The poller is code; AI is judgment
 
 The feed cycle and dispatch pass are deterministic algorithms, so they live in the scripts `engine/poller-core.md` names: cheaper and more reliable than asking an AI to follow them on every run.
@@ -44,7 +46,7 @@ Without this, config was read from whatever branch a human session left checked 
 
 Two things stay anchored to the **real** repo, on purpose:
 
-- **Runtime state** (`seen.json` with its `_acks` ledger, `ack-due.json`, `ack-answered.json`, `provider-health.json`, `judged-verdicts.json`, `background-backoff.json` and one `background-backoff-<name>.json` per named account, `digest-queue.json`, `seeds/`, `items/`, `pending/`) - `runtime_dir` resolves against `runtime_root` (the real repo), so switching config to the worktree never migrates state or triggers a re-enumeration burst.
+- **Runtime state** (`seen.json` with its `_acks` ledger, `ack-due.json`, `ack-answered.json`, `provider-health.json`, `judged-verdicts.json`, `background-backoff.json` and each named account's `<account folder>-background-backoff.json`, `digest-queue.json`, `computers/`, `opens/`, `seeds/`, `items/`, `pending/`) - `runtime_dir` resolves against `runtime_root` (the real repo), so switching config to the worktree never migrates state or triggers a re-enumeration burst.
 - **Worker/digest cwd** - worker sessions run in the real repo, keeping its machine-local, gitignored `.claude/settings.local.json` (permission auto-approvals, MCP enablement).
   A worker that must commit branches into its own worktree (per the `git-workflow` skill), so it never disturbs the config worktree.
   Repo-tracked config a worker needs (above all `initiatives/<slug>.md`) is read from the config repo, whose path the worker seed carries.

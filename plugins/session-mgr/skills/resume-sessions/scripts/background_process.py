@@ -14,10 +14,10 @@ import os
 import subprocess
 
 
-def spawn_background(args, cwd=None, env=None):
-    """Start `args` in `cwd` and return its Popen, with this process's environment unless `env` is given. Standard streams go to nowhere, so the process
+def spawn_background(args, cwd=None):
+    """Start `args` in `cwd` and return its Popen. Standard streams go to nowhere, so the process
     holds no handle on the caller's pipes."""
-    kwargs = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+    kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
               "stderr": subprocess.DEVNULL}
     if os.name != "nt":
         return subprocess.Popen(args, start_new_session=True, **kwargs)

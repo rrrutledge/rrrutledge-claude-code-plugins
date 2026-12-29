@@ -18,13 +18,12 @@ Gate only sections that are unambiguously about one source.
 Most of the file is world knowledge that informs classifying anything, and it should stay untriggered: a section wrongly withheld doesn't announce itself, it shows up as triage quietly deciding without knowing something.
 
 ## Accounts
-To run some of the work on its own Claude account, register the account under a name with session-mgr (`--account` in the docstring of its `ensure-session.py`), then say what belongs to it:
+To run some of the work on a Claude account of its own, register the account under a name on this computer (`--account` in the docstring of session-mgr's `ensure-session.py`), then name it where the work comes from:
 
-- **Everything from one source:** `account: <name>` in the source's block in `drainer.local.md`, four spaces in, with the block written out over several lines.
-- **The cards on a Trello board:** `account: <name>` on the board in `trello-boards.yaml`.
-- **Part of a source:** a section of `context.md` saying what counts as that name's work, which triage applies item by item.
+- **Everything from one source:** `account: <name>` in the source's block in `drainer.local.md`, with the block written out over several lines.
+- **The cards on one Trello board:** `account: <name>` on the board in `trello-boards.yaml`, four spaces in.
 
-`engine/poller-core.md`, "Which account an item runs on", says what the name changes.
+`engine/poller-core.md`, "Which account an item runs on", says what the name does.
 
 ## Triggers
 A `context.md` section, or a provider's `## AUTO-HANDLE` section (`docs/writing-a-provider.md`, "Standing rules"), can carry a `**Trigger:**` line that sends it to triage only when something in the current batch could match:

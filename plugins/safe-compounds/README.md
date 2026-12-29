@@ -98,7 +98,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names | `commands.py`; `archives.py` for archives |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
-| `python` and `node` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
+| `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
 | A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
 | A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
@@ -139,7 +139,7 @@ blanket-approved, etc.).
 ```
 
 A script in a [trusted location](#trusted-locations), the Claude config folder, another account's plugin cache (`~/.claude-<name>/plugins/cache`), or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
-Any other script gets the check.
+Any other script gets the check, or prompts when `ssh` would run it on one of your own computers (the `ssh_hosts.py` docstring).
 
 A `trusted_script_dirs` entry adds one folder, named by its absolute path; a relative entry adds nothing, since a folder inside a repo is already trusted.
 
@@ -149,12 +149,13 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
-| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
-| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n` and Write/Edit may write to |
+| `trusted_script_dirs` | Extra folders whose Python, JavaScript, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
-| `trusted_marketplaces` | Plugin marketplaces, by name, whose updates are approved (the `plugin_update_target` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
+| `trusted_marketplaces` | Plugin marketplaces, by name, whose installs and updates are approved (the `plugin_marketplace_call` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
+| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision it would get here (the `ssh_hosts.py` docstring); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
@@ -172,6 +173,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
 - `SAFE_COMPOUNDS_WORKTREES=<path>` - override the record of the worktrees each session made (`paths.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record no prompted call, and start no investigation or rule proposer (used by the test suite and `explain.py trace`).
+- `SAFE_COMPOUNDS_REMOTE=1` - judge the command as one that runs on another computer (set by `ssh_hosts.py`).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
@@ -263,7 +265,7 @@ That holds for every kind of rule: an allow, a block, and an entry approvable on
 The forms include the `gh api` or `glab api` call, its field and `--input` spellings, and any first-class subcommand.
 Say in the rule's comment which host or form has no counterpart or stays a prompt, and why.
 
-For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
+For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, then test and open a PR as [Tests](#tests) says.
 
 ### Rule or code
 
@@ -272,12 +274,14 @@ Two differences between the homes settle most cases:
 
 - **Where a refusal goes.**
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`) unless the rule says `"refused": "prompt"`, and a form a `program_forms.py` rule refuses prompts.
-  A form that runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings must always prompt, so a `tool_rules.json` rule that leaves such a form unpassed carries `"refused": "prompt"`.
+  A form that runs a program the hook hasn't judged, deletes, writes a file outside the folders the rule allows, or changes system or account settings must prompt, so a `tool_rules.json` rule that leaves such a form unpassed carries `"refused": "prompt"`.
+  A rule that hands the program it runs to the hook's own judgment, as a wrapper and `ssh` to one of your own computers do, takes the decision the hook gives that program.
   A write outside those folders is on that list because writing to a shell startup or config file changes settings.
   Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule without `"refused"` only approves some forms without a call; the proposed rules land there for that reason.
 - **What the `tool_rules.json` keys can read.**
-  Its keys read a subcommand in first place, a flag by name, and every path argument.
-  A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
+  Its keys read a subcommand in first place, a flag by name, every path argument, and ffmpeg's new output file (`new_file_output`).
+  A program's rule goes in code when its safe forms turn on more than the keys can read (the shape of a positional argument, an option's value, a program text to parse, or a live process lookup) and its other forms should prompt.
+  When its other forms should still reach the AI judge, the rule stays in `tool_rules.json`, and a new key reads the extra form.
 
 ## Architecture
 
@@ -297,7 +301,7 @@ safe_compounds/
   transcript_approvable.json  the shapes it may approve
   session_mgr.py         finds sibling plugins' scripts, above all session-mgr's for background work
   rules.py               per-program rules from tool_rules.json
-  scripts.py             node/python script safety analysis (deny-by-default)
+  scripts.py             node/python/batch script safety analysis (deny-by-default)
   engine.py              the shape engine: judges a program by its spec in specs/
   specs/                 one JSON spec per program the engine judges (git)
   checks.py              the live-state checks a spec entry names
@@ -313,6 +317,7 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
+  ssh_hosts.py           runs the hook again on a command `ssh` sends to one of your own computers
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
@@ -343,10 +348,22 @@ approve ordering, which the Write/Edit path depends on (a temp-named file
 
 ## Tests
 
+The `safe-compounds-test` workflow runs the full suite on every pull request that changes this plugin or any file other than Markdown, and again on `main` after the merge.
+On your own machine, run the test files that cover what you changed, then the example commands for the program your change is about:
+
 ```
 python -m pip install pytest
-python -m pytest plugins/safe-compounds
+python -m pytest <test files for your change>
+python -m pytest plugins/safe-compounds/tests/test_characterization.py -k <program>
 ```
+
+`-k <program>` keeps the example commands whose names contain the program's name, so a change to the `rm` rules runs `-k rm`.
+A change to shared parsing or to the order of decisions has no one program, so leave its example commands to the workflow.
+Run each `pytest` command in one process, which leaves the machine's other cores free.
+
+Then push, open a draft PR, and wait for the `safe-compounds-test` run with `gh pr checks <number> --watch` in the background.
+Fix a failure and push again.
+Ask for review once the run is green.
 
 `tests/corpus_def.py` is the behavior spec: each case carries the decision the
 hook must produce (`expect`). `test_characterization.py` runs the hook as a
@@ -355,7 +372,6 @@ decision; `test_units.py` covers the parsing/classification helpers. Everything
 is hermetic - the autouse fixture in `tests/conftest.py` keeps every test off
 this machine's `~/.claude` files and the AI, with the trusted set pinned (generated from `trust.py` at
 test time, so it can't drift), config from a fixture, temp working dirs.
-The `safe-compounds-test` workflow runs them on every pull request that changes this plugin or any file other than Markdown, and again on `main` after the merge.
 
 ## Requirements
 

@@ -54,7 +54,7 @@ class Stubbed:
         self.real = (bg_session.claude_agents, bg_session.spawn_bg, bg_session.write_receipt,
                      os.environ.get("CLAUDE_CODE_SESSION_ID"))
         bg_session.claude_agents = self.agents if callable(self.agents) else (lambda: self.agents)
-        bg_session.spawn_bg = lambda seed, model, cwd, name, resume=None, scratch_only=False, account=None: (
+        bg_session.spawn_bg = lambda seed, model, cwd, name, resume=None, scratch_only=False, **_: (
             self.spawned.append({"seed": seed, "resume": resume, "scratch_only": scratch_only}) or "deadbeef")
         bg_session.write_receipt = lambda anchor, short_id: short_id
         os.environ["CLAUDE_CODE_SESSION_ID"] = GUID

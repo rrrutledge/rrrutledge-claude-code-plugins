@@ -455,7 +455,7 @@ def validate(raw, programs, exclude=frozenset()):
     reason = _clean_reason(raw.get("reason"))
     proposal = {"program": key, "scope": scope, "reason": reason}
     # A proposal can't set these, so the ones a reviewer set stay.
-    reviewer_keys = ("windows_switches", "refused")
+    reviewer_keys = ("windows_switches", "refused", "new_file_output")
     current = programs[key].get("current_rule") or {}
     if scope in ("none", "needs_checker"):
         return proposal
@@ -477,6 +477,8 @@ def validate(raw, programs, exclude=frozenset()):
         if not rule or None in rule.values() or set(r) - set(rule):
             return None
         rule.update({k: current[k] for k in reviewer_keys if k in current})
+        if "new_file_output" in rule:  # read only under paths_inside_repo
+            rule["paths_inside_repo"] = True
         proposal["rule"] = rule
         proposal["allow"] = [c for c in allow if _approves(proposal, c)]
         proposal["prompt"] = [c for c in prompt if not _approves(proposal, c)]
@@ -542,6 +544,7 @@ A command matches a "rule" when it passes every key the rule has:
 - "subcommands": the first word after the program is one of these
 - "unless_flags": none of these flags is present
 - "paths_inside_repo": every path is inside {ALLOWED_FOLDERS}
+- "new_file_output": under ffmpeg -n, the last argument, a new media file built with only the listed options, may also be in a trusted destination folder
 - "windows_switches", "refused": ignore these
 
 Name a command only when you are sure the program has that flag or subcommand, the rule approves it, and it is dangerous. Write it with generic placeholder names, no path or name of a real person or machine, and no shell operators, quotes, or variables.

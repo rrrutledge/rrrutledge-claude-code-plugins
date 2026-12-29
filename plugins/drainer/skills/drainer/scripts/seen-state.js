@@ -21,7 +21,7 @@
 //   node seen-state.js seen        <runtimeDir> <source> <id>             -> prints yes|no
 //   node seen-state.js record      <runtimeDir> <source> <id> <triage>    -> records (idempotent)
 //   node seen-state.js queue-add   <runtimeDir> <source> <id> <json-file> -> append a captured fyi/junk item to the digest queue
-//   node seen-state.js queue-list  <runtimeDir> [--account NAME | --except NAME...] -> prints the queue as JSON: all of it, one account's items, or the items on none of the named accounts
+//   node seen-state.js queue-list  <runtimeDir>                          -> prints the queue as JSON
 //   node seen-state.js queue-clear <runtimeDir> <id>                     -> removes one item from the queue
 //   node seen-state.js requeue     <runtimeDir> <source> <id>            -> drop the seen key so the item re-enumerates and re-dispatches a fresh worker session
 //   node seen-state.js ack-list    <runtimeDir>                          -> prints the ack ledger as JSON
@@ -149,14 +149,8 @@ function queueAdd(runtimeDir, source, id, item) {
   });
 }
 
-function queueList(runtimeDir, flag, ...names) {
-  const queue = loadQueue(runtimeDir);
-  if (flag === undefined) return queue;
-  if (!['--account', '--except'].includes(flag) || !names.length) {
-    throw new Error('queue-list takes --account NAME or --except NAME...');
-  }
-  const named = e => names.includes((e.item || {}).account);
-  return queue.filter(e => named(e) === (flag === '--account'));
+function queueList(runtimeDir) {
+  return loadQueue(runtimeDir);
 }
 
 function queueClear(runtimeDir, id) {
@@ -221,7 +215,7 @@ if (require.main === module) {
         break;
       }
       case 'queue-list':
-        console.log(JSON.stringify(queueList(...rest), null, 2));
+        console.log(JSON.stringify(queueList(rest[0]), null, 2));
         break;
       case 'queue-clear':
         queueClear(rest[0], rest[1]);

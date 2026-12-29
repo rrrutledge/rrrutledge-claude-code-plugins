@@ -1,6 +1,6 @@
-"""The drainer's headless AI calls: one tool-less `claude -p` call per item, text in and text out. A call for
-an item routed to a named account runs on that account, and any other on the background account when one is
-configured. Callers supply the prompts and read the replies."""
+"""The drainer's headless AI calls: one tool-less `claude -p` call per item, text in and text out, on the
+background account when one is configured. Callers supply the prompts and read the replies. can_serve makes one on a
+named account, to learn whether it can take work."""
 import contextlib
 import glob
 import json
@@ -11,17 +11,14 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
-import usage_limit  # recognises an account refusing a call, and when to retry
-from provider_base import (GENERAL, NO_WINDOW, ONE_SHOT_CACHE_FLAGS, account_names, remove_older_than,
-                           run_subprocess_bounded, slug, write_json_atomic)
+import usage_limit  # recognises the background account refusing a call, and when to retry
+from provider_base import (NO_WINDOW, ONE_SHOT_CACHE_FLAGS, account_names, remove_older_than,
+                           run_subprocess_bounded, write_json_atomic)
 
-BACKOFF_FILE = "background-backoff.json"  # a named account's own file adds its name
-# How long one answer to "can this account serve a call" holds, and how long to wait for it: the caller
-# holds the dispatch lock meanwhile.
-CHECK_EVERY = timedelta(minutes=5)
-CHECK_TIMEOUT = 60
+BACKOFF_FILE = "background-backoff.json"
 PARALLEL_CALLS = 5  # concurrency cap for the per-item calls after the first (cache-priming) one
 CALL_TIMEOUT = 420
+ACCOUNT_CHECK_EVERY = timedelta(minutes=5)  # how long can_serve trusts its last answer
 # Every call is pure text-in / text-out, so it runs with no settings sources and no built-in tools at all,
 # since the tool definitions would otherwise ride in every call's prompt (~14K tokens of an ~18.5K fixed
 # prompt). --tools is variadic: follow it with options (`ask` appends --system-prompt-file), since a
@@ -36,7 +33,7 @@ class Unavailable(Exception):
 
 
 class UsageLimitReached(Unavailable):
-    """The account refused the call outright: it is out of usage, or its login lapsed. Unlike
+    """The account the call ran on refused it outright: it is out of usage, or its login lapsed. Unlike
     any other Unavailable this is not about one item - every further call would be refused too - so
     the batch runner stops launching calls, and `retry_at` says when the account can next serve one."""
 
@@ -49,79 +46,32 @@ class _BreakerSkip(Unavailable):
     """An item whose call was never launched because the breaker tripped earlier in the cycle."""
 
 
-# When an account is out of usage (or its login lapsed) every call on it comes back refused, and
+# When an account is out of usage (or its login lapsed) every call comes back refused, and
 # retrying each held item every cycle only burns the calls that would have succeeded once the account is
 # back. The first refusal in a cycle trips this breaker: the cycle's remaining calls are skipped, and the
 # time the account can next serve a call is persisted so later cycles skip the AI step outright until then
 # (the first call after that time probes whether it is back).
 
 class UsageBreaker:
-    """One account's breaker: the background account's, or the one registered as `account`."""
+    """The background account's breaker, or with `config_dir` the one of the named account in that folder. Its
+    backoff file goes by the folder, so a name pointed at another account starts clean. `account` is what messages
+    call the account."""
 
-    def __init__(self, runtime_dir=None, persist=True, account=GENERAL):
-        root, ext = os.path.splitext(BACKOFF_FILE)
-        self.runtime_dir, self.account = runtime_dir, account
-        self.label = f"the '{account}' account" if account else "background account"
-        self.path = (os.path.join(runtime_dir, f"{root}-{slug(account, 60)}{ext}" if account else BACKOFF_FILE)
-                     if runtime_dir else None)
+    def __init__(self, runtime_dir=None, persist=True, account="background", config_dir=None):
+        self.account = account
+        file = f"{os.path.basename(config_dir).lstrip('.')}-{BACKOFF_FILE}" if config_dir else BACKOFF_FILE
+        self.path = os.path.join(runtime_dir, file) if runtime_dir else None
         self.persist = persist and self.path is not None
         self.tripped = False  # True once the AI step must be skipped this cycle
         self.until = None
-        self.kind = None
-        self.checked = None  # when can_serve last got an answer
-        self._others = {}
-        self._load()
-
-    def _load(self):
-        """Take on the state saved in the breaker's file, when there is any."""
+        self.kind = self.message = None
         try:
             with open(self.path, encoding="utf-8") as f:
                 state = json.load(f)
-            if state.get("until"):
-                self.until, self.kind = datetime.fromisoformat(state["until"]), state.get("kind")
-            if state.get("checked_ts"):
-                self.checked = datetime.fromisoformat(state["checked_ts"])
-        except (OSError, TypeError, ValueError, AttributeError):
+            self.until, self.kind = datetime.fromisoformat(state["until"]), state.get("kind")
+            self.message = state.get("message")
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
             pass
-
-    def for_account(self, account):
-        """The breaker of `account`, one per account for as long as this one lives, so the cycle's steps
-        share it. Its persisted backoff is already checked."""
-        if account == self.account:
-            return self
-        if account not in self._others:
-            self._others[account] = UsageBreaker(self.runtime_dir, self.persist, account)
-            self._others[account].check(datetime.now(timezone.utc))
-        return self._others[account]
-
-    def can_serve(self, config_dir, cwd):
-        """Whether this account can take work now: False while it is backed off, else asked with one tiny
-        call, whose answer holds for CHECK_EVERY. A refusal trips the breaker. A call that fails any other
-        way says nothing about usage, so the work goes ahead.
-
-        Work that opens without an AI call of its own (a Trello card, an item judged earlier) would
-        otherwise launch sessions onto an account that is out of usage."""
-        now = datetime.now(timezone.utc)
-        if self.tripped or self.check(now):
-            return False
-        if self.checked and now - self.checked < CHECK_EVERY:
-            return True
-        try:
-            with _brain_file("Reply with OK.", "usage", self.runtime_dir) as brain_file:
-                ask(self.label, "usage", "OK?", brain_file, "haiku", cwd, config_dir, timeout=CHECK_TIMEOUT)
-        except UsageLimitReached as e:
-            self.trip(e.kind, e.retry_at, str(e))
-            print(f"{e} - its work waits until {local_time_str(e.retry_at)}.")
-            return False
-        except Unavailable as e:
-            print(f"{e} - its work goes ahead.")
-        self._load()
-        if self.check(now):  # another process met a refusal while this call ran; its saved backoff stands
-            return False
-        self.checked = now
-        if self.persist:
-            write_json_atomic(self.path, {"checked_ts": now.isoformat()})
-        return True
 
     def check(self, now):
         """The time a persisted backoff still runs until (and trips the breaker), or None once it has passed."""
@@ -211,22 +161,6 @@ def _brain_file(brain, kind, runtime_dir):
             os.remove(path)
 
 
-def run_by_account(items, account_of, config_dir, breaker, run):
-    """Split `items` by the account `account_of(item)` names and call `run(group, config_dir, breaker)` for
-    each group with that account's own login and breaker. The `config_dir` and `breaker` passed in are the
-    background account's, which general items use. Returns the groups' (results, unavailable_ids) merged."""
-    groups = {}
-    for it in items:
-        groups.setdefault(account_of(it), []).append(it)
-    results, unavailable = {}, set()
-    for account, group in groups.items():
-        login = account_names().get(account) if account else config_dir
-        got, missed = run(group, login, breaker.for_account(account))
-        results.update(got)
-        unavailable |= missed
-    return results, unavailable
-
-
 def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, runtime_dir=None):
     """Run `call(item, brain_file)` for every item against one shared brain, the text `make_brain()` returns.
     Returns (results_by_item_id, unavailable_ids).
@@ -252,7 +186,7 @@ def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, r
 
     def guarded(it, brain_file):
         if breaker.tripped:
-            raise _BreakerSkip(f"{it['_id']}: {breaker.label} backed off")
+            raise _BreakerSkip(f"{it['_id']}: {breaker.account} account backed off")
         return call(it, brain_file)
 
     def settle(it, get):
@@ -263,7 +197,7 @@ def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, r
         except UsageLimitReached as e:
             if not breaker.tripped:
                 breaker.trip(e.kind, e.retry_at, str(e))
-                print(f"{label}: {e} - {breaker.label} backed off until "
+                print(f"{label}: {e} - {breaker.account} account backed off until "
                       f"{local_time_str(e.retry_at)}; skipping this cycle's remaining calls.")
             unavailable.add(it["_id"])
         except Unavailable as e:
@@ -279,3 +213,23 @@ def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, r
                 for fut in as_completed(futures):
                     settle(futures[fut], fut.result)
     return results, unavailable
+
+
+_checked = {}  # an account's backoff file -> when can_serve last asked the account
+
+
+def can_serve(account, runtime_dir):
+    """Whether the account registered under `account` can take work now: False while it is out of usage or signed
+    out. One tiny call finds that out, at most every ACCOUNT_CHECK_EVERY, and a refusal is saved until the account
+    can serve again. A call that fails any other way says nothing about the account, so its work goes ahead."""
+    config_dir = account_names()[account]
+    breaker, now = UsageBreaker(runtime_dir, account=account, config_dir=config_dir), datetime.now(timezone.utc)
+    if breaker.check(now):
+        return False
+    if breaker.path not in _checked or now - _checked[breaker.path] >= ACCOUNT_CHECK_EVERY:
+        run_per_item([{"_id": account}], lambda: "Reply with OK.",
+                     lambda it, brain_file: ask(account, "usage check", "OK?", brain_file, "haiku", None,
+                                                config_dir, timeout=60),
+                     "usage-check", "its work goes ahead", breaker, runtime_dir)
+        _checked[breaker.path] = now
+    return not breaker.tripped

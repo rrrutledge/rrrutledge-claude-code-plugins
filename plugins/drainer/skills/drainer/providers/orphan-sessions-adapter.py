@@ -26,8 +26,7 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (  # noqa: E402
-    NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, orphan_session_name, run_subprocess_bounded,
-    session_account, slug)
+    account_names, bg_session, NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, orphan_session_name, run_subprocess_bounded, slug)
 
 # The scan waits on `claude agents` once per account and on respawn/stop calls of up to 60s each,
 # so its own bounds exceed any short limit; this covers them.
@@ -98,6 +97,7 @@ class Provider(ProviderBase):
                 "started_at": o.get("started_at"),
                 "ended_at": o.get("ended_at"),
                 "waiting": o.get("waiting"),
+                "needsThisComputer": True,  # its history is here; another computer resumes its own
                 # Orders orphans against each other (most recently ended first) and decides
                 # which ones are recent enough to lead the needs-you queue - see order_needs
                 # in run-poller.py.
@@ -117,8 +117,8 @@ class Provider(ProviderBase):
         return f"orphan-{item.get('session_id')}-{stamp}"
 
     def account_for(self, item):
-        """The named account holding the session, since a resume of it stays there."""
-        return session_account(item.get("session_id"))
+        """The named account already holding the session, where its resume stays."""
+        return bg_session.session_account(item["session_id"]) if account_names() else None
 
     def triage_text(self, item):
         """The session's own name, for a mode's check (opening.py): triage never runs on this source."""

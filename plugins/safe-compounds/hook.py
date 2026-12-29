@@ -63,7 +63,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import ai, checks, config, curl_judge, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
+from safe_compounds import ai, checks, config, curl_judge, journal, paths, prompts, scripts, ssh_hosts, transcript_approval  # noqa: E402
 from safe_compounds.approve import (  # noqa: E402
     after_first_writer, files_written_by, find_test_beside_change_block, find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone,
     only_harmless_exports,
@@ -265,14 +265,16 @@ def deny_if_unparseable(command):
         deny(reason)
 
 
-def prepare_segments(judged):
+def prepare_segments(judged, written=None):
     """The non-empty segments of a rewritten command and the trusted set, with
-    the per-command state the segment checks read set from them."""
+    the per-command state the segment checks read set from them. `written` is
+    the command before the rewrite, when that differs."""
     non_empty = [s for s in split_segments(judged, process_substitution=True) if s.strip()]
     set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     set_exports_are_harmless(only_harmless_exports(non_empty))
     set_written_beside(files_written_by(after_first_writer(non_empty)))
     note_lead_segment(non_empty)
+    ssh_hosts.note_feeds(written or judged)
     set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
     paths.record_assigned_vars(non_empty)
     return non_empty, get_trusted()
@@ -286,7 +288,7 @@ def bash_refused(command):
     if unsure:
         return None
     with ai.no_calls():
-        return untrusted_unless_blocked(*prepare_segments(judged))
+        return untrusted_unless_blocked(*prepare_segments(judged, command))
 
 
 def on_permission_request(data):
@@ -335,7 +337,7 @@ def handle_bash(command):
         log_debug("DECISION: Defer (unsure how bash reads a quote, `#`, or `&`)")
         defer('unsure how bash reads a quote, `#`, or `&` in this command')
 
-    non_empty, trusted = prepare_segments(judged)
+    non_empty, trusted = prepare_segments(judged, command)
     if not non_empty:
         allow()  # only comments and separators: nothing runs
 

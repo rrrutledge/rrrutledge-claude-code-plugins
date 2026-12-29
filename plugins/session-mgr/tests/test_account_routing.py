@@ -1,5 +1,5 @@
-"""Tests for named accounts (bg_session.account_names): which account a launch and a resume run on, which
-sessions a named account's session is shown, and a scan that has to read every account.
+"""Tests for named accounts (bg_session.account_names): which account a launch and a resume run on, and which
+sessions a named account's session is shown.
 
 The accounts are fake dirs in a temp dir, and nothing launches.
 Run directly: python plugins/session-mgr/tests/test_account_routing.py
@@ -96,6 +96,11 @@ def launched_on(account=bg_session.GENERAL, session=False, resume=None, seed="x"
     return launches[-1][1] if launches else "nothing launched"
 
 
+def handoff_account():
+    with inside(None):
+        return cli._launch_account(None, TMP)
+
+
 def transcript(config_dir, guid=GUID):
     return os.path.join(config_dir, "projects", "C--repo", guid + ".jsonl")
 
@@ -130,6 +135,7 @@ with open(bg_session.ACCOUNT_NAMES_PATH, "w", encoding="utf-8-sig") as f:
 check("a file saved with a byte-order mark reads the same", bg_session.account_names(), {"acme": WORK})
 hold(WORK)
 for mistake, content in (("bad JSON", '{"acme": "x",}'),
+                         ("something other than names", '["x"]'),
                          ("a missing folder", json.dumps({"acme": os.path.join(TMP, "missing")})),
                          ("the main account's folder", json.dumps({"acme": MAIN}))):
     with open(bg_session.ACCOUNT_NAMES_PATH, "w", encoding="utf-8") as f:
@@ -139,7 +145,9 @@ for mistake, content in (("bad JSON", '{"acme": "x",}'),
             stopped = launched_on(**kwargs)
         except ValueError as e:
             stopped = "account-names" in str(e) and launches == []
-        check(f"a names file with {mistake} stops a {what}", stopped, True)
+        check(f"a names file with {mistake} stops a named {what}", stopped, True)
+    check("  while general work still launches, a general session's handoff included",
+          (launched_on(), handoff_account()), (None, bg_session.GENERAL))
 check("while sessions are still read, on the accounts already known", bg_session.account_config_dirs()[:2], [None, BACKUP])
 check("and leaves the named account's history where it was", os.path.exists(transcript(WORK)), True)
 register(acme=WORK)
@@ -198,21 +206,21 @@ check("on a general account: every session", shown(bg_session.duplicate_check_se
 check("a parent on the same named account is named",
       "handed off from `Write the Acme report`" in bg_session.duplicate_check_section(AGENTS, "w", "acme"), True)
 check("the wake note of a named account's session follows the same rule",
-      shown(bg_session.orphan_wake_note(AGENTS, SHORT)), list(TITLES[3:]))
-check("the wake note of a general session lists every session", shown(bg_session.orphan_wake_note(AGENTS, GUID)),
-      [t for t in TITLES])
+      shown(bg_session.orphan_wake_note(AGENTS, bg_session.session_account(SHORT))), list(TITLES[3:]))
+check("the wake note of a general session lists every session",
+      shown(bg_session.orphan_wake_note(AGENTS, bg_session.session_account(GUID))), list(TITLES))
 
-bg_session.claude_agents = lambda every_account=False: AGENTS
+bg_session.claude_agents = lambda: AGENTS
 
 
-def cli_launch(*flags, session=False):
+def cli_launch(*flags, session=False, cwd=TMP):
     """ensure-session.py on a fresh brief; returns (exit code, the account launched on, the titles its brief lists)."""
     brief = os.path.join(TMP, "brief.md")
     with open(brief, "w", encoding="utf-8") as f:
         f.write("Do it.\n")
     launches.clear()
     with inside(session), contextlib.redirect_stdout(io.StringIO()):
-        code = cli.main(["--brief", brief, "--title", "t", "--model", "m", "--cwd", TMP, "--keep-open", *flags])
+        code = cli.main(["--brief", brief, "--title", "t", "--model", "m", "--cwd", cwd, "--keep-open", *flags])
     with open(brief, encoding="utf-8") as f:
         return code, launches[-1][1] if launches else "nothing launched", shown(f.read())
 
@@ -220,23 +228,22 @@ def cli_launch(*flags, session=False):
 check("--account NAME launches there, with that account's titles", cli_launch("--account", "acme"),
       (0, WORK, list(TITLES[3:])))
 check("a handoff from inside the named account stays there", cli_launch(session=WORK), (0, WORK, list(TITLES[3:])))
-check("--account \"\" from inside it runs on the general account", cli_launch("--account", "", session=WORK)[:2], (0, None))
+check("--account general from inside it runs on the general account",
+      cli_launch("--account", "general", session=WORK)[:2], (0, None))
+plugin_repo = os.path.join(TMP, "clone", ".claude", "worktrees", "fix")
+os.makedirs(os.path.join(plugin_repo, "plugins", "session-mgr", ".claude-plugin"))
+os.makedirs(os.path.join(plugin_repo, "docs"))
+write_json(os.path.join(plugin_repo, "plugins", "session-mgr", ".claude-plugin", "plugin.json"), {})
+for cwd in (plugin_repo, os.path.join(plugin_repo, "docs")):
+    check("a handoff from inside it into a checkout of the plugins repo is general",
+          cli_launch(session=WORK, cwd=cwd)[:2], (0, None))
+check("unless it names the account", cli_launch("--account", "acme", session=WORK, cwd=plugin_repo)[:2], (0, WORK))
 check("a handoff from inside a general session is general", cli_launch(session=BACKUP)[:2], (0, None))
 check("any other launch is general", cli_launch(), (0, None, list(TITLES)))
 launches.clear()
 with contextlib.redirect_stdout(io.StringIO()):
     code = cli.main(["--resume", GUID, "--cwd", TMP, "--account", "acme"])
 check("--account with --resume is refused", (code, launches), (1, []))
-
-print("\na scan that has to read every account")
-importlib.reload(bg_session)
-bg_session.account_config_dirs = lambda: [None, WORK]
-bg_session.list_agents = lambda d: listings.get(d, [])
-listings.update({None: [{"sessionId": "p", "pid": 1}], WORK: None})
-check("the default keeps what it can read", len(bg_session.claude_agents() or []), 1)
-check("every_account fails when one list does", bg_session.claude_agents(every_account=True), None)
-listings[WORK] = [{"sessionId": "w", "pid": 2}]
-check("and reads them all when each list does", len(bg_session.claude_agents(every_account=True)), 2)
 
 print("\nFAILED: " + ", ".join(failures) if failures else "\nAll passed.")
 sys.exit(1 if failures else 0)

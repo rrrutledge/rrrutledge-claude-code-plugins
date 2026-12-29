@@ -16,17 +16,17 @@ import json
 import os
 import re
 
-from . import procs
+from . import procs, ssh_hosts
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, one_place,
-    path_under, system_temp_roots,
+    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, on_another_computer, one_place,
+    path_under, session_wrote_these_bytes, system_temp_roots,
 )
 from .process_prompt import _claude_dir
-from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
+from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
 
 
@@ -152,10 +152,27 @@ def _is_own_worktree_tmp(target, leads):
             and _temp_delete_ok(target, leads))
 
 
+def _only_reads_and_rms():
+    """True when every segment of the command only reads
+    (approve._writes_no_file) or is a plain rm, so each file an rm names holds
+    what the hook read until that rm deletes it. Git counts as writing, since
+    a repo hook can rewrite any file. Position doesn't count:
+    segments aren't listed in the order they run (a `<(...)` body comes last),
+    and a pipeline runs its sides at once."""
+    from .approve import _writes_no_file  # late: approve imports this module
+    return all(words and words[0] != 'git' and (words[0] == 'rm' or _writes_no_file(words))
+               for words in (literal_words(strip_redirections(s) or '') for s in _segments))
+
+
 def _rm_ok(args):
     """Delete only inside _deletable, or, with no flag but -f or -v (or
     --force, --verbose; without -r rm removes no folder), inside a folder whose
-    deletes can be undone (paths.is_in_recoverable_delete_dir). A protected
+    deletes can be undone (paths.is_in_recoverable_delete_dir). With those
+    flags, a file anywhere also passes, named without a wildcard, when it
+    holds exactly what this session's Write put there
+    (paths.session_wrote_these_bytes) and nothing in the command could change
+    it first (_only_reads_and_rms), since the hook reads it before the command
+    runs. A protected
     root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. The exception is
     the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
@@ -165,6 +182,10 @@ def _rm_ok(args):
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
     (is_program_form_safe).
 
+    On another computer (paths.on_another_computer) `rm` passes only with no flag
+    but -f or -v (or --force, --verbose), since the repos a folder there holds
+    can't be read.
+
     A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
     --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
     variable bash would expand has already been expanded or has prompted."""
@@ -173,9 +194,13 @@ def _rm_ok(args):
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
         return False
     no_recurse = all(name in _RM_NO_RECURSE_FLAGS for name, _ in opts)
+    if on_another_computer() and not no_recurse:
+        return False
     # `rm` as a word of its own, so a flag such as `--rm` doesn't count.
     leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
     for target in targets:
+        named_one = no_recurse and not any(mark in target for mark in _WILDCARD_MARKS)
+        written = target
         if any(mark in target for mark in _WILDCARD_MARKS):
             if not no_recurse:
                 return False
@@ -187,7 +212,8 @@ def _rm_ok(args):
             target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
-        if not (_deletable(target, leads) or (no_recurse and is_in_recoverable_delete_dir(target))):
+        if not (_deletable(target, leads) or (no_recurse and is_in_recoverable_delete_dir(target))
+                or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
         named = [parts, *(re.split(r'[\\/]+', place.lower()) for place in final_places(target, keep_last=True))]
@@ -520,8 +546,9 @@ def _kill_ok(args):
 def _is_own_bash_pid(target):
     if not target.isdigit():
         return False
-    windows_pid = procs.windows_pid_for_bash_pid(int(target))
-    return windows_pid is not None and procs.is_own_descendant(windows_pid)
+    table = procs.git_bash_processes()
+    entry = table.get(int(target))
+    return entry is not None and procs.is_own_descendant(entry[1], bash_table=table)
 
 
 # -------------------------------------------------------------- fsutil --------
@@ -713,7 +740,8 @@ _CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
-#                                           (an update from a `trusted_marketplaces` marketplace is approved)
+#                                           (an install or update from a `trusted_marketplaces`
+#                                           marketplace is approved)
 #   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #                                           (the exact `daemon stop --help|-h` is approved, below)
@@ -746,17 +774,19 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
 
 
-def plugin_update_target(args):
-    """The marketplace a `claude` call updates from, given its words after the program: `plugin
-    marketplace update <name>`, or `plugin update <plugin>@<name>` with an optional `--scope`/`-s`, each
-    with an optional `--json`. None for any other call, so one with no name, or with a flag such as
-    `--yes` or `--accept-command` that accepts a marketplace's own install command, is not an update
-    this reads."""
+def plugin_marketplace_call(args):
+    """(subcommand, marketplace) for a `claude` call that installs or updates from a named marketplace,
+    given its words after the program: `plugin marketplace update <name>`, or `plugin install|i|update
+    <plugin>@<name>` with an optional `--scope`/`-s`, each with an optional `--json`. The subcommand is
+    `'marketplace update'`, `'install'` (for `i` too) or `'update'`. None for any other call, so one
+    with no name, or with a flag such as `--yes` or `--accept-command` that accepts a marketplace's own
+    install command, is not one this reads."""
     if args[:1] not in (['plugin'], ['plugins']):
         return None
     if args[1:3] == ['marketplace', 'update']:
-        rest, valued = args[3:], ()
-    elif args[1:2] == ['update']:
+        subcommand, rest, valued = 'marketplace update', args[3:], ()
+    elif args[1:2] in (['install'], ['i'], ['update']):
+        subcommand = 'update' if args[1] == 'update' else 'install'
         rest, valued = args[2:], ('-s', '--scope')
     else:
         return None
@@ -772,9 +802,8 @@ def plugin_update_target(args):
             names.append(word)
     if len(names) != 1:
         return None
-    if not valued:
-        return names[0]
-    return names[0].partition('@')[2] or None
+    marketplace = names[0].partition('@')[2] if valued else names[0]
+    return (subcommand, marketplace) if marketplace else None
 
 
 _CLAUDE_JOB_ID = re.compile(r'[0-9a-f]{8}')
@@ -782,16 +811,17 @@ _CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
 
 
 _lead_words = []
-_later_segments = []
+_segments = []
 
 
 def note_lead_segment(segments):
     """Hold the words of the command's first segment, the one call that runs on
-    the files as the hook reads them, and the segments after it."""
-    global _lead_words, _later_segments
-    first = segments[0] if segments else ''
+    the files as the hook reads them, and every segment. On another computer no
+    call does, so none leads."""
+    global _lead_words, _segments
+    _segments = list(segments)
+    first = segments[0] if segments and not on_another_computer() else ''
     _lead_words = bash_words((strip_redirections(first) or '').strip()) or []
-    _later_segments = list(segments[1:])
 
 
 def _leads_command(program, args, once, after_sleeps=False):
@@ -801,7 +831,7 @@ def _leads_command(program, args, once, after_sleeps=False):
     as it is for the program name, and a segment whose words can't be read is
     searched as written. With `after_sleeps`, `sleep` segments of plain times
     may come first, since they print nothing and change nothing."""
-    words, later = _lead_words, _later_segments
+    words, later = _lead_words, _segments[1:]
     while (after_sleeps and later and words[:1] == ['sleep']
            and all(re.fullmatch(r'[0-9]+[smhd]?', time) for time in words[1:])):
         words, later = bash_words((strip_redirections(later[0]) or '').strip()) or [], later[1:]
@@ -865,7 +895,8 @@ def _claude_ok(args):
     or settings file. `enforce.py` blocks some session-starting forms before this
     rule sees them."""
     trusted = get_config().get('trusted_marketplaces')
-    if isinstance(trusted, list) and plugin_update_target(args) in trusted:
+    call = plugin_marketplace_call(args)
+    if isinstance(trusted, list) and call and call[1] in trusted:
         return True
     if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
         # An earlier segment could put a file in the worktree after this check.
@@ -972,7 +1003,7 @@ def _ssh_option_ok(name, value):
 
 
 def _ssh_ok(args):
-    """Approve `ssh [options] [user@]host <report>`, and `ssh -V`.
+    """Approve `ssh -V`, and `ssh [options] [user@]host <remote command>`.
 
     The options that pass shape how the connection is made: the switches in
     `_SSH_SWITCHES`, `-i` naming a local file, `-p`, and the `-o` settings in
@@ -985,6 +1016,10 @@ def _ssh_ok(args):
     `-E` writes a file; `-t` opens a terminal; `-b`, `-B`, `-c`, `-e`, `-g`,
     `-G`, `-m`, `-P`, `-Q` and `-y` are unneeded for a report, as is `-l`
     beside `user@host`.
+
+    On one of the user's own computers, named in the `trusted_ssh_hosts` config,
+    ssh_hosts.py judges the remote command and its stdin. On any other host the
+    remote command is a report, and ssh gets no stdin:
 
     ssh sends whatever it reads on stdin to the host, so only `sleep` segments
     may come before the ssh call on the command line, and no later segment may
@@ -1002,8 +1037,6 @@ def _ssh_ok(args):
     ~/.ssh/config still applies, as your own setting."""
     if args == ['-V']:
         return True
-    if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
-        return False
     opts, operands = split_options(args, {'-i', '-o', '-p'}, options_first=True)
     if not all(_ssh_option_ok(name, value) for name, value in opts):
         return False
@@ -1012,6 +1045,10 @@ def _ssh_ok(args):
     if not re.fullmatch(f'(?:{_SSH_NAME}@)?{_SSH_NAME}', operands[0]):
         return False
     remote = ' '.join(operands[1:])
+    if ssh_hosts.is_own(operands[0]):
+        return ssh_hosts.is_remote_command_ok(remote)
+    if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
+        return False
     if not re.fullmatch(r'[A-Za-z0-9 ;&|-]+', remote):
         return False
     for part in re.split(r';|&&|\|\|', remote):

@@ -63,6 +63,7 @@ This holds for PR branches and plan branches alike.
 He reviews just that round's diff instead of re-reading the whole PR each time.
 So an open PR gets another pushed commit only in response to one of his turns: a message he types, an answer he picks in a question dialog, or a comment or review he leaves on the PR.
 The one other commit is the base-branch merge made while shipping the PR.
+A question that has him choose how the PR treats a group of things follows the rule on describing the group in `design-review`'s "How to run it".
 Anything that comes up in your own turn - a slip you spot, a late fact from another session, a build you broke - stays local: the reply says what it changes, that it isn't on the PR yet, that `ship it` includes it, and that the Merge button leaves it out.
 It goes out as part of the round his next turn starts, squashed with that round's work, or re-committed with `git commit --amend --no-edit` when there is none.
 When he says ship it, re-commit a held commit that way, push it, then run the `ship-plugin` skill.

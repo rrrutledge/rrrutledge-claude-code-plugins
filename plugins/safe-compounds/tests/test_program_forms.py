@@ -19,7 +19,7 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
     monkeypatch.chdir(root)
     monkeypatch.setattr(paths, '_ALLOWED_EDIT_DIRS', {str(tmp_path / 'granted')})
-    monkeypatch.setattr(procs, 'windows_pid_for_bash_pid', lambda pid: None)
+    monkeypatch.setattr(procs, 'git_bash_processes', dict)
     set_config()
     return root
 
@@ -283,8 +283,8 @@ def test_rule_holds_when_settings_trust_the_name(monkeypatch):
 
 
 def test_kill_approves_a_bash_pid_only_when_its_windows_process_is_ours(monkeypatch):
-    monkeypatch.setattr(procs, 'windows_pid_for_bash_pid', lambda pid: {1234: 51234, 99: 50099}.get(pid))
-    monkeypatch.setattr(procs, 'is_own_descendant', lambda pid: pid == 51234)
+    monkeypatch.setattr(procs, 'git_bash_processes', lambda: {1234: (1, 51234), 99: (1, 50099)})
+    monkeypatch.setattr(procs, 'is_own_descendant', lambda pid, **kwargs: pid == 51234)
     assert program_forms.is_program_form_safe('kill', 'kill -9 1234') is True
     assert program_forms.is_program_form_safe('kill', 'kill 1234 %1') is True
     assert program_forms.is_program_form_safe('kill', 'kill 1234 99') is False
@@ -458,8 +458,18 @@ def test_inheritance_e_undoes_the_approved_icacls_change(tmp_path):
     ('claude plugin update tool@listed --accept-command abc', False),
     ('claude plugin update tool@listed other@other', False),
     ('claude plugin marketplace add listed', False),
-    ('claude plugin install tool@listed', False),
+    ('claude plugin install tool@listed', True),
+    ('claude plugin i tool@listed -s user --json', True),
+    ('claude plugins install tool@listed --scope=project', True),
+    ('claude plugin install tool', False),
+    ('claude plugin install tool@other', False),
+    ('claude plugin install tool@listed other@other', False),
+    ('claude plugin install tool@listed -y', False),
+    ('claude plugin install tool@listed --accept-command abc', False),
+    ('claude plugin install tool@listed --config key=value', False),
+    ('claude plugin install tool@listed --marketplace owner/repo', False),
+    ('claude plugin uninstall tool@listed', False),
 ])
-def test_claude_update_of_a_trusted_marketplace(command, ok, monkeypatch):
+def test_claude_install_or_update_from_a_trusted_marketplace(command, ok, monkeypatch):
     monkeypatch.setattr(program_forms, 'get_config', lambda: {'trusted_marketplaces': ['listed']})
     assert program_forms._claude_ok(command.split()[1:]) is ok

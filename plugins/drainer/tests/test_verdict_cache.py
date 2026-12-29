@@ -24,8 +24,6 @@ poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
 import headless  # noqa: E402
 
-poller.bg_session.ACCOUNT_NAMES_PATH = ""  # never this machine's own named accounts
-
 failures = []
 
 

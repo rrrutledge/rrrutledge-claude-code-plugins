@@ -60,12 +60,11 @@ def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returnco
         return subprocess.CompletedProcess(args, returncode, stdout, stderr)
 
     saved_attrs = {name: getattr(bg_session, name) for name in (
-        "run_bounded", "_user_env", "_user_env_all", "DEFAULT_CONFIG_DIR", "ACCOUNTS_PATH", "ACCOUNT_NAMES_PATH", "claude_agents",
+        "run_bounded", "_user_env", "_user_env_all", "DEFAULT_CONFIG_DIR", "ACCOUNTS_PATH", "claude_agents",
         "REGISTRY_PATH", "PAUSED_PATH", "stop_session", "list_agents", "_carry_history")}
     bg_session.PAUSED_PATH = os.path.join(tmp, "paused.json")
     bg_session.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
     bg_session.ACCOUNTS_PATH = os.path.join(tmp, "accounts.json")
-    bg_session.ACCOUNT_NAMES_PATH = os.path.join(tmp, "account-names.json")
     with open(bg_session.ACCOUNTS_PATH, "w", encoding="utf-8") as f:
         json.dump([backup_dir], f)
     saved_env = {k: os.environ.get(k) for k in (*bg_session._SESSION_ENV, "CLAUDE_CONFIG_DIR")}
