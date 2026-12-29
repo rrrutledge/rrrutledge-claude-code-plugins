@@ -747,18 +747,18 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
 
 
-def plugin_update_target(args):
-    """The marketplace a `claude` call updates from, given its words after the program: `plugin
-    marketplace update <name>`, or `plugin update <plugin>@<name>` with an optional `--scope`/`-s`, each
-    with an optional `--json`. None for any other call, so one with no name, or with a flag such as
-    `--yes` or `--accept-command` that accepts a marketplace's own install command, is not an update
-    this reads."""
+def plugin_marketplace_call(args):
+    """(subcommand, marketplace) for a `claude` call that updates from a named marketplace, given
+    its words after the program: `plugin marketplace update <name>`, or `plugin update <plugin>@<name>`
+    with an optional `--scope`/`-s`, each with an optional `--json`. The subcommand is `'marketplace
+    update'` or `'update'`. None for any other call, so one with no name, or with a flag such as `--yes`
+    or `--accept-command` that accepts a marketplace's own install command, is not one this reads."""
     if args[:1] not in (['plugin'], ['plugins']):
         return None
     if args[1:3] == ['marketplace', 'update']:
-        rest, valued = args[3:], ()
+        subcommand, rest, valued = 'marketplace update', args[3:], ()
     elif args[1:2] == ['update']:
-        rest, valued = args[2:], ('-s', '--scope')
+        subcommand, rest, valued = 'update', args[2:], ('-s', '--scope')
     else:
         return None
     names = []
@@ -773,9 +773,8 @@ def plugin_update_target(args):
             names.append(word)
     if len(names) != 1:
         return None
-    if not valued:
-        return names[0]
-    return names[0].partition('@')[2] or None
+    marketplace = names[0].partition('@')[2] if valued else names[0]
+    return (subcommand, marketplace) if marketplace else None
 
 
 _CLAUDE_JOB_ID = re.compile(r'[0-9a-f]{8}')
@@ -866,7 +865,8 @@ def _claude_ok(args):
     or settings file. `enforce.py` blocks some session-starting forms before this
     rule sees them."""
     trusted = get_config().get('trusted_marketplaces')
-    if isinstance(trusted, list) and plugin_update_target(args) in trusted:
+    call = plugin_marketplace_call(args)
+    if isinstance(trusted, list) and call and call[1] in trusted:
         return True
     if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
         # An earlier segment could put a file in the worktree after this check.
