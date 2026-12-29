@@ -48,7 +48,7 @@ from pathlib import Path
 
 import drainer_config
 from drainer_config import provider_search_dirs, read_config
-from provider_base import ProviderBase, find_skill_script, load_providers
+from provider_base import ProviderBase, config_path, find_skill_script, load_providers
 
 DAYS = 14
 CARDS_WITH_COMMENTS = 5
@@ -401,7 +401,7 @@ def main(argv=None):
     ]
     others = len(sources)
 
-    config = os.path.join(args.repo, ".claude", "drainer.local.md")
+    config = config_path(args.repo)
     cfg, no_records = None, None
     try:
         if os.path.isfile(config):
