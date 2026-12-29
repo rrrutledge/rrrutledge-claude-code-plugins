@@ -21,7 +21,7 @@ So is an entry in a table, list, or rule set the diff adds that files something 
 So is a name the code coins, per **A name that differs from common use** in the design-reviewer prompt: name the common term.
 So is a test or a CI job the diff adds that departs from **The proof** in step 1 of the `SKILL.md` beside the design-reviewer prompt: read the diff of the repo's CI config files for this one too, and name the test or job and the fix **The proof** calls for.
 So is a diff that both rearranges existing code and adds behavior, the second PR of a stack included, per **Refactor and behavior in one PR** in the design-reviewer prompt: name the files and functions that move to the refactor PR, and give their line count as the lines saved.
-When no note was given, or the note gives no rough size, sketch the smallest change the way Step 1 of the design-reviewer prompt does, and measure the diff's net lines added against that sketch.
+When no note was given, or the note gives no rough size, sketch the change the way Step 1 of the design-reviewer prompt does, and measure the diff's net lines added against that sketch.
 
 ## Check 2 - every added line is used
 

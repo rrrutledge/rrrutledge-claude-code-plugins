@@ -26,7 +26,7 @@ The same holds for sorting things into groups: a thing joins a group on what the
 The three choose among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
 Where his words agree to something a session proposed before any design review, they ask for the result the proposal was meant to bring; the way the proposal gets there is the session's inference, and the sketch picks its own.
 
-Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
+Then write the change that does what Russell's words ask, less whatever the rules at the end of this step trade away, the smallest of those that leave the person the fewest steps, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop.
 When the problem he names is a failure whose cause is known, the sketch removes that cause on every one of those paths and has the code confirm that the operation that was failing produced its result; otherwise the problem itself is gone from each one.
 The same symptom from any other cause is a separate problem: the sketch names it in one sentence and leaves it open, and a guard against it joins only when Russell's own words, told apart from a brief's by **A constraint Russell never stated** in Step 2, ask for one.
@@ -36,14 +36,18 @@ When the change needs the same edit in several places that each hold their own c
 Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
+The design leaves the person as few steps as possible, even when that takes more code.
 Each step of the work, one-time setup and every recurring run included, belongs to a script or the running session when the repo's tools or the installed skills can do it.
-Russell's steps are the ones only he can do: a choice that is his, a gate only he can clear, and an act his global `CLAUDE.md` reserves for him.
+A person's steps are the ones only they can do: a choice or content that is theirs, a gate only they can clear, and, for Russell, an act his global `CLAUDE.md` reserves for him.
+The steps of the work include each act of using what the change makes, whoever uses it, and the same test sorts each act into the person's or the code's.
+The sketch walks through the whole task act by act, from the screen or prompt as it first appears to the person, before they have touched it, to the finished task, and keeps the acts that are the person's steps, joined into the fewest acts that still leave each of those steps in their hands.
+An act that only gets the interface ready for their next one belongs to the code, which does it as part of a step that is theirs.
 The new code decides from the result a decision is about, read from its one source, before anything about how that result comes about, whether a record of the process or the form of the input that leads to it.
 Each check, and the concept it is named and explained by, is that result, so every route to one result gets one answer.
 Where more than one result is possible, the code gets each one from that source and decides on them all.
 A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
 Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
-Size is compared only between designs that decide from the result.
+Size is compared only between designs that decide from the result and leave the person equally few steps.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
@@ -80,7 +84,7 @@ A report, digest, or review list of what the automation did on its own, for Russ
 
 Read the note, then report each of these:
 
-- **A bigger design.** The note's design is several times your sketch's size, or adds stored state other than a value Step 1 says to save, refs, files, config, tracking, a report for Russell to read, a model call, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
+- **A bigger design.** The note's design is several times your sketch's size, where Step 1's rule on which designs compare on size lets the two be compared, or adds stored state other than a value Step 1 says to save, refs, files, config, tracking, a report for Russell to read, a model call, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
   Name your sketch and the lines it saves.
 - **A constraint Russell never stated.** A requirement that is the session's inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
   A requirement the note sources to a brief, handoff, plan, or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
@@ -115,9 +119,10 @@ Read the note, then report each of these:
   Name the module, what it reaches for or knows, and the caller or deciding module that takes it over.
 - **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
   Name the cases you foresee, the pattern they share, and where the next one is added.
-- **A session's step left to Russell.** The design, or an instruction it writes, gives Russell a step outside the ones Step 1 says are his.
-  Read the current text of the skill that owns the site or tool before accepting the note's reason that he has to do it.
-  Name the step and the skill or script that does it.
+- **A step left to the person.** The design, or an instruction it writes, gives Russell, or whoever uses what the change makes, a step outside the ones Step 1 says are theirs, or more steps than your sketch does.
+  Check each act in the walk the Output section asks for, the acts the interface already asked for before the change included, and check the note's list of steps against that walk.
+  Read the current text of the skill that owns the site or tool before accepting the note's reason that the person has to do a step.
+  Name the step and the skill, script, or code that does it.
 - **An unknown filed as known.** An entry's own name, or the rule that puts it there, says the data doesn't show what the thing is, and the design files it in a group that says what it is, against Step 1's rule on sorting things into groups.
   Go through every entry of each table, list, and rule set the design adds or carries over, approved ones included, since Russell's approval of a whole result settles the entries his words name.
   Name the entry, the group, and the place for open cases it moves to.
@@ -148,5 +153,6 @@ When your sketch turns out bigger than the note's design, by Step 1's rule on wh
 
 ## Output
 
-Your sketch, in a few sentences with its net line count, then one entry per finding.
-When Step 2 gives no finding, reply `CLEAN` after the sketch.
+Your sketch, in a few sentences with its net line count.
+Then, when a person uses what the change makes, Step 1's walk through the task as the note's design would have it: a numbered list of every act, read from the code that draws the screen and takes the input, each marked as the person's step or as one the code should take.
+Then one entry per finding, or `CLEAN` when Step 2 gives none.
