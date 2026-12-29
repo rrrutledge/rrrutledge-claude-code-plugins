@@ -144,7 +144,7 @@ poller.claude_agents = lambda: [
     {"kind": "background", "id": "deadbeef", "sessionId": "deadbeef-1111-2222-3333-444444444444"},  # no pid
 ]
 try:
-    live = poller.live_session_ids()
+    live = poller.live_session_ids(poller.claude_agents())
 finally:
     poller.claude_agents = real_agents
 check("full-guid and short-id receipts both held; the pid-less session released",

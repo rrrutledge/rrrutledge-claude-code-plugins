@@ -90,7 +90,7 @@ def fake_spawn(iid, json_file, repo, rt_, model, local, config, it, batch=(), ti
 
 poller.spawn_worker = fake_spawn
 agents_scan = []
-poller._claude_agents = lambda: agents_scan
+poller._claude_agents = lambda rt: agents_scan
 # session-mgr's answer to who holds each conversation, as `hold` below sets it up.
 conv_holders = {}
 poller.work_holders = lambda prefix, agents: {poller.WORK_PREFIX + k: v for k, v in conv_holders.items()}
