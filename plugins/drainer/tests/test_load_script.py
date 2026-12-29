@@ -34,6 +34,13 @@ check("replacing an existing name works", refused(judging, "judge_items"), False
 check("the replacement took", judging.judge_items, None)
 check("a second load is guarded too", refused(load_poller("run_poller_again"), "judge_items"), True)
 
+own = load_poller("run_poller_own", own=("sessions", "reconcile"))
+check("a copy shares a module by default", load_poller("run_poller_shared").sessions is poller.sessions, True)
+check("an `own` module is the copy's alone", own.sessions is poller.sessions, False)
+check("the copy's own modules use each other", own.reconcile.sessions is own.sessions, True)
+check("an `own` module is guarded", refused(own.sessions, "no_such_name"), True)
+check("the shared module is left in place", load_poller("run_poller_after").sessions is poller.sessions, True)
+
 if failures:
     raise SystemExit(f"{len(failures)} check(s) failed")
 print("all passed")

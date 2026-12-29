@@ -20,6 +20,7 @@ SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import sessions  # noqa: E402
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
 import provider_base  # noqa: E402
@@ -67,10 +68,10 @@ class Provider(provider_base.ProviderBase):
 
 
 seen = {}
-poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
-poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
-poller._claude_agents = lambda rt: []
-poller.work_holders = lambda prefix, agents: {}
+sessions.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
+provider_base.load_seen = lambda rt_, source: dict(seen.get(source, {}))
+sessions.all_agents = lambda rt: []
+sessions.work_holders = lambda prefix, agents: {}
 
 # The fake launch: how long each takes, what each returns, and what the pass handed it.
 delay = [0.0]
@@ -175,9 +176,9 @@ check("the other launched and recorded", sorted(seen.get("sheet", {})), ["fine"]
 check("the raising one stays pending", ids(pending.load_all(rt)), ["boom"])
 
 print("\ndispatch_pass: a hand-over among the launches is recorded as handed, and takes no slot")
-real_open, real_live = poller.open_conversations, poller.live_session_ids
-poller.open_conversations = lambda rt, agents: {"sheet|live": ("guid-live", "live")}
-poller.live_session_ids = lambda agents: {"guid-live"}
+real_open, real_live = sessions.open_conversations, sessions.live_session_ids
+sessions.open_conversations = lambda rt, agents: {"sheet|live": ("guid-live", "live")}
+sessions.live_session_ids = lambda agents: {"guid-live"}
 try:
     rt, cfg = setup([item("fwd", "sheet|live", "max"), item("new1", None, "ned")], target=1)
     outcome["fwd"] = poller.HANDED
@@ -207,7 +208,7 @@ try:
     poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
     check("two handed to fill the holder, two held at the cap", len(pending.load_all(rt)), 2)
 finally:
-    poller.open_conversations, poller.live_session_ids = real_open, real_live
+    sessions.open_conversations, sessions.live_session_ids = real_open, real_live
 
 print("\ndispatch_pass: an item whose capture fails is skipped, and the rest of the pass launches")
 
@@ -317,15 +318,15 @@ try:
 
     # Once the scan lists the slow launch's session by name, its slot counts once, from the scan.
     slow_title = poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]["slow"]["title"]
-    real_agents = poller._claude_agents
-    poller._claude_agents = lambda rt: [{"name": slow_title, "pid": 1, "sessionId": "g-slow", "status": "busy"}]
+    real_agents = sessions.all_agents
+    sessions.all_agents = lambda rt: [{"name": slow_title, "pid": 1, "sessionId": "g-slow", "status": "busy"}]
     pending.put(rt, item("n3", None, "zak"))
     launched.clear()
     t0 = time.monotonic()
     try:
         poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
     finally:
-        poller._claude_agents = real_agents
+        sessions.all_agents = real_agents
     check("a listed launch takes no second slot", sorted(e[0] for e in launched), ["n2", "n3"])
     check("a pass's own quick launches don't make it wait for the leftover", time.monotonic() - t0 < 5, True)
 

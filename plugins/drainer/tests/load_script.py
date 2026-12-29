@@ -27,12 +27,23 @@ def _is_drainer_script(module):
     return bool(path) and os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(SCRIPTS)
 
 
-def load_poller(name="run_poller"):
-    """A fresh copy of run-poller.py as a module called `name`. The modules it imports are shared."""
-    spec = importlib.util.spec_from_file_location(name, os.path.join(SCRIPTS, "run-poller.py"))
-    poller = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(poller)
-    for module in [poller, *sys.modules.values()]:
-        if _is_drainer_script(module):
-            module.__class__ = _NoNewNames
+def load_poller(name="run_poller", own=()):
+    """A fresh copy of run-poller.py as a module called `name`.
+
+    The modules it imports are shared between copies, apart from those named in `own`: the copy gets its
+    own instance of each, so a test can fake one copy's without touching another's. An `own` module that
+    imports another one gets that copy's instance when both are named."""
+    shared = {m: sys.modules.pop(m, None) for m in own}
+    try:
+        spec = importlib.util.spec_from_file_location(name, os.path.join(SCRIPTS, "run-poller.py"))
+        poller = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(poller)
+        for module in [poller, *sys.modules.values()]:
+            if _is_drainer_script(module):
+                module.__class__ = _NoNewNames
+    finally:
+        for m, module in shared.items():
+            sys.modules.pop(m, None)
+            if module:
+                sys.modules[m] = module
     return poller

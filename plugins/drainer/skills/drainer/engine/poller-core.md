@@ -2,7 +2,7 @@
 
 The drainer runs as **the poller**: one long-running process that holds each source at **zero un-started actionable items**.
 Its feed cycle finds and judges new items, and its dispatch loop opens workers for them (see "How the poller runs" below).
-Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/judging.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
+Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/judging.py`, `scripts/sessions.py`, `scripts/reconcile.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
 This doc is the *contract*: what the script does and where AI is (and isn't) used.
 Every other drainer file that describes the poller points here.
 
@@ -265,7 +265,7 @@ When the conversation's worker handed its work to another session, the item wait
 When the conversation's worker launched in the last few minutes and may not take a message yet, the item waits unrecorded on the pending list too.
 Each provider names the conversation (`conversation_key()`), and each worker's launch names that conversation to session-mgr as its work.
 session-mgr keeps the record of which session holds which work and answers who holds a conversation now, following resumes and handoffs (`bg_session.work_holders`).
-The drainer's hold policy lives in `run-poller.py` (`open_conversations`, `conversation_route`, and `routed` in its dispatch).
+The drainer's hold policy lives in `sessions.py` (`open_conversations`, `conversation_route`) and in `routed` in `run-poller.py`'s dispatch.
 The hand-over itself is session-mgr's too: an item routed to a live worker launches with a note, which goes to that worker, and a note that can't be delivered launches the item's own worker (`bg_session.ensure_session` documents both), so the worst case is a duplicate.
 
 **A batch launches as one worker.**

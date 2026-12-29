@@ -15,6 +15,8 @@ SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import provider_base  # noqa: E402
+import sessions  # noqa: E402
 import judging  # noqa: E402
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
@@ -141,14 +143,14 @@ class Provider(ProviderBase):
 
 seen = {}
 launched = []
-poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
-poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
+sessions.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
+provider_base.load_seen = lambda rt_, source: dict(seen.get(source, {}))
 poller.spawn_worker = lambda iid, *a, **k: launched.append(iid) or True
 poller._stamp_item_fields = lambda *a, **k: None
-poller.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
+sessions.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
 poller._worker_title = lambda iid, jf: iid
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
-poller._claude_agents = lambda rt: agents_scan
+sessions.all_agents = lambda rt: agents_scan
 
 
 def setup(entries):
