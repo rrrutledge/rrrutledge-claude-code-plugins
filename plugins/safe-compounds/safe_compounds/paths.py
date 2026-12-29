@@ -225,8 +225,16 @@ def is_in_git_repo(path):
         return False
 
 
+def on_another_computer():
+    """True when the command being judged runs on another computer over ssh
+    (ssh_hosts.py lists the proofs that then fail)."""
+    return os.environ.get('SAFE_COMPOUNDS_REMOTE') == '1'
+
+
 def is_path_within_cwd(path, keep_last=False):
     """True if `path` is within (or equal to) CLAUDE_CWD."""
+    if on_another_computer():
+        return False
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     return path_under(path, cwd, keep_last=keep_last)
 
@@ -685,8 +693,9 @@ def names_scratch_file(path):
 
 def scratch_text(path):
     """The text of a `.tmp` file a command is to send to a server, or None for
-    any other file, whose content could be anything on disk."""
-    return read_script_file(path) if names_scratch_file(path) else None
+    any other file, whose content could be anything on disk, a file on another
+    computer included."""
+    return read_script_file(path) if names_scratch_file(path) and not on_another_computer() else None
 
 
 def system_temp_roots():

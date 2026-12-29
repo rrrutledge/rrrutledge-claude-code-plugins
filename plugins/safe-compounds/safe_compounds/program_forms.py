@@ -16,13 +16,13 @@ import json
 import os
 import re
 
-from . import procs
+from . import procs, ssh_hosts
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, one_place,
+    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, on_another_computer, one_place,
     path_under, system_temp_roots,
 )
 from .process_prompt import _claude_dir
@@ -165,6 +165,10 @@ def _rm_ok(args):
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
     (is_program_form_safe).
 
+    On another computer (paths.on_another_computer) `rm` passes only with no flag
+    but -f or -v (or --force, --verbose), since the repos a folder there holds
+    can't be read.
+
     A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
     --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
     variable bash would expand has already been expanded or has prompted."""
@@ -173,6 +177,8 @@ def _rm_ok(args):
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
         return False
     no_recurse = all(name in _RM_NO_RECURSE_FLAGS for name, _ in opts)
+    if on_another_computer() and not no_recurse:
+        return False
     # `rm` as a word of its own, so a flag such as `--rm` doesn't count.
     leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
     for target in targets:
@@ -787,8 +793,11 @@ _later_segments = []
 
 def note_lead_segment(segments):
     """Hold the words of the command's first segment, the one call that runs on
-    the files as the hook reads them, and the segments after it."""
+    the files as the hook reads them, and the segments after it. On another
+    computer no call does, so none leads."""
     global _lead_words, _later_segments
+    if on_another_computer():
+        segments = []
     first = segments[0] if segments else ''
     _lead_words = bash_words((strip_redirections(first) or '').strip()) or []
     _later_segments = list(segments[1:])
@@ -973,7 +982,7 @@ def _ssh_option_ok(name, value):
 
 
 def _ssh_ok(args):
-    """Approve `ssh [options] [user@]host <report>`, and `ssh -V`.
+    """Approve `ssh -V`, and `ssh [options] [user@]host <remote command>`.
 
     The options that pass shape how the connection is made: the switches in
     `_SSH_SWITCHES`, `-i` naming a local file, `-p`, and the `-o` settings in
@@ -986,6 +995,10 @@ def _ssh_ok(args):
     `-E` writes a file; `-t` opens a terminal; `-b`, `-B`, `-c`, `-e`, `-g`,
     `-G`, `-m`, `-P`, `-Q` and `-y` are unneeded for a report, as is `-l`
     beside `user@host`.
+
+    On one of the user's own computers, named in the `trusted_ssh_hosts` config,
+    ssh_hosts.py judges the remote command and its stdin. On any other host the
+    remote command is a report, and ssh gets no stdin:
 
     ssh sends whatever it reads on stdin to the host, so only `sleep` segments
     may come before the ssh call on the command line, and no later segment may
@@ -1003,8 +1016,6 @@ def _ssh_ok(args):
     ~/.ssh/config still applies, as your own setting."""
     if args == ['-V']:
         return True
-    if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
-        return False
     opts, operands = split_options(args, {'-i', '-o', '-p'}, options_first=True)
     if not all(_ssh_option_ok(name, value) for name, value in opts):
         return False
@@ -1013,6 +1024,10 @@ def _ssh_ok(args):
     if not re.fullmatch(f'(?:{_SSH_NAME}@)?{_SSH_NAME}', operands[0]):
         return False
     remote = ' '.join(operands[1:])
+    if ssh_hosts.is_own(operands[0]):
+        return ssh_hosts.is_remote_command_ok(remote)
+    if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
+        return False
     if not re.fullmatch(r'[A-Za-z0-9 ;&|-]+', remote):
         return False
     for part in re.split(r';|&&|\|\|', remote):

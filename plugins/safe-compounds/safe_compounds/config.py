@@ -63,6 +63,12 @@ prompt (`program_forms.plugin_marketplace_call` gives the forms). An update inst
 whatever the marketplace holds now, hooks included, so list one only when you
 trust everyone who can change it.
 
+`trusted_ssh_hosts` names your own computers, each by the host or `user@host`
+your `ssh` calls use. A command sent to one gets the decision it would get here
+(ssh_hosts.py). List a computer only when its ssh runs commands in bash (Git
+Bash on Windows, whose own default is cmd), since the hook reads them as bash,
+and when it keeps its repos at the same paths as this one.
+
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
 it needs the session-mgr plugin.
@@ -87,6 +93,7 @@ _DEFAULTS = {
     "recoverable_delete_dirs": [],
     "auto_explain_repo": "",
     "trusted_marketplaces": [],
+    "trusted_ssh_hosts": [],
     "transcript_approval_general": "off",
 }
 
