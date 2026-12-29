@@ -212,7 +212,7 @@ class Provider(ProviderBase):
     # summary keyed by occurrence uuid - the drainer's own "already processed this meeting" record, the
     # counterpart to the teams provider's per-conversation message horizons. Candidates are still rebuilt
     # from the cached summary every cycle, so the poller's seen-state stays the single authority on what
-    # gets dispatched (an item held at the concurrency cap still resurfaces) - the cache only skips the
+    # gets dispatched (an item held for lack of room still resurfaces) - the cache only skips the
     # network fetch, never the dedup. Each entry also keeps the meeting's instance (topic, ids, start), so a
     # meeting that has aged out of the lookback window can still offer its unrecorded items (see enumerate).
     def _summary_cache_path(self):
@@ -318,7 +318,7 @@ class Provider(ProviderBase):
         # The lookback window bounds only the discovery of new meetings. A cached meeting that has aged out
         # of it keeps offering every item of its own the poller has not yet recorded (dispatched, or queued
         # for the digest), however old; it leaves the cache
-        # once all of its items are recorded. Without this, an item still waiting for a worker slot when its
+        # once all of its items are recorded. Without this, an item still waiting for a worker when its
         # meeting aged out would stop being offered, and the poller would prune it from the pending list.
         seen = load_seen(self.runtime_dir, self.name) if self.runtime_dir else {}
         kept = {}

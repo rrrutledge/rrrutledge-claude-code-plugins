@@ -134,7 +134,7 @@ class Provider(ProviderBase):
             return []
         gap = self._gap_minutes()
         # `buffer_minutes` covers the lag between a gap being detected here and Russell actually
-        # opening the worker session (a worker-slot budget it has to wait for, or just not being the session he's
+        # opening the worker session (a wait for room, or just not being the session he's
         # on right now) - a task only counts as fitting once its own duration PLUS that buffer is
         # covered, not just its bare duration.
         eligible = [t for t in due if t["minutes"] + self.buffer_minutes <= gap]
@@ -151,7 +151,7 @@ class Provider(ProviderBase):
         """The task's due day as the `received` timestamp the poller's cross-source needs-you sort
         reads, so a physical task interleaves with mail, Slack, and Trello cards by date. An item with
         no `received` sorts below every dated item in its band, so without one a physical task waits
-        behind the whole neutral band and never dispatches while the worker buffer stays busy.
+        behind the whole neutral band and never dispatches while other work fills every opening.
         Local midnight of the due day, in UTC ISO form like the Trello adapter's Start dates, so the
         poller's plain string comparison orders it correctly against the other sources."""
         try:
