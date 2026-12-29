@@ -177,7 +177,7 @@ Then the card ends in exactly one of these:
    - the card's work kept by a live peer session, with the comment and check-back date set per session-mgr's `duplicate-sessions.md` step 6
    - another unanswered ask to the same contact, held under worker-core's "One active ask per person at a time", with Start set to that ask's next check
    - work a mode parked, with the Start and comment set by session-mgr's `/session-mgr:modes`
-   - `business_days.py` printing a later day for the follow-up, with Start set to it, per `../engine/nudge-dates.md`
+   - `business_days.py` printing a later day for a nudge, with Start set to it, per `../engine/nudge-dates.md`
 
 **A party who hasn't replied gets a follow-up or a decision.**
 On any card, silence from the party who owns the next step ends the card in outcome 1's finish when the Start test finds no follow-up Russell will send for this wait.

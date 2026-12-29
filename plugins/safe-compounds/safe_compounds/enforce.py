@@ -44,7 +44,8 @@ from .paths import (
     is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, path_under,
     read_script_file, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
-from .program_forms import WRITER_SPECS, _npx_ok, plugin_marketplace_call, writer_outputs
+from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
+                            writer_outputs)
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
@@ -1587,6 +1588,18 @@ def detect_program_run_as_module(command):
     return None
 
 
+def detect_icacls_second_name(command):
+    """True when an `icacls` run is given two file names. It takes one name and
+    then `/` switches, so the call fails as written with `Invalid parameter`.
+    Only a word that starts like a path counts as a name, so a switch, an empty
+    or unreadable variable, a comment or a `&` is left alone."""
+    for words in _runs_of(command, 'icacls'):
+        args = [_expand_variables(word) for word in words[1:3]]
+        if len(args) == 2 and all(re.match(r'[\w.~\\]', word) or is_slash_folder_path(word) for word in args):
+            return True
+    return False
+
+
 def detect_missing_flake8(command):
     """True when `command` runs `python -m flake8`, flake8 isn't there to run
     (_has_module) and pyflakes, which the hook approves, is. The hook can only
@@ -1948,6 +1961,11 @@ def enforce_bash(command, written=None):
                 if module == 'py_spy' else '')
         return (f'BLOCKED: `python -m {module}` fails: `{program}` is a program and no Python module. '
                 f'Run the program with the same arguments: `{program} <args>`.' + hint)
+
+    if detect_icacls_second_name(command):
+        return ('BLOCKED: `icacls` takes one name per call, so a second name fails with `Invalid parameter`. '
+                'Run one `icacls` call per name, keeping the switches on each: `icacls A; icacls B` to read '
+                'permissions. Send each permission change as its own Bash call.')
 
     if detect_missing_flake8(command):
         return ('BLOCKED: `python -m flake8` fails: flake8 isn\'t installed. Run `python -m pyflakes <files>`, '

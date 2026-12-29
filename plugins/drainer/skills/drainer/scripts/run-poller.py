@@ -620,8 +620,9 @@ def _self_authenticated(item, auth):
     from-and-to-me shape, the two passes mean the message is a command the owner himself issued to the pod,
     which the security screen may treat as authorized rather than injection (engine/screen.md,
     "Authenticated self-email"). Any weaker or absent auth reads False, so a spoofed self-email is screened
-    as ordinary untrusted content and its agent-directed instructions still flag."""
-    if not self_directed(item) or not auth:
+    as ordinary untrusted content and its agent-directed instructions still flag. So is a note from another
+    of his addresses (`fromOtherAddress`): the passes then prove that address's domain, not this mailbox."""
+    if not self_directed(item) or item.get("fromOtherAddress") or not auth:
         return False
     return auth.get("dmarc") == "pass" and auth.get("compauth") == "pass"
 
