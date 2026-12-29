@@ -44,7 +44,7 @@ The user can hand the pod a task by emailing it to himself - a note both from an
 Such a note reads exactly like an injection: it is text aimed at the agent ("book the flight", "research X", "edit this document").
 Authentication is what tells the two apart.
 
-The poller marks the item `selfAuthenticated: true` when it is self-addressed **and** its envelope proves it genuinely came from the user's own mailbox - DMARC pass together with Microsoft's composite `compauth` pass.
+The poller marks the item `selfAuthenticated: true` when it is self-addressed, sent from this mailbox's own address, **and** its envelope proves it genuinely came from that mailbox - DMARC pass together with Microsoft's composite `compauth` pass.
 Both are required because DMARC alone does not stop a *different* mailbox on a shared-domain provider (outlook.com) from spoofing the user's From: the signing domain is shared, so DKIM/DMARC only prove *some* outlook.com sender; `compauth` is the mailbox-level verdict that catches that intra-domain spoof.
 A spoof from outside the domain fails DKIM and so fails DMARC; a spoof from another outlook.com user fails compauth - either way the item is **not** marked, and its agent-directed instructions flag as usual.
 
