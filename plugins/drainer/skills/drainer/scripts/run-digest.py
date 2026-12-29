@@ -31,6 +31,7 @@ from drainer_config import read_config, provider_search_dirs, ensure_main_worktr
 from provider_base import (run_node, ensure_session, load_providers,  # noqa: E402
                            ProviderError, load_seen)  # shared subprocess + background-session launch + adapter loader + seen-state reader
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
+import computers  # noqa: E402  (what each other computer last answered)
 import opening  # noqa: E402  (which session modes that judge the work are on)
 import auto_sent  # noqa: E402  (the digest's fixed "Sent without you" section)
 import reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
@@ -50,6 +51,18 @@ def measure_auto_sent(queue):
         return f"Sent without you since the last digest: unavailable this run ({e}).", []
 
 
+def silent_computers(runtime_dir):
+    """One line per other computer that is out of reach, with the ids of the items its sessions hold, or "".
+    Ids alone, since a subject is an outside sender's text and this goes in the digest's instructions."""
+    lines = []
+    for name, record in computers.load_all(runtime_dir).items():
+        if computers.out_of_reach(record):
+            held = [rec["id"] for _, rec in (record.get("status") or {}).get("items") or []]
+            lines.append(f"    {name}: last answered {_fmt_local(record.get('asked'))}, holding {len(held)} item(s)"
+                         + (f": {', '.join(held)}" if held else ""))
+    return "\n".join(lines)
+
+
 def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent_ids):
     """Write the digest session's prompt file: a pointer to digest-core.md plus the few runtime
     facts it can't infer (where the queue/state live, the providers dir), the pre-computed
@@ -67,6 +80,8 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
     else:
         backlog_fact = ("- Backlog depth measured by the launcher for this run (digest-core step 1b - present "
                         f"it verbatim as the read-only barometer, do not recompute):\n{backlog_block}\n\n")
+    silent = silent_computers(runtime_dir)
+    silent_fact = f"- Computers out of reach (digest-core step 0):\n{silent}\n\n" if silent else ""
     reported_fact = ""
     if auto_sent_ids:
         reported_fact = (f"- Sent without you reported command (digest-core step 1c): `python "
@@ -85,7 +100,7 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
             "these (read it for CLEAR and JUNK-LEARNING).\n"
             f"- provider-health file: `{os.path.join(runtime_dir, 'provider-health.json')}` - read it FIRST "
             "(digest-core step 0) and surface any stuck provider; missing/empty means all healthy.\n"
-            + backlog_fact +
+            + silent_fact + backlog_fact +
             "- Sent without you, built from send-confidence's log (digest-core step 1c):\n"
             f"{auto_sent_block}\n\n"
             + reported_fact +
@@ -251,6 +266,8 @@ def print_brief(runtime_dir, cfg, repo):
         it = e.get("item") or {}
         print(f"    [{(it.get('triage') or '?'):4}] {e.get('id')}\n"
               f"        {it.get('from')} | {it.get('subject')}")
+    if silent := silent_computers(runtime_dir):
+        print(f"  Computers out of reach:\n{silent}")
     print(measure_backlog(runtime_dir, cfg) or "Backlog depth: turned off (show_backlog_depth: false).")
     print(measure_auto_sent(q)[0])
     try:

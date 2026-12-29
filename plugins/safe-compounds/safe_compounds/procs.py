@@ -2,17 +2,18 @@
 `kill` target is really this session's own process (or, for taskkill, the
 terminal tab hosting it) rather than trusting an argument value.
 
-Pure ctypes against kernel32's toolhelp snapshot API - no third-party
-dependency (psutil may or may not be installed on a given machine; stdlib
-always is). Any failure (wrong platform, API error, unexpected data, or an
+Reads kernel32's toolhelp snapshot API through ctypes, and Git Bash's `ps`
+for the Git Bash process table - no third-party Python dependency (psutil may
+or may not be installed on a given machine; stdlib always is). Any failure (wrong platform, API error, unexpected data, or an
 ancestry shape we don't recognize) reads as unproven, so callers fail closed to
 a manual prompt instead of guessing.
 """
 import ctypes
 import os
-import shutil
 import subprocess
 from ctypes import wintypes
+
+from .paths import on_another_computer
 
 TH32CS_SNAPPROCESS = 0x00000002
 MAX_ANCESTOR_DEPTH = 32
@@ -40,8 +41,9 @@ class PROCESSENTRY32(ctypes.Structure):
 
 def _snapshot():
     """Return {pid: (ppid, lowercase_exe_name)} for every running process, or
-    {} on failure (wrong platform, API error)."""
-    if os.name != 'nt':
+    {} on failure (wrong platform, API error) or for a command that runs on
+    another computer."""
+    if os.name != 'nt' or on_another_computer():
         return {}
     kernel32 = ctypes.windll.kernel32
     snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
@@ -186,32 +188,53 @@ def image_name(pid):
         return None
 
 
-def windows_pid_for_bash_pid(pid):
-    """Return the Windows PID behind a Git Bash process number, as Git Bash's
-    own `ps` reports it (its WINPID column), or None when ps is missing,
-    fails, or doesn't list `pid`. Bash's `kill` takes Git Bash's numbers,
-    which differ from the Windows PIDs the ancestry walk reads."""
-    ps = shutil.which('ps') or r'C:\Program Files\Git\usr\bin\ps.exe'
-    try:
-        out = subprocess.run([ps, '-p', str(pid)], capture_output=True, text=True, timeout=5).stdout
-    except Exception:
-        return None
+def parse_git_bash_ps(out):
+    """{Git Bash PID: (Git Bash parent PID, Windows PID)} from Git Bash `ps`
+    output. A row may start with a one-letter status flag (`S`, `I`, `O`)."""
+    table = {}
     for line in out.splitlines()[1:]:
         cols = line.split()
-        if len(cols) >= 4 and cols[0] == str(pid) and cols[3].isdigit():
-            return int(cols[3])
+        if cols and cols[0].isalpha():
+            cols = cols[1:]
+        if len(cols) >= 4 and all(cols[i].isdigit() for i in (0, 1, 3)):
+            table[int(cols[0])] = (int(cols[1]), int(cols[3]))
+    return table
+
+
+def git_bash_processes():
+    """The `parse_git_bash_ps` table of every Git Bash process, or {} when ps
+    is missing or fails. Its answer proves ownership, so `ps` is found the way
+    that never runs one from the working directory."""
+    from .unknown_flags import _find
+    try:
+        ps = _find('ps')
+        if not ps:
+            return {}
+        return parse_git_bash_ps(subprocess.run(
+            [ps], capture_output=True, encoding='utf-8', errors='replace', timeout=5).stdout)
+    except Exception:
+        return {}
+
+
+def _git_bash_parent(pid, table):
+    """The Windows PID of the process Git Bash records as the parent of
+    Windows process `pid`, or None."""
+    for parent, windows_pid in table.values():
+        if windows_pid == pid:
+            entry = table.get(parent)
+            return entry[1] if entry else None
     return None
 
 
 def is_own_descendant(pid, start_pid=None, max_depth=MAX_ANCESTOR_DEPTH,
-                       snapshot=None, creation_times=None):
+                       snapshot=None, creation_times=None, bash_table=None):
     """True only if `pid` is a live descendant of THIS session's own
     claude.exe process; `ownership_gap` holds the proof."""
-    return ownership_gap(pid, start_pid, max_depth, snapshot, creation_times) is None
+    return ownership_gap(pid, start_pid, max_depth, snapshot, creation_times, bash_table) is None
 
 
 def ownership_gap(pid, start_pid=None, max_depth=MAX_ANCESTOR_DEPTH,
-                  snapshot=None, creation_times=None):
+                  snapshot=None, creation_times=None, bash_table=None):
     """None when `pid` is a live descendant of THIS session's own claude.exe
     process - proven via a live OS process-ancestry walk plus a creation-time
     check on every hop, not by trusting the PID itself. Otherwise a short
@@ -227,20 +250,24 @@ def ownership_gap(pid, start_pid=None, max_depth=MAX_ANCESTOR_DEPTH,
     "prove" a false parentage (a dead parent's old PID handed to a new,
     unrelated process). A real parent is always created before its child, so
     every ancestor hop additionally requires
-    creation_time(ancestor) <= creation_time(child); a violation, or any
-    creation-time lookup failure, fails closed - not a descendant.
+    creation_time(ancestor) <= creation_time(child). A link that breaks
+    this is handled as below. A failed creation-time lookup fails closed - not
+    a descendant.
 
-    `creation_times`, like `snapshot`, is an injectable {pid: FILETIME-int}
-    mapping for tests; production callers leave it None to query the OS live.
+    Git Bash starts a program in a pipeline through a short-lived copy of
+    itself, so the program's Windows parent has already exited. Where a
+    Windows parent link is broken that way (the parent is gone, or its PID now
+    belongs to a newer process), the walk takes the parent Git Bash's `ps`
+    records, applies the same checks to it, and fails closed when that parent
+    can't stand in.
 
-    Known gap: a process the Bash tool detached (`run_in_background`) has its
-    immediate spawning wrapper exit right after launch, so by the time this
-    check runs, that wrapper's PID is already gone from the process table -
-    the chain is genuinely, unrecoverably broken (Windows doesn't reparent
-    orphans), not just racy. Such a PID fails closed to a manual prompt even
-    though it did originate in this session. A still-live idle shell/conhost
-    child - the Stop-hook guard's actual target - keeps its link to
-    claude.exe intact and is unaffected.
+    `creation_times` and `bash_table`, like `snapshot`, are injectable for
+    tests; production callers leave them None to query live. A caller that
+    already read `git_bash_processes()` passes it as `bash_table`.
+
+    Known gap: a process whose parent has exited in both Windows and Git Bash
+    (one detached from a shell that has since closed) fails closed to a manual
+    prompt even though it did originate in this session.
     """
     try:
         snap = snapshot if snapshot is not None else _snapshot()
@@ -266,13 +293,20 @@ def ownership_gap(pid, start_pid=None, max_depth=MAX_ANCESTOR_DEPTH,
             step = f'{name} {current}'
             if ppid == 0 or ppid in seen:
                 return f'the chain ends at {step}'
-            if ppid not in snap:
-                return f'the parent of {step} has exited'
-            parent_time = _lookup_creation_time(ppid, creation_times)
+            parent_time = _lookup_creation_time(ppid, creation_times) if ppid in snap else None
+            if ppid not in snap or (parent_time is not None and parent_time > child_time):
+                gap = (f'the parent of {step} has exited' if ppid not in snap
+                       else f'the parent PID of {step} was reused by a newer process')
+                if bash_table is None:
+                    bash_table = git_bash_processes()
+                ppid = _git_bash_parent(current, bash_table)
+                if ppid not in snap or ppid in seen:
+                    return gap
+                parent_time = _lookup_creation_time(ppid, creation_times)
+                if parent_time is not None and parent_time > child_time:
+                    return gap
             if parent_time is None:
                 return f'the start time of the parent of {step} could not be read'
-            if parent_time > child_time:
-                return f'the parent PID of {step} was reused by a newer process'
             if ppid == claude_pid:
                 return None
             seen.add(ppid)

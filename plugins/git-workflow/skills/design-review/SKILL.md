@@ -16,6 +16,9 @@ Run each step with the work's branch checked out, since the log is kept per bran
 A refactor stack (`git-workflow`) takes one design review, whose note covers both PRs; the behavior PR's code review reads that note.
 Run it on the refactor's branch, or on the open PR's branch when the refactor joins a PR that is already open.
 
+**Every question that has Russell choose how a change treats a group of things describes the group by what its real members hold.**
+Read those members before asking, per the rule on statuses in Step 1 of `design-reviewer-prompt.md`.
+
 1. **Write the design note** to `.tmp/design-note-<branch, with each / as ->.md`:
    - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him, with his answer to any question this review sends him.
      When his words agree to something a session proposed before any design review, quote the proposal beside them, marked as the session's inference.
@@ -27,6 +30,7 @@ Run it on the refactor's branch, or on the open PR's branch when the refactor jo
      Mark each one as Russell's words or the session's inference.
      When his words leave one open and the design turns on it, ask him before going on.
    - **The design.** What the change builds to overcome the problem, how completing the task that way moves the person toward the goal, and anywhere it could move them away from it, in a few sentences; two sentences carry a small change.
+   - **Russell's steps.** Each step the change leaves for Russell, once or on every run, with what makes it one only he can do, settled by the rule on his steps in Step 1 of `design-reviewer-prompt.md`; or that it leaves him none.
    - **Rough size.** Net lines of code the change adds, lines added minus lines removed.
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
    - **The project's existing way.** How the project already does each technical job the change does, as the **Implementation** bullet in Step 1 of `design-reviewer-prompt.md` defines it, with the files that do it, and every other place the change has to refactor or migrate so the project still does that job one way, and every place holding its own copy of a job the change edits, merged into one function the edit goes in.

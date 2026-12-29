@@ -1,4 +1,4 @@
-"""Safety analysis for node/python file scripts, and for Workflow tool scripts.
+"""Safety analysis for node/python/batch file scripts, and for Workflow tool scripts.
 
 Deny-by-default: a script is auto-approved only when it lives in a trusted
 directory (its safety is implied by where it is) or when the AI fallback
@@ -34,7 +34,7 @@ from .log import log_debug
 from .cloud import _program
 from .paths import (
     ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
-    is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path,
+    is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, on_another_computer, overlaps_sensitive_read_path,
     read_script_file, stray_root_entry,
 )
 from .shell import (
@@ -56,6 +56,11 @@ def reset_block_reason():
     global _last_block_reason, _last_unsafe_reason
     _last_block_reason = None
     _last_unsafe_reason = None
+
+
+def record_block_reason(reason):
+    global _last_block_reason
+    _last_block_reason = reason
 
 
 def get_block_reason():
@@ -1043,10 +1048,10 @@ def _pin_plugin_cache_glob(seg):
     the rest as its arguments. A path that matches no file records a block asking
     the caller to check the path, since bash would pass the pattern to the
     interpreter as written and the interpreter could not open it either. Any
-    other set of matches prompts."""
+    other set of matches prompts, as does a path on another computer."""
     home = bash_words('~')
     match = _plugin_cache_script_match(seg, home[0]) if home else None
-    if not match or '*' not in match[1]:
+    if not match or '*' not in match[1] or on_another_computer():
         return seg
     start, tail, end = match
     base = local_script_path(home[0])
@@ -1094,7 +1099,12 @@ def _check_segment(seg, command, language):
     # node runs its preloads even for a syntax check.
     if kind not in ('unknown', 'stdin') and not all(_check_script_file(path, seg, language) for path in preloads):
         return False
-    if kind in ('no-code', 'test-runner'):
+    # A test runner and a `-m` module each load what the working folder holds.
+    if on_another_computer() and kind == 'module':
+        return False
+    if kind == 'test-runner':
+        return is_path_within_cwd(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if kind == 'no-code':
         return True
     if kind == 'test-files':
         return all(map(_node_test_target_is_trusted, value))
@@ -1154,6 +1164,35 @@ def check_direct_script_segment(seg, language):
     return _check_script_file(words[0], seg, language)
 
 
+# What cmd.exe reads as itself. It parses a batch file's command line a second time, so `&`, `|`,
+# `<`, `>`, `^`, `%`, `!`, a quote or a space in a word can start another command there. It also
+# splits a word at `=` and `,`: in a file name that would run a different file, while in an
+# argument it only gives the script more parameters.
+_BATCH_PATH = re.compile(r'[A-Za-z0-9_.:/\\-]+')
+_BATCH_ARGUMENT = re.compile(r'[A-Za-z0-9_.:/\\=,-]+')
+# cmd.exe gets the file's full path, so a folder name can split the line too. Spaces and
+# parentheses run as written there, and `~` is part of a Windows short name.
+_BATCH_FULL_PATH = re.compile(r'[A-Za-z0-9_.:/\\ ()~-]+')
+
+
+def check_batch_segment(seg):
+    """Handle a segment that runs a batch file, judged as a python script run directly is. The
+    file is named by a path, since a bare name is looked up on PATH, and the path, the full path
+    it resolves to and every argument are ones cmd.exe runs as written (_BATCH_PATH,
+    _BATCH_FULL_PATH, _BATCH_ARGUMENT). A leading assignment fails, as it does for a script
+    (command_words). A batch file that only forwards to another tool is judged as the file it
+    is, as a python script that does so is; approve.py holds back a cloud CLI's."""
+    words = command_words(seg)
+    if not words or not re.search(r'[/\\]', words[0]) or not _BATCH_PATH.fullmatch(words[0]):
+        return False
+    if not all(_BATCH_ARGUMENT.fullmatch(word) for word in words[1:]):
+        return False
+    full = local_script_path(words[0])
+    if not full or not _BATCH_FULL_PATH.fullmatch(full):
+        return False
+    return _check_script_file(words[0], seg, 'batch')
+
+
 def _check_script_file(filename, seg, language):
     """Judge a script file that is about to run, named as bash passes it."""
     content = read_script_file(filename)
@@ -1163,6 +1202,8 @@ def _check_script_file(filename, seg, language):
     if _runs_unread(filename):
         log_debug(f"Script in trusted directory, allowing: {filename}")
         return True
+    if on_another_computer():
+        return False
     if content is None:
         # node also tries name.js, name/index.js and more for a name with no extension.
         node_fills_in = language == 'javascript' and not os.path.splitext(filename)[1]

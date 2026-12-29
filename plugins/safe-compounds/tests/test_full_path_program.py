@@ -34,6 +34,12 @@ def test_the_python_py_runs_is_blocked_naming_py(tmp_path, monkeypatch, command)
     assert '`py`' in enforce_bash(command)
 
 
+def test_a_command_for_another_computer_is_left_alone(tmp_path, monkeypatch):
+    python = _py_lists(tmp_path, monkeypatch)
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+    assert detect_full_path_program(f'{python} -m pytest') is None
+
+
 @pytest.mark.parametrize('first_line, blocked', [
     ('import os', True), ('#!/usr/bin/env python3', True), ('#!/usr/bin/python', True),
     ('#!/usr/bin/env python', False), ('#!/usr/bin/env python3.9', False), ('#!C:/tools/other.exe', False)])

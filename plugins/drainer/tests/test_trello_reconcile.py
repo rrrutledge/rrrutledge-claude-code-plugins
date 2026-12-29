@@ -194,7 +194,7 @@ def workspace(seen, items):
     os.makedirs(os.path.join(rt, "items"), exist_ok=True)
     for iid_, rec_ in items.items():
         with open(os.path.join(rt, "items", f"{iid_}.json"), "w", encoding="utf-8") as f:
-            json.dump(rec_, f)
+            json.dump({"id": iid_, **rec_}, f)
     return rt
 
 
@@ -210,7 +210,7 @@ def write_session(rt, iid_, guid, launched_ago_s=3 * GRACE_S):
 
 def run(rt, providers, live=()):
     requeued = []
-    real_live, real_seen_state = poller.live_session_ids, poller.seen_state
+    real_seen_state = poller.seen_state
 
     class Result:
         stdout = ""
@@ -225,12 +225,11 @@ def run(rt, providers, live=()):
             return r
         return real_seen_state(*args)
 
-    poller.live_session_ids = lambda: set(live) if live is not None else None
     poller.seen_state = fake_seen_state
     try:
-        n = poller.reconcile_unhandled(rt, CFG, providers)
+        n = poller.reconcile_unhandled(rt, CFG, providers, live=set(live) if live is not None else None)
     finally:
-        poller.live_session_ids, poller.seen_state = real_live, real_seen_state
+        poller.seen_state = real_seen_state
     return n, requeued
 
 

@@ -92,6 +92,36 @@ def parse_provider_names(text):
     return names
 
 
+def parse_computers(text):
+    """The other computers the poller may open workers on, from the top-level `computers:` block:
+    `{Windows computer name: {"host", "python", "repo", "max_sessions", "skip_sources"}}`. Every computer reads
+    the same file, so the entry naming this one is left out. Any other entry stays, a half-filled one
+    included, since a computer missing from here counts as removed (run-poller.py refresh_computers): without
+    `host`, `python` or `repo` it can't be reached, and a `max_sessions` that is no whole number reads as 0."""
+    here = os.environ.get("COMPUTERNAME", "").lower()
+    block = re.search(r"^computers\s*:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*(?:#.*)?\n)*)", text, re.MULTILINE)
+    found, fields, indent = {}, None, None
+    for line in block.group(1).splitlines() if block else []:
+        m = re.match(r"^( +)([\w-]+)\s*:\s*(.*?)\s*(?:(?<!\S)#.*)?$", line)
+        if not m:
+            continue
+        indent = indent or len(m.group(1))
+        if len(m.group(1)) == indent:
+            fields = found.setdefault(m.group(2), {})
+        elif fields is not None:
+            fields[m.group(2)] = m.group(3).strip("\"'")
+    computers = {}
+    for name, fields in found.items():
+        if name.lower() == here:
+            continue
+        limit = fields.get("max_sessions", "")
+        sources = fields.get("skip_sources", "").strip("[]").split(",")
+        computers[name] = {**{k: fields.get(k, "") for k in ("host", "python", "repo")},
+                           "max_sessions": int(limit) if limit.isdecimal() else 0,
+                           "skip_sources": [s.strip().strip("\"'") for s in sources if s.strip()]}
+    return computers
+
+
 def read_config(repo, runtime_root=None):
     """Pull the scalar knobs + enabled provider names out of .claude/drainer.local.md frontmatter.
 
@@ -123,6 +153,7 @@ def read_config(repo, runtime_root=None):
         local_dir = os.path.join(repo, local_dir)
     return {
         "providers": parse_provider_names(text),
+        "computers": parse_computers(text),
         "repo": repo,  # so adapters that drain configured targets (e.g. trello boards) can re-read this file
         "runtime_dir": runtime_dir,
         "local_dir": local_dir,
@@ -132,9 +163,9 @@ def read_config(repo, runtime_root=None):
         # the AI". So each dispatch pass tops the WAITING pile up toward target_reviewable (any live
         # session not actively busy - a parked background worker, or an idle interactive session Russell
         # left open), opening `target_reviewable - waiting` fresh needs-you workers, floored at 0 - no
-        # in-flight accounting. max_concurrent caps the TOTAL live-session load
-        # as a load guard - every session in the Claude app, background drainer workers and interactive
-        # sessions Russell started himself alike - so the drainer also backs off when he already has a lot
+        # in-flight accounting. max_concurrent caps the live sessions on
+        # this computer as a load guard - background drainer workers and interactive sessions Russell started
+        # himself alike; another computer's cap is its `max_sessions` - so the drainer also backs off when he already has a lot
         # open, and it bounds the working pile-up that "open the difference" can create over several passes
         # before fresh workers mature into the waiting state. At ~1 worker/minute matured and a pass about
         # once a minute, a target of 5 keeps a full review buffer. Both are read from the process

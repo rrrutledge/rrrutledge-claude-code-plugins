@@ -29,7 +29,7 @@ import string
 import subprocess
 import tempfile
 
-from .approve import SCRIPT_FILE_SUFFIXES, fixed_script_index, runs_unvetted_copy
+from .approve import BATCH_SUFFIXES, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
@@ -38,12 +38,13 @@ from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EX
                        is_launch_target_safe, sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
+    _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
-    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, path_under, read_script_file,
-    resolve_against_cwd, stray_root_entry, stray_root_reason,
+    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, path_under,
+    read_script_file, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
-from .program_forms import WRITER_SPECS, _npx_ok, plugin_update_target, writer_outputs
+from .program_forms import WRITER_SPECS, _npx_ok, plugin_marketplace_call, writer_outputs
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
@@ -546,15 +547,13 @@ def detect_own_batch_file(command):
     Scratch means a file directly in a `.tmp` folder, where Claude writes its
     own scripts, so it can be a Python script instead. A batch file deeper
     under `.tmp` belongs to something unpacked or cloned there (a venv, a
-    downloaded tool, a repo) and prompts like any other. A bare name is looked
-    up on PATH, so it is never scratch."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        while tokens and re.match(r'^\w+=', tokens[0]):
-            tokens = tokens[1:]
-        if not tokens or not tokens[0].lower().endswith(('.cmd', '.bat')):
+    downloaded tool, a repo) and goes to the script check like any other
+    (scripts.check_batch_segment). A bare name is looked up on PATH, so it is
+    never scratch."""
+    for words in _launched_runs(command):
+        path = words[0]
+        if not path.lower().endswith(BATCH_SUFFIXES):
             continue
-        path = tokens[0]
         if '/' not in path and '\\' not in path:
             continue
         folder = os.path.dirname(os.path.normpath(resolve_against_cwd(path)))
@@ -569,17 +568,17 @@ def detect_cloud_batch_spelling(command):
     through its batch-file spelling (`gcloud.cmd`, or a full path ending in
     `az.cmd`), else None.
 
-    A batch file always prompts, since `&` chains, `%`-expansion and `call`
-    hide what it runs, while the bare name (`gcloud`) finds the same wrapper
-    on PATH and is judged by the tool's subcommand rules. Asking for the bare
-    name lets a read-only call pass, and a call the rules refuse still
-    prompts there. A wrapper's command (`timeout 5 gcloud.cmd ...`) is read
-    the same way. A relative path (`.tmp/az.cmd`, `./scripts/az.cmd`)
-    is the project's own script, so it is left to the own-batch-file check
-    and the normal prompt."""
+    A batch file named for one of these tools prompts, while the bare name (`gcloud`) finds
+    the same wrapper on PATH and is judged by the tool's subcommand rules.
+    Asking for the bare name lets a read-only call pass, and a call the rules
+    refuse still prompts there. A wrapper's command (`timeout 5 gcloud.cmd ...`) is read
+    the same way. A relative path (`./scripts/az.cmd`) is the
+    project's own file, so this check leaves it alone; approve.py prompts
+    for it, since it is named for a cloud CLI. One directly in `.tmp` gets
+    the own-batch-file block."""
     for words in _launched_runs(command):
         word = words[0]
-        if word.lower().endswith(('.cmd', '.bat')) and not _is_relative_path(word):
+        if word.lower().endswith(BATCH_SUFFIXES) and not _is_relative_path(word):
             name = cloud_tool_name(word)
             if name:
                 return name
@@ -1698,11 +1697,15 @@ def detect_full_path_program(command):
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
     (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
-    unjudged where the rules trust the folder. Asking for the name sends the
+    unjudged where the rules trust the folder; the PER_USER_PROGRAMS files in
+    approve.py are the exception, judged by name. Asking for the name sends the
     same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
-    as bash does."""
+    as bash does. A command for another computer gives None, since this
+    computer's PATH says nothing about what a name runs there."""
+    if on_another_computer():
+        return None
     search = os.environ.get('PATH', '')
     for words in _program_words(command):
         token = words[0]
@@ -1729,9 +1732,10 @@ def detect_full_path_program(command):
 
 
 # Programs with their own argument rules, which `start` may be handed: script
-# interpreters, Notepad, and the browsers. The interpreters ending in `w` are
+# interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
-_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'} | HEADLESS_BROWSER_NAMES
+_DIRECT_ONLY_PROGRAMS = ({'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad', 'onedrive'}
+                         | HEADLESS_BROWSER_NAMES)
 
 
 def _start_targets(args):
@@ -1762,28 +1766,35 @@ def _app_path(name):
     return None
 
 
+def _per_user_path(name):
+    """The installed PER_USER_PROGRAMS file for `name`, or None."""
+    return next((path for path in per_user_paths() if _program(path) == name and os.path.isfile(path)), None)
+
+
 def detect_start_direct_only(command):
     """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
     hands to `start`, else None: the word as written, and what to run instead.
-    A browser's folder is usually off Git Bash's PATH, so for a browser named
-    bare the message names its installed file.
+    A browser's folder and OneDrive's are usually off Git Bash's PATH, so for a
+    browser or OneDrive named bare, the message names the installed file. It
+    replaces a `%VAR%` with its value, since Git Bash leaves it unexpanded.
     `start` hides the arguments from the checks a direct call gets, and looks
     in the launch folder for the program before PATH. `&` is the
     form that stands in for `start`: the process outlives the call, and it is
     not a background task, which the harness can stop when memory runs low.
-    A URL or folder named like one, with nothing after it, only opens, so it
-    passes."""
+    A URL, or a word bash would resolve to a folder, with nothing after it,
+    only opens, so it passes."""
     for words in _program_words(command):
         if words[0].lower() != 'start':
             continue
         targets = _start_targets(words[1:])
-        if not targets or (len(targets) == 1 and is_launch_target_safe(targets[0])):
+        if not targets or (len(targets) == 1 and (is_launch_target_safe(targets[0]) or is_folder(_expand_vars(targets[0])))):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
-            direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
+            written = re.sub(r'%([^%]+)%', lambda m: os.environ.get(m[1], m[0]), targets[0])
+            direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', written.replace('\\', '/'))
             name = _program(direct)
-            if name in HEADLESS_BROWSER_NAMES and '/' not in direct:
-                path = _app_path(name)
+            if name in HEADLESS_BROWSER_NAMES | {'onedrive'} and '/' not in direct:
+                path = _app_path(name) or _per_user_path(name)
                 direct = path.replace('\\', '/') if path else f'<full path of {name}>'
             return targets[0], f'"{direct}"' if '/' in direct else direct
     return None
@@ -1818,7 +1829,8 @@ _OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
 def detect_own_marketplace_update(command):
     """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
     it by hand, else None. None too where ship-plugin isn't installed."""
-    if not any(_program(words[0]) == 'claude' and plugin_update_target(words[1:]) == _OWN_MARKETPLACE
+    updates = (('marketplace update', _OWN_MARKETPLACE), ('update', _OWN_MARKETPLACE))
+    if not any(_program(words[0]) == 'claude' and plugin_marketplace_call(words[1:]) in updates
                for words in _launched_runs(command)):
         return None
     path = session_mgr.plugin_file('ship-plugin', os.path.join('skills', 'ship-plugin', 'scripts', 'ship.py'))
@@ -1883,8 +1895,7 @@ def enforce_bash(command, written=None):
 
     cloud_batch = detect_cloud_batch_spelling(command)
     if cloud_batch:
-        return (f'BLOCKED: `{cloud_batch}` is run through its batch file. A batch file always '
-                'prompts, since it can chain commands and expand variables the hook can\'t read. '
+        return (f'BLOCKED: `{cloud_batch}` is run through its batch file, which the tool\'s own rules don\'t cover. '
                 f'Run the same call as plain `{cloud_batch}` (no path, no .cmd): PATH finds the '
                 'same tool, and the hook judges it by the tool\'s own rules.')
 
@@ -2131,8 +2142,8 @@ def enforce_bash(command, written=None):
 
     batch_file = detect_own_batch_file(command)
     if batch_file:
-        return (f'BLOCKED: "{batch_file}" is a batch file, and batch files cannot be '
-                'safety-checked (& chains, %-expansion and call hide what they run). Rewrite it as a '
+        return (f'BLOCKED: "{batch_file}" is a batch file in a scratch folder. Write your own scripts '
+                'in Python: rewrite it as a '
                 f'Python script at .tmp/<name>.py (for {batch_file}, port what it does), using '
                 'client libraries (urllib/requests) rather than subprocess where possible, then '
                 'run: python .tmp/<name>.py')

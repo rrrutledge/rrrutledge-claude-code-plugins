@@ -1,0 +1,147 @@
+"""The other computers named in the config's `computers:` block: ask one to run the drainer and read its
+answer, keep what each last answered, and measure this computer's load.
+
+A request runs `run-poller.py` there over SSH, through the marketplace checkout's launch-drainer.py, at the
+drainer and session-mgr versions running here or newer ones. The request goes in as JSON on stdin and the answer comes back as
+the last line starting with ANSWER_MARK. What a request or an answer holds is the caller's.
+"""
+import ctypes
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+from provider_base import NO_WINDOW, bg_session, run_subprocess_bounded, write_json_atomic
+
+ANSWER_MARK = "drainer-answer: "
+SSH = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh.exe")
+MARKETPLACE = "rrrutledge-claude-code-plugins"
+# Relative, since an SSH login starts in the user's home folder whichever shell it gets.
+LAUNCHER = f".claude/plugins/marketplaces/{MARKETPLACE}/plugins/drainer/skills/drainer/scripts/launch-drainer.py"
+DRAINER_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+SESSION_MGR_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(bg_session.__file__)), "..", "..", ".."))
+STATE_DIR = "computers"
+# A computer that hasn't answered for this long is out of reach: its sessions no longer count as waiting for Russell.
+OUT_OF_REACH = timedelta(minutes=30)
+
+
+def _version(plugin_root):
+    with open(os.path.join(plugin_root, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+        return json.load(f)["version"]
+
+
+def ask(computer, flags, request=None, timeout=90):
+    """The answer (a dict) `computer`, a `computers:` entry, gives to the drainer run with `flags`, or None when
+    none came back: it can't be reached, it couldn't run these versions, or the connection dropped. A run that
+    started there goes on after a dropped connection, so None never means nothing happened."""
+    if not (computer["host"] and computer["python"] and computer["repo"]):
+        print("a computers: entry has no host, python or repo, so it can't be asked.")
+        return None
+    try:
+        remote = [computer["python"], LAUNCHER, "--mode", "poller", "--repo", computer["repo"],
+                  "--at-version", f"drainer@{_version(DRAINER_ROOT)}",
+                  "--at-version", f"session-mgr@{_version(SESSION_MGR_ROOT)}", *map(str, flags)]
+        res = run_subprocess_bounded(
+            [SSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", computer["host"],
+             " ".join(f'"{part}"' for part in remote)],
+            timeout=timeout, input=json.dumps(request or {}, default=str), creationflags=NO_WINDOW)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"{computer.get('host')}: could not be asked - {e}")
+        return None
+    answer = read_answer(res.stdout)
+    if answer is None:
+        print(f"{computer['host']}: no answer to {flags[0]} - {(res.stderr or res.stdout).strip()[-300:]}")
+    return answer
+
+
+def answer(data):
+    """Print `data` as this run's answer."""
+    print(ANSWER_MARK + json.dumps(data, default=str), flush=True)
+
+
+def read_answer(output):
+    """The answer in a run's output, or None."""
+    for line in reversed((output or "").splitlines()):
+        if line.startswith(ANSWER_MARK):
+            try:
+                data = json.loads(line[len(ANSWER_MARK):])
+            except ValueError:
+                return None
+            return data if isinstance(data, dict) else None
+    return None
+
+
+def read_request(path="-"):
+    """The request this run was given: the JSON file at `path`, or stdin for "-"."""
+    if path == "-":
+        return json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------------------- what each last answered
+
+def _path(runtime_dir, name):
+    return os.path.join(runtime_dir, STATE_DIR, f"{name}.json")
+
+
+def load_all(runtime_dir):
+    """`{name: record}` for every computer with a saved record. A record holds `asked`, when its `status` came."""
+    try:
+        names = [n[:-5] for n in os.listdir(os.path.join(runtime_dir, STATE_DIR)) if n.endswith(".json")]
+    except OSError:
+        return {}
+    records = {}
+    for name in names:
+        try:
+            with open(_path(runtime_dir, name), encoding="utf-8") as f:
+                records[name] = json.load(f)
+        except (OSError, ValueError):
+            continue
+    return records
+
+
+def save(runtime_dir, name, **fields):
+    """Set `fields` on the computer's record. Called under the dispatch lock alone."""
+    write_json_atomic(_path(runtime_dir, name), {**load_all(runtime_dir).get(name, {}), **fields})
+
+
+def forget(runtime_dir, name):
+    os.remove(_path(runtime_dir, name))
+
+
+def age(record):
+    """How long ago the record's status came."""
+    try:
+        return datetime.now(timezone.utc) - datetime.fromisoformat(record["asked"])
+    except (KeyError, TypeError, ValueError):
+        return timedelta.max
+
+
+def out_of_reach(record):
+    return age(record) >= OUT_OF_REACH
+
+
+# ---------------------------------------------------------------------------- this computer's load
+
+class _MemoryStatus(ctypes.Structure):
+    _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                *((name, ctypes.c_ulonglong) for name in (
+                    "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile", "ullTotalVirtual",
+                    "ullAvailVirtual", "ullAvailExtendedVirtual"))]
+
+
+def cpu_percent():
+    """This computer's CPU use over the next two seconds."""
+    import psutil  # here, since only a config with a `computers:` block needs it
+    return psutil.cpu_percent(interval=2)
+
+
+def load():
+    """This computer's CPU use, and its free physical and commit memory in GB. Commit memory, which psutil
+    doesn't report, is what runs out first when sessions reserve more than they touch."""
+    memory = _MemoryStatus(dwLength=ctypes.sizeof(_MemoryStatus))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory)):
+        raise OSError("GlobalMemoryStatusEx failed")
+    return {"cpu": cpu_percent(), "free_physical_gb": memory.ullAvailPhys / 2**30,
+            "free_commit_gb": memory.ullAvailPageFile / 2**30}

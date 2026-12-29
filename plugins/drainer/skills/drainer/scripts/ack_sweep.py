@@ -567,7 +567,7 @@ class Review:
             spec = importlib.util.spec_from_file_location("drainer_run_poller", os.path.join(SCRIPT_DIR, "run-poller.py"))
             poller = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(poller)
-            agents = poller._claude_agents()
+            agents = poller._claude_agents(self.runtime_dir)
             live = poller.live_session_ids(agents)
             if live is None:
                 self._open = _SCAN_FAILED
@@ -578,7 +578,8 @@ class Review:
             def title(sid):
                 return ((poller.live_agent(sid, agents) or {}).get("name") or paused_names.get(sid) or sid).strip()
 
-            holders = {key: title(holder) for key, (holder, _) in poller.open_conversations(agents).items()}
+            holders = {key: title(holder)
+                       for key, (holder, _) in poller.open_conversations(self.runtime_dir, agents).items()}
             # A paused session holds its own conversation; only a live one holds the person's others too.
             for hits, rec in poller._worker_items(self.runtime_dir, live):
                 if rec.get("batch"):
