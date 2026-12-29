@@ -9,7 +9,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 
 > Reads are REST (fast, browser-free once the token is cached); **CLEAR and DRAFT stay browser-driven** because Teams' authoritative `isRead` flips only on a real conversation open, and Teams has no draft API.
 
-## Config (in `.claude/drainer.local.md` → `providers.teams`)
+## Config (in `drainer-local/config.md` → `providers.teams`)
 No config block - `teams: {}`.
 Behavior is tuned by environment variables read by the `teams` skill: `DRAINER_TEAMS_WATCHED_TEAM_ID` / `DRAINER_TEAMS_WATCHED_TEAM_NAME` (only this team's channels surface) and `DRAINER_SELF_NAME` (labels 1:1/group chats by the other member[s]).
 Tokens are sniffed from the live Teams web session and cached at `~/.claude/drainer/teams-ic3-token.json`; the one-time sniff needs browser-chauffeur's install.

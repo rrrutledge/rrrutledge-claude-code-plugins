@@ -102,8 +102,8 @@ class Provider(ProviderBase):
 '''
 with tempfile.TemporaryDirectory() as tmp:
     repo = Path(tmp)
-    (repo / ".claude").mkdir()
-    (repo / ".claude" / "drainer.local.md").write_text(
+    (repo / "drainer-local").mkdir()
+    (repo / "drainer-local" / "config.md").write_text(
         "---\nproviders:\n  sheet: {}\n  plain: {}\n  broken: {}\n  gone: {}\nlocal_dir: local\n---\n", encoding="utf-8")
     adapters = repo / "local" / "providers"
     adapters.mkdir(parents=True)

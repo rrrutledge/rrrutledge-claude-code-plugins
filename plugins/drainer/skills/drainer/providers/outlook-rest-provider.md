@@ -13,7 +13,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 **Shared email rules:** See `email-base.md` for CAPTURE shape, SITUATIONAL-CHECK decision logic, DRAFT-MODE voice rules, and JUNK-LEARNING priority order.
 This file covers only the REST-specific mechanisms.
 
-## Config (in `.claude/drainer.local.md` → `providers.outlook-rest`)
+## Config (in `drainer-local/config.md` → `providers.outlook-rest`)
 No config - `outlook-rest: {}`.
 Auth is a bearer token the `ms-rest` skill sniffs from the live Outlook web session (signed in as yourself; no tenant baked in) and caches at `~/.claude/drainer/.tmp/outlook-token.json`.
 The one-time sniff needs browser-chauffeur's install; once cached, reads run with no browser at all.

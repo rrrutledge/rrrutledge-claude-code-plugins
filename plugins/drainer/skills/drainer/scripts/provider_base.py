@@ -58,8 +58,11 @@ def band_rank(it):
 
 
 def config_path(repo):
-    """Where `repo`'s drainer config is."""
-    return os.path.join(repo, ".claude", "drainer.local.md")
+    """Where `repo`'s drainer config is: `drainer-local/config.md`, outside `.claude/` because Claude Code asks
+    before every edit there. A repo that only has `.claude/drainer.local.md` is read from it."""
+    path = os.path.join(repo, "drainer-local", "config.md")
+    old = os.path.join(repo, ".claude", "drainer.local.md")
+    return old if not os.path.isfile(path) and os.path.isfile(old) else path
 
 
 def config_text(repo):
@@ -1044,10 +1047,10 @@ class ProviderBase:
     # never even fetched for the count).
     count_in_backlog = True
 
-    # The `account:` line of the provider's block in drainer.local.md, set by load_providers.
+    # The `account:` line of the provider's block in drainer-local/config.md, set by load_providers.
     account = None
 
-    # Every email address that is Russell's: the top-level `own_addresses:` line of drainer.local.md, set by
+    # Every email address that is Russell's: the top-level `own_addresses:` line of drainer-local/config.md, set by
     # load_providers.
     own_addresses = ()
 
@@ -1063,7 +1066,7 @@ class ProviderBase:
 
     def _config_block(self, repo, name=None):
         """The indented body of `providers.<name>` (default: this provider's) in the repo's
-        drainer.local.md, or "" when there is no repo, file, or block."""
+        drainer-local/config.md, or "" when there is no repo, file, or block."""
         if not repo:
             return ""
         out, in_block = [], False

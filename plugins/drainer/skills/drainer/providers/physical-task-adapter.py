@@ -64,7 +64,7 @@ class Provider(ProviderBase):
 
     # --------------------------------------------------------------- config
     def configure(self, cfg):
-        """`providers.physical-task` in drainer.local.md: `calendar` (default "Physical Tasks"),
+        """`providers.physical-task` in drainer-local/config.md: `calendar` (default "Physical Tasks"),
         `lookahead_hours` (default 2 - how far ahead the gap check looks for the next real
         commitment; short on purpose, since no task should ever be sized past an hour - see
         CAPTURE's duration note), `buffer_minutes` (default 20 - added on top of a task's own

@@ -125,11 +125,11 @@ check("a Junk listing is left unmarked",
       [m for m in enumerated("outlook-graph-junk", [ME, FAMILY]) if "ownMail" in m or "fromOtherAddress" in m], [])
 
 config_repo = tempfile.mkdtemp(prefix="own-addresses-")
-os.makedirs(os.path.join(config_repo, ".claude"))
-with open(os.path.join(config_repo, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
+os.makedirs(os.path.join(config_repo, "drainer-local"))
+with open(os.path.join(config_repo, "drainer-local", "config.md"), "w", encoding="utf-8") as f:
     f.write(f"---\nproviders:\n  outlook-graph: {{}}\nown_addresses: [{ME}, {FAMILY}]  # mine\n---\n")
 cfg = poller.read_config(config_repo)
-check("own_addresses is read from drainer.local.md", cfg["own_addresses"], [ME, FAMILY])
+check("own_addresses is read from drainer-local/config.md", cfg["own_addresses"], [ME, FAMILY])
 loaded = provider_base.load_providers(["outlook-graph"], [PROVIDERS], cfg=cfg)
 check("and reaches the adapter", [p.own_addresses for p in loaded], [[ME, FAMILY]])
 

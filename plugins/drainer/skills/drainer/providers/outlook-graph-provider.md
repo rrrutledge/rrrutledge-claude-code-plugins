@@ -13,7 +13,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 **Shared email rules:** See `email-base.md` for CAPTURE shape, SITUATIONAL-CHECK decision logic, DRAFT-MODE voice rules, and JUNK-LEARNING priority order.
 This file covers only the Graph-specific mechanisms.
 
-## Config (in `.claude/drainer.local.md` → `providers.outlook-graph`)
+## Config (in `drainer-local/config.md` → `providers.outlook-graph`)
 No config - you sign in once via `ms-graph`.
 Credentials: `GRAPH_CLIENT_ID` / `GRAPH_CLIENT_SECRET` in the environment (used by `ms-graph`); the MSAL token cache is machine-local at `~/.claude/ms-graph/token-cache.json`.
 

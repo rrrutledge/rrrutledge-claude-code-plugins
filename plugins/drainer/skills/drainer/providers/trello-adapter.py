@@ -4,7 +4,7 @@ All Trello mechanics live HERE. The prose describing this adapter's behavior - c
 Start-gated enumerate, the ranking bands, and the `trello-<slug>-<last6>-<start|nodue>` id scheme - is the
 companion `trello-provider.md` sibling `trello-queue-model.md`; the worker-facing half (how to act on
 one card and CLEAR it) is `trello-provider.md`. This covers locating trello_utils.py, reading the
-`providers.trello` board config out of `.claude/drainer.local.md`, the Start-gated enumerate,
+`providers.trello` board config out of `drainer-local/config.md`, the Start-gated enumerate,
 the id scheme, and the captured item shape. The poller (`scripts/run-poller.py`) loads this adapter
 dynamically and drives it through the `ProviderBase` interface - it contains no Trello specifics.
 
@@ -12,8 +12,8 @@ Unlike the gmail/slack/outlook adapters (which enumerate a single inbox), Trello
 so this adapter takes a `configure(cfg)` pass from the poller to learn the repo. The board list is the
 single source of truth shared with the `trello-outreach` skill: `<repo>/trello-boards.yaml` (name + id
 per board). The drainer drains EVERY board in that registry. Per-drainer knobs (`skip_lists` /
-`label_vocab`) stay in that repo's drainer.local.md. If no registry file is present, it falls back to a
-legacy `providers.trello.boards` block in drainer.local.md.
+`label_vocab`) stay in that repo's drainer-local/config.md. If no registry file is present, it falls back to a
+legacy `providers.trello.boards` block in drainer-local/config.md.
 
 The **Start date IS the queue** (startable-task model): the native Start date is a card's
 "work-on-it / go-live" date, and it decides when a card is startable. enumerate returns cards in active
@@ -173,7 +173,7 @@ class Provider(ProviderBase):
 
         Boards come from the shared registry `<repo>/trello-boards.yaml` (the same file the
         trello-outreach skill reads) - the drainer drains every board in it. `skip_lists` / `label_vocab`
-        are drainer-specific and stay in `.claude/drainer.local.md`'s `providers.trello` block. If the
+        are drainer-specific and stay in `drainer-local/config.md`'s `providers.trello` block. If the
         registry file is absent, boards fall back to a legacy `boards:` list in that same block.
 
         Called by the poller after construction; a no-op contract on ProviderBase means gmail/slack
@@ -183,7 +183,7 @@ class Provider(ProviderBase):
         if not repo:
             return
         self.repo = repo
-        # Drainer knobs (skip_lists / label_vocab) - and legacy boards fallback - from drainer.local.md.
+        # Drainer knobs (skip_lists / label_vocab) - and legacy boards fallback - from drainer-local/config.md.
         block = self._config_block(repo)
         if block:
             skip = self._list_knob(block, "skip_lists")
@@ -197,7 +197,7 @@ class Provider(ProviderBase):
                 self.status_labels = {s.lower() for s in status_labels}
             self.channels = self._list_knob(block, "channels")
             self.features = self._list_knob(block, "features")
-        # Boards: the shared registry is authoritative; drainer.local.md's boards block is the fallback.
+        # Boards: the shared registry is authoritative; drainer-local/config.md's boards block is the fallback.
         boards = []
         try:
             with open(os.path.join(repo, "trello-boards.yaml"), encoding="utf-8") as f:

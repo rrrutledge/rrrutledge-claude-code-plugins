@@ -59,7 +59,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 
 `python run-poller.py --repo <project> --feed` (or `--once`, or `--dry-run`)
 
-1. **Read config** from `<project>/.claude/drainer.local.md`: enabled providers, `runtime_dir`.
+1. **Read config** from `<project>/drainer-local/config.md`: enabled providers, `runtime_dir`.
    Also reads `target_reviewable` (`DRAINER_TARGET_REVIEWABLE`, default 5), how many sessions to keep waiting for Russell across every computer (step 5).
 2. **Reconcile** (`reconcile_unhandled()`) - re-queue any item whose source object is still unhandled with no live worker session on it, for the sources that can report that, so it re-enumerates below.
    See the section after this list for the rule and its guards.
@@ -309,7 +309,7 @@ The flags and the `on-demand:` outcome lines are in the script's header.
 - Completion is observed on the source, never reported: an item is done because its source object is handled, so a worker that dies, is closed, or fails its own archive call re-queues rather than vanishing.
 
 ## Provider-agnostic orchestration
-`run-poller.py` reads which providers are enabled from `drainer.local.md` and **dynamically loads each one's adapter** from `providers/<name>-adapter.py` (beside its prose `providers/<name>-provider.md`).
+`run-poller.py` reads which providers are enabled from `drainer-local/config.md` and **dynamically loads each one's adapter** from `providers/<name>-adapter.py` (beside its prose `providers/<name>-provider.md`).
 An adapter implements `provider_base.ProviderBase` (the hooks are listed in `engine/provider.md`) and is the only place a source's mechanics live (for outlook-graph: `mail.js`, the Graph id scheme, the captured item shape).
 The poller's loop (drop-seen, triage, dispatch, record) holds no source or tool name; a provider enabled in config without an adapter file is skipped with a note.
 A new source plugs in by adding an adapter, leaving the triage rubric, seen-state, the room test, and the worker flow as they are.

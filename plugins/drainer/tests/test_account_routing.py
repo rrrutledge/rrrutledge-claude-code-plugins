@@ -74,7 +74,7 @@ def register(**names):
 
 print("where an item's account comes from")
 config = os.path.join(TMP, "config")
-write(os.path.join(config, ".claude", "drainer.local.md"),
+write(os.path.join(config, "drainer-local", "config.md"),
       "providers:\n  mail:\n    skip: [a]\n  acme-mail:\n    account: acme  # theirs\n  own: {}\n")
 adapters = os.path.join(TMP, "adapters")
 for name in ("mail", "acme-mail", "own"):
