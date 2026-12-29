@@ -149,7 +149,7 @@ poller._stamp_item_fields = lambda *a, **k: None
 poller.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
 poller._worker_title = lambda iid, jf: iid
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
-poller._claude_agents = lambda: agents_scan
+poller._claude_agents = lambda rt: agents_scan
 
 
 def setup(entries):
