@@ -41,8 +41,8 @@ from .paths import (
     _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
-    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, path_under, read_script_file,
-    resolve_against_cwd, stray_root_entry, stray_root_reason,
+    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, path_under,
+    read_script_file, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, _npx_ok, plugin_marketplace_call, writer_outputs
 from .unknown_flags import _find, _git_root, _run, _which
@@ -1706,11 +1706,15 @@ def detect_full_path_program(command):
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
     (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
-    unjudged where the rules trust the folder. Asking for the name sends the
+    unjudged where the rules trust the folder; the PER_USER_PROGRAMS files in
+    approve.py are the exception, judged by name. Asking for the name sends the
     same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
-    as bash does."""
+    as bash does. A command for another computer gives None, since this
+    computer's PATH says nothing about what a name runs there."""
+    if on_another_computer():
+        return None
     search = os.environ.get('PATH', '')
     for words in _program_words(command):
         token = words[0]
