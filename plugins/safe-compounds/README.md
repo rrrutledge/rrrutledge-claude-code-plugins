@@ -344,17 +344,17 @@ approve ordering, which the Write/Edit path depends on (a temp-named file
 ## Tests
 
 The `safe-compounds-test` workflow runs the full suite on every pull request that changes this plugin or any file other than Markdown, and again on `main` after the merge.
-On your own machine, run the example-command tests and the test files that cover what you changed:
+On your own machine, run the test files that cover what you changed, then the example commands for the program your change is about:
 
 ```
 python -m pip install pytest
-python -m pytest plugins/safe-compounds/tests/test_characterization.py plugins/safe-compounds/tests/test_blocks.py <test files for your change>
+python -m pytest <test files for your change>
+python -m pytest plugins/safe-compounds/tests/test_characterization.py -k <program>
 ```
 
-The example-command tests are `test_characterization.py` and `test_blocks.py`.
-Every change runs them, since a new rule can change the decision for another command.
-They take about 10 minutes, so run the command in the background.
-Run it in one process, which leaves the machine's other cores free.
+`-k <program>` keeps the example commands whose names contain the program's name, so a change to the `rm` rules runs `-k rm`.
+A change to shared parsing or to the order of decisions has no one program, so leave its example commands to the workflow.
+Run each `pytest` command in one process, which leaves the machine's other cores free.
 
 Then push, open a draft PR, and wait for the `safe-compounds-test` run with `gh pr checks <number> --watch` in the background.
 Fix a failure and push again.
