@@ -150,7 +150,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python, JavaScript, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
-| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n` and Write/Edit may write to |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
@@ -279,8 +279,9 @@ Two differences between the homes settle most cases:
   A write outside those folders is on that list because writing to a shell startup or config file changes settings.
   Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule without `"refused"` only approves some forms without a call; the proposed rules land there for that reason.
 - **What the `tool_rules.json` keys can read.**
-  Its keys read a subcommand in first place, a flag by name, and every path argument.
-  A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
+  Its keys read a subcommand in first place, a flag by name, every path argument, and ffmpeg's new output file (`new_file_output`).
+  A program's rule goes in code when its safe forms turn on more than the keys can read (the shape of a positional argument, an option's value, a program text to parse, or a live process lookup) and its other forms should prompt.
+  When its other forms should still reach the AI judge, the rule stays in `tool_rules.json`, and a new key reads the extra form.
 
 ## Architecture
 

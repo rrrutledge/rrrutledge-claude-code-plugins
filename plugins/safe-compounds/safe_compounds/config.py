@@ -46,8 +46,8 @@ run unattended but the server as a whole isn't (e.g. a Gmail label/trash
 tool whose effect is private and reversible, without blanket-trusting
 every other Gmail tool too).
 
-`trusted_destination_dirs` adds *extra* dirs `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n`, and the Write/Edit tools may write to
-outside the repo, on top of the built-in default (`~/Downloads` - see
+`trusted_destination_dirs` adds *extra* destination dirs outside the repo
+(`paths.is_path_within_trusted_destination` says what may write there), on top of the built-in default (`~/Downloads` - see
 `paths.TRUSTED_DESTINATION_DIRS`). Writing outside the repo is otherwise
 treated as elevated risk (an out-of-repo write can silently overwrite an
 existing file), so beyond the built-in default, only paths you list here are

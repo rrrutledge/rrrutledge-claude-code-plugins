@@ -22,6 +22,14 @@ it carries passes:
   and none is a URL or holds a variable. /dev/null passes too. A script or
   macro word and a `|command` never pass, and a `format:path` word needs its
   path inside.
+- new_file_output: one more form beside paths_inside_repo, for ffmpeg saving a
+  new media file: the last argument may also sit in a trusted destination
+  (paths.is_path_within_trusted_destination). Every word before it must be one
+  of `bare_flags`, or one of `value_flags` (with or without a `:stream` suffix)
+  followed by its value, with `-n` (never overwrite) and `-i` among them. The
+  output has one of `extensions`. Still-image (`jpg`, `png`) and playlist
+  (`m3u8`, `mpd`) extensions stay off that list, and `-f` and filters off the
+  flag lists, since each can overwrite an existing file despite `-n`.
 - at_files: the program reads more arguments from an `@file` word, so one never
   passes.
 - value_flags: an argument starting with one of these is that switch and its
@@ -52,7 +60,9 @@ import json
 import os
 import re
 
-from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd
+from .paths import (
+    is_in_trusted_location, is_null_device, is_path_within_cwd, is_path_within_trusted_destination,
+)
 from .shell import shell_tokenize, split_leading_assignments
 
 # An attached value that names a place outside the working directory: one with a
@@ -169,6 +179,31 @@ def _paths_inside(args, at_files=False):
     return True
 
 
+def _is_new_file_output(args, form):
+    """True when `args` is the `new_file_output` form (module docstring). Each
+    value flag takes the next word whatever it looks like, as ffmpeg does."""
+    # A brace, variable, backtick, or wildcard can expand to an option this never sees.
+    if not form or not args or any(char in arg for arg in args for char in '{$`*?['):
+        return False
+    *options, output = args
+    words = iter(options)
+    seen = set()
+    for word in words:
+        name = word.split(':', 1)[0]
+        if word in form['bare_flags']:
+            seen.add(word)
+        elif name in form['value_flags'] and next(words, None) is not None:
+            seen.add(name)
+        else:
+            return False
+    # A colon past the drive letter names a protocol (`md5:`), which skips `-n`.
+    if ':' in re.sub(r'^[A-Za-z]:', '', output) or output.startswith('-') or any(char in output for char in '%|]'):
+        return False
+    return ({'-n', '-i'} <= seen
+            and os.path.splitext(output)[1][1:].lower() in form['extensions']
+            and is_path_within_trusted_destination(output))
+
+
 def _as_dash_switch(arg):
     """One argument as the `windows_switches` key reads it (module docstring).
     A `--long` flag and a word that is no switch stay as written."""
@@ -200,8 +235,10 @@ def passes(rule, args):
         return False
     if not _values_are_files(args, rule.get('file_only_flags', [])):
         return False
-    if rule.get('paths_inside_repo') and not _paths_inside(args, rule.get('at_files', False)):
-        return False
+    if rule.get('paths_inside_repo'):
+        checked = args[:-1] if _is_new_file_output(args, rule.get('new_file_output')) else args
+        if not _paths_inside(checked, rule.get('at_files', False)):
+            return False
     return True
 
 
