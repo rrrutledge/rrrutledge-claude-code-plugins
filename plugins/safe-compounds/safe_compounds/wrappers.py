@@ -30,6 +30,7 @@ import re
 import shlex
 
 from .cloud import _flag_span, _flags, _program
+from .shell import bash_words, raw_words, shell_tokenize
 
 # Each wrapper maps to (its options that take a value, its options that take none).
 # `--` and env's `-` are read before these lists.
@@ -80,12 +81,32 @@ SHELLS = SCRIPT_SHELLS | frozenset({
 Run = collections.namedtuple('Run', 'tokens appended env_set replace', defaults=(None,))
 
 
+class _Literal(str):
+    """A token whose wildcard, brace or leading `~` was quoted, so `join` quotes it."""
+
+
+def mark_literals(segment):
+    """`segment`'s tokens, with each one marked that holds a `*`, `?`, `[`, `{`
+    or leading `~` bash hands over as written, which only quoting does. Each
+    word is read on its own, so one bash_words can't read leaves the others
+    marked. When the written words don't line up with the tokens, nothing is
+    marked."""
+    tokens = shell_tokenize(segment)
+    written = [segment[start:end] for start, end in raw_words(segment)]
+    if len(written) != len(tokens):
+        return tokens
+    return [_Literal(token) if (token.startswith('~') or any(char in token for char in '*?[{'))
+            and bash_words(word, expansions=True) == [token] else token
+            for token, word in zip(tokens, written)]
+
+
 def join(tokens):
     """Rebuild command text from tokens. A word holding only ordinary path and
     glob characters stays bare, so a glob or `~` is read the way the shell
-    would expand it; anything else is quoted."""
-    return ' '.join(t if re.fullmatch(r'[\w@%+=:,./*?\[\]{}~^-]+', t) else shlex.quote(t)
-                    for t in tokens)
+    would expand it, unless `mark_literals` found it quoted; anything else is
+    quoted."""
+    return ' '.join(t if not isinstance(t, _Literal) and re.fullmatch(r'[\w@%+=:,./*?\[\]{}~^-]+', t)
+                    else shlex.quote(t) for t in tokens)
 
 
 def unwrap(tokens):

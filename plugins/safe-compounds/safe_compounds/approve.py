@@ -189,14 +189,18 @@ SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 PER_USER_PROGRAMS = ('AppData/Local/Microsoft/OneDrive/OneDrive.exe',)
 
 
+def per_user_paths():
+    """The full path of each PER_USER_PROGRAMS file."""
+    return [os.path.join(os.path.expanduser('~'), program) for program in PER_USER_PROGRAMS]
+
+
 def _is_per_user_program(token):
     """True when `token` is the full path of a PER_USER_PROGRAMS file."""
     if not is_full_local_path(token):
         return False
     local = local_script_path(token)
     return local is not None and os.path.normcase(local) in {
-        os.path.normcase(os.path.normpath(os.path.join(os.path.expanduser('~'), program)))
-        for program in PER_USER_PROGRAMS}
+        os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
 
 def runs_unvetted_copy(seg):
@@ -604,9 +608,7 @@ def find_unquoted_url_block(segments):
     program as written and the hook can read the argument that holds it.
 
     A call counts when its segment, as the command wrote it, starts with the
-    interpreter or script. A wrapped call doesn't count: `wrappers.join` drops
-    the quotes around such an argument, so its text can't show whether the
-    command quoted it."""
+    interpreter or script."""
     for seg in segments:
         word = first_word(seg)
         if word in ('node', 'python', 'python3', 'py') or word.endswith(CONTENT_CHECKED_SUFFIXES):
@@ -715,7 +717,7 @@ def _is_written_segment_trusted(seg, trusted):
         from .enforce import enforce_bash
         text = shlex.join(find)
         return not enforce_bash(text) and is_segment_trusted(text, trusted)
-    runs = wrappers.unwrap(shell_tokenize(seg))
+    runs = wrappers.unwrap(wrappers.mark_literals(seg))
     if runs is not None:
         if runs is False:
             return False
