@@ -16,7 +16,7 @@ import json
 import os
 import re
 
-from . import procs
+from . import procs, ssh_hosts
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
@@ -999,17 +999,22 @@ def _ssh_ok(args):
     Each part is a report in `_SSH_REPORTS`. Options go before the host; a `-`
     word directly after the host prompts, since ssh would read it as its own.
 
-    ~/.ssh/config still applies, as your own setting."""
+    ~/.ssh/config still applies, as your own setting.
+
+    A host in `trusted_ssh_hosts` also takes anything the hook would approve as
+    a local call (ssh_hosts.py)."""
     if args == ['-V']:
         return True
-    if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
-        return False
     opts, operands = split_options(args, {'-i', '-o', '-p'}, options_first=True)
     if not all(_ssh_option_ok(name, value) for name, value in opts):
         return False
     if len(operands) < 2 or operands[1].startswith('-'):
         return False
     if not re.fullmatch(f'(?:{_SSH_NAME}@)?{_SSH_NAME}', operands[0]):
+        return False
+    if ssh_hosts.is_listed(operands[0]) and ssh_hosts.runs_trusted(args, operands[1:]):
+        return True
+    if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
         return False
     remote = ' '.join(operands[1:])
     if not re.fullmatch(r'[A-Za-z0-9 ;&|-]+', remote):

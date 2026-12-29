@@ -63,6 +63,10 @@ prompt (`program_forms.plugin_update_target` gives the forms). An update install
 whatever the marketplace holds now, hooks included, so list one only when you
 trust everyone who can change it.
 
+`trusted_ssh_hosts` names your own computers, by host or `user@host`. `ssh` to
+one runs without a prompt whenever the hook would approve what it runs as a
+local call (ssh_hosts.py).
+
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
 it needs the session-mgr plugin.
@@ -87,6 +91,7 @@ _DEFAULTS = {
     "recoverable_delete_dirs": [],
     "auto_explain_repo": "",
     "trusted_marketplaces": [],
+    "trusted_ssh_hosts": [],
     "transcript_approval_general": "off",
 }
 

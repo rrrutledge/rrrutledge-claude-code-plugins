@@ -225,8 +225,26 @@ def is_in_git_repo(path):
         return False
 
 
+_no_working_folder = False
+
+
+@contextlib.contextmanager
+def no_working_folder():
+    """Judge a call whose working folder earns it nothing, as one `ssh` runs on
+    another computer: relative paths resolve against CLAUDE_CWD, yet no path
+    counts as inside it."""
+    global _no_working_folder
+    _no_working_folder = True
+    try:
+        yield
+    finally:
+        _no_working_folder = False
+
+
 def is_path_within_cwd(path, keep_last=False):
     """True if `path` is within (or equal to) CLAUDE_CWD."""
+    if _no_working_folder:
+        return False
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     return path_under(path, cwd, keep_last=keep_last)
 

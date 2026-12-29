@@ -154,6 +154,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
+| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: `ssh` to one is approved when the hook would approve what it runs as a local call (the `ssh_hosts.py` docstring) |
 | `trusted_marketplaces` | Plugin marketplaces, by name, whose updates are approved (the `plugin_update_target` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
@@ -272,7 +273,7 @@ Two differences between the homes settle most cases:
 
 - **Where a refusal goes.**
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`) unless the rule says `"refused": "prompt"`, and a form a `program_forms.py` rule refuses prompts.
-  A form that runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings must always prompt, so a `tool_rules.json` rule that leaves such a form unpassed carries `"refused": "prompt"`.
+  A form that runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings must always prompt, unless the rule hands everything it runs to the same checks a local call gets (`ssh_hosts.py`), so a `tool_rules.json` rule that leaves such a form unpassed carries `"refused": "prompt"`.
   A write outside those folders is on that list because writing to a shell startup or config file changes settings.
   Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule without `"refused"` only approves some forms without a call; the proposed rules land there for that reason.
 - **What the `tool_rules.json` keys can read.**
@@ -312,6 +313,7 @@ safe_compounds/
   procs.py               live Windows process-ancestry walk behind the taskkill and kill rules
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
+  ssh_hosts.py           ssh to your own computers, judged like a local call
   program_forms.py       rules in code for programs safe in only some forms
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
