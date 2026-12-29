@@ -30,17 +30,26 @@
     ]
   },
   "ffmpeg": {
-    "new_file_output": {
-      "bare_flags": [
-        "-an",
-        "-dn",
-        "-hide_banner",
-        "-n",
-        "-nostdin",
-        "-shortest",
-        "-sn",
-        "-vn"
+    "bare_flags": [
+      "-an",
+      "-dn",
+      "-hide_banner",
+      "-n",
+      "-nostats",
+      "-nostdin",
+      "-re",
+      "-shortest",
+      "-sn",
+      "-stats",
+      "-vn"
+    ],
+    "existing_inputs": {
+      "after_flags": [
+        "-y"
       ],
+      "flag": "-i"
+    },
+    "new_file_output": {
       "extensions": [
         "aac",
         "flac",
@@ -86,7 +95,21 @@
         "-vcodec"
       ]
     },
-    "paths_inside_repo": true
+    "paths_in_values": true,
+    "paths_inside_repo": true,
+    "refused": "prompt",
+    "unless_flags": [
+      "-/",
+      "-apre",
+      "-dump_attachment",
+      "-filter_complex_script",
+      "-filter_script",
+      "-fpre",
+      "-graph_file",
+      "-pre",
+      "-spre",
+      "-vpre"
+    ]
   },
   "gcc": {
     "at_files": true,

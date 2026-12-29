@@ -14,7 +14,7 @@ it carries passes:
 - subcommands: the first word after the program is one of these, so a flag's
   value can never pass for the subcommand.
 - unless_flags: no argument is one of these flags, its `--flag=value` form, its
-  single-dash `-flag` form, or an abbreviation of one of these long flags, and a one-letter flag also matches any single-dash argument containing that
+  `-flag:stream` form (ffmpeg's stream specifier), its single-dash `-flag` form, or an abbreviation of one of these long flags, and a one-letter flag also matches any single-dash argument containing that
   letter, which covers a bundle (`-xd`) and an attached value (`-ofile`).
 - paths_inside_repo: every argument that isn't a flag, every `--flag=value`
   value, and every path attached to a single-dash flag (`-o../x`, `-out:C:/x`) is inside
@@ -22,6 +22,19 @@ it carries passes:
   and none is a URL or holds a variable. /dev/null passes too. A script or
   macro word and a `|command` never pass, and a `format:path` word needs its
   path inside.
+- paths_in_values: for a program that takes file names inside an option's value
+  (`-vf metadata=print:file=x`, a `tee` output `a.mkv|b.mkv`),
+  paths_inside_repo judges each piece of every word as a path
+  (value_paths_ok) in place of the whole word, so `-map 0:a` names no drive.
+  A brace list (`{a,b}`) never passes.
+- bare_flags: flags that take no value, for the two keys below.
+- existing_inputs: the word after `flag` is a file the program only reads, so
+  one that exists passes wherever it sits, other than a credential store
+  (paths.overlaps_sensitive_read_path) or a script ffmpeg would run (`.avs`). A network share, or a word with a `=`,
+  which could be a filter graph, is judged like any other word. The word before
+  `flag` must be no flag, or one of `bare_flags` or `after_flags`, which take no
+  value: after any other flag, `flag` could itself be a value and the next word
+  an output.
 - new_file_output: one more form beside paths_inside_repo, for ffmpeg saving a
   new media file: the last argument may also sit in a trusted destination
   (paths.is_path_within_trusted_destination). Every word before it must be one
@@ -61,9 +74,10 @@ import os
 import re
 
 from .paths import (
-    is_in_trusted_location, is_null_device, is_path_within_cwd, is_path_within_trusted_destination,
+    file_exists, is_in_trusted_location, is_network_path, is_null_device, is_path_within_cwd,
+    is_path_within_trusted_destination, overlaps_sensitive_read_path,
 )
-from .shell import shell_tokenize, split_leading_assignments
+from .shell import BRACE_LIST, bash_words, shell_tokenize, split_leading_assignments
 
 # An attached value that names a place outside the working directory: one with a
 # slash, or a leading dot or tilde. A plain word (`-b:a`, `-ofile`) is a name in
@@ -106,7 +120,7 @@ def _has_flag(args, flags):
     for arg in args:
         name = arg.split('=', 1)[0]
         for flag in flags:
-            if name == flag or (flag.startswith('--') and name == flag[1:]):
+            if flag in (name, name.split(':', 1)[0]) or (flag.startswith('--') and name == flag[1:]):
                 return True
             # getopt_long accepts an unambiguous prefix of a long flag, down to one
             # letter; any prefix matches here, which refuses more than getopt would.
@@ -179,7 +193,66 @@ def _paths_inside(args, at_files=False):
     return True
 
 
-def _is_new_file_output(args, form):
+# A drive letter stays with its path.
+_VALUE_PIECE = re.compile(r'(?:\s*[A-Za-z]:(?=/))?[^=:|,;\[\]]+')
+# Where a word, a `tee` output or a quoted value starts, past any protocol (`file:`).
+_NAME_START = r"(?:^|[|\]'])\s*(?:[A-Za-z]\w+:)*"
+# A name in a drive's current folder (`Q:out`): a lone letter and a colon there,
+# or a lone letter whose colon is escaped.
+_DRIVE_NAME = re.compile(_NAME_START + r"[A-Za-z]:(?![/\\])|(?<![\w%])[A-Za-z]\\+:(?![/\\])")
+# ffmpeg's network protocols, each of which also opens without `//`.
+_NETWORK_NAME = re.compile(
+    _NAME_START + r'(?:amqp|dtls|ffrtmp|ftp|gopher|http|icecast|ipfs|ipns|mms|prompeg|rist|rtmp|rtp|rtsp|sctp|sftp|smb|srt|tcp'
+    r'|tls|udp|zmq)\w*:', re.IGNORECASE)
+# These take commands while they run, which can set another filter's file name.
+_COMMAND_FILTERS = re.compile('sendcmd|zmq')
+# Inputs ffmpeg hands to a script engine, which can run any program.
+_SCRIPT_FORMATS = {'avisynth', 'vapoursynth'}
+
+
+def value_paths_ok(word):
+    """True when every piece of `word` passes as a path, split where ffmpeg
+    splits a filter graph, a codec parameter list, or a `tee` output. ffmpeg
+    drops quotes and undoes backslash escapes at each level it parses, so
+    `.\\./x` and `.'.'/x` both open `../x`: the word is judged as written, where
+    a backslash can be a Windows separator, and again after each undoing."""
+    judged = None
+    while judged != word:
+        judged = word
+        unquoted = word.replace("'", '')
+        if any(map(_DRIVE_NAME.search, (word, unquoted))) or _NETWORK_NAME.search(unquoted):
+            return False
+        text = re.sub(r"\\+(?=[=:|,;\[\]'])", '', word).replace("'", '').replace('\\', '/')
+        if '://' in text or _COMMAND_FILTERS.search(text) or not all(_path_ok(piece.strip()) for piece in _VALUE_PIECE.findall(text)):
+            return False
+        word = re.sub(r'\\(.)', r'\1', word, flags=re.DOTALL)
+    return True
+
+
+def _without_existing_inputs(args, rule):
+    """`args` less each file the `existing_inputs` key passes (module docstring)."""
+    form = rule.get('existing_inputs')
+    if not form or any(arg.lower() in _SCRIPT_FORMATS for arg in args):
+        return args
+
+    def is_input(i):
+        before = args[i - 2] if i > 1 else ''
+        return (i > 0 and args[i - 1] == form['flag']
+                and (not before.startswith('-') or before in rule['bare_flags'] + form['after_flags'])
+                # Asking whether a share exists would contact its server.
+                and '=' not in args[i] and not is_network_path(args[i])
+                and not args[i].lower().endswith('.avs')
+                and file_exists(args[i]) and not overlaps_sensitive_read_path(args[i]))
+
+    return [arg for i, arg in enumerate(args) if not is_input(i)]
+
+
+def names_protocol(path):
+    """True for a colon past the drive letter, which ffmpeg reads as a protocol (`md5:`, `file:`)."""
+    return ':' in re.sub(r'^[A-Za-z]:', '', path)
+
+
+def _is_new_file_output(args, form, bare_flags):
     """True when `args` is the `new_file_output` form (module docstring). Each
     value flag takes the next word whatever it looks like, as ffmpeg does."""
     # A brace, variable, backtick, or wildcard can expand to an option this never sees.
@@ -190,14 +263,14 @@ def _is_new_file_output(args, form):
     seen = set()
     for word in words:
         name = word.split(':', 1)[0]
-        if word in form['bare_flags']:
+        if word in bare_flags:
             seen.add(word)
         elif name in form['value_flags'] and next(words, None) is not None:
             seen.add(name)
         else:
             return False
-    # A colon past the drive letter names a protocol (`md5:`), which skips `-n`.
-    if ':' in re.sub(r'^[A-Za-z]:', '', output) or output.startswith('-') or any(char in output for char in '%|]'):
+    # A protocol skips `-n`.
+    if names_protocol(output) or output.startswith('-') or any(char in output for char in '%|]'):
         return False
     return ({'-n', '-i'} <= seen
             and os.path.splitext(output)[1][1:].lower() in form['extensions']
@@ -236,9 +309,11 @@ def passes(rule, args):
     if not _values_are_files(args, rule.get('file_only_flags', [])):
         return False
     if rule.get('paths_inside_repo'):
-        checked = args[:-1] if _is_new_file_output(args, rule.get('new_file_output')) else args
-        if not _paths_inside(checked, rule.get('at_files', False)):
-            return False
+        checked = args[:-1] if _is_new_file_output(args, rule.get('new_file_output'), rule.get('bare_flags')) else args
+        checked = _without_existing_inputs(checked, rule)
+        if rule.get('paths_in_values'):
+            return all(map(value_paths_ok, checked))
+        return _paths_inside(checked, rule.get('at_files', False))
     return True
 
 
@@ -254,4 +329,8 @@ def rule_allows(word, seg):
     names, rest = split_leading_assignments(seg)
     if rule is None or names:
         return False
+    if rule.get('paths_in_values'):
+        words = bash_words(rest, expansions=True)
+        if words is None or any(map(BRACE_LIST.search, words)):
+            return False
     return passes(rule, shell_tokenize(rest)[1:])
