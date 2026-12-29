@@ -1213,6 +1213,10 @@ class TestSelfTabHostPid:
 
 
 class TestIsOwnDescendant:
+    @pytest.fixture(autouse=True)
+    def _no_live_ps(self, monkeypatch):
+        monkeypatch.setattr(procs, 'git_bash_processes', dict)
+
     def _snapshot(self):
         # 100 (this hook, the anchor) -> 200 -> 300 (this session's claude.exe)
         # -> 400 (tab host) -> 500 (WindowsTerminal) -> 600 (services.exe)
@@ -1293,6 +1297,34 @@ class TestIsOwnDescendant:
                  310: (320, 'a.exe'), 320: (310, 'b.exe')}
         times = {300: 1000, 310: 100, 320: 100}
         assert procs.is_own_descendant(310, start_pid=100, snapshot=snap, creation_times=times) is False
+
+    @pytest.mark.parametrize('windows_parent, bash_table, approved', [
+        # The Windows parent exited, and Git Bash's parent is this session's shell.
+        (999, {7: (1, 310), 8: (7, 340)}, True),
+        # The Windows parent PID was reused by a newer process.
+        (350, {7: (1, 310), 8: (7, 340)}, True),
+        # Git Bash's parent belongs to another session.
+        (999, {7: (1, 910), 8: (7, 340)}, False),
+        # Git Bash's parent exited too.
+        (999, {8: (1, 340)}, False),
+        # The process Git Bash names is newer than the child.
+        (999, {7: (1, 350), 8: (7, 340)}, False),
+        # Git Bash doesn't list the process.
+        (999, {7: (1, 310)}, False),
+    ])
+    def test_git_bash_parent_stands_in_for_a_broken_windows_link(self, windows_parent, bash_table, approved):
+        snap = self._snapshot()
+        snap[340] = (windows_parent, 'tail.exe')
+        snap[350] = (300, 'bash.exe')
+        times = {**self._times(), 340: 1300, 350: 1400}
+        assert procs.is_own_descendant(
+            340, start_pid=100, snapshot=snap, creation_times=times, bash_table=bash_table) is approved
+
+    def test_git_bash_ps_rows_read_with_and_without_a_status_flag(self):
+        out = ('      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n'
+               '      128893       1  128893      21656  ?  197609 15:03:48 /usr/bin/bash\n'
+               'S     128905  128893  128893      21496  ?  197609 15:03:49 /usr/bin/tail\n')
+        assert procs.parse_git_bash_ps(out) == {128893: (1, 21656), 128905: (128893, 21496)}
 
 
 class TestOutputRedirectionSafe:
