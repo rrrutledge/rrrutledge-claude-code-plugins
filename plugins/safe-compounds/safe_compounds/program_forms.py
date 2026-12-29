@@ -23,10 +23,10 @@ from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
     is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, one_place,
-    path_under, system_temp_roots,
+    path_under, session_wrote_these_bytes, system_temp_roots,
 )
 from .process_prompt import _claude_dir
-from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
+from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
 
 
@@ -152,10 +152,27 @@ def _is_own_worktree_tmp(target, leads):
             and _temp_delete_ok(target, leads))
 
 
+def _only_reads_and_rms():
+    """True when every segment of the command only reads
+    (approve._writes_no_file) or is a plain rm, so each file an rm names holds
+    what the hook read until that rm deletes it. Git counts as writing, since
+    a repo hook can rewrite any file. Position doesn't count:
+    segments aren't listed in the order they run (a `<(...)` body comes last),
+    and a pipeline runs its sides at once."""
+    from .approve import _writes_no_file  # late: approve imports this module
+    return all(words and words[0] != 'git' and (words[0] == 'rm' or _writes_no_file(words))
+               for words in (literal_words(strip_redirections(s) or '') for s in _segments))
+
+
 def _rm_ok(args):
     """Delete only inside _deletable, or, with no flag but -f or -v (or
     --force, --verbose; without -r rm removes no folder), inside a folder whose
-    deletes can be undone (paths.is_in_recoverable_delete_dir). A protected
+    deletes can be undone (paths.is_in_recoverable_delete_dir). With those
+    flags, a file anywhere also passes, named without a wildcard, when it
+    holds exactly what this session's Write put there
+    (paths.session_wrote_these_bytes) and nothing in the command could change
+    it first (_only_reads_and_rms), since the hook reads it before the command
+    runs. A protected
     root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. The exception is
     the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
@@ -176,6 +193,8 @@ def _rm_ok(args):
     # `rm` as a word of its own, so a flag such as `--rm` doesn't count.
     leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
     for target in targets:
+        named_one = no_recurse and not any(mark in target for mark in _WILDCARD_MARKS)
+        written = target
         if any(mark in target for mark in _WILDCARD_MARKS):
             if not no_recurse:
                 return False
@@ -187,7 +206,8 @@ def _rm_ok(args):
             target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
-        if not (_deletable(target, leads) or (no_recurse and is_in_recoverable_delete_dir(target))):
+        if not (_deletable(target, leads) or (no_recurse and is_in_recoverable_delete_dir(target))
+                or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
         named = [parts, *(re.split(r'[\\/]+', place.lower()) for place in final_places(target, keep_last=True))]
@@ -782,16 +802,16 @@ _CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
 
 
 _lead_words = []
-_later_segments = []
+_segments = []
 
 
 def note_lead_segment(segments):
     """Hold the words of the command's first segment, the one call that runs on
-    the files as the hook reads them, and the segments after it."""
-    global _lead_words, _later_segments
+    the files as the hook reads them, and every segment."""
+    global _lead_words, _segments
+    _segments = list(segments)
     first = segments[0] if segments else ''
     _lead_words = bash_words((strip_redirections(first) or '').strip()) or []
-    _later_segments = list(segments[1:])
 
 
 def _leads_command(program, args, once, after_sleeps=False):
@@ -801,7 +821,7 @@ def _leads_command(program, args, once, after_sleeps=False):
     as it is for the program name, and a segment whose words can't be read is
     searched as written. With `after_sleeps`, `sleep` segments of plain times
     may come first, since they print nothing and change nothing."""
-    words, later = _lead_words, _later_segments
+    words, later = _lead_words, _segments[1:]
     while (after_sleeps and later and words[:1] == ['sleep']
            and all(re.fullmatch(r'[0-9]+[smhd]?', time) for time in words[1:])):
         words, later = bash_words((strip_redirections(later[0]) or '').strip()) or [], later[1:]
