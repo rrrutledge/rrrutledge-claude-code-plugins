@@ -161,12 +161,14 @@ def split_options(args, valued, switches=frozenset(), keeps_equals=False, option
 _BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
 _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
 # Inside double quotes, a `$` right before one of these starts no expansion, so
-# bash keeps it as written. Backslash is left out: a line continuation after the
-# `$` would join it to the next line's name.
+# bash keeps it as written. It also keeps one before a backslash, quoted or not,
+# unless the backslash ends the line: bash then joins the next line to the `$`,
+# which can spell a variable name.
 _LITERAL_AFTER_DOLLAR = frozenset('"\'/).|,:;^]}=+%&<>~ \t\n')
 # The same outside quotes, where `$'` and `$"` open a quoted string of their own
 # and '' is the end of the segment.
 _LITERAL_AFTER_UNQUOTED_DOLLAR = _LITERAL_AFTER_DOLLAR - set('"\'') | {''}
+_BACKSLASH_WITHIN_LINE = re.compile(r'\\[^\n]')
 # Unquoted, these make bash run something else or expand to other words (globs).
 _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
 # What bash_words(wildcards=True) puts where an unquoted `*` or `?` stood, so a
@@ -368,7 +370,8 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, ex
     Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
     does a `$` that starts no expansion: in double quotes, one before a
     _LITERAL_AFTER_DOLLAR character, and unquoted, one before a
-    _LITERAL_AFTER_UNQUOTED_DOLLAR character or at the end of the segment.
+    _LITERAL_AFTER_UNQUOTED_DOLLAR character or at the end of the segment, and
+    in either, one before a backslash that doesn't end the line.
     A `$'...'` string is decoded for the escapes the `_ANSI_C_ESCAPES` comment
     names, and leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
@@ -422,13 +425,12 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, ex
             i = end
             continue
         if c == '$' and segment[i + 1:i + 2] not in (
-                _LITERAL_AFTER_DOLLAR if quote else _LITERAL_AFTER_UNQUOTED_DOLLAR):
+                _LITERAL_AFTER_DOLLAR if quote else _LITERAL_AFTER_UNQUOTED_DOLLAR
+        ) and not _BACKSLASH_WITHIN_LINE.match(segment, i + 1):
             match = _BASH_VARIABLE.match(segment, i)
-            if keep_quoted and quote and (match or segment.startswith('\\"', i + 1)):
-                # A `$` before an escaped quote starts no variable.
-                kept = match.group() if match else c
-                current.append(kept)
-                i += len(kept)
+            if keep_quoted and quote and match:
+                current.append(match.group())
+                i = match.end()
                 continue
             if not match or keep_quoted or not expand_variables:
                 return None
