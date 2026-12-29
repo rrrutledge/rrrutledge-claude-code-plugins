@@ -14,7 +14,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   **When someone else delivered it, open on one warm line acknowledging where the recipient is right now.**
   Either way, ask next, scoped to their own evaluation of his skills and fit (addressed to "you all" when a team did the evaluating), with a one-clause human reason the insight helps him, and close on the single "Thank you!".
   **Telling the referrer who vouched for him about the rejection and asking them to pass along whatever they hear, once rapport with them is warm, is its own opener.**
-  That opener's thanks names the vouching as the bigger-favor rule requires, so the close is the single "Thank you!" for the ask alone.
+  That opener's thanks names the vouching, so the close is the single "Thank you!" for the ask alone.
   Phrase the ask as "how they evaluated me", which asks for their read without claiming what they saw in his skills and fit.
 - Under **The exceptions to warm by default**: An active interview process relayed through an ATS under a rotating cast of named coordinators (a recruiter, then a scheduling coordinator, then another) is one correspondence for this purpose, not a fresh contact each time a different name signs the automated message - once warmth is on record anywhere in that process, the next coordinator relaying it gets the same close.
 
