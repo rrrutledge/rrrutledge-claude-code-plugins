@@ -3,7 +3,7 @@
 Its scheduled form runs the keeper (keeper.py): a long-running process whose feed thread runs this script's
 --feed cycle (enumerate -> drop seen -> judge -> file fyi/junk -> write needs-you and auto-handle items to the
 pending list, pending.py) and whose dispatch loop runs dispatch_pass over that list about once a minute
-(cap -> dispatch -> record). Both are deterministic algorithms, so they live here in Python - cheaper and
+(room -> dispatch -> record). Both are deterministic algorithms, so they live here in Python - cheaper and
 more reliable than asking an AI to follow it each cycle. Where AI is used (triage into the four buckets,
 the security screen, the worker, the routed-item delivery call, plus the Teams mark-read batch worker and
 the diagnostic sessions), and when this script clears a source item, are in engine/poller-core.md, the
@@ -25,7 +25,7 @@ Usage:
     python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --once     # one feed cycle, one dispatch pass
     python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --dry-run  # triage report only
     python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --channel=<C> [--now] [--resume-me]
-    python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --once --source <name> [--max-sessions N]
+    python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --once --source <name> [--max-launches N]
 
 The forms another computer's poller asks for over SSH (engine/poller-core.md, "Workers on another computer"),
 each reading a JSON request on stdin and printing one answer (computers.py): --status, --open and --stop.
@@ -36,7 +36,8 @@ through the same conversation routing the keeper uses. A thread is its own conve
 next cycle drains its replies, and a worker on a thread holds that thread alone. Only the keeper's feed cycle runs reconcile and saves
 provider health and the heartbeat, and only its dispatch passes save scan health. Two flags change how that
 conversation dispatches:
-    --now        dispatch its item without waiting for a free worker slot (a failed session scan still holds).
+    --now        dispatch its item even when enough sessions wait for Russell or no computer has room (a
+                 failed session scan still holds).
     --resume-me  the launching Claude session's next step waits on this drain: a launched worker's seed
                  gets session-mgr's resume-the-launcher instruction and the launcher's Stop hook gets the
                  launch marker, as ensure-session.py --resume-me gives them.
@@ -48,7 +49,7 @@ The run ends with `on-demand:` lines, one per outcome:
     held behind paused worker <session id> on <C>.      (a worker closed paused holds it)
     held - the session scan failed, ...                 (a holder can't be ruled out)
     held - another drainer dispatch pass is running, ... (the keeper's pass holds the dispatch lock)
-    held <id> - <reason>                                (triage, screen, session scan, buffer, same correspondent,
+    held <id> - <reason>                                (triage, screen, session scan, no room, same correspondent,
                                                          a worker launched in the last few minutes, a
                                                          worker still launching, a worker already
                                                          holding BATCH_MAX items)
@@ -97,7 +98,7 @@ import sessions  # noqa: E402  (what is open, what each session holds, and the s
 HEALTH_FILE = "provider-health.json"
 # A page-size ceiling for each provider's own API list call - not a per-cycle work throttle. There is
 # no such throttle: every cycle enumerates everything currently eligible from every source, and the
-# worker buffer (target_reviewable / max_concurrent) is the only thing that gates how much of it
+# room for another worker (target_reviewable, and openings) is the only thing that gates how much of it
 # actually gets dispatched (held items wait on the pending list). This constant only bounds how many rows
 # one API call asks for, generous enough that a real inbox/board/channel backlog fits in a single page; if
 # a source's backlog ever exceeds it, that source's overflow carries to the next cycle.
@@ -487,18 +488,17 @@ def _record_scan_ok(health):
 
 
 def _spawn_scan_diagnostic(repo, runtime_dir, worker_model):
-    """Launch a single diagnostic worker session to find out why worker_counts() failed to scan/parse.
+    """Launch a single diagnostic worker session to find out why waiting_count() failed to scan/parse.
 
-    A failed scan means the worker-buffer throttle can't see how many background workers are running or
-    waiting, so the dispatch pass fail-CLOSES (holds every needs-you item) instead of dispatching
-    unbounded. This session is Russell's visible signal that it happened, and a chance to
+    A failed scan means the dispatch pass can't see how many sessions are waiting for Russell, so it
+    fail-CLOSES (holds every needs-you item) instead of dispatching unbounded. This session is Russell's visible signal that it happened, and a chance to
     find and fix the real cause rather than it recurring silently every pass.
     """
     body = (
         "You are a drainer diagnostic worker. Read `~/.claude/CLAUDE.md` first.\n\n"
-        "The drainer poller's `worker_counts()` (sessions.py, drainer plugin scripts/) just failed to "
-        "run or parse its `claude agents --json` scan. That scan feeds the worker-buffer throttle "
-        "(DRAINER_TARGET_REVIEWABLE / DRAINER_MAX_CONCURRENT), so a failed scan means dispatch was held "
+        "The drainer poller's `waiting_count()` (sessions.py, drainer plugin scripts/) just failed to "
+        "run or parse its `claude agents --json` scan. That scan counts the sessions waiting for "
+        "Russell against DRAINER_TARGET_REVIEWABLE, so a failed scan means dispatch was held "
         "back entirely on that pass rather than risking an unbounded burst.\n\n"
         "Diagnose why the scan failed: run the scan yourself the way `list_agents` in session-mgr's "
         "`bg_session.py` does, once per account with the command and environment it builds, and see "
@@ -1012,9 +1012,18 @@ def order_needs(needs_you_items, now=None):
 # The rules are in engine/poller-core.md, "Workers on another computer". This computer asks (dispatch_pass,
 # refresh_computers), and the other one answers with the functions a local pass uses (answer_request).
 
-BUSY_CPU = 85         # percent: at or above it, a new worker goes to another computer when one has room
-ROOM_CPU = 60         # percent: another computer takes a new worker only at or below it,
-ROOM_MEMORY_GB = 4    # and with this much physical and commit memory free
+# What decides how many workers may open on a computer at once (openings). Its CPU limit is lower elsewhere than here,
+# since another computer is mostly someone else's to use.
+CPU_LIMIT_HERE = 85   # percent, averaged (computers.load)
+CPU_LIMIT_THERE = 60
+ROOM_MEMORY_GB = 4    # of physical and of commit memory, left free
+# A guess at what one working session takes. A waiting one takes almost no CPU.
+SESSION_CPU = 5
+SESSION_MEMORY_GB = 0.5
+# A session that hasn't begun this long after it opened is stuck: they begin in seconds, and something CPU and
+# memory don't show, such as a hung file sync, can hold them. Past STUCK_FOR it is taken for dead, and holds nothing.
+STUCK_AFTER = timedelta(minutes=2)
+STUCK_FOR = timedelta(hours=1)
 STATUS_FRESH = timedelta(minutes=2)   # how old a status the crashed-session pass still goes by
 RESEND_AFTER = timedelta(minutes=5)   # how long an unanswered launch waits before the same request goes again
 REFUSED_FOR = timedelta(minutes=15)   # how long a computer whose launch failed gets nothing more
@@ -1053,12 +1062,14 @@ def _item_files(runtime_dir, iid):
 def own_status(runtime_dir):
     """What another computer's poller needs to know about this one, or None when the session scan failed."""
     agents = sessions.all_agents(runtime_dir)
+    load = own_load(runtime_dir, agents)
+    computers.add_reading(runtime_dir)
     if agents is None:
         return None
     return {"at": datetime.now(timezone.utc).isoformat(), "runtime_dir": runtime_dir, "agents": agents,
             "conversations": sessions.open_conversations(runtime_dir, agents),
             "items": list(sessions.worker_items(runtime_dir, sessions.live_session_ids(agents))),
-            "queue": json.loads(sessions.seen_state("queue-list", runtime_dir).stdout), **computers.load()}
+            "queue": json.loads(sessions.seen_state("queue-list", runtime_dir).stdout), **load}
 
 
 def save_status(runtime_dir, name, status):
@@ -1116,20 +1127,55 @@ def _forget_computer(runtime_dir, name, status):
     print(f"{name} is no longer in the config: forgotten, and the items it held are on the digest queue.")
 
 
-def _open_there(record):
-    return sessions.worker_counts(record["status"]["agents"])[1]
-
-
 def _refused(record):
     """Whether a launch failed on the computer within REFUSED_FOR."""
     return bool(record.get("failed")) and datetime.now(timezone.utc) - datetime.fromisoformat(record["failed"]) < REFUSED_FOR
 
 
-def has_room(record, computer):
-    """Whether one more session may open on another computer, by its saved record and its config entry."""
-    status = record["status"]
-    return (not _refused(record) and _open_there(record) < computer["max_sessions"] and status["cpu"] <= ROOM_CPU
-            and min(status["free_physical_gb"], status["free_commit_gb"]) >= ROOM_MEMORY_GB)
+def _has_begun(session_id):
+    """Whether a session has finished starting: its transcript holds its Remote Control connection, which comes at
+    the end of its startup, or a message."""
+    try:
+        with open(bg_session.transcript_file(session_id) or "", encoding="utf-8", errors="replace") as f:
+            return any('"subtype":"bridge_status"' in line or '"type":"user"' in line for line in f)
+    except OSError:
+        return False
+
+
+def own_load(runtime_dir, agents):
+    """This computer's load (computers.load), and how many of its background sessions are `stuck` starting: None
+    when the session scan failed (`agents` None)."""
+    now = time.time()
+    return {**computers.load(runtime_dir), "stuck": None if agents is None else sum(
+        1 for a in agents if a.get("kind") == "background" and a.get("pid") and not a.get("computer")
+        and STUCK_AFTER.total_seconds() < now - (a.get("startedAt") or 0) / 1000 < STUCK_FOR.total_seconds()
+        and not _has_begun(a["sessionId"]))}
+
+
+def openings(load, cpu_limit):
+    """How many sessions may open at once on a computer with this load (own_load): as many as fit under the CPU
+    limit and leave ROOM_MEMORY_GB free, by the guess at what each takes."""
+    if load["cpu"] is None or load.get("stuck") != 0:
+        return 0
+    free = min(load["free_physical_gb"], load["free_commit_gb"]) - ROOM_MEMORY_GB
+    return max(0, int(min((cpu_limit - load["cpu"]) / SESSION_CPU, free / SESSION_MEMORY_GB)))
+
+
+def openings_there(record):
+    """How many sessions may open at once on another computer, by its saved record."""
+    return 0 if _refused(record) else openings(record["status"], CPU_LIMIT_THERE)
+
+
+def launching_on(entries):
+    """The other computers that in-flight records say are opening a worker."""
+    return {entry["computer"] for entry in entries if entry.get("slot") and entry.get("computer")}
+
+
+def load_text(load):
+    """A computer's load, for a summary line."""
+    cpu = "CPU still being measured" if load["cpu"] is None else f"CPU {load['cpu']:.0f}%"
+    stuck = f", {load['stuck']} stuck starting" if load.get("stuck") else ""
+    return f"{cpu}, {min(load['free_physical_gb'], load['free_commit_gb']):.1f} GB free{stuck}"
 
 
 def resume_crashed_there(cfg, agents):
@@ -1138,17 +1184,14 @@ def resume_crashed_there(cfg, agents):
     delivers the wake notes owed there, so it runs either way."""
     runtime_dir = cfg["runtime_dir"]
     records = computers.load_all(runtime_dir)
-    launching = {entry.get("computer") for entry in
-                 load_launch_holds(runtime_dir, datetime.now(timezone.utc))["inflight"].values()}
-    waiting, total = sessions.worker_counts(agents) or (None, None)
-    wanted = sessions.worker_room(waiting, total, cfg)[0] > 0 and not opening.modes_on()
+    launching = launching_on(load_launch_holds(runtime_dir, datetime.now(timezone.utc))["inflight"].values())
+    wanted = sessions.waiting_room(sessions.waiting_count(agents), cfg) > 0 and not opening.modes_on()
     for name, computer in cfg["computers"].items():
         record = records.get(name) or {}
         room = (wanted and name not in launching and computers.age(record) < STATUS_FRESH
-                and has_room(record, computer))
+                and "orphan-sessions" not in computer["skip_sources"] and openings_there(record) > 0)
         # A run longer than the wait goes on there, and the next status shows what it opened.
-        computers.ask(computer, ["--once", "--source", "orphan-sessions", "--max-sessions",
-                                 _open_there(record) + 1 if room else 0])
+        computers.ask(computer, ["--once", "--source", "orphan-sessions", "--max-launches", int(room)])
 
 
 def _saved_result(runtime_dir, launch_id):
@@ -1168,9 +1211,9 @@ def open_here(request, cfg, repo, config_repo):
     result_file = _open_file(runtime_dir, request["launch"], "result")
     remove_older_than(os.path.join(glob.escape(os.path.dirname(result_file)), "*.json"), 60 * 24 * 3600)
     lead = request["items"][0]["_id"]
-    lock = keeper.InstanceLock(os.path.join(runtime_dir, "open.lock"))
+    lock = keeper.InstanceLock(_open_file(runtime_dir, request["launch"], "lock"))
     if not lock.acquire(timeout=OPEN_TIMEOUT):
-        raise RuntimeError("another request is still opening a worker")
+        raise RuntimeError("an earlier try at this launch is still running")
 
     def receipt(since):
         """The session a launch since then left a receipt for."""
@@ -1198,6 +1241,8 @@ def open_here(request, cfg, repo, config_repo):
             done.update(result="handed" if spawned == HANDED else "launched" if spawned else "failed",
                         session=receipt(done["began"]), error=error)
             write_json_atomic(result_file, done)
+            if done["result"] != "handed":
+                computers.measure_afresh(runtime_dir)
     finally:
         lock.release()
     return {**done, "status": own_status(runtime_dir)}
@@ -1257,8 +1302,14 @@ def answer_request(args, repo):
                 and not _saved_result(runtime_dir, request["launch"])):
             computers.answer({"result": "failed", "error": output})
     else:
-        config_repo = ensure_main_worktree(repo)
-        computers.answer(open_here(request, read_config(config_repo, runtime_root=repo), repo, config_repo))
+        lock = keeper.InstanceLock(os.path.join(runtime_dir, "config.lock"))
+        lock.acquire(timeout=OPEN_TIMEOUT)  # launches come several at once, and each updates the one main worktree
+        try:
+            config_repo = ensure_main_worktree(repo)
+            cfg = read_config(config_repo, runtime_root=repo)
+        finally:
+            lock.release()
+        computers.answer(open_here(request, cfg, repo, config_repo))
 
 
 def collect_new(provider, cfg):
@@ -1282,23 +1333,23 @@ def main():
     ap.add_argument("--repo", required=True)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--channel", help="drain only this Slack DM or group DM id, on demand")
-    ap.add_argument("--now", action="store_true", help="with --channel: skip the wait for a free worker slot")
+    ap.add_argument("--now", action="store_true", help="with --channel: open its worker whether or not there is room")
     ap.add_argument("--resume-me", action="store_true",
                     help="with --channel: a launched worker resumes the calling Claude session when done")
     ap.add_argument("--feed", action="store_true",
                     help="one discovery cycle that fills the pending list and opens no workers (the keeper's feed)")
     ap.add_argument("--once", action="store_true", help="one discovery cycle, then one dispatch pass")
     ap.add_argument("--source", help="with --once: run this source alone, on this computer alone")
-    ap.add_argument("--max-sessions", type=int, metavar="N",
-                    help="with --once: open workers only while fewer than N sessions are open here, waiting or not")
+    ap.add_argument("--max-launches", type=int, metavar="N",
+                    help="with --once: open at most N workers, here, whether or not there is room")
     ap.add_argument("--status", action="store_true", help="answer with this computer's sessions, held items and load")
     ap.add_argument("--open", nargs="?", const="-", metavar="REQUEST", help="open the worker the request describes")
     ap.add_argument("--stop", action="store_true", help="stop the worker the request names, if its work is done")
     args = ap.parse_args()
     if (args.now or args.resume_me) and not args.channel:
         ap.error("--now and --resume-me apply to an on-demand --channel run")
-    if (args.source or args.max_sessions is not None) and not args.once:
-        ap.error("--source and --max-sessions apply to a --once run")
+    if (args.source or args.max_launches is not None) and not args.once:
+        ap.error("--source and --max-launches apply to a --once run")
     asked = args.status or args.open or args.stop
     if asked or args.source:  # an SSH login's output is in the Windows code page, which can't hold every title
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1333,8 +1384,8 @@ def main():
     if args.source:
         cfg["providers"] = [name for name in cfg["providers"] if name == args.source]
         cfg.pop("computers")  # the poller that asked for this run is the one that asks the others
-    if args.max_sessions is not None:
-        cfg["target_reviewable"] = cfg["max_concurrent"] = args.max_sessions
+    if args.max_launches is not None:
+        cfg["max_launches"] = args.max_launches
 
     health = load_health(cfg["runtime_dir"])
 
@@ -1509,7 +1560,7 @@ def main():
             it["_complexity"] = "simple"
             pre_triaged.append(it)
         elif judging.reuse_pending_verdicts(cfg["runtime_dir"], it, drop_changed=not args.dry_run):
-            pre_triaged.append(it)  # judged in an earlier cycle and still waiting for a slot
+            pre_triaged.append(it)  # judged in an earlier cycle and still waiting for a worker
         else:
             ai_triage.append(it)
 
@@ -1550,7 +1601,7 @@ def main():
     # misfiled mail is un-junked below and the inbox provider works it from there.
     correctly_junked, to_rescue, needs_and_others = judging.split_junk_items(all_new)
 
-    # --- split: needs-you (globally ordered), auto-handle (own worker, no cap), others (digest) ---
+    # --- split: needs-you (globally ordered), auto-handle (own worker), others (digest) ---
     # needs-you and auto-handle items go to the pending list for the dispatch loop (dispatch_pass), which
     # orders them; others are queued for the digest right here, since they open no worker.
     needs = order_needs([it for it in needs_and_others if it["_bucket"] == "needs-you"])
@@ -1558,8 +1609,9 @@ def main():
     others = [it for it in needs_and_others if it["_bucket"] not in ("needs-you", "auto-handle")]
 
     if args.dry_run:
-        wcounts = sessions.worker_counts(agents)
-        waiting, total = wcounts or (None, None)
+        waiting = sessions.waiting_count(agents)
+        load = own_load(cfg["runtime_dir"], agents)
+        room = openings(load, CPU_LIMIT_HERE)
         active_correspondents = sessions.open_correspondents(cfg["runtime_dir"], live)
         open_convs = sessions.open_conversations(cfg["runtime_dir"], agents)
         claimed_convs = set()
@@ -1580,12 +1632,11 @@ def main():
         counts = {b: sum(1 for it in all_new if it["_bucket"] == b)
                   for b in ("needs-you", "auto-handle", "fyi", "junk")}
         total_all = sum(totals.values())
-        buf = ("scan failed" if wcounts is None
-               else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
+        buf = "session scan failed" if waiting is None else f"{waiting}/{cfg['target_reviewable']} waiting"
         print(f"DRY-RUN - {len(all_new)} new of {total_all} across {len(providers)} source(s) | "
               f"{counts['needs-you']} needs-you, {counts['auto-handle']} auto-handle, "
               f"{counts['fyi']} fyi, {counts['junk']} junk ({len(correctly_junked)} correctly-filed junk) | "
-              f"worker buffer {buf}")
+              f"{buf}; this computer: {load_text(load)}")
         work_modes, held_by_mode = opening.modes_on(), {}
         for it in auto + needs:
             it["_modeVerdicts"] = pending.mode_verdicts(cfg["runtime_dir"], it)
@@ -1600,13 +1651,17 @@ def main():
         auto, needs = ([it for it in group if (it["_source"], it["_id"]) not in held_by_mode]
                        for group in (auto, needs))
         if auto:
-            print("  auto-handle (autonomous worker, not capped):")
+            print("  auto-handle (autonomous worker):")
+            kept = min(len(needs), sessions.waiting_room(waiting, cfg)) if waiting == 0 else 0  # for needs-you, first then
             for it in auto:
                 c = sessions.hold_identity(prov[it["_source"]], it)
                 if c:
                     active_correspondents.add(c)  # a same-cycle needs-you item sharing it waits behind it
                 model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
-                print(f"    [{it['_source']:20}] {it['_id']}  ->  spawn auto-worker [{it['_complexity']} -> {model}]\n"
+                opens = room > kept
+                room -= opens
+                action = f"spawn auto-worker [{it['_complexity']} -> {model}]" if opens else "HOLD (no room)"
+                print(f"    [{it['_source']:20}] {it['_id']}  ->  {action}\n"
                       f"        {it.get('received')} | {it.get('from')} | {it.get('subject')}")
         if to_rescue:
             print("  misfiled in Junk -> un-junk to the Inbox (no worker; the inbox provider takes it from there):")
@@ -1615,22 +1670,24 @@ def main():
                       f"        {it.get('from')} | {it.get('subject')}")
         print("  needs-you (recent orphan-sessions first, then priority band, then level band, then referral band, "
               "then newest-first, then older orphan-sessions):")
-        waiting_budget, free_slots = sessions.worker_room(waiting, total, cfg)
-        slots = min(waiting_budget, free_slots - len(auto))
+        slots = min(sessions.waiting_room(waiting, cfg), room)
         for it in needs:
             key = prov[it["_source"]].conversation_key(it)
             if print_route(it, key):
                 continue
             corr = sessions.hold_identity(prov[it["_source"]], it)
             corr_held = sessions.held_for_correspondent(corr, active_correspondents)
-            held = corr_held or (slots <= 0 and not (args.now and wcounts is not None))
+            held = corr_held or slots <= 0
             if not held:
                 slots -= 1
                 if corr:
                     active_correspondents.add(corr)
                 if key and not it.get("_screen"):  # as in a real cycle, a flagged item's worker claims nothing
                     claimed_convs.add(key)
-            hold_label = "HOLD (same correspondent)" if corr_held else "HOLD (buffer full)"
+            hold_label = ("HOLD (same correspondent)" if corr_held else
+                          "HOLD (session scan failed)" if waiting is None else
+                          "HOLD (no room)" if sessions.waiting_room(waiting, cfg) > 0 else
+                          "HOLD (enough waiting for Russell)")
             if it["_source"] == "orphan-sessions":
                 action = hold_label if held else "resume in background, then send any wake note it is owed"
                 print(f"    [{it['_source']:20}] {it['_id']}  ->  {action}\n"
@@ -1779,12 +1836,15 @@ def run_dispatch(cfg, prov, repo, config_repo, items=None, log=None, leave_runni
                       leave_running=leave_running)
 
 
-# How long a launched worker keeps holding its correspondent, and its slot, by the dispatcher's own record
+# How long a launched worker keeps holding its correspondent by the dispatcher's own record
 # rather than the session scan: a worker a minute old may not be listed or reachable yet, so without this
 # the next pass would launch a second worker for the same person. The record lives in LAUNCH_HOLDS_FILE so
 # the keeper's passes and an on-demand run share it. Its conversation is held the same way by session-mgr's
 # work record, which reports a holder that new as "starting" (open_conversations).
 LAUNCH_HOLD = timedelta(minutes=5)
+# How long an item whose launch failed goes behind the others. Openings come minutes apart, so this is long
+# enough that a few items that always fail can't take every one.
+FAILED_BEHIND = timedelta(hours=1)
 LAUNCH_HOLDS_FILE = "launch-holds.json"
 # The most items one batch worker holds. A launch sweeps at most this many items sharing its conversation
 # key into one batch. Forwarding into a live worker on a batch its provider named (batch_title) holds two
@@ -1794,12 +1854,12 @@ LAUNCH_HOLDS_FILE = "launch-holds.json"
 BATCH_MAX = 25
 # How many launches one dispatch pass runs at once. A launch spends nearly all its time waiting on
 # `claude --bg` and the session scans around it, so launches overlap well; the cap keeps a pass with many
-# open slots from starting that many `claude` processes in one burst.
+# launches from starting that many `claude` processes in one burst.
 LAUNCH_PARALLEL = 5
 # How long a keeper pass waits for its launches, from when it starts them, before it lets the ones still
 # running run on and returns, so the next pass can run. The keeper's next pass takes them over (run_launches).
 LAUNCH_WAIT = 60
-# How long an in-flight record holds its launch's items, correspondents, conversation and slot after it was
+# How long an in-flight record holds its launch's items, correspondents, conversation and computer after it was
 # last stamped. Each keeper pass restamps its own launches and the leftovers it takes over, so this bounds
 # the records of a keeper that exited, died, or ran no pass for this long. A record of a launch on another
 # computer never lapses: that computer still has the answer (dispatch_pass asks again), so the record goes when
@@ -1838,23 +1898,33 @@ def _finish_launch(job, fut, runtime_dir, tally):
     and left unrecorded and pending, so the next pass tries it again; a finish that raises is printed. A launch
     on another computer that wasn't answered, or whose finish raised, keeps its record, so it is asked again."""
     settled = not job.hold.get("computer")
+    failed = False
     try:
         try:
             result = fut.result()
         except Exception as e:
             print(f"{job.iid}: launch failed - {type(e).__name__}: {e}; left pending for the next pass.")
+            failed = True
             return
         if result is None and not settled:
             return
+        if not job.hold.get("computer") and result and result != HANDED:
+            with contextlib.suppress(OSError):  # the launch is still recorded
+                computers.measure_afresh(runtime_dir)
+        failed = result["result"] == "failed" if job.hold.get("computer") else not result
         try:
             job.finish(result, tally)
             settled = True
         except Exception as e:
             print(f"{job.iid}: recording its launch failed - {type(e).__name__}: {e}")
     finally:
+        def settle(holds, now):
+            holds["inflight"].pop(job.iid, None)
+            if failed:
+                holds["failed"][job.iid] = now.isoformat()
         try:
             if settled:
-                _write_holds(runtime_dir, lambda holds, now: holds["inflight"].pop(job.iid, None))
+                _write_holds(runtime_dir, settle)
         except OSError as e:  # its record lapses after INFLIGHT_MAX instead
             print(f"{job.iid}: could not clear its in-flight record - {e}")
 
@@ -1890,6 +1960,8 @@ def run_launches(jobs, runtime_dir, tally, leave_running=False):
     leave_running = leave_running and parallel > 1
     pool = ThreadPoolExecutor(max_workers=min(parallel, len(jobs) or 1))
     try:
+        if any(job.hold.get("slot") and not job.hold.get("computer") for job in jobs):
+            computers.measure_afresh(runtime_dir)
         if recorded := jobs if leave_running else [job for job in jobs if job.hold.get("computer")]:
             _mark_in_flight(runtime_dir, recorded)
         deadline = time.monotonic() + LAUNCH_WAIT
@@ -1909,9 +1981,9 @@ def run_launches(jobs, runtime_dir, tally, leave_running=False):
 
 
 def load_launch_holds(runtime_dir, now):
-    """`{"corrs": {identity: when}, "launches": {item id: when}, "inflight": {item id: hold}}`: the claims
-    and worker launches made within LAUNCH_HOLD of `now`, and the launches still running that started
-    within INFLIGHT_MAX or went to another computer (each a Launch `hold` plus its `since`)."""
+    """`{"corrs": {identity: when}, "failed": {item id: when}, "inflight": {item id: hold}}`: the claims
+    made within LAUNCH_HOLD of `now`, the launches that failed within FAILED_BEHIND, and the launches still
+    running that started within INFLIGHT_MAX or went to another computer (each a Launch `hold` plus its `since`)."""
     try:
         with open(os.path.join(runtime_dir, LAUNCH_HOLDS_FILE), encoding="utf-8") as f:
             data = json.load(f)
@@ -1919,14 +1991,14 @@ def load_launch_holds(runtime_dir, now):
         data = {}
     if not isinstance(data, dict):
         data = {}
-    holds = {"corrs": {}, "launches": {}, "inflight": {}}
+    holds = {"corrs": {}, "failed": {}, "inflight": {}}
     for kind in holds:
         for k, entry in (data.get(kind) or {}).items():
             try:
                 if kind == "inflight":
                     if now - datetime.fromisoformat(entry["since"]) < INFLIGHT_MAX or entry.get("computer"):
                         holds[kind][k] = entry
-                elif now - datetime.fromisoformat(entry) < LAUNCH_HOLD:
+                elif now - datetime.fromisoformat(entry) < (FAILED_BEHIND if kind == "failed" else LAUNCH_HOLD):
                     holds[kind][k] = entry
             except (TypeError, ValueError, KeyError):
                 continue
@@ -1935,13 +2007,14 @@ def load_launch_holds(runtime_dir, now):
 
 def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, launcher_id=None, on_demand=None,
                   log=None, leave_running=False):
-    """Open workers for the top judged items, up to the free slots. The only code that opens item workers.
+    """Open workers for the top judged items, as many as the computers have room for. The only code that opens
+    item workers.
 
     Drops any item already recorded seen from the pending list, sets aside the ones a session mode holds
     (opening.py; an on-demand --channel run is work someone asked for, so no mode holds its items), then
-    reads every computer's sessions once and decides, item by item, auto-handle items without waiting for a
-    slot and needs-you items in order_needs order while a computer has room, with the correspondent hold and the
-    conversation routing applied to each item. Each launch takes its slot, correspondent, conversation and
+    reads every computer's sessions once and decides, item by item, auto-handle items and then needs-you items
+    in order_needs order (needs-you first while nothing waits for Russell), while a computer has room, with
+    the correspondent hold and the conversation routing applied to each item. Each launch takes its room, correspondent, conversation and
     batch as it is decided, so deciding stays in one thread and needs no launch to have finished. Then every
     decided launch runs together (run_launches).
     An item that opens a worker, or is handed to a live one, is recorded seen and leaves the pending list;
@@ -1952,7 +2025,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     A keeper pass (`leave_running`) leaves slow launches running, and takes over the ones the pass before it
     left, finishing and counting them as its own (run_launches). Every pass, in any process, treats a launch
-    still running by its in-flight record as one it decided itself: its items wait, and it holds its slot,
+    still running by its in-flight record as one it decided itself: its items wait, and it holds its computer,
     correspondents and conversation.
 
     A pass asks each other computer for its status first, and `place` picks where each new worker opens. A
@@ -1970,6 +2043,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         _mark_in_flight(runtime_dir, [job for job, _ in _IN_FLIGHT])
     reached = refresh_computers(cfg, merged=config_repo != repo)  # the same when git failed (ensure_main_worktree)
     records = computers.load_all(runtime_dir)
+    computers.add_reading(runtime_dir)
     started = datetime.now(timezone.utc)
     if not channel and _load_wake_notes_owed(runtime_dir):
         try:
@@ -2032,26 +2106,17 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     agents = sessions.all_agents(runtime_dir)
     live = sessions.live_session_ids(agents)
-    # Launches still running whose session the scan doesn't list by name yet, so their slot is counted once.
+    # Launches still running whose session the scan doesn't list by name yet, so each is counted once.
     named = {(a.get("name") or "").strip() for a in agents or [] if a.get("pid")}
     unlisted = [entry for entry in inflight if not entry.get("title") or entry["title"] not in named]
 
-    # --- worker buffer counts, driving the dynamic-concurrency dispatch rule below (None -> scan failed,
-    # fail closed: open no new needs-you workers this pass) ---
-    wcounts = sessions.worker_counts(agents)
-    waiting, total = wcounts or (None, None)
-    if total is not None:
-        # A worker an earlier pass launched that the scan doesn't list yet still holds a slot, so the cap
-        # counts it until the scan catches up.
-        total += sum(1 for iid in holds["launches"]
-                     if (sessions.session_guid(runtime_dir, iid)[0] or "") not in (live or set()))
-        # So does a launch an earlier pass left running, unless the scan already lists its session by name.
-        total += sum(1 for entry in unlisted if entry.get("slot") and not entry.get("computer"))
+    # None when the scan failed: fail closed, opening no new needs-you workers this pass.
+    waiting = sessions.waiting_count(agents)
     alert = False
     if not channel:  # scan health and its diagnostic are the scheduled keeper's
         with health_lock(runtime_dir):
             health = load_health(runtime_dir)
-            if wcounts is None:
+            if waiting is None:
                 fails = _record_scan_failure(health)
                 if fails >= SCAN_FAILURE_ALERT_THRESHOLD and _scan_failure_alert_due(health):
                     alert = True
@@ -2077,11 +2142,11 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # lifts above and leads.
     needs = order_needs([it for it in fresh if it.get("_bucket") == "needs-you"])
     # auto-handle items get a worker too (they need a browser to act), but the worker acts and CLEARs the
-    # source without ever waiting on Russell - so they resolve fast and are never held behind the
-    # worker-buffer throttle that gates needs-you below, letting a standing-rule action run without waiting
-    # behind workers parked for Russell's attention. They still consume a concurrency slot, so the needs-you
-    # budget below subtracts the auto workers opened this pass.
+    # source without ever waiting on Russell - so they resolve fast, and the count waiting for him, which
+    # gates needs-you below, never holds them back. They wait for a computer with room like any other.
     auto = [it for it in fresh if it.get("_bucket") == "auto-handle"]
+    for group in (needs, auto):  # an item whose launch failed lately goes behind the others (FAILED_BEHIND)
+        group.sort(key=lambda it: it["_id"] in holds["failed"])
 
     # Correspondents that already have an open worker - seed of the dispatch hold below, which applies only
     # to a source that holds by correspondent (hold_identity). A second needs-you item sharing one waits.
@@ -2206,28 +2271,32 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             claim("corrs", corr)
         on_demand.append(f"held behind open worker {it['_handTo']} on {channel}.")
 
-    # This pass's room for needs-you workers (worker_room). Both numbers go down per launch decided below.
-    # A needs-you launch an earlier pass left running takes from the waiting budget too, as one decided this
-    # pass does, so this pass opens one fewer for each, unless it is on a computer out of reach.
+    # How many more needs-you workers may open this pass, one fewer for each launch decided below.
+    # A needs-you launch an earlier pass left running takes from it too, as one decided this
+    # pass does, unless it is on a computer out of reach.
     starting = sum(1 for entry in unlisted if entry.get("slot") == "needs"
                    and not (entry.get("computer") and computers.out_of_reach(records.get(entry["computer"], {}))))
-    waiting_budget, free_slots = sessions.worker_room(None if waiting is None else waiting + starting, total, cfg)
-    # The computers a launch is already going to: each takes one at a time.
-    taking = {entry["computer"] for entry in inflight if entry.get("computer")}
-    here_busy = None
+    waiting_budget = sessions.waiting_room(None if waiting is None else waiting + starting, cfg)
+    # The computers an earlier pass's launches are still going to, "" for this one: each gets nothing more until
+    # they end. This computer counts only the launches this process still runs, so a record a dead keeper left
+    # can't close it. A hand-over (no `slot`) isn't one.
+    unfinished = launching_on(inflight) | {"" for job, _ in _IN_FLIGHT if job.hold.get("slot") and not job.hold.get("computer")}
+    # How many more workers each computer can take this pass, this one first, one fewer for each decided below.
+    load = own_load(runtime_dir, agents)
+    room = {"": openings(load, CPU_LIMIT_HERE),
+            **{name: openings_there(records[name]) for name in cfg.get("computers") or {} if name in reached}}
+    room = {at: 0 if at in unfinished else n for at, n in room.items()}
+    can_open = ", ".join(f"{n} on {at or os.environ['COMPUTERNAME']}" for at, n in room.items())
 
     def place(it, must_open):
         """Where a new worker on `it` opens: "" for this computer, another computer's name, or None to wait. An
         item that `must_open` opens here rather than wait."""
-        nonlocal here_busy
-        there = next((name for name, computer in (cfg.get("computers") or {}).items()
-                      if name in reached and name not in taking and it["_source"] not in computer["skip_sources"]
-                      and has_room(records[name], computer)), None)
-        if not there or it.get("needsThisComputer") or launcher_id:
-            return "" if free_slots > 0 or must_open else None
-        if free_slots > 0 and here_busy is None:
-            here_busy = computers.cpu_percent() >= BUSY_CPU
-        return "" if free_slots > 0 and not here_busy else there
+        if "max_launches" in cfg:
+            return "" if sum(bool(job.hold["slot"]) for job in launches) < cfg["max_launches"] else None
+        only_here = it.get("needsThisComputer") or launcher_id
+        at = next((at for at, n in room.items() if n > 0 and not (
+            at and (only_here or it["_source"] in cfg["computers"][at]["skip_sources"]))), None)
+        return "" if at is None and must_open else at
 
     def send(at, request, title, hold, finish):
         """The Launch that has the computer `at` open the worker `request` describes. `finish` gets what
@@ -2275,7 +2344,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                    "spawn": {"peers": peers_for(None, at), "mode_note": away_note + mode_note, **spawn}}
         request = json.loads(json.dumps(request, default=str))
         write_json_atomic(_open_file(runtime_dir, request["launch"]), request)
-        taking.add(at)
         return send(at, request, peer_title, hold, finish)
 
     def send_again(entry):
@@ -2300,8 +2368,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         return send(entry["computer"], request, entry.get("title"), {
             k: v for k, v in entry.items() if k not in ("title", "since")}, finish)
 
-    # auto-handle first: a worker that executes a standing rule and clears the source immediately. Not
-    # throttled by the worker buffer, recorded with its own triage so capture stamps the json and the seed
+    # auto-handle: a worker that executes a standing rule and clears the source immediately, recorded with its
+    # own triage so capture stamps the json and the seed
     # names engine/auto-handle.md, whose branch the worker runs (act -> CLEAR -> queue digest -> close up). Its correspondent
     # is stamped, and registered when its source holds by correspondent, so a same-pass needs-you item
     # sharing it waits behind it.
@@ -2313,8 +2381,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             if spawned:
                 tally["auto_launched"] += 1
                 on_demand.append(f"launched auto-handle worker for {iid}")
-                if not away:  # another computer's sessions take no slot here
-                    claim("launches", iid)
             else:
                 tally["failed"] += 1
                 if channel or away:
@@ -2349,15 +2415,29 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         launches.append(request_open(at, [it], model, title, hold, finish, title=title) if at
                         else Launch(iid, title, launch, finish, hold))
 
-    for it in auto:
-        try:
-            at = place(it, must_open=True)
-            plan_auto(it, at)
-            free_slots -= not at
-        except Exception as e:  # one item that can't be captured never stops the rest of the pass
-            note(f"dispatch: {it['_id']} skipped this pass - deciding it failed: {type(e).__name__}: {e}")
-            on_demand.append(f"drain failed - could not prepare {it['_id']}: {e}")
-    slots_open = max(0, min(waiting_budget, free_slots))
+    def open_auto():
+        for it in auto:
+            try:
+                if needs_first and sessions.held_for_correspondent(
+                        sessions.hold_identity(prov[it["_source"]], it), active_correspondents):
+                    tally["held_corr"] += 1  # behind the needs-you item sharing it, decided before it
+                    on_demand.append(f"held {it['_id']} - an open worker on the same correspondent holds it, retry shortly")
+                    continue
+                at = place(it, must_open=now)
+                if at is None:
+                    tally["held_room"] += 1
+                    on_demand.append(f"held {it['_id']} - no computer has room (--now skips this wait)")
+                    continue
+                plan_auto(it, at)
+                room[at] -= 1
+            except Exception as e:  # one item that can't be captured never stops the rest of the pass
+                note(f"dispatch: {it['_id']} skipped this pass - deciding it failed: {type(e).__name__}: {e}")
+                on_demand.append(f"drain failed - could not prepare {it['_id']}: {e}")
+
+    # Russell always has something to work on: with nothing waiting for him, needs-you items take the openings first.
+    needs_first = bool(needs) and waiting is not None and waiting + starting == 0
+    if not needs_first:
+        open_auto()
     # Every session with a process, of any kind, so the orphan check below also sees an interactive resume.
     running = {a.get("sessionId") for a in agents or [] if a.get("pid") and a.get("sessionId")}
     swept = set()  # items an earlier launch this pass took into its batch
@@ -2416,8 +2496,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 tally["launched"] += 1
                 on_demand.append(f"launched worker for {iid}" + (f" with {len(batch)} more in its batch"
                                                                   if batch else ""))
-                if not away:  # another computer's sessions take no slot here
-                    claim("launches", iid)
                 # Each swept item is recorded and archived as its own launch is, under the one worker.
                 for other in batch:
                     recorded(other, "needs-you")
@@ -2494,7 +2572,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         provider = prov[it["_source"]]
         iid = it["_id"]
         key = provider.conversation_key(it)
-        # Ahead of the correspondent hold and the buffer: a worker already open on this conversation takes
+        # Ahead of the correspondent hold and the wait for room: a worker already open on this conversation takes
         # the item, which costs no new session.
         if routed(it, provider, key):
             continue
@@ -2507,16 +2585,19 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             tally["held_corr"] += 1
             on_demand.append(f"held {iid} - an open worker on the same correspondent holds it, retry shortly")
             continue
-        # --now skips the wait for a free slot, but a failed session scan (wcounts None) still holds. An item
+        # --now skips the wait for room, but a failed session scan (waiting None) still holds. An item
         # routed to its conversation's live worker never waits: handing it over costs no session, and the
-        # launch after a failed delivery runs past the buffer, one per such item.
-        must_open = now and wcounts is not None
+        # launch after a failed delivery opens whether or not there is room, one per such item.
+        must_open = now and waiting is not None
         at = (home_of(it["_handTo"]) if "_handTo" in it else
               place(it, must_open) if waiting_budget > 0 or must_open else None)
         if at is None and "_handTo" not in it:
-            tally["held_slot"] += 1  # buffer full (or a failed scan held it): stays pending for the next pass
-            on_demand.append(f"held {iid} - " + ("session scan failed, retry shortly" if wcounts is None
-                                                  else "worker buffer full (--now skips this wait)"))
+            # Stays pending for the next pass.
+            tally["held_waiting" if waiting is not None and waiting_budget <= 0 else "held_room"] += 1
+            on_demand.append(f"held {iid} - " + (
+                "session scan failed, retry shortly" if waiting is None else
+                f"{'enough sessions already wait for Russell' if waiting_budget <= 0 else 'no computer has room'} "
+                "(--now skips this wait)"))
             continue
         try:
             it["_correspondent"] = provider.correspondent(it)
@@ -2551,14 +2632,17 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             note(f"dispatch: {iid} skipped this pass - deciding it failed: {type(e).__name__}: {e}")
             on_demand.append(f"drain failed - could not prepare {iid}: {e}")
             continue
-        # The launch takes its slot and its correspondent now, while it is decided, so the items after it
-        # this pass count it whether or not it has started yet. A hand-over costs no slot, but it holds its
+        # The launch takes its room and its correspondent now, while it is decided, so the items after it
+        # this pass count it whether or not it has started yet. A hand-over takes no room, but it holds its
         # correspondent too: its note may not be delivered, and then it launches its own worker.
         if "_handTo" not in it:
             waiting_budget -= 1
-            free_slots -= not at
+            room[at] -= 1
         if corr:
             active_correspondents.add(corr)
+
+    if needs_first:
+        open_auto()
 
     if launcher_id and launches:
         _ensure_session_cli()  # loaded once here, since loading it changes sys.path, before the threads start
@@ -2567,28 +2651,30 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     launch_secs = time.monotonic() - launch_started
 
     t = tally
-    held = sum(t[k] for k in ("held_corr", "held_conv", "held_paused", "held_cap", "held_slot", "held_launching",
-                              "held_mode", "held_account", "held_away"))
-    buf = ("scan failed" if wcounts is None
-           else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
+    held = sum(t[k] for k in ("held_corr", "held_conv", "held_paused", "held_cap", "held_waiting", "held_room",
+                              "held_launching", "held_mode", "held_account", "held_away"))
+    buf = "session scan failed" if waiting is None else f"{waiting}/{cfg['target_reviewable']} waiting for Russell"
     outcome = (f"launched {t['launched']} worker(s) (+{t['batched']} batched item(s), {t['spawn_archived']} "
                f"source item(s) cleared at spawn) and {t['auto_launched']} auto-handle, {t['failed']} failed, "
                f"{left} still launching")
     rest = (f"{t['forwarded']} handed to the live worker on their conversation; held {held}: "
             f"{t['held_corr']} same correspondent, {t['held_conv']} conversation's worker still starting, "
             f"{t['held_paused']} paused or handed-off worker, {t['held_cap']} batch at {BATCH_MAX}, "
-            f"{t['held_slot']} no slot, {t['held_launching']} launch still running, "
-            f"{t['held_mode']} by a session mode, {t['held_account']} on a named account that can't serve; buffer {buf}")
+            f"{t['held_waiting']} enough waiting for Russell, {t['held_room']} no room, "
+            f"{t['held_launching']} launch still running, {t['held_mode']} by a session mode, {t['held_account']} on a named account that can't serve; {buf}")
+    loads = [f"{os.environ['COMPUTERNAME']} {load_text(load)}"]
     if others := cfg.get("computers"):
-        there = computers.load_all(runtime_dir)
-        rest += (f"; {t['away']} launched and {t['held_away']} held for another computer: "
-                 + ", ".join(f"{name} {_open_there(there[name])}/{computer['max_sessions']}" if name in reached
-                             else f"{name} out of reach" for name, computer in others.items()))
-    line = f"dispatch: {slots_open} slot(s) open; {outcome}, in {launch_secs:.1f}s; {rest}"
+        rest += f"; {t['away']} launched and {t['held_away']} held for another computer"
+        if silent := [name for name in others if name not in reached]:
+            rest += f"; {', '.join(silent)} out of reach"
+        loads += [f"{name} {load_text(records[name]['status'])}" for name in others if name in reached]
+    line = (f"dispatch: room for {can_open}; {outcome}, in {launch_secs:.1f}s; {rest}; "
+            f"{', '.join(loads)}")
     print(line)
     # The keeper dispatches every minute, so a pass whose line matches the last one logged (its timing
-    # aside) is left out of the log, keeping a long stretch of identical held passes from rolling it over.
-    same = (slots_open, outcome, rest)
+    # and the computers' room and loads aside) is left out of the log, keeping a long stretch of identical held passes
+    # from rolling it over.
+    same = (outcome, rest)
     if log and _LAST_LOGGED_PASS[0] != same:
         _LAST_LOGGED_PASS[0] = same
         log(line)
@@ -2644,7 +2730,7 @@ def _newer_version_check():
 
 def serve(source_repo):
     """The scheduled form: run the keeper (keeper.py) until it recycles. Config is re-read each pass, so a
-    buffer knob change applies within a minute. The providers load once per keeper, and load once more
+    change to it applies within a minute. The providers load once per keeper, and load once more
     when the pending list first holds an item from a source that isn't loaded (one whose adapter failed
     to load when the keeper started)."""
     config_repo = ensure_main_worktree(source_repo)

@@ -97,10 +97,10 @@ def parse_provider_names(text):
 
 def parse_computers(text):
     """The other computers the poller may open workers on, from the top-level `computers:` block:
-    `{Windows computer name: {"host", "python", "repo", "max_sessions", "skip_sources"}}`. Every computer reads
+    `{Windows computer name: {"host", "python", "repo", "skip_sources"}}`. Every computer reads
     the same file, so the entry naming this one is left out. Any other entry stays, a half-filled one
     included, since a computer missing from here counts as removed (run-poller.py refresh_computers): without
-    `host`, `python` or `repo` it can't be reached, and a `max_sessions` that is no whole number reads as 0."""
+    `host`, `python` or `repo` it can't be reached."""
     here = os.environ.get("COMPUTERNAME", "").lower()
     block = re.search(r"^computers\s*:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*(?:#.*)?\n)*)", text, re.MULTILINE)
     found, fields, indent = {}, None, None
@@ -117,10 +117,8 @@ def parse_computers(text):
     for name, fields in found.items():
         if name.lower() == here:
             continue
-        limit = fields.get("max_sessions", "")
         sources = fields.get("skip_sources", "").strip("[]").split(",")
         computers[name] = {**{k: fields.get(k, "") for k in ("host", "python", "repo")},
-                           "max_sessions": int(limit) if limit.isdecimal() else 0,
                            "skip_sources": [s.strip().strip("\"'") for s in sources if s.strip()]}
     return computers
 
@@ -162,22 +160,11 @@ def read_config(repo, runtime_root=None):
         "local_dir": local_dir,
         # Every email address that is Russell's, as an inline list (ProviderBase.mark_own_mail).
         "own_addresses": ProviderBase._list_knob(text, "own_addresses"),
-        # The worker buffer, expressed as two numbers the dispatch loop reads together (see `dispatch_pass`
-        # in run-poller). The point of the buffer was never "N workers" - it is "whenever Russell turns
-        # his attention there is always something waiting for his review, so he is never idle waiting on
-        # the AI". So each dispatch pass tops the WAITING pile up toward target_reviewable (any live
-        # session not actively busy - a parked background worker, or an idle interactive session Russell
-        # left open), opening `target_reviewable - waiting` fresh needs-you workers, floored at 0 - no
-        # in-flight accounting. max_concurrent caps the live sessions on
-        # this computer as a load guard - background drainer workers and interactive sessions Russell started
-        # himself alike; another computer's cap is its `max_sessions` - so the drainer also backs off when he already has a lot
-        # open, and it bounds the working pile-up that "open the difference" can create over several passes
-        # before fresh workers mature into the waiting state. At ~1 worker/minute matured and a pass about
-        # once a minute, a target of 5 keeps a full review buffer. Both are read from the process
+        # How many sessions the dispatch loop keeps waiting for Russell, across every computer
+        # (sessions.waiting_count, engine/poller-core.md step 5). It is read from the process
         # environment, so the keeper sees a changed value when it recycles (at most 4 hours) and each
         # feed cycle, a fresh process, sees it at once.
         "target_reviewable": int(os.environ.get("DRAINER_TARGET_REVIEWABLE", "5")),
-        "max_concurrent": int(os.environ.get("DRAINER_MAX_CONCURRENT", "18")),
         # Worker sessions need an explicit model - otherwise they inherit the session default, which may
         # not be what a given worker should run. The poller picks per item by triage complexity:
         # simple -> worker_model, complex -> worker_model_complex. Both models report a 1M context

@@ -40,10 +40,10 @@ local_dir: drainer-local
 runtime_dir: .tmp/drainer
 
 # The poller sets its own cadence (scripts/keeper.py), not a config value here.
-# The worker buffer is tuned by the DRAINER_TARGET_REVIEWABLE and DRAINER_MAX_CONCURRENT environment
-# variables, not here (engine/poller-core.md step 5; defaults in scripts/drainer_config.py).
+# How many sessions wait for review at once is set by the DRAINER_TARGET_REVIEWABLE environment variable,
+# not here (engine/poller-core.md step 5; its default is in scripts/drainer_config.py).
 
-# Other computers the poller may open workers on when this one is full or busy (engine/poller-core.md,
+# Other computers the poller may open workers on when this one has no room (engine/poller-core.md,
 # "Workers on another computer"). Each key is a computer's Windows name; a computer skips its own entry, so all
 # of them can read this file. Each needs the drainer and session-mgr plugins installed, this project checked out, and session-mgr's
 # `desktop_launch.py install` run once. Leave the block out to open everything here.
@@ -52,8 +52,7 @@ runtime_dir: .tmp/drainer
 #     host: other-pc                          # an ssh host this computer signs in to with a key, in cmd or bash
 #     python: C:/path/to/python.exe           # the Python there
 #     repo: C:/path/to/this/project           # this project's checkout there
-#     max_sessions: 4                         # open nothing new there at this many sessions; 0 only follows what is open
-#     skip_sources: [outlook-graph, zoom]     # sources whose sign-ins that computer lacks
+#     skip_sources: [outlook-graph, zoom]     # sources whose sign-ins that computer lacks; list them all to open no new items there
 
 # Worker model per item - the poller picks by triage complexity (simple -> worker_model,
 # complex -> worker_model_complex). Set an EXPLICIT model so workers don't inherit whatever the

@@ -8,7 +8,7 @@ also holds a single-instance lock, so a second start from any other path exits a
 
 Two threads:
   - the dispatch loop (the main thread) runs `dispatch()` every `dispatch_interval` seconds, and at once
-    whenever a feed cycle finishes, so new items wait seconds for a slot. The first pass waits for the
+    whenever a feed cycle finishes, so a dispatch pass reaches new items within seconds. The first pass waits for the
     first feed cycle to end, however it ends, so the list it works includes what the sources hold now.
     It waits at most `first_feed_wait` seconds, so a slow cycle holds up the saved list only that long;
   - the feed thread runs the feed command as a subprocess, starting each cycle `feed_interval` seconds
