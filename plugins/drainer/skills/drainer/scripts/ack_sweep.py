@@ -4,7 +4,7 @@ What the sweep is for is in engine/ack-review.md. This module holds:
 
 - the eligibility test (needs-you, a real person, 48 business hours since the conversation's newest
   message that isn't Russell's and isn't a chaser, no reply or reaction from Russell since, not already acked, not
-  screen-flagged, not a self-email), with the deterministic vetoes that sit on top of triage's `sender`
+  screen-flagged, not Russell's own mail), with the deterministic vetoes that sit on top of triage's `sender`
   and `chaser` calls;
 - the once-a-day sweep the digest launcher runs before it starts the review, which writes the due list
   and nothing else. It covers a conversation whether its newest message is still held for a worker or a
@@ -38,7 +38,7 @@ from datetime import datetime, timedelta, timezone
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
-from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, self_directed,  # noqa: E402
+from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, written_by_owner,  # noqa: E402
                            ProviderError, NO_WINDOW, _plugins_root)
 import drainer_config  # noqa: E402  (the shipped providers folder)
 import pending  # noqa: E402
@@ -162,8 +162,8 @@ def veto(provider, item):
         return "not needs-you"
     if item.get("_screen"):
         return "flagged by the security screen"
-    if self_directed(item):
-        return "self-email"
+    if written_by_owner(item):
+        return "Russell's own mail"
     if item.get("_sender") != "person":
         return "sender not judged a person"
     if item.get("fromBot"):

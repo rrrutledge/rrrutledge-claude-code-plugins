@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 
-from provider_base import run_subprocess_bounded
+from provider_base import ProviderBase, run_subprocess_bounded
 
 # The provider adapters and docs shipped with the plugin.
 PROVIDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "providers")
@@ -160,6 +160,8 @@ def read_config(repo, runtime_root=None):
         "repo": repo,  # so adapters that drain configured targets (e.g. trello boards) can re-read this file
         "runtime_dir": runtime_dir,
         "local_dir": local_dir,
+        # Every email address that is Russell's, as an inline list (ProviderBase.mark_own_mail).
+        "own_addresses": ProviderBase._list_knob(text, "own_addresses"),
         # The worker buffer, expressed as two numbers the dispatch loop reads together (see `dispatch_pass`
         # in run-poller). The point of the buffer was never "N workers" - it is "whenever Russell turns
         # his attention there is always something waiting for his review, so he is never idle waiting on
