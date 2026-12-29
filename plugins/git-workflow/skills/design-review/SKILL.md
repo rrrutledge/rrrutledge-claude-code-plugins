@@ -30,7 +30,7 @@ Read those members before asking, per the rule on statuses in Step 1 of `design-
      Mark each one as Russell's words or the session's inference.
      When his words leave one open and the design turns on it, ask him before going on.
    - **The design.** What the change builds to overcome the problem, how completing the task that way moves the person toward the goal, and anywhere it could move them away from it, in a few sentences; two sentences carry a small change.
-   - **The person's steps.** Each step the change leaves for Russell or whoever uses what it makes, once or on every run, each act in the walk through the task included, with why only that person can do it, settled by the rule on steps in Step 1 of `design-reviewer-prompt.md`; or that it leaves none.
+   - **The person's steps.** The fewest steps the design can leave the person: each step the change leaves for Russell or whoever uses what it makes, once or on every run, each act in the walk through the task included, with why only that person can do it, settled by the rule on steps in Step 1 of `design-reviewer-prompt.md`; or that it leaves none.
    - **Rough size.** Net lines of code the change adds, lines added minus lines removed.
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
    - **The project's existing way.** How the project already does each technical job the change does, as the **Implementation** bullet in Step 1 of `design-reviewer-prompt.md` defines it, with the files that do it, and every other place the change has to refactor or migrate so the project still does that job one way, and every place holding its own copy of a job the change edits, merged into one function the edit goes in.
@@ -54,7 +54,7 @@ Read those members before asking, per the rule on statuses in Step 1 of `design-
 3. **Dispatch a fresh `git-workflow:code-reviewer` subagent on `model: sonnet`** with `design-reviewer-prompt.md`, giving it Russell's words with any proposal step 1 quotes beside them, the note's path, and this file's absolute path, and log its reply with `<review_miss> log --kind design-review --agent <the subagent's id>`.
    The agent looks up the `CLAUDE.md` rules it needs on its own, so the brief holds just these.
 4. **Settle each finding before writing code.**
-   Take the smaller design, or keep the note's design and add the reason to the note.
+   Take whichever design Step 1 of `design-reviewer-prompt.md` ranks ahead, or keep the note's design and add the reason to the note.
    When the settled design, with every fix below in it, would behave differently from a proposal step 1 quotes, it goes to Russell as a question, both behaviors side by side; the design waits on his answer.
    A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
    A **design that misses the goal** gets its fix in the design too; when the fix turns on a goal, task, or problem his words leave open, step 1's question goes to him first.
