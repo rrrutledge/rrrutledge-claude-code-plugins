@@ -32,6 +32,7 @@ spec.loader.exec_module(adapter_mod)
 
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import sessions  # noqa: E402
 
 OWNER = ["Russell", "Russ", "Rutledge"]
 TOPIC = "2026 InnerSource Summit Planning"
@@ -80,7 +81,7 @@ def test_no_item_is_held():
     print("test: no zoom item has a hold identity, so a whole meeting dispatches in one pass")
     p = make_provider()
     check("every item's hold identity is None",
-          all(poller.hold_identity(p, it) is None for it in meeting_items(p)))
+          all(sessions.hold_identity(p, it) is None for it in meeting_items(p)))
 
 
 def test_stable_ids_stay_distinct():

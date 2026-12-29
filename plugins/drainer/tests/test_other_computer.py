@@ -26,7 +26,7 @@ sys.path.insert(0, SCRIPTS)
 
 from load_script import load_poller  # noqa: E402
 def load_quiet_poller(name):
-    module = load_poller(name)
+    module = load_poller(name, own=("sessions", "reconcile"))
     module.opening.modes_on = lambda: []  # never this machine's own modes
     return module
 
@@ -93,8 +93,8 @@ class Computer:
 
     def __init__(self, poller, prefix):
         self.poller, self.prefix = poller, prefix
-        poller.claude_agents = lambda: None if self.agents is None else list(self.agents)
-        poller.work_holders = lambda _, agents: {
+        poller.sessions.claude_agents = lambda: None if self.agents is None else list(self.agents)
+        poller.sessions.work_holders = lambda _, agents: {
             "drainer:" + key: (sid, "live") for key, sid in self.work.items()
             if any(a["sessionId"] == sid and a.get("pid") for a in agents)}
         poller.spawn_worker = self.spawn
@@ -146,8 +146,8 @@ def seen_state(cmd, rt, *args):
     return types.SimpleNamespace(stdout=json.dumps([{"id": i} for i in queued]), returncode=0)
 
 
-here.seen_state = seen_state
-here.load_seen = lambda rt, source: dict(seen)
+here.sessions.seen_state = seen_state
+provider_base.load_seen = lambda rt, source: dict(seen)
 
 load = {"cpu": 10, "free_physical_gb": 16, "free_commit_gb": 16}  # the other computer's
 laptop_cpu = [10]
@@ -260,7 +260,7 @@ line = dispatch(cfg)
 check("this computer is full: there", where(), ([], ["a"]))
 check("recorded, and off the pending list", (seen, left(), holds()), ({"a": "needs-you"}, [], {}))
 check("the summary line names the computer", f"1 launched and 0 held for another computer: {PC} 1/4" in line, True)
-check("this computer's receipt names the session there", here._session_guid(laptop.rt, "a")[0], "there-guid-1")
+check("this computer's receipt names the session there", here.sessions.session_guid(laptop.rt, "a")[0], "there-guid-1")
 with open(other.spawned[0].json_file, encoding="utf-8") as f:
     record = json.load(f)
 check("its record's paths point into the other computer's folder",
@@ -487,30 +487,30 @@ check("paths move whatever their slashes, and only whole folder names",
 print("\na worker there is in every view here")
 cfg = setup([item("a", "sheet|k", "ann")], slots=0)
 dispatch(cfg)
-agents = here._claude_agents(laptop.rt)
+agents = here.sessions.all_agents(laptop.rt)
 check("its conversation, its correspondent and its session",
-      (here.open_conversations(laptop.rt, agents), here.open_correspondents(laptop.rt, here.live_session_ids(agents))),
+      (here.sessions.open_conversations(laptop.rt, agents), here.sessions.open_correspondents(laptop.rt, here.sessions.live_session_ids(agents))),
       ({"sheet|k": ("there-guid-1", "live")}, {"ann"}))
-check("this computer's total leaves it out", here.worker_counts(agents), (0, 0))
+check("this computer's total leaves it out", here.sessions.worker_counts(agents), (0, 0))
 other.agents[0]["status"] = "blocked"
 pending.put(laptop.rt, item("n1", None, "ann"))
 dispatch(cfg)
 check("another item from the same person waits", left(), ["n1"])
 pending.remove(laptop.rt, "sheet", "n1")
-agents = here._claude_agents(laptop.rt)
-check("once it waits for Russell it counts as waiting", here.worker_counts(agents), (1, 0))
+agents = here.sessions.all_agents(laptop.rt)
+check("once it waits for Russell it counts as waiting", here.sessions.worker_counts(agents), (1, 0))
 seen["a"] = "needs-you"
 cfg_r = {**cfg, "orphan_grace_minutes": -1}
 with contextlib.redirect_stdout(io.StringIO()):
     check("reconcile leaves its item alone",
-          here.reconcile_unhandled(laptop.rt, cfg_r, [prov["sheet"]], here.live_session_ids(agents)), 0)
+          here.reconcile.reconcile_unhandled(laptop.rt, cfg_r, [prov["sheet"]], here.sessions.live_session_ids(agents)), 0)
 stops = []
-there.stop_finished_worker = lambda agent, finished_at: stops.append((agent["sessionId"], finished_at)) or True
+there.reconcile.stop_finished_worker = lambda agent, finished_at: stops.append((agent["sessionId"], finished_at)) or True
 prov["sheet"].finished = {"a": datetime.now(timezone.utc)}
 with contextlib.redirect_stdout(io.StringIO()):
-    check("a dry run stops nothing", (here.close_finished_workers(
+    check("a dry run stops nothing", (here.reconcile.close_finished_workers(
         laptop.rt, [prov["sheet"]], agents, dry_run=True, others=cfg["computers"]), stops), (1, []))
-    check("a finished worker is stopped there", (here.close_finished_workers(
+    check("a finished worker is stopped there", (here.reconcile.close_finished_workers(
         laptop.rt, [prov["sheet"]], agents, others=cfg["computers"]), stops),
         (1, [("there-guid-1", prov["sheet"].finished["a"])]))
 
@@ -549,11 +549,11 @@ other.agents[0]["status"] = "blocked"
 dispatch(cfg)
 link["up"] = False
 silent_for(29)
-check("under 30 minutes its session still waits for Russell", here.worker_counts(here._claude_agents(laptop.rt)), (1, 0))
+check("under 30 minutes its session still waits for Russell", here.sessions.worker_counts(here.sessions.all_agents(laptop.rt)), (1, 0))
 silent_for(31)
-agents = here._claude_agents(laptop.rt)
-check("past it, no longer", here.worker_counts(agents), (0, 0))
-check("and it still holds its conversation", here.open_conversations(laptop.rt, agents), {"sheet|k": ("there-guid-1", "live")})
+agents = here.sessions.all_agents(laptop.rt)
+check("past it, no longer", here.sessions.worker_counts(agents), (0, 0))
+check("and it still holds its conversation", here.sessions.open_conversations(laptop.rt, agents), {"sheet|k": ("there-guid-1", "live")})
 spec = importlib.util.spec_from_file_location("run_digest", os.path.join(SCRIPTS, "run-digest.py"))
 digest = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(digest)
@@ -566,7 +566,7 @@ check("and says nothing of one in reach", digest.silent_computers(laptop.rt), ""
 print("\nits digest queue, and taking it out of the config")
 cfg = setup([item("a")], slots=0)
 dispatch(cfg)
-there.seen_state("queue-add", other.rt, "sheet", "a", os.path.join(other.rt, "items", "a.json"))
+there.sessions.seen_state("queue-add", other.rt, "sheet", "a", os.path.join(other.rt, "items", "a.json"))
 dispatch(cfg)
 check("an entry moves to this computer's queue, its paths moved back",
       os.path.normcase(os.path.normpath(queued["a"]["bodyFile"])),
@@ -596,7 +596,7 @@ print("\ncrashed sessions there")
 
 def crashed(cfg):
     asked.clear()
-    here.resume_crashed_there(cfg, here._claude_agents(laptop.rt))
+    here.resume_crashed_there(cfg, here.sessions.all_agents(laptop.rt))
     return asked
 
 

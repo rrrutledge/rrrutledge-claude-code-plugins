@@ -19,6 +19,7 @@ sys.path.insert(0, SCRIPTS)  # run-poller and provider_base import their sibling
 import provider_base  # noqa: E402
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import sessions  # noqa: E402
 
 failures = []
 
@@ -121,13 +122,13 @@ print("\nopen_correspondents: a LIVE worker on an item holds that correspondent 
 GUID = "11111111-2222-3333-4444-555555555555"
 rt = workspace([("item-a", GUID, "relay|securus|sam rivera")])
 check("live session -> its correspondent is held-open",
-      poller.open_correspondents(rt, {GUID}), {"relay|securus|sam rivera"})
+      sessions.open_correspondents(rt, {GUID}), {"relay|securus|sam rivera"})
 
 print("\nopen_correspondents: a DEAD worker (guid no longer live) releases the hold on the next pass")
 check("guid not in the live set -> not held-open (the crashed-worker fail-safe)",
-      poller.open_correspondents(rt, {"99999999-0000-0000-0000-000000000000"}), set())
+      sessions.open_correspondents(rt, {"99999999-0000-0000-0000-000000000000"}), set())
 check("no live scan (None) -> empty, so a hold across passes fails open",
-      poller.open_correspondents(rt, None), set())
+      sessions.open_correspondents(rt, None), set())
 
 print("\nopen_correspondents against the real live scan: a full-guid receipt and a legacy short-id one")
 # Receipts now hold the full guid (write_receipt resolves it); older ones, or a launch whose guid
@@ -136,18 +137,18 @@ FULL = "6997ef2f-aaaa-bbbb-cccc-dddddddddddd"
 rt2 = workspace([("item-full", FULL, "jane@example.com"),
                  ("item-short", "33ddd28a", "relay|securus|sam rivera"),
                  ("item-dead", "deadbeef", "bob@ex.com")])
-real_agents = poller.claude_agents
-poller.claude_agents = lambda: [
+real_agents = sessions.claude_agents
+sessions.claude_agents = lambda: [
     {"kind": "background", "id": "6997ef2f", "sessionId": FULL, "pid": 1},
     {"kind": "background", "id": "33ddd28a", "sessionId": "33ddd28a-1111-2222-3333-444444444444", "pid": 2},
     {"kind": "background", "id": "deadbeef", "sessionId": "deadbeef-1111-2222-3333-444444444444"},  # no pid
 ]
 try:
-    live = poller.live_session_ids(poller.claude_agents())
+    live = sessions.live_session_ids(sessions.claude_agents())
 finally:
-    poller.claude_agents = real_agents
+    sessions.claude_agents = real_agents
 check("full-guid and short-id receipts both held; the pid-less session released",
-      poller.open_correspondents(rt2, live), {"jane@example.com", "relay|securus|sam rivera"})
+      sessions.open_correspondents(rt2, live), {"jane@example.com", "relay|securus|sam rivera"})
 
 class LockStub(provider_base.ProviderBase):
     """A source that holds dispatch by correspondent, keying each item on its `lock` field."""
@@ -163,8 +164,8 @@ def replay(provider, items, active):
     hold identity, and register that identity only on dispatch."""
     decisions = []
     for it in items:
-        corr = poller.hold_identity(provider, it)
-        if poller.held_for_correspondent(corr, active):
+        corr = sessions.hold_identity(provider, it)
+        if sessions.held_for_correspondent(corr, active):
             decisions.append("hold")
             continue
         decisions.append("dispatch")
@@ -175,7 +176,7 @@ def replay(provider, items, active):
 
 print("\nemail: the same sender in two conversations is never held - each gets its own worker")
 jane_item = {"from": "Jane Q <jane@example.com>", "fromAddress": "jane@example.com"}
-check("an email source has no hold identity", poller.hold_identity(ProviderStub(), jane_item), None)
+check("an email source has no hold identity", sessions.hold_identity(ProviderStub(), jane_item), None)
 check("two items from one sender both dispatch in one pass",
       replay(ProviderStub(), [jane_item, dict(jane_item)], set()), ["dispatch", "dispatch"])
 check("and with that sender's worker already open from a prior pass",
@@ -188,7 +189,7 @@ check("first of a pair dispatches, the duplicate waits, an unrelated identity di
 
 print("\nholding source: an item waits behind its identity's worker from a prior pass")
 check("its duplicate is held", replay(LockStub(), [{"lock": "a"}], {"a"}), ["hold"])
-check("a None identity is never held", poller.held_for_correspondent(None, {"a"}), False)
+check("a None identity is never held", sessions.held_for_correspondent(None, {"a"}), False)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)
