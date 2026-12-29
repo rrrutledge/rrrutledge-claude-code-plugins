@@ -30,3 +30,24 @@ def test_named_direct_form_is_approved(monkeypatch):
 def test_no_installed_path_is_invented(monkeypatch):
     monkeypatch.setattr(enforce, '_app_path', lambda name: None)
     assert enforce.detect_start_direct_only('start chrome https://example.com')[1] == '<full path of chrome>'
+
+
+@pytest.mark.parametrize('written', ['OneDrive.exe', r'"%LOCALAPPDATA%\Microsoft\OneDrive\OneDrive.exe"'])
+def test_onedrive_direct_form_names_the_installed_file(monkeypatch, tmp_path, written):
+    installed = tmp_path / 'AppData/Local/Microsoft/OneDrive/OneDrive.exe'
+    installed.parent.mkdir(parents=True)
+    installed.touch()
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'AppData/Local'))
+    monkeypatch.setattr(enforce, '_app_path', lambda name: None)
+    direct = enforce.detect_start_direct_only(f'start "" {written} //background')[1]
+    assert direct == f'"{installed.as_posix()}"'
+
+
+@pytest.mark.parametrize('written', ['~/OneDrive', '"$HOME/OneDrive"'])
+def test_opening_the_onedrive_folder_is_not_blocked(monkeypatch, tmp_path, written):
+    (tmp_path / 'OneDrive').mkdir()
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    assert enforce.detect_start_direct_only(f'start "" {written}') is None
