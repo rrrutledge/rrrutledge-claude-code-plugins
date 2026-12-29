@@ -44,7 +44,7 @@ from .paths import (
     is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, path_under, read_script_file,
     resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
-from .program_forms import WRITER_SPECS, _npx_ok, plugin_update_target, writer_outputs
+from .program_forms import WRITER_SPECS, _npx_ok, plugin_marketplace_call, writer_outputs
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
@@ -1825,7 +1825,8 @@ _OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
 def detect_own_marketplace_update(command):
     """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
     it by hand, else None. None too where ship-plugin isn't installed."""
-    if not any(_program(words[0]) == 'claude' and plugin_update_target(words[1:]) == _OWN_MARKETPLACE
+    updates = (('marketplace update', _OWN_MARKETPLACE), ('update', _OWN_MARKETPLACE))
+    if not any(_program(words[0]) == 'claude' and plugin_marketplace_call(words[1:]) in updates
                for words in _launched_runs(command)):
         return None
     path = session_mgr.plugin_file('ship-plugin', os.path.join('skills', 'ship-plugin', 'scripts', 'ship.py'))
