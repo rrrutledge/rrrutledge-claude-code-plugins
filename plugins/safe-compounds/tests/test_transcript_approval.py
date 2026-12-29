@@ -433,6 +433,7 @@ def test_hook_collects_refused_segments(command, refused, monkeypatch, trusted_j
     import hook
     from safe_compounds.shell import split_segments
     from safe_compounds.trust import get_trusted
+    hook.scripts.reset_block_reason()  # one an earlier test left would read as this call's
     monkeypatch.setenv("SAFE_COMPOUNDS_TRUSTED_JSON", trusted_json)
     monkeypatch.setenv("CLAUDE_CWD", str(tmp_path))
     segments = [s.strip() for s in split_segments(command) if s.strip()]

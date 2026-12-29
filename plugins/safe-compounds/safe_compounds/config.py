@@ -58,10 +58,12 @@ back. An `rm` that removes only files is approved there (flags and exceptions:
 `program_forms._rm_ok`). List a folder only when you accept the folder's
 recovery window.
 
-`trusted_marketplaces` names plugin marketplaces whose updates run without a
-prompt (`program_forms.plugin_update_target` gives the forms). An update installs
-whatever the marketplace holds now, hooks included, so list one only when you
-trust everyone who can change it.
+`trusted_marketplaces` names plugin marketplaces whose installs and updates run
+without a prompt (`program_forms.plugin_marketplace_call` gives the forms).
+Either one puts on this machine whatever the marketplace holds now, hooks
+included, from any outside repo or package it lists and any other marketplace
+it lets a plugin depend on, so list one only when you trust everyone who can
+change it or those sources.
 
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
