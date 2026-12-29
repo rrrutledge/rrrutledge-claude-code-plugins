@@ -11,13 +11,14 @@ computer (paths.on_another_computer). The folder rules still read this
 computer's disk (the `config.py` docstring says which computers that suits).
 Each proof below would read state only the other computer has, so it fails:
 
-- a path being inside the working folder, since ssh starts in the home folder
+- a path being inside the working folder, since ssh starts in the home folder,
+  so a bare `node --test` prompts
 - a git repository's state, and which processes this session started
 - what a file says or whether it is there: a script passes only by the folder it
   sits in, and a new ssh key, an `icacls` lock, a `tofu test` and a sent
   file whose text is judged prompt
 - which files a wildcard matches, so no wildcard is written out as its matches
-- what the working folder holds, so `python -m` and a bare `node --test` prompt
+- what the working folder holds, so `python -m` prompts
 - a folder holding no repo, so an `rm` that takes folders prompts
 
 `cat <file> | ssh <host> "python - <args>"` is judged as `python <file> <args>`,
