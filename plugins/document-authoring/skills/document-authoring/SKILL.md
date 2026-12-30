@@ -77,7 +77,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    When every way of reaching them has had its two, propose to Russell that he give up.
    **Draft text in chat sits between two horizontal rules as plain paragraphs**, whether Russell will paste it or it previews a draft staged elsewhere.
    Put a `---` line above the draft and another below it, each with a blank line on both sides, and write the draft between them as plain paragraphs separated by blank lines.
-   Each link in the draft is a working hyperlink on the same words that carry it in the message, written as `[words](URL)` whatever markup the staged body uses, so Russell clicks it right there to see where it goes.
+   Russell clicks each link right there in the draft to see where it goes: words that carry a link in the message are written as `[words](URL)`, whatever markup the staged body uses, and a URL the message shows as plain text stays plain text.
    Russell reads these on his phone, where rule-framed plain paragraphs wrap to the screen's width, scroll only up and down, and copy as clean text with no prefix to strip before pasting.
    **Every re-stage starts from the draft as it stands where it's staged.**
    Russell edits a staged draft in place, so read it there first and compare its text, inline images, and attachments with what you staged.
