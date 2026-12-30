@@ -761,7 +761,7 @@ class TestGitEngine:
         assert len(listings) == 2
         checks._remote_refs.cache_clear()
 
-    def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch):
+    def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch, capsys):
         def git(repo, *args):
             subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
                             *args], check=True, capture_output=True)
@@ -822,10 +822,33 @@ class TestGitEngine:
             assert git_decision(cmd) == 'allow', cmd
         for cmd in ("git push origin --delete teammate", "git push origin --delete fetched",
                     "git push origin --delete kept fetched",
-                    "git push origin --delete no-such-branch", "git push origin --delete main",
+                    "git push origin --delete main",
                     "git push --delete origin", "git push elsewhere --delete kept",
                     "git push -qd origin teammate", "git -c a.b=c push origin --delete kept"):
             assert git_decision(cmd) == 'prompt', cmd
+
+        # A delete naming a ref the remote lacks would fail, so the hook blocks it and says which.
+        from test_process_prompt import run_hook
+
+        def hook_answer(command):
+            answer = run_hook(command, capsys) or {}
+            return answer.get('permissionDecision'), answer.get('permissionDecisionReason', '')
+
+        decision, reason = hook_answer("git push origin --delete kept no-such-branch develop")
+        assert decision == 'deny'
+        assert 'no branch or tag `no-such-branch`, `develop`,' in reason
+        assert 'delete only `kept`' in reason
+        decision, reason = hook_answer("git push origin --delete no-such-branch")
+        assert decision == 'deny' and 'nothing left to delete' in reason
+        # A tag is there under its short name, so the delete is not blocked.
+        git(work, "push", "-q", "origin", "trunky:refs/tags/v1")
+        checks._remote_refs.cache_clear()
+        assert hook_answer("git push origin --delete v1")[0] is None
+        assert hook_answer("git push origin --delete tag v1")[0] is None
+        assert hook_answer("git push origin --delete féature")[0] is None
+        # The commands the block suggests act on the same repository as the call.
+        reason = hook_answer(f"git -C '{work.as_posix()}' push origin --delete no-such-branch")[1]
+        assert f"git -C {work.as_posix()} fetch --prune origin" in reason.replace("'", "")
         assert git_decision("git push origin :kept") == 'block'
         assert git_decision("git push origin --delete kept", alone=False) == 'block'
 
@@ -4277,6 +4300,17 @@ def test_flake8_on_another_computer_is_not_blocked(monkeypatch, tmp_path):
     _install_only(monkeypatch, tmp_path, 'pyflakes')
     monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
     assert not detect_missing_flake8('python -m flake8 src')
+
+
+def test_mode_switch_is_not_blocked_without_session_mgr(monkeypatch):
+    monkeypatch.setattr(paths.session_mgr, 'plugin_file', lambda plugin, tail: None)
+    assert paths.mode_switch_block('~/.claude/phone-mode') is None
+
+
+def test_mode_switch_block_names_no_local_path_on_another_computer(monkeypatch):
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+    reason = paths.mode_switch_block('~/.claude/phone-mode')
+    assert 'on the computer this command runs on' in reason and 'python "' not in reason
 
 
 # Here rather than in the corpus: where PATH's `ssh` is this same file, the

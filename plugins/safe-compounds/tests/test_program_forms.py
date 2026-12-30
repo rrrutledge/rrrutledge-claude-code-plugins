@@ -420,6 +420,8 @@ def test_icacls_change_leads_the_command(home):
     change = f"icacls '{key}' //inheritance:r //grant:r 'alex:F'"
     assert _icacls_approved(change, f"icacls '{key}'") is True
     assert _icacls_approved(change, change) is False
+    program_forms.note_lead_segment([f'timeout 5 {change}'])
+    assert program_forms.is_program_form_safe('icacls', change) is True
     program_forms.note_lead_segment([f'mv other {key}', change])
     assert program_forms.is_program_form_safe('icacls', change) is False
 
