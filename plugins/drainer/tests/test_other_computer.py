@@ -888,7 +888,8 @@ cfg = crash_setup()
 dispatch(cfg, channel="C", on_demand=[])
 check("on an on-demand run, none", resumed, [])
 real_modes = here.opening.modes_on
-here.opening.modes_on = lambda: [types.SimpleNamespace(name="focus", title=lambda: "Focus", window=lambda now: None)]
+here.opening.modes_on = lambda: [types.SimpleNamespace(name="focus", title=lambda: "Focus", test="Is it deep work?",
+                                                       version="1", window=lambda now: None)]
 dispatch(cfg)
 here.opening.modes_on = real_modes
 check("with a mode on that hasn't judged them, none", resumed, [])
