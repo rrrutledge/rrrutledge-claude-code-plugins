@@ -1893,8 +1893,8 @@ def enforce_bash(command, written=None):
         return ('BLOCKED: Command contains an unquoted Windows drive path (e.g. C:\\Users\\...). The '
                 'shell strips unquoted backslashes, so the program receives "C:Users..." -- a '
                 'drive-relative path that lands files in the wrong directory and prompts on later '
-                'cleanup. Rewrite the path either in double quotes ("C:\\Users\\...") or with forward '
-                'slashes (C:/Users/...), then re-run.')
+                'cleanup. Rewrite the path with forward slashes, in quotes if it holds spaces: C:/Users/..., '
+                'or /c/Users/... for a program that reads `C:` as a host name. Then re-run.')
 
     html_escape = detect_html_escape(command if written is None else written)
     if html_escape:

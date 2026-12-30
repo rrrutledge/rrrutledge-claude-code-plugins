@@ -3299,6 +3299,15 @@ CASES = [
     {"id": "edit_own_config", "tool": "Edit", "file_path": "{HOME}/.claude/safe-compounds-config.json", "cwd": "plain", "expect": "ALLOW"},
     {"id": "edit_own_config_dotdot", "tool": "Edit", "file_path": "{HOME}/.claude/x/../safe-compounds-config.json", "cwd": "plain", "expect": "ALLOW"},
     {"id": "write_other_claude_config_file", "tool": "Write", "file_path": "{HOME}/.claude/other-config.json", "cwd": "plain", "expect": "PROMPT"},
+    {"id": "cp_onto_own_config", "tool": "Bash", "command": "cp .tmp/c.json ~/.claude/safe-compounds-config.json", "expect": "ALLOW"},
+    {"id": "cp_link_as_own_config", "tool": "Bash", "command": "cp -s .tmp/c.json ~/.claude/safe-compounds-config.json", "expect": "PROMPT"},
+    {"id": "cp_hard_link_as_own_config", "tool": "Bash", "command": "cp -lf .tmp/c.json ~/.claude/safe-compounds-config.json", "expect": "PROMPT"},
+    {"id": "cp_backup_beside_own_config", "tool": "Bash", "command": "cp -b .tmp/c.json ~/.claude/safe-compounds-config.json", "expect": "PROMPT"},
+    {"id": "cp_folder_onto_own_config", "tool": "Bash", "command": "cp -r .tmp/c ~/.claude/safe-compounds-config.json", "expect": "PROMPT"},
+    {"id": "cp_credential_onto_own_config", "tool": "Bash", "command": "cp ~/.ssh/id_rsa ~/.claude/safe-compounds-config.json", "expect": "PROMPT"},
+    {"id": "cp_beside_own_config", "tool": "Bash", "command": "cp .tmp/c.json ~/.claude/other-config.json", "expect": "PROMPT"},
+    {"id": "mv_onto_own_config", "tool": "Bash", "command": "mv .tmp/c.json ~/.claude/safe-compounds-config.json", "expect": "PROMPT"},
+    {"id": "scp_drive_letter_file", "tool": "Bash", "command": 'scp "C:/work/a.json" host.example:.tmp/a.json', "expect": "BLOCK"},
     {"id": "edit_in_gitrepo", "tool": "Edit", "file_path": "{CWD}/src/file.py", "cwd": "git", "expect": "ALLOW"},
     # ~/.claude/drainer/ (including main-worktree/.tmp/...) is blocked even though it matches the
     # .tmp/-anywhere allow rule -- Claude Code's own sensitive-path prompt for ~/.claude/ can't be

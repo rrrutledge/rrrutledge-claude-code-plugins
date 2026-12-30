@@ -460,6 +460,14 @@ def is_folder(path):
     return os.path.isdir(_on_disk(path))
 
 
+def is_own_config(path):
+    """True if `path` ends up at this plugin's own config file, by exact name,
+    directly in the `.claude` folder in the home folder. A link at that name is
+    followed, so the file it leads to is the config. The config's path override
+    (config.py) is not read."""
+    return path_under(path, os.path.expanduser('~/.claude/safe-compounds-config.json'))
+
+
 LOOSE_PROJECT_FILE_REMEDY = (
     'where Claude Code keeps its transcripts. Put the file in .tmp/ in the current directory instead. '
     'If it truly has to be there, create it from a Python script in .tmp/.'
