@@ -26,6 +26,10 @@ To run some of the work on a Claude account of its own, register the account und
 - **Everything from one source:** `account: <name>` in the source's block in `drainer-local/config.md`, with the block written out over several lines.
 - **The cards on one Trello board:** `account: <name>` on the board in `trello-boards.yaml`, four spaces in.
 
+To let another computer in the `computers:` block open that work too, sign in to the account there, then register the same name there.
+Give the account's folder the same path on both computers, since sessions are matched to an account by that path.
+Keep the name registered on this computer too.
+
 `engine/poller-core.md`, "Which account an item runs on", says what the name does.
 
 ## Triggers
