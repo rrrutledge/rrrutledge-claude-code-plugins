@@ -29,7 +29,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # The neutral priority band - the rank of any drained item carrying no priority label (all email/Slack,
 # and every Trello card the job-board poller didn't tag). The trello adapter assigns it to unlabeled
-# cards and run-poller falls back to it in the cross-source sort, so both agree on where "no priority"
+# cards and dispatch.py falls back to it in the cross-source sort, so both agree on where "no priority"
 # sits. Which fit tiers rank above or below neutral is defined in one place: the trello adapter's
 # _PRIORITY_BAND.
 NEUTRAL_PRIORITY_BAND = 1
@@ -46,7 +46,7 @@ def band_rank(it):
     tuple; only job-search cards carry a non-neutral value in any band (the trello adapter stamps
     `_priority_band`/`_level_band`/`_referral_band` - see its _PRIORITY_BAND, _level_band, _referral_band
     for what each value means). To reorder the whole queue - e.g. put referral back ahead of level -
-    change the tuple HERE; both sort sites (trello-adapter._enumerate and run-poller's cross-source
+    change the tuple HERE; both sort sites (trello-adapter._enumerate and dispatch.py's cross-source
     needs-you sort) and the band-ranking test read it, so the policy lives at one spot. Each caller
     appends its own trailing date key (the adapter's `_sort_dt`, the poller's `received`), which breaks
     the final tie most-recent-first. `_due_rank` is the negated Due epoch seconds of a card in the due
@@ -1256,7 +1256,7 @@ class ProviderBase:
         """The subject part of a batch worker's session title, given the batch's items as enumerated,
         lead first; called only for a launch holding more than one item. The poller puts the source label
         in front, as it does for one item's subject. A subject also marks the conversation as a named batch,
-        which forwarding caps (see BATCH_MAX in run-poller.py). None (the default) titles the launch by its
+        which forwarding caps (see BATCH_MAX in dispatch.py). None (the default) titles the launch by its
         lead item's title plus "(+N more)"."""
         return None
 
