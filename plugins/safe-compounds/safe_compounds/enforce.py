@@ -28,7 +28,8 @@ import string
 import subprocess
 import tempfile
 
-from .approve import BATCH_SUFFIXES, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths, runs_unvetted_copy
+from .approve import (BATCH_SUFFIXES, PATH_SETTERS, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths,
+                      runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
@@ -40,7 +41,7 @@ from .paths import (
     _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
-    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
+    is_within_claude_jobs_dir, local_script_path, mode_switch_block, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
     read_script_file, record_assigned_vars, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
@@ -1037,6 +1038,20 @@ def detect_claude_jobs_write(command):
                for _, dest, _ in _written_paths(command))
 
 
+def _in_folder(folder, sources):
+    """The path each of `sources` takes when copied, moved or linked into `folder`."""
+    return [os.path.join(folder, os.path.basename(s.rstrip('/\\'))) for s in sources]
+
+
+def detect_mode_switch_write(command):
+    """paths.mode_switch_block's reason for the first session mode switch a segment writes (the paths
+    _written_paths lists, and what each source becomes in a folder destination), or None. A folder at a
+    switch's path turns the mode on too, so mkdir counts; chmod creates nothing."""
+    targets = (target for word, dest, sources in _written_paths(command) if word != 'chmod'
+               for target in [dest, *(_in_folder(dest, sources) if is_folder(dest) else [])])
+    return next(filter(None, map(mode_switch_block, targets)), None)
+
+
 def detect_stray_root_write(command):
     """The first new folder a `mkdir` would put directly in home or a drive
     root (paths.stray_root_entry), or None."""
@@ -1068,7 +1083,7 @@ def detect_loose_project_file_write(command):
             continue
         targets = [dest]
         if sources and (dest.rstrip('/\\') in made or is_folder(dest)):
-            targets = [os.path.join(dest, os.path.basename(s.rstrip('/\\'))) for s in files]
+            targets = _in_folder(dest, files)
         if any(is_new_loose_project_file(t) for t in targets):
             return True
     return False
@@ -1734,14 +1749,15 @@ def detect_full_path_program(command):
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
     (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
-    unjudged where the rules trust the folder; the PER_USER_PROGRAMS files in
-    approve.py are the exception, judged by name. Asking for the name sends the
+    unjudged where the rules trust the folder; the exceptions, judged by name,
+    are the PER_USER_PROGRAMS files and the programs approve._is_path_program
+    names. Asking for the name sends the
     same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
     as bash does. A command that arrives over ssh
     gives None, since the bare name may not be found there;
-    approve._is_path_program_over_ssh covers it."""
+    approve._is_path_program covers it."""
     if over_ssh():
         return None
     for words in _program_words(command):
@@ -1765,6 +1781,27 @@ def detect_full_path_program(command):
         except OSError:
             continue
     return None
+
+
+# A `PATH` assignment with a drive letter opening one of its folders.
+_DRIVE_LETTER_PATH = re.compile(r'PATH\+?=(.*[;:])?[A-Za-z]:[\\/]', re.DOTALL)
+
+
+def detect_drive_letter_path(command):
+    """True when `command` sets `PATH`, ahead of a command or through one of
+    PATH_SETTERS, to a value holding a drive-letter folder. Git Bash splits `PATH`
+    at every `:`, so `C:\\Windows` arrives as a folder `C`, taken from the working
+    directory, and a folder `\\Windows`. Some such values still find their
+    program, but the `/c/...` form always does and the hook can check it."""
+    # The second walk keeps an `env` whose options the first can't read.
+    for run in (*(run for seg in command_segments(command) for run in _program_runs(seg.strip().lstrip('({ '))),
+                *(run for _, run in _env_folder_runs(command, read_env_folder=False))):
+        given = [*run.env_set, *itertools.takewhile(lambda word: re.match(r'\w+\+?=', word), run.tokens)]
+        if _program(run.tokens[0]) in PATH_SETTERS:
+            given += run.tokens[1:]
+        if any(map(_DRIVE_LETTER_PATH.match, given)):
+            return True
+    return False
 
 
 # Programs with their own argument rules, which `start` may be handed: script
@@ -2014,6 +2051,12 @@ def enforce_bash(command, written=None):
                 ' To see the Windows form of a PATH list, run: cygpath -w -p \'<list>\'.'
                 ' For bash equivalents of Windows commands see the PowerShell cmdlet map in the hook.')
 
+    if detect_drive_letter_path(command):
+        return ('BLOCKED: this `PATH` names a folder by drive letter, and Git Bash splits `PATH` at every `:`, '
+                'the one after a drive letter included. Write each folder the Git Bash way, joined by `:`, and '
+                'give the list through `env`: `env "PATH=/c/Windows/System32:/c/Program Files/Git/cmd" '
+                '<command>`. A Windows program still receives the Windows form.')
+
     full_path = detect_full_path_program(command)
     if full_path:
         return (f'BLOCKED: `{full_path[0]}` is a program given by its full path, and `{full_path[1]}` on '
@@ -2050,6 +2093,10 @@ def enforce_bash(command, written=None):
                 '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
                 'directory (or the session scratchpad dir) instead. The one exception is a background '
                 'job\'s jobs/<id>/tmp under a .claude-* config folder.')
+
+    mode_switch = detect_mode_switch_write(command)
+    if mode_switch:
+        return mode_switch
 
     stray = detect_stray_root_write(command)
     if stray:

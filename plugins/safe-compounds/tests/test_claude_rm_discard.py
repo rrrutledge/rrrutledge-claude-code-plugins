@@ -47,6 +47,13 @@ def _safe(folder, commit=None, job=JOB, before=None):
     return is_program_form_safe('claude', seg)
 
 
+def test_discard_under_timeout_may_go(worktree):
+    head = _git(worktree, 'rev-parse', 'HEAD')
+    seg = f'claude rm {JOB} --discard-unpushed {head}@{WORKTREE_ID}'
+    note_lead_segment([f'timeout 60 {seg}'])
+    assert is_program_form_safe('claude', seg)
+
+
 def test_after_another_command_prompts(worktree):
     assert not _safe(worktree, before=['mv notes.txt wt/'])
 
