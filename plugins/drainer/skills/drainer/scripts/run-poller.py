@@ -294,11 +294,12 @@ def refresh_computers(cfg, merged=True):
         return set()
     runtime_dir, wanted = cfg["runtime_dir"], cfg["computers"]
     records = computers.load_all(runtime_dir)
+    plugins = computers.plugin_versions()
     if merged and cfg.get("providers"):  # none at all means the config couldn't be read, so nothing was removed from it
         for name in records.keys() - wanted.keys():
             _forget_computer(runtime_dir, name, records[name].get("status") or {})
     return {name for name, computer in wanted.items() if save_status(runtime_dir, name, (computers.ask(
-        computer, ["--status"], {"taken": records.get(name, {}).get("taken") or []},
+        computer, ["--status"], {"taken": records.get(name, {}).get("taken") or [], "plugins": plugins},
         timeout=STATUS_TIMEOUT) or {}).get("status"))}
 
 
@@ -477,6 +478,7 @@ def answer_request(args, repo):
     if args.status:
         for iid in request.get("taken") or []:
             sessions.seen_state("queue-clear", runtime_dir, iid)
+        computers.update_plugins(runtime_dir, request.get("plugins"))
         computers.answer({"status": own_status(runtime_dir)})
     elif args.stop:
         agent = provider_base.live_agent(request["session"], sessions.all_agents(runtime_dir))
@@ -1893,27 +1895,18 @@ def announce_modes(log):
         log(f"modes: telling the open sessions failed: {type(e).__name__}: {e}")
 
 
-VERSION_CHECK_INTERVAL = 15 * 60
-
-
 def _newer_version_check():
-    """A should_recycle() for the keeper: every VERSION_CHECK_INTERVAL, pull the latest published drainer
-    the way the task's launcher does at start, and report True once the installed version is no longer the
-    one this process runs from, so the keeper exits and the task starts the new version. A keeper run from
-    a checkout outside the plugin cache never recycles for this."""
+    """A should_recycle() for the keeper: True once the installed drainer is no longer the version this process
+    runs from, so the keeper exits and the task starts the new version. A keeper run from a checkout outside
+    the plugin cache never recycles for this."""
     spec = importlib.util.spec_from_file_location("launch_drainer", os.path.join(SCRIPT_DIR, "launch-drainer.py"))
     launcher = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launcher)
     here = os.path.normcase(os.path.abspath(PLUGIN_ROOT))
     if not here.startswith(os.path.normcase(os.path.abspath(launcher.CACHE_DIR))):
         return lambda: False
-    last = [time.monotonic()]
 
     def check():
-        if time.monotonic() - last[0] < VERSION_CHECK_INTERVAL:
-            return False
-        last[0] = time.monotonic()
-        launcher._auto_update()
         installed = launcher.resolve_install_path()
         return bool(installed) and os.path.normcase(os.path.abspath(installed)) != here
     return check
@@ -1934,6 +1927,11 @@ def serve(source_repo):
     telling = []
 
     def dispatch():
+        try:
+            if errors := computers.update_plugins(runtime_dir):
+                log(f"the last plugin update left errors: {errors}")
+        except Exception as e:
+            log(f"plugin update failed to start: {type(e).__name__}: {e}")
         # On its own thread, since telling a machine full of sessions can take minutes.
         if not any(t.is_alive() for t in telling):
             telling[:] = [threading.Thread(target=announce_modes, args=(log,), name="drainer-modes", daemon=True)]

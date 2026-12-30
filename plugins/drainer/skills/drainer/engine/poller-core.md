@@ -159,6 +159,18 @@ It asks another computer over SSH to run the same drainer code at this computer'
 - **Digest entries queued over there** move to this computer's queue.
 - **Taking a computer out of the block** forgets it, and puts the items it held on the digest queue.
 
+## Keeping every computer's plugins current
+
+A merged plugin change reaches the workers on every computer, whichever computer shipped it.
+Each computer updates itself in the background with `ship.py --sync-only` (ship-plugin), started by `computers.update_plugins`:
+
+- **On the poller's own computer**, every `computers.UPDATE_EVERY`.
+- **On each other listed computer**, when it answers a status request: at once when the plugin versions the request carries have changed, else every `computers.UPDATE_EVERY`.
+  A computer that was off catches up on the first request it answers.
+
+Each start after a failed update tries it again.
+The keeper logs the errors this computer's last update left; another computer keeps its own in `~/.claude/plugin-update-errors.log`.
+
 ## Which account an item runs on
 
 An item's worker runs on the Claude account its source or Trello board names (`docs/extending.md`, "Accounts"), and on the general account when neither names one or nobody has registered the name.

@@ -364,7 +364,7 @@ print("\nserve: a recycling keeper records the leftovers that returned, then exi
 poller.LAUNCH_WAIT, poller.launching.spawn_worker = 0.2, gated_spawn
 slow.clear()
 real = (poller.ensure_main_worktree, poller.read_config, poller.load_providers, poller._newer_version_check,
-        poller.keeper.run, poller.os._exit)
+        poller.computers.update_plugins, poller.keeper.run, poller.os._exit)
 exits = []
 try:
     rt, cfg = setup([item("slow", None, "ana", received=LEAD), item("late", None, "bo")])
@@ -387,9 +387,12 @@ try:
     poller.read_config = lambda repo, runtime_root=None: cfg
     poller.load_providers = lambda c, extra: list(prov.values())
     poller._newer_version_check = lambda: (lambda: False)
+    updates = []
+    poller.computers.update_plugins = updates.append
     poller.keeper.run = fake_run
     poller.os._exit = exits.append
     poller.serve(rt)
+    check("a pass has this computer update its plugins", updates, [rt])
     check("the returned leftover is recorded", sorted(seen.get("sheet", {})), ["late"])
     check("the takeover pass starts no launch", launched, [])
     check("the process ends, leaving the stuck launch to its record", (exits, [j.iid for j, _ in poller._IN_FLIGHT]),
@@ -398,7 +401,7 @@ try:
           list(poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]), ["slow"])
 finally:
     (poller.ensure_main_worktree, poller.read_config, poller.load_providers, poller._newer_version_check,
-     poller.keeper.run, poller.os._exit) = real
+     poller.computers.update_plugins, poller.keeper.run, poller.os._exit) = real
     poller.LAUNCH_WAIT, poller.launching.spawn_worker = real_wait, real_spawn
     slow.set()
     poller._IN_FLIGHT.clear()

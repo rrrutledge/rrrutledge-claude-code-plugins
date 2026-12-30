@@ -10,7 +10,7 @@ Invoking this skill **is** Russell's authorization to merge the PR, mark it read
 ## The goal
 
 The PR is merged and the repo's main checkout on this machine holds the merged result.
-For a PR in the plugins repo, the goal also covers a new Claude session loading the change.
+For a PR in the plugins repo, a new Claude session on any of Russell's computers also loads the change: on this one when the script ends, and on the others once the drainer reaches them.
 Two things stand between a merged plugin PR and that outcome.
 The plugin cache is version-pinned, so a session keeps loading the cached version until the version number moves and the cache is refreshed.
 The version number moves in an auto-bump commit that the repo's workflow pushes to `main` after the merge.
@@ -40,5 +40,5 @@ The session handles the two calls a script can't make: leaving a worktree throug
    Pass on the script's `PR`, `outcome`, `pulled`, `version`, `live`, and `note` lines.
 
 A PR Russell merged himself still gets its main checkout synced, and for a plugin PR its cache refreshed, by running step 1 on it.
-`python "<base directory>/scripts/ship.py" --sync-only` refreshes the plugin cache alone.
-Add `--host <host>` to refresh it on another of Russell's computers, named as `ssh` names it.
+`python "<base directory>/scripts/ship.py" --sync-only` updates this computer's plugins and its clone of the plugins repo alone.
+Add `--host <host>` to do it on another of Russell's computers, named as `ssh` names it.
