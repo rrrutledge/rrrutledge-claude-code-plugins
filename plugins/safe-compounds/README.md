@@ -28,9 +28,10 @@ A small, deletable side effect others might see (an empty workspace) doesn't cha
 What is *not* safe - irreversible or unknowable - is never auto-approved by the allowlist.
 It isn't forbidden; it just falls through to a manual prompt so you decide.
 The hook is deliberately **deny-by-default**: it approves from an allowlist of known-safe forms rather than trying to enumerate everything dangerous.
-Two exceptions approve outside the allowlist: what happens in a [trusted location](#trusted-locations), approved by where it sits, and a call you asked for in the current turn ([Calls you ask for](#calls-you-ask-for)).
+Two exceptions approve outside the allowlist: what is yours to change because of where it sits (a [trusted location](#trusted-locations), or the database of a local project's container, per the [`containers.py` docstring](safe_compounds/containers.py)), and a call you asked for in the current turn ([Calls you ask for](#calls-you-ask-for)).
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup named in the [`cloud.py` docstring](safe_compounds/cloud.py).
+A local project's own database is no live system.
 
 When no rule covers a command or a script, the command and script judges apply this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), which also says where the curl and workflow judges differ.
 `tools/judge_eval.py` measures a change to that text; its docstring says when and how to run it.
@@ -99,6 +100,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
+| `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
 | `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
 | A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
@@ -310,6 +312,7 @@ safe_compounds/
   specs/                 one JSON spec per program the engine judges (git)
   checks.py              the live-state checks a spec entry names
   tofu_tests.py          reads the test files a `tofu test` would load
+  containers.py          `docker exec` of a database client in a local project's container
   commands.py            subcommand table (gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,

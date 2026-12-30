@@ -5,8 +5,10 @@ describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
 directory or .tmp/, and `fmt` may reformat files there too) and one local setup step that validation needs,
 `init` in a working or trusted folder (`_init_is_safe` says which forms), plus
-Terraform/OpenTofu `test` there when every `run` block plans (`_test_only_plans`). Everything else
-prompts, including reads that print a secret or token and every psql call. Both
+Terraform/OpenTofu `test` there when every `run` block plans (`_test_only_plans`). One thing
+here is not a live system: a local project's own database, which `docker exec` may read and
+change (containers.py). Everything else
+prompts, including reads that print a secret or token and `psql` run outside such a container. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
 server, writes a file, or logs credentials prompts because it is unlisted.
 
@@ -39,6 +41,7 @@ import itertools
 import os
 import re
 
+from .containers import is_exec_safe
 from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd, local_script_path
 from .shell import shell_tokenize
 from .tofu_tests import every_run_plans
@@ -348,7 +351,7 @@ CLOUD_SPECS = {
         DOCKER_TRUSTED,
         COMPOSE_VALUE_FLAGS | _flags('--context -l --log-level --type -n --last'),
         COMPOSE_BARE_FLAGS | _flags('-D --debug -s --size --no-stream --digests --details'),
-        info_flags=_flags('--version -v --help -h'),
+        info_flags=_flags('--version -v --help -h'), exec=is_exec_safe,
     ),
     'docker-compose': _spec(
         set(COMPOSE_READS) | {'help'}, COMPOSE_VALUE_FLAGS, COMPOSE_BARE_FLAGS,
@@ -367,7 +370,8 @@ CLOUD_SPECS = {
     ),
     'terraform': TERRAFORM_SPEC,
     'tofu': TERRAFORM_SPEC,
-    # SQL can't be judged from the command line, so every psql call prompts.
+    # SQL can't be judged from the command line, so psql run here prompts.
+    # Inside a local project's own container it passes (containers.py).
     'psql': _spec(set()),
 }
 
@@ -454,4 +458,8 @@ def check_nested_segment(seg, spec):
     """A segment that sets a variable for the tool prompts, since a variable can
     point the tool at another server or credential file."""
     tokens = shell_tokenize(seg)
-    return bool(tokens) and '=' not in tokens[0] and check_nested_tokens(tokens, spec)
+    if not tokens or '=' in tokens[0]:
+        return False
+    if tokens[1:2] == ['exec'] and 'exec' in spec:
+        return spec['exec'](seg)
+    return check_nested_tokens(tokens, spec)
