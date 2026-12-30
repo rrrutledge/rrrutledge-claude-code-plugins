@@ -14,8 +14,8 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_temp_location,
-    is_in_trusted_location, is_link, is_network_path, is_null_device, is_path_within_allowed_edits,
+    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_folder, is_in_temp_location,
+    is_in_trusted_location, is_link, is_network_path, is_null_device, is_own_config, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, links_named, local_script_path, names_scratch_file,
     overlaps_sensitive_read_path, scratch_text,
@@ -1624,6 +1624,8 @@ CWD_FILE_COMMAND_CONFIG = {
     'chmod': {'--reference'},
 }
 _HAS_SOURCES = ('cp', 'mv', 'ln', 'link')
+# The cp options that still leave one plain copy at the destination.
+_PLAIN_CP_OPTIONS = {'-f', '-n', '-p', '-v'}
 # The long options _linked_paths reads for each command that can link.
 _LINK_SWITCHES = {'cp': {'--link', '--symbolic-link'}, 'ln': {'--symbolic', '--relative'}, 'link': set()}
 # A dash word holding one of these is a chmod mode (`-w`, `-Rx`), not a switch.
@@ -1710,7 +1712,8 @@ def _dest_allowed(path):
 def _named_dest_allowed(path, keep_last=False):
     """Where cp, mv, ln, link, mkdir and curl may write a file. That is where _dest_allowed lets any command
     write, and the trusted destination dirs
-    (paths.is_path_within_trusted_destination)."""
+    (paths.is_path_within_trusted_destination). `cp` may also write the hook's
+    own config (check_cwd_file_command)."""
     return (is_null_device(path) or _place_allowed(path, keep_last)
             or is_path_within_trusted_destination(path, keep_last))
 
@@ -1722,8 +1725,9 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/link/chmod/mkdir only when every path it writes passes
-    _dest_allowed, or _named_dest_allowed for cp/mv/ln/link/mkdir.
+    """Approve cp/mv/touch/ln/link/chmod/mkdir when every path it writes passes
+    _dest_allowed, or _named_dest_allowed for cp/mv/ln/link/mkdir, with one
+    exception for the hook's own config, below.
     cp writes through a link that already has a source's name in the destination
     folder, so that name is judged too. mv removes its sources, each judged as
     the link itself when it is one, and a later write through a link changes the
@@ -1732,6 +1736,13 @@ def check_cwd_file_command(seg, command):
     folder catches a whole allowed folder that sits in a read-only place. Every
     source must also come from a place it may be read (_source_allowed). A
     source that mv removes needs only to be outside the credential stores.
+
+    One write outside those places passes: a `cp` of one file onto the hook's
+    own config (paths.is_own_config), named as the file or as the folder that
+    takes it under the source's name, as Write and Edit may replace it. Only
+    the options in _PLAIN_CP_OPTIONS pass there, so the result is a file of its
+    own with no backup beside it: -s and -l would leave the config a link to a
+    file anyone may edit.
 
     The paths judged are the ones bash hands the program (bash_words), so `$HOME`
     is read as the folder it names, and a word bash can't be read ahead of time
@@ -1766,6 +1777,10 @@ def check_cwd_file_command(seg, command):
     if None in into:
         return False
     options = {name for name, _ in split_options(args, CWD_FILE_COMMAND_CONFIG[command])[0]}
+    if command == 'cp' and options <= _PLAIN_CP_OPTIONS and len(sources) == 1:
+        written = f'{dests[0]}/{os.path.basename(sources[0])}' if is_folder(dests[0]) else dests[0]
+        if is_own_config(written):
+            return _source_allowed(sources[0])
     replaced = dests if _replaces_link(command, options, dests, sources) else []
     followed = [link for links in into for link in links] + changed + folders + ([] if replaced else dests)
 

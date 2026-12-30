@@ -121,6 +121,35 @@ def test_a_trailing_slash_keeps_the_name_of_the_folder(run, command, tmp_path):
     assert run(command)[0] != 'ALLOW'
 
 
+@pytest.mark.parametrize('dest', ['box:{HOME}/.claude/safe-compounds-config.json', 'box:.claude/safe-compounds-config.json',
+                                  'box:.claude/'])
+def test_scp_of_the_hooks_config(run, dest, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    (tmp_path / 'work' / '.tmp' / 'safe-compounds-config.json').write_text('{}\n')
+    assert run(f'{SCP} .tmp/safe-compounds-config.json {dest}')[0] == 'ALLOW'
+
+
+def test_cp_into_the_folder_of_the_hooks_config(run, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    assert run('cp -p .tmp/safe-compounds-config.json ~/.claude/')[0] == 'ALLOW'
+
+
+def test_cp_onto_a_linked_config(run, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    real = tmp_path / 'plain' / 'synced.json'
+    real.write_text('{}\n')
+    try:
+        os.symlink(real, tmp_path / 'home' / '.claude' / 'safe-compounds-config.json')
+    except OSError:
+        pytest.skip('this account may not create links')
+    assert run('cp .tmp/note.md ~/.claude/safe-compounds-config.json')[0] == 'ALLOW'
+
+
+def test_an_scp_of_a_drive_letter_file_names_the_form_that_works(run):
+    decision, out = run(f"{SCP} 'C:\\work\\a.txt' box:.tmp/")
+    assert decision == 'BLOCK' and '/c/work/a.txt' in out
+
+
 def test_a_block_of_the_cp_here_gives_its_reason(run):
     assert 'temp folder in the home folder' in run('scp box:.tmp/x.md ~/tmp/a.md')[1]
 
