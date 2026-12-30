@@ -83,11 +83,16 @@ Read the note, then work out each of these from the code itself:
 - **Modules.** For each module the design adds, edits, or moves code between, list what it reads beyond its inputs, whether it or one of its flags settles if it should act at all, what it knows about its callers, and every function, constant, record field, and piece of shared state other files use from it, with how many files know each one today and under the design.
 - **Information.** For each piece the design uses, list every place that produces it; for each value it saves or reads before a wait, what can change it before it is used.
 - **Statuses.** For each status or category the design decides by, open several real records that carry it and read what they show, or name the records the author has to read.
+- **Unwanted states.** When the design changes how a state is shown, counted, or handled, search the project and the installed skills for the rule or code meant to keep things out of that state or move them on from it.
+  Where one exists, it is the feature **One feature per need, one way per job** has the change join, by extending it to the case it misses.
 - **Entries.** Go through every entry of each table, list, or rule set the design adds or carries over, ones Russell approved as part of a whole included, and check that the data shows what the entry says.
 - **Existing handling.** Where new code does a job existing code does, list each input, state, and failure the existing code handles.
 - **Throughput.** For whatever the design limits, orders, or makes wait, work out how many go through at once, how soon the next follows, and how long the largest backlog on record takes, today and under the design.
   Judge each figure worse than today's by **As good as today**.
 - **Claims.** Check each thing the note says about the project as it stands with the inputs most likely to break it.
+  A claim that the problem happens today in some kind of case holds once a real case of that kind shows it: while one is happening, read what the person sees, or the live data their screen is drawn from, and bring one about when none is happening and that is safe to do.
+  Each kind the note names takes its own reading, and the note claims the change fixes a kind only when that kind's reading shows the problem.
+  When a fix already merged or under way covers every kind the note can still claim, report that the change isn't needed.
 - **The walk.** When a person uses what the change makes, list every act from the screen as it first appears to the finished task, the acts the interface already asks for today included, each marked as the person's or the code's by **The person's steps**, then each control in every state using it can leave it in, with what the design does there.
   Read the skill that owns a site or tool before accepting that the person has to do a step there.
   Each act the design leaves to the person that the code should take, and each state where the control stops doing what it is for, is a finding, one the note calls unchanged or an open question included.
