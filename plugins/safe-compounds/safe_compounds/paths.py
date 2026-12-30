@@ -1097,6 +1097,15 @@ def is_on_inherited_path(folder):
         os.path.normcase(os.path.normpath(entry)) for entry in own if os.path.isabs(entry)}
 
 
+def is_admin_or_inherited_folder(folder):
+    """True for a folder a PATH may name without adding anywhere new to find a
+    program: an admin-only folder (is_admin_only_program), or a full path with
+    no `~` or `%` that the session's PATH already names."""
+    if is_admin_only_program(folder.rstrip('/') + '/x'):
+        return True
+    return not re.search(r'[~%]', folder) and is_full_local_path(folder) and is_on_inherited_path(folder)
+
+
 def is_admin_only_program(path):
     """True if a program path spelled out in full (is_full_local_path) sits
     where only an administrator can put it."""

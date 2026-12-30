@@ -5,7 +5,7 @@ fan-out. The OAuth token cache and REST plumbing live in the shared `zoom_client
 adapter and any machine-local Zoom-based adapter that wants to share a login). Nothing about any
 particular user or project: credentials come from config + environment variables, exactly like the
 gmail / slack / trello adapters. Anyone who has a Zoom account with AI Companion summaries can enable
-this source by filling in `providers.zoom` in their `.claude/drainer.local.md` and setting the Zoom
+this source by filling in `providers.zoom` in their `drainer-local/config.md` and setting the Zoom
 OAuth secret in the environment.
 
 **Fan-out without a ProviderBase change.** A Zoom meeting summary is naturally *1 meeting → N action items
@@ -15,7 +15,7 @@ context) plus one recap candidate for the meeting. Same shape as the trello adap
 many card-items - `capture()` still writes exactly one `<iid>.json`, so no ProviderBase extension is needed.
 
 Auth (a Zoom OAuth app, refresh-token grant), via `zoom_client.ZoomClient`:
-- `providers.zoom.client_id` in drainer.local.md (the OAuth app's Client ID - not a secret).
+- `providers.zoom.client_id` in drainer-local/config.md (the OAuth app's Client ID - not a secret).
 - `ZOOM_CLIENT_SECRET` in the environment (the secret).
 - A refresh token: bootstrapped from `ZOOM_REFRESH_TOKEN` on first run, then cached (and rotated) in the
   token-cache file (`providers.zoom.token_cache`, default `<runtime_dir>/zoom-tokens.json`). The access

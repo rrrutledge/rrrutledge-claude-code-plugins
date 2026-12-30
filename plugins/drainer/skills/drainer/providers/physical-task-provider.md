@@ -48,7 +48,7 @@ A held task waits on the pending list for a later dispatch pass; one still waiti
 Every task is estimated at about an hour, even one that might genuinely take two or three, since Russell can always make an hour of progress on it and doesn't need to wait for a rarer multi-hour gap.
 That's *why* `lookahead_hours` defaults short (see Config): the gap check never needs to see further ahead than the longest task plus its buffer.
 
-## Config (`.claude/drainer.local.md` → `providers.physical-task`)
+## Config (`drainer-local/config.md` → `providers.physical-task`)
 - `calendar` - the dedicated calendar's name (default `Physical Tasks`).
 - `lookahead_hours` - how far ahead the gap check looks for the next real commitment (default `2`).
   Kept short on purpose (see "The model" above) - raise it only if a task genuinely needs more than about an hour plus its buffer, which shouldn't normally happen.

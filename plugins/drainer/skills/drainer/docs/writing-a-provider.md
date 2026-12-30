@@ -10,7 +10,7 @@ Put both in the plugin's **`providers/`** when the source is generic and shareab
 Put them in your machine's **`<local_dir>/providers/`** when the source is specific to one machine (a work-only internal system, a personal-only account) - that keeps one machine's accounts and systems out of the shared plugin.
 The engine resolves each enabled provider by searching the plugin's `providers/` first, then `<local_dir>/providers/`, so either location runs through the same loop.
 
-A machine enables the provider by name (with any config it needs) in `.claude/drainer.local.md` → `providers`.
+A machine enables the provider by name (with any config it needs) in `drainer-local/config.md` → `providers`.
 
 ## The adapter (code) - `<source>-adapter.py`
 The skeleton below defines the hooks every adapter needs; `engine/provider.md` lists them and the optional ones.
@@ -23,7 +23,7 @@ if _SCRIPTS not in sys.path:
 from provider_base import ProviderBase, run_node, slug, tagged_id
 
 class Provider(ProviderBase):
-    name = "<source>"                       # matches the drainer.local.md providers key
+    name = "<source>"                       # matches the drainer-local/config.md providers key
 
     def enumerate(self, limit):             # newest-first candidate item dicts, up to `limit`
         ...                                 # surface auth failures here; poller skips on error
@@ -83,6 +83,6 @@ The shipped providers stay free of anyone's private integrations.
 Each item checks one part of `engine/provider.md`'s contract:
 - [ ] The adapter defines `Provider(ProviderBase)` with every required hook.
 - [ ] The prose file has each required section by name.
-- [ ] `.claude/drainer.local.md` has the `providers.<source>` entry.
+- [ ] `drainer-local/config.md` has the `providers.<source>` entry.
 - [ ] CLEAR is reversible and narrated.
 - [ ] The provider holds no classification logic.

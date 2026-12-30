@@ -100,8 +100,8 @@ def test_window_and_gap_both_apply():
 
 
 def write_config(repo, body):
-    os.makedirs(os.path.join(repo, ".claude"))
-    with open(os.path.join(repo, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.join(repo, "drainer-local"))
+    with open(os.path.join(repo, "drainer-local", "config.md"), "w", encoding="utf-8") as f:
         f.write(body)
 
 

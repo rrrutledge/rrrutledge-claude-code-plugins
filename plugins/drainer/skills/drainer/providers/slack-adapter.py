@@ -21,7 +21,7 @@ through it (list-unread, show, mark, react, send, ...) self-heals, not just this
 What this adapter DOES do is tell "already tried and failed" apart from an ordinary transient auth blip,
 so only the former earns an immediate diagnostic session instead of waiting for the daily digest -
 see `_UNRECOVERABLE_MARKER` and the `kind="auth-unrecoverable"` it raises below, and
-run-poller.py's `AUTH_FAILURE_ALERT_THRESHOLD` / `AUTH_FAILURE_ALERT_COOLDOWN_SECONDS`.
+provider_health.py's `AUTH_FAILURE_ALERT_THRESHOLD` / `AUTH_FAILURE_ALERT_COOLDOWN_SECONDS`.
 """
 import json
 import os
@@ -100,7 +100,7 @@ class Provider(ProviderBase):
         return path
 
     def configure(self, cfg):
-        """`providers.slack` in drainer.local.md: `skip_posts`, a list of `<user id>:<text prefix>`
+        """`providers.slack` in drainer-local/config.md: `skip_posts`, a list of `<user id>:<text prefix>`
         entries whose unread messages never become items."""
         entries = self._list_knob(self._config_block(cfg.get("repo")), "skip_posts")
         bad = [e for e in entries if not all(e.partition(":")[::2])]

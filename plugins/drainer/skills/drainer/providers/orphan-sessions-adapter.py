@@ -10,7 +10,7 @@ re-implementing any registry/liveness logic here.
 
 Unlike every other source, this one has no draft/reply/CLEAR cycle - resuming the session
 itself, in the background, IS the whole action. See orphan-sessions-provider.md for the (empty)
-worker-facing contract, and run-poller.py for the dedicated spawn_resume() dispatch path and the
+worker-facing contract, launching.py for the dedicated spawn_resume() path, and run-poller.py for the
 deterministic pre-triage bypass (this source never reaches the AI triage call).
 
 id scheme: `orphan-<session_id>-<slug(ended_at or started_at)>` - see stable_id() for why that

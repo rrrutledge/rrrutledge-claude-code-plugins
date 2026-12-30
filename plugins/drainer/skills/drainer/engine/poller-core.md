@@ -2,7 +2,7 @@
 
 The drainer runs as **the poller**: one long-running process that holds each source at **zero un-started actionable items**.
 Its feed cycle finds and judges new items, and its dispatch loop opens workers for them (see "How the poller runs" below).
-Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/judging.py`, `scripts/sessions.py`, `scripts/reconcile.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
+Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/judging.py`, `scripts/launching.py`, `scripts/provider_health.py`, `scripts/sessions.py`, `scripts/reconcile.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
 This doc is the *contract*: what the script does and where AI is (and isn't) used.
 Every other drainer file that describes the poller points here.
 
@@ -59,7 +59,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 
 `python run-poller.py --repo <project> --feed` (or `--once`, or `--dry-run`)
 
-1. **Read config** from `<project>/.claude/drainer.local.md`: enabled providers, `runtime_dir`.
+1. **Read config** from `<project>/drainer-local/config.md`: enabled providers, `runtime_dir`.
    Also reads `target_reviewable` (`DRAINER_TARGET_REVIEWABLE`, default 5), how many sessions to keep waiting for Russell across every computer (step 5).
 2. **Reconcile** (`reconcile_unhandled()`) - re-queue any item whose source object is still unhandled with no live worker session on it, for the sources that can report that, so it re-enumerates below.
    See the section after this list for the rule and its guards.
@@ -108,7 +108,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
    - **fyi / junk** → capture, add to the digest queue (`seen-state.js queue-add`), record seen, **then archive the source** (the provider's `clear`) so mail that Russell has effectively already dispositioned leaves his inbox at triage instead of sitting there as noise through to the digest.
      The archive runs **last**, after the item is safely queued and recorded, so a failed or absent archive never loses it: an item whose archive fails just stays in the inbox until the digest, which still clears it on review.
      A provider with a reversible-archive CLEAR overrides `clear` in its adapter (gmail, outlook-graph, and Slack via its read-cursor advance); a provider whose CLEAR isn't a plain archive (e.g. outlook-graph-junk, which never queues an item: the poller un-junks misfiled mail into the inbox and the inbox provider takes it from there) or that has no inbox returns `None` and stays in the inbox for the digest to clear.
-     Teams fyi and junk are marked read the same cycle by one silent batch worker (`_spawn_teams_mark_read`), since a Teams chat reads as read only after a real open in Teams web.
+     Teams fyi and junk are marked read the same cycle by one silent batch worker (`spawn_teams_mark_read` in `launching.py`), since a Teams chat reads as read only after a real open in Teams web.
      The triage-time archive changes only when an fyi/junk item leaves the inbox, not whether Russell reviews it in the digest.
 6. **Clear timing.**
    Steps 3, 5 and 6 are the one statement of when the poller clears an item; worker-core §2d holds when the worker does.
@@ -309,7 +309,7 @@ The flags and the `on-demand:` outcome lines are in the script's header.
 - Completion is observed on the source, never reported: an item is done because its source object is handled, so a worker that dies, is closed, or fails its own archive call re-queues rather than vanishing.
 
 ## Provider-agnostic orchestration
-`run-poller.py` reads which providers are enabled from `drainer.local.md` and **dynamically loads each one's adapter** from `providers/<name>-adapter.py` (beside its prose `providers/<name>-provider.md`).
+`run-poller.py` reads which providers are enabled from `drainer-local/config.md` and **dynamically loads each one's adapter** from `providers/<name>-adapter.py` (beside its prose `providers/<name>-provider.md`).
 An adapter implements `provider_base.ProviderBase` (the hooks are listed in `engine/provider.md`) and is the only place a source's mechanics live (for outlook-graph: `mail.js`, the Graph id scheme, the captured item shape).
 The poller's loop (drop-seen, triage, dispatch, record) holds no source or tool name; a provider enabled in config without an adapter file is skipped with a note.
 A new source plugs in by adding an adapter, leaving the triage rubric, seen-state, the room test, and the worker flow as they are.

@@ -223,9 +223,50 @@ def strip_command_prefixes(words):
     return words
 
 
-def _is_checked_node_path_export(words):
-    """True for `export NODE_PATH=<one folder>`, full or relative to the
-    folder the command runs in, where paths.is_node_path_folder passes it."""
+def _is_findable_path_value(value):
+    """True for a PATH value, as written, that adds nowhere new to find a
+    program: each `:` entry is `$PATH` or `${PATH}`, or a folder
+    paths.is_admin_or_inherited_folder passes, written out or starting with
+    `$HOME`. No other variable passes, since its value can hold a `:` (a
+    Windows path's drive colon included) that bash splits into entries nobody
+    checked. `$HOME` also fails when another segment sets any variable or
+    changes folder, since not every way of changing HOME is read. The value may be in
+    one pair of double quotes. Any other quote, a backslash, a backtick or `%`
+    fails, since the text then isn't what bash reads, and so does `;`, which a
+    Windows program reads as one more separator."""
+    from .paths import _expand_vars, is_admin_or_inherited_folder
+    if len(value) > 1 and value[0] == value[-1] == '"':
+        value = value[1:-1]
+    if re.search(r'''["'\\`%;]''', value):
+        return False
+
+    def passes(entry):
+        if entry in ('$PATH', '${PATH}'):
+            return True
+        home = re.match(r'(\$HOME|\$\{HOME\})(?=/|$)', entry)
+        if '$' in entry[home.end() if home else 0:] or (home and variables_may_change()):
+            return False
+        folder = _expand_vars(entry)
+        return '$' not in folder and is_admin_or_inherited_folder(folder)
+
+    return all(map(passes, value.split(':')))
+
+
+def is_checked_export(segment):
+    """True for an `export` of one code-loading variable whose value passes a
+    check:
+
+    - `export NODE_PATH=<one folder>`, full or relative to the folder the
+      command runs in, where paths.is_node_path_folder passes it.
+    - `export PATH=<value>` where _is_findable_path_value passes it, so a name
+      looked up afterwards finds only what could already be found, in an order
+      the command chooses. A trusted-location folder, which `env PATH=` takes
+      for one script that runs unread, fails here, since an export applies to every command
+      name looked up after it."""
+    written = [segment[start:end] for start, end in raw_words(segment)]
+    if len(written) == 2 and written[0] == 'export' and written[1].startswith('PATH='):
+        return _is_findable_path_value(written[1][len('PATH='):])
+    words = strip_command_prefixes(segment.split())
     if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
         return False
     value = bash_words(words[1].partition('=')[2])
@@ -253,9 +294,8 @@ def _is_cd_to_cwd(segment):
 
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
-    for the segments after it. `export NODE_PATH=<folder whose scripts run
-    unread>` doesn't count (_is_checked_node_path_export), and neither
-    does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
+    for the segments after it. A checked `export` doesn't count
+    (is_checked_export), and neither does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
     no variable that loads code (OLDPWD is already treated as unknown), so a
     later python or node segment can still be read."""
     words = strip_command_prefixes(segment.split())
@@ -263,7 +303,7 @@ def sets_variables(segment):
         return False
     if _is_cd_to_cwd(segment):
         return False
-    if _is_checked_node_path_export(words):
+    if is_checked_export(segment):
         return False
     word = first_word(' '.join(words))
     if word == 'printf':

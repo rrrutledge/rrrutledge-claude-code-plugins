@@ -57,6 +57,23 @@ def band_rank(it):
             it.get("_referral_band", 0))
 
 
+def config_path(repo):
+    """Where `repo`'s drainer config is: `drainer-local/config.md`, outside `.claude/` because Claude Code asks
+    before every edit there. A repo that only has `.claude/drainer.local.md` is read from it."""
+    path = os.path.join(repo, "drainer-local", "config.md")
+    old = os.path.join(repo, ".claude", "drainer.local.md")
+    return old if not os.path.isfile(path) and os.path.isfile(old) else path
+
+
+def config_text(repo):
+    """The text of `repo`'s drainer config, or "" when it can't be read."""
+    try:
+        with open(config_path(repo), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def spawn_silent(prompt_file, model, cwd):
     """Run a Claude worker silently: a one-shot `claude --print` call, not a session, so nothing to
     reach from the phone and no self-close needed.
@@ -1030,10 +1047,10 @@ class ProviderBase:
     # never even fetched for the count).
     count_in_backlog = True
 
-    # The `account:` line of the provider's block in drainer.local.md, set by load_providers.
+    # The `account:` line of the provider's block in drainer-local/config.md, set by load_providers.
     account = None
 
-    # Every email address that is Russell's: the top-level `own_addresses:` line of drainer.local.md, set by
+    # Every email address that is Russell's: the top-level `own_addresses:` line of drainer-local/config.md, set by
     # load_providers.
     own_addresses = ()
 
@@ -1049,16 +1066,11 @@ class ProviderBase:
 
     def _config_block(self, repo, name=None):
         """The indented body of `providers.<name>` (default: this provider's) in the repo's
-        drainer.local.md, or "" when there is no repo, file, or block."""
+        drainer-local/config.md, or "" when there is no repo, file, or block."""
         if not repo:
             return ""
-        try:
-            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            return ""
         out, in_block = [], False
-        for line in text.splitlines():
+        for line in config_text(repo).splitlines():
             if re.match(rf"^  {re.escape(name or self.name)}\s*:\s*(?:#.*)?$", line):
                 in_block = True
                 continue

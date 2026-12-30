@@ -40,7 +40,7 @@ The mechanisms that make this hold are listed in `engine/poller-core.md`, "Fail-
 
 ## Config comes from merged main, not the checked-out branch
 
-The poller and digest read their config - `drainer.local.md` knobs, `context.md` and provider overlays (`local_dir`), `trello-boards.yaml`, and `initiatives/` - from a **drainer-owned git worktree pinned to `origin/main`**, not from the real repo's working tree.
+The poller and digest read their config - `drainer-local/config.md` knobs, `context.md` and provider overlays (`local_dir`), `trello-boards.yaml`, and `initiatives/` - from a **drainer-owned git worktree pinned to `origin/main`**, not from the real repo's working tree.
 `ensure_main_worktree` (in `scripts/drainer_config.py`) fetches and hard-resets that worktree to `origin/main` at the start of every run, and both entry points read config from it (`read_config(config_repo, runtime_root=source_repo)`).
 Without this, config was read from whatever branch a human session left checked out at the repo root, so a merged triage rule or board change stayed dormant until someone restored main by hand.
 
@@ -58,7 +58,7 @@ It is **fail-safe**: on any git error - offline, no `origin`, or a refresh race 
 
 | In the plugin (generic) | Injected per machine |
 | --- | --- |
-| `engine/` - poller contract, worker procedure, triage rubric, provider contract; `scripts/` - the deterministic glue | `.claude/drainer.local.md` - which providers are active, per-provider config |
+| `engine/` - poller contract, worker procedure, triage rubric, provider contract; `scripts/` - the deterministic glue | `drainer-local/config.md` - which providers are active, per-provider config |
 | `providers/` - one adapter and one prose file per source | `context.md` (in `local_dir`) - who the user is, their systems, standing personal dispositions |
 | `docs/`, `templates/` | **credentials + tuning env vars** (OS store / env) - e.g. `DRAINER_TARGET_REVIEWABLE` |
 
