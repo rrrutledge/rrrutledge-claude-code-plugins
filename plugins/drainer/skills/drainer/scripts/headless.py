@@ -215,6 +215,23 @@ def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, r
     return results, unavailable
 
 
+def account_states(runtime_dir):
+    """`(serving, stopped)`: the names registered here whose account can take work, as far as its backoff file says,
+    and `{name: why}` for the rest. A mistake in the names file stops them all, and is under "all of them"."""
+    now, serving, stopped = datetime.now(timezone.utc), [], {}
+    try:
+        names = account_names()
+    except ValueError as e:
+        return [], {"all of them": str(e)}
+    for name, config_dir in names.items():
+        breaker = UsageBreaker(runtime_dir, account=name, config_dir=config_dir)
+        if until := breaker.check(now):
+            stopped[name] = f"{breaker.kind}, tried again {local_time_str(until)} - {breaker.message}"
+        else:
+            serving.append(name)
+    return serving, stopped
+
+
 _checked = {}  # an account's backoff file -> when can_serve last asked the account
 
 

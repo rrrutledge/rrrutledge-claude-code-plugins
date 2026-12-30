@@ -16,7 +16,7 @@ This source is different: resuming the session (via `launching.py`'s dedicated `
 The resumed session carries the full history under a new session id, and the launcher drops the old id from session-mgr's live-session registry so it never reads as crashed again.
 Orphans wait like any other needs-you item (`engine/poller-core.md` step 5), so a backlog of them comes back as there is room.
 An orphan that ended within the last week, or whose wait got no answer, goes ahead of every other source; any other waits behind every other needs-you item (`order_needs` in `dispatch.py`).
-A resume that returns no session id stays unrecorded and pending, and the next dispatch pass tries again.
+A resume that returns no session id stays unrecorded and pending, and a later dispatch pass tries again.
 The resumed session keeps the orphan's original name, read back from the orphan's transcript (its last custom title, else its AI-generated title), so several resumed sessions stay distinguishable and a second crash still reads the same name; a session with no recorded name is titled `Resume: <directory>`.
 Once the session is back, Russell continues in his own resumed conversation - there is nothing for a worker to read, act on, or clear, because the item is Russell's own interrupted work.
 Because of this, the sections below that a normal provider's worker would use are N/A rather than omitted (per `../engine/provider.md`'s "MUST define" contract) - the sections still exist so it's clear each was considered.

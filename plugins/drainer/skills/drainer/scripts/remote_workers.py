@@ -16,7 +16,7 @@ import capacity  # noqa: E402  (how many workers a computer has room for)
 import computers  # noqa: E402  (asking another computer to run run-poller.py, and what each last answered)
 import launch_holds  # noqa: E402  (what each launch still running holds)
 import sessions  # noqa: E402  (the seen records)
-from provider_base import HANDED, load_ack_ledger, write_json_atomic  # noqa: E402
+from provider_base import HANDED, load_ack_ledger, named_account, write_json_atomic  # noqa: E402
 
 
 RESEND_AFTER = timedelta(minutes=5)   # how long an unanswered launch waits before the same request goes again
@@ -98,6 +98,26 @@ def refresh_computers(cfg, merged=True, log=print):
     return reached
 
 
+def list_crashed(cfg):
+    """Have each other computer bring its list of crashed sessions up to date, for its next status. The run also
+    keeps idle sessions there alive and sends the wake notes owed there: all of them, since this is the only run that
+    sends them there, and it comes minutes apart."""
+    for computer in cfg["computers"].values():
+        computers.ask(computer, ["--once", "--source", "orphan-sessions", "--max-launches", 0, "--all-wake-notes"])
+
+
+def crashed(cfg, reached):
+    """The crashed sessions on the computers in `reached`, by their saved status, each marked with its `_home`, the
+    computer it crashed on and the only one that can resume it."""
+    others = cfg.get("computers")
+    if not others or "orphan-sessions" not in cfg["providers"]:
+        return []
+    records = computers.load_all(cfg["runtime_dir"])
+    return [{**it, "_home": name} for name, computer in others.items()
+            if name in reached and "orphan-sessions" not in computer["skip_sources"]
+            for it in records[name]["status"].get("crashed") or []]
+
+
 def _forget_computer(runtime_dir, name, status):
     """Drop a computer's in-flight records, whose items are still pending, and queue every item its last status
     held for the digest, since a mail item left the inbox when its worker opened."""
@@ -121,12 +141,15 @@ def openings_there(record):
 
 
 def save_request(runtime_dir, items, model, keys, mode_note, **spawn):
-    """Save the request for a worker on `items` (the lead first), so it can be sent again, and return it. `keys` are
-    their conversations, whose acknowledgements go along. `mode_note` and `spawn` go to spawn_worker there."""
+    """Save the request for a worker on `items` (the lead first), or for the resume of one crashed session, so it can
+    be sent again, and return it. `keys` are their conversations, whose acknowledgements go along. `mode_note` and
+    `spawn` go to spawn_worker there; a resume's wake note takes the first and the `peers` of the second."""
     ledger = load_ack_ledger(runtime_dir)
     away_note = (f"This session does not run on {os.environ['COMPUTERNAME']}, where most of Russell's sessions do, and "
                  "a search of recent sessions here can't see those: report them as not searched.\n")
+    # `account` only when it is registered here: an item can name one nobody registered, and that runs as general.
     request = {"launch": uuid.uuid4().hex, "runtime_dir": runtime_dir, "items": items, "model": model,
+               "account": named_account(items[0]),
                "files": {name: data for it in items for name, data in item_files(runtime_dir, it["_id"]).items()},
                "acks": {key: ledger[key] for key in keys if key in ledger},
                "spawn": {**spawn, "mode_note": away_note + mode_note}}
@@ -141,8 +164,9 @@ def saved_request(runtime_dir, launch_id):
 
 
 def launch(cfg, at, request, hold, finish, note, unanswered):
-    """The Launch that has the computer `at` open the worker `request` describes. `finish` gets what spawn_worker
-    returned there. `note` takes a line for the log, and `unanswered` is called when no answer comes."""
+    """The Launch that has the computer `at` open the worker, or resume the crashed session, that `request`
+    describes. `finish` gets what spawn_worker returned there, or whether the session resumed. `note` takes a line for
+    the log, and `unanswered` is called when no answer comes."""
     lead, runtime_dir = request["items"][0]["_id"], cfg["runtime_dir"]
 
     def ask(job):
@@ -154,7 +178,10 @@ def launch(cfg, at, request, hold, finish, note, unanswered):
 
     def settle(got, tally):
         save_status(runtime_dir, at, got.get("status"))
-        if got["result"] == "failed":
+        # A stopped account is out of its next status, and a session whose own resume failed goes behind other work.
+        if got.get("account_stopped") or got.get("itemOnly"):
+            note(f"dispatch: {lead} did not launch on {at}: {got['error']}")
+        elif got["result"] == "failed":
             note(f"dispatch: {lead} did not launch on {at}, which gets nothing more for a while: "
                  f"{got.get('error') or 'no session started there'}")
             computers.save(runtime_dir, at, failed=datetime.now(timezone.utc).isoformat())

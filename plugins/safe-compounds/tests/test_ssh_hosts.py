@@ -391,6 +391,10 @@ def on_path(run, tmp_path, monkeypatch):
     f'{BOX} "{{HOME}}/py/bin/python.exe {{WORK}}/.tmp/job.py"',
     f'{BOX} "~/py/bin/python3 {{WORK}}/.tmp/job.py --count 3"',
     f'{FED} "{{HOME}}/py/bin/python.exe - .claude-backup"',
+    # ssh starts in the home folder, so a relative path starts there.
+    f'{BOX} "py/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "./py/bin/python3 {{WORK}}/.tmp/job.py"',
+    f'{FED} "py/bin/python.exe - .claude-backup"',
 ])
 def test_a_folder_on_path_here_counts_there(on_path, command):
     assert on_path(command)[0] == 'ALLOW'
@@ -399,7 +403,11 @@ def test_a_folder_on_path_here_counts_there(on_path, command):
 @pytest.mark.parametrize('command', [
     f"{BOX} 'export PATH=\"$HOME/new/bin:$PATH\"; python --version'",
     f'{BOX} "{{HOME}}/new/bin/python.exe {{WORK}}/.tmp/job.py"',
-    f'{BOX} "py/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "new/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "py/bin/../bin/python.exe {{WORK}}/.tmp/job.py"',
+    # Another folder than home would hold another file.
+    f'{BOX} "env -C Downloads py/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "find . -execdir py/bin/python.exe {{WORK}}/.tmp/job.py \';\'"',
     f'{BOX} "{{HOME}}/py/bin/other.exe {{WORK}}/.tmp/job.py"',
     f'{BOX} "{{HOME}}/py/bin/python.exe {{PLAIN}}/job.py"',
     # A local call by full path prompts.
@@ -407,6 +415,21 @@ def test_a_folder_on_path_here_counts_there(on_path, command):
 ])
 def test_a_folder_off_path_or_a_local_full_path_prompts(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
+
+
+def test_a_relative_python_after_a_folder_change_is_refused(on_path):
+    assert on_path(f'{BOX} "pushd Downloads && py/bin/python.exe {{WORK}}/.tmp/job.py"')[0] == 'BLOCK'
+
+
+def test_a_fed_relative_python_is_judged_from_the_home_folder(on_path, tmp_path, monkeypatch):
+    """A file at the same relative path in this session's folder, on PATH here,
+    says nothing about the one in the home folder there."""
+    python = tmp_path / 'work' / 'venv' / 'python.exe'
+    python.parent.mkdir(parents=True)
+    python.write_text('', encoding='utf-8')
+    python.chmod(0o755)
+    monkeypatch.setenv('PATH', os.pathsep.join([str(python.parent), os.environ['PATH']]))
+    assert on_path(f'{FED} "venv/python.exe -"')[0] == 'PROMPT'
 
 
 def test_only_home_may_be_filled_into_an_exported_path(on_path, tmp_path, monkeypatch):

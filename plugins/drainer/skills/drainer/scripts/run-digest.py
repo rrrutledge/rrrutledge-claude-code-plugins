@@ -29,7 +29,7 @@ sys.path.insert(0, SCRIPT_DIR)
 import drainer_config  # noqa: E402  (the shipped providers folder)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
 import headless  # noqa: E402
-from provider_base import (account_names, run_node, ensure_session, load_providers,  # noqa: E402
+from provider_base import (run_node, ensure_session, load_providers,  # noqa: E402
                            ProviderError, SEEN_STATE)  # shared subprocess + background-session launch + adapter loader + seen-state reader
 import provider_base  # noqa: E402  (load_seen, which several modules call)
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
@@ -65,18 +65,13 @@ def silent_computers(runtime_dir):
 
 
 def stopped_accounts(runtime_dir):
-    """A line for each named account whose work is waiting, as its backoff file says, or for the mistake in the
-    names file that holds them all. "" when none is."""
-    now, lines = datetime.datetime.now(datetime.timezone.utc), []
-    try:
-        names = account_names()
-    except ValueError as e:
-        return f"    all of them: {e}"
-    for name, config_dir in names.items():
-        breaker = headless.UsageBreaker(runtime_dir, account=name, config_dir=config_dir)
-        if until := breaker.check(now):
-            lines.append(f"    {name}: {breaker.kind}, tried again {_fmt_local(until.isoformat())} - {breaker.message}")
-    return "\n".join(lines)
+    """A line for each named account that can't take work, here or on another computer in reach by its last
+    status, with why (headless.account_states). "" when none is."""
+    stopped = {"": headless.account_states(runtime_dir)[1],
+               **{name: (record.get("status") or {}).get("stopped_accounts") or {}
+                  for name, record in computers.load_all(runtime_dir).items() if not computers.out_of_reach(record)}}
+    return "\n".join(f"    {name}{f' on {at}' if at else ''}: {why}"
+                     for at, accounts in stopped.items() for name, why in accounts.items())
 
 
 def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent_ids):
@@ -99,7 +94,7 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
     silent = silent_computers(runtime_dir)
     silent_fact = f"- Computers out of reach (digest-core step 0):\n{silent}\n\n" if silent else ""
     stopped = stopped_accounts(runtime_dir)
-    stopped_fact = f"- Named accounts whose work is waiting (digest-core step 0):\n{stopped}\n\n" if stopped else ""
+    stopped_fact = f"- Named accounts that can't take work (digest-core step 0):\n{stopped}\n\n" if stopped else ""
     reported_fact = ""
     if auto_sent_ids:
         reported_fact = (f"- Sent without you reported command (digest-core step 1c): `python "
@@ -287,7 +282,7 @@ def print_brief(runtime_dir, cfg, repo):
     if silent := silent_computers(runtime_dir):
         print(f"  Computers out of reach:\n{silent}")
     if stopped := stopped_accounts(runtime_dir):
-        print(f"  Named accounts whose work is waiting:\n{stopped}")
+        print(f"  Named accounts that can't take work:\n{stopped}")
     print(measure_backlog(runtime_dir, cfg) or "Backlog depth: turned off (show_backlog_depth: false).")
     print(measure_auto_sent(q)[0])
     try:
