@@ -812,7 +812,9 @@ def _is_written_segment_trusted(seg, trusted):
         words = engine.segment_words(seg)
         return bool(words) and engine.allows(words)
     if word in commands.SUBCOMMAND_TOOLS:
-        return commands.check_subcommand_tool(word, seg)
+        # A tool that also has a rule in program_forms.py (reg) passes on either one.
+        return commands.check_subcommand_tool(word, seg) or (
+            word in program_forms.CHECKERS and program_forms.is_program_form_safe(word, seg))
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
     if archives.tool_name(word):
