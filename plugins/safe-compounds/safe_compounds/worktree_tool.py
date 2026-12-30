@@ -40,11 +40,7 @@ knowingly throws work away, is blocked with a redirect to `keep` plus
 `git worktree remove`, which does its own uncommitted-files check.
 """
 from .log import log_debug
-
-
-def _under_claude_worktrees(path):
-    normalized = path.replace('\\', '/').rstrip('/')
-    return normalized.endswith('/.claude/worktrees') or '/.claude/worktrees/' in normalized + '/'
+from .paths import is_under_claude_worktrees
 
 
 def classify_enter_worktree(tool_input):
@@ -57,7 +53,7 @@ def classify_enter_worktree(tool_input):
         log_debug("EnterWorktree: no path (creates fresh under .claude/worktrees/), approving")
         return True, None
 
-    if _under_claude_worktrees(path):
+    if is_under_claude_worktrees(path):
         log_debug(f"EnterWorktree: path under .claude/worktrees/ ({path!r}), blocking with redirect")
         reason = (
             'BLOCKED: relocating into "{path}" would trigger Claude Code\'s own permission-root '

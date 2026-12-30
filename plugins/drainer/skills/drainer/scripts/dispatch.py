@@ -154,7 +154,7 @@ def _queue_here(runtime_dir, entry, their_dir):
     return not getattr(sessions.seen_state("queue-add", runtime_dir, entry["source"], entry["id"], path), "returncode", 0)
 
 
-def refresh_computers(cfg, merged=True):
+def refresh_computers(cfg, merged=True, log=print):
     """Ask each of the config's computers for its status and keep the answers. Returns the names that answered.
     Called under the dispatch lock. A computer no longer in the config is forgotten, when the config is the
     `merged` one: a checkout on some branch may lack a block that main has."""
@@ -165,9 +165,15 @@ def refresh_computers(cfg, merged=True):
     if merged and cfg.get("providers"):  # none at all means the config couldn't be read, so nothing was removed from it
         for name in records.keys() - wanted.keys():
             _forget_computer(runtime_dir, name, records[name].get("status") or {})
-    return {name for name, computer in wanted.items() if save_status(runtime_dir, name, (computers.ask(
-        computer, ["--status"], {"taken": records.get(name, {}).get("taken") or []},
-        timeout=STATUS_TIMEOUT) or {}).get("status"))}
+    reached = set()
+    for name, computer in wanted.items():
+        got = computers.ask(computer, ["--status"], {"taken": records.get(name, {}).get("taken") or []},
+                            timeout=STATUS_TIMEOUT) or {}
+        if got.get("update_errors"):
+            log(f"plugin update on {name}: {got['update_errors']}")
+        if save_status(runtime_dir, name, got.get("status")):
+            reached.add(name)
+    return reached
 
 
 def _forget_computer(runtime_dir, name, status):
@@ -303,10 +309,6 @@ LAUNCH_HOLDS_FILE = "launch-holds.json"
 # session's context stays bounded; and, for a source that holds by correspondent, an item whose hold
 # identity has an open worker outside the batch, until that other worker ends.
 BATCH_MAX = 25
-# How many launches one dispatch pass runs at once. A launch spends nearly all its time waiting on
-# `claude --bg` and the session scans around it, so launches overlap well; the cap keeps a pass with many
-# launches from starting that many `claude` processes in one burst.
-LAUNCH_PARALLEL = 5
 # How long a keeper pass waits for its launches, from when it starts them, before it lets the ones still
 # running run on and returns, so the next pass can run. The keeper's next pass takes them over (run_launches).
 LAUNCH_WAIT = 60
@@ -387,7 +389,7 @@ def _mark_in_flight(runtime_dir, jobs):
 
 
 def run_launches(jobs, runtime_dir, tally, leave_running=False):
-    """Start every job's launch, at most LAUNCH_PARALLEL at once, and finish each on the calling thread as
+    """Start every job's launch at once, and finish each on the calling thread as
     its launch returns, so a slow launch never holds up the others' records. Only launches run on the pool,
     so every shared record (seen, the pending list, launch holds, source clears) is written by the thread
     holding the dispatch lock.
@@ -405,11 +407,7 @@ def run_launches(jobs, runtime_dir, tally, leave_running=False):
     IN_FLIGHT.clear()
     if not jobs and not waiting:
         return 0
-    # An installed session-mgr without its cross-process record lock (records_lock) can't take launches at
-    # once without losing records, so its launches run one at a time, and none outlives its pass.
-    parallel = LAUNCH_PARALLEL if hasattr(bg_session, "records_lock") else 1
-    leave_running = leave_running and parallel > 1
-    pool = ThreadPoolExecutor(max_workers=min(parallel, len(jobs) or 1))
+    pool = ThreadPoolExecutor(max_workers=len(jobs) or 1)
     try:
         if any(job.hold.get("slot") and not job.hold.get("computer") for job in jobs):
             computers.measure_afresh(runtime_dir)
@@ -492,7 +490,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     if IN_FLIGHT:  # restamped first, so a leftover's record is fresh when this pass reads the holds
         _mark_in_flight(runtime_dir, [job for job, _ in IN_FLIGHT])
-    reached = refresh_computers(cfg, merged=config_repo != repo)  # the same when git failed (ensure_main_worktree)
+    reached = refresh_computers(cfg, merged=config_repo != repo, log=log or print)  # the same when git failed (ensure_main_worktree)
     records = computers.load_all(runtime_dir)
     computers.add_reading(runtime_dir)
     started = datetime.now(timezone.utc)
@@ -624,8 +622,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     launches = []
 
     def peers_for(job, at=None):
-        """Only the earlier launches, so of two workers on the same work the later one defers, as when
-        launches ran one at a time; `job` None (a wake note, written after every launch, or a request, written
+        """Only the earlier launches, so of two workers on the same work the later one defers; `job` None (a wake note, written after every launch, or a request, written
         before its launch joins the list) lists them all. A session on another computer than `at`, the reader's
         (None for this one), says where it is."""
         if peers is None:
