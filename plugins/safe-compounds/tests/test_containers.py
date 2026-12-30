@@ -47,6 +47,8 @@ IN_SHELL = 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
     """docker exec db psql -c "update u set hash = '$2b$12$abc' where id = 1\"""".replace('$', '\\$'),
     'docker exec db psql -c "\\dt" -c "\\x"',
     'docker exec db psql -l',
+    'docker exec db sh -c \'psql -c "select *\nfrom t where tag = \'"\'"\'#1\'"\'"\'"\'',
+    'docker exec --help',
 ])
 def test_approves_the_local_database(docker, command):
     assert approved(command)
@@ -74,6 +76,9 @@ def test_approves_the_local_database(docker, command):
     f'docker exec db sh -c \'{IN_SHELL} -c "select 1" | sh\'',
     f'docker exec db sh -c \'{IN_SHELL} -c "select $(id)"\'',
     'docker exec db sh -c \'psql -c "$SQL"\'',
+    'docker exec db sh -c \'psql -c "select 1; $SQL"\'',
+    "docker exec db sh -c \"psql -l -F #'\nrm -rf /data #'\"",
+    """docker exec db sh -c "psql -c \\$'a\\\\'; rm -rf /data; #'\"""",
     'docker exec db psql -d "$UNSET_DATABASE_URL" -c "select 1"',
     'docker exec db rm -rf /var/lib/postgresql/data',
     'docker exec db sh -c "rm -rf /data"',

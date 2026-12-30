@@ -30,7 +30,7 @@ import re
 import subprocess
 
 from .paths import assigned_vars, is_in_git_work_tree, on_another_computer
-from .shell import literal_words, split_options, split_segments
+from .shell import literal_words, rewrite_for_judging, split_options, split_segments
 
 _DOCKER_TIMEOUT = 5
 _EXEC_SWITCHES = frozenset({'-i', '-t', '-it', '-ti', '--interactive', '--tty'})
@@ -59,8 +59,10 @@ _SQL_REACHES_OUT = re.compile(
     r'|\balter\s+system\b', re.IGNORECASE)
 
 
-def _psql_is_safe(args, name_of):
-    """`name_of` turns a user or database word into the name psql gets."""
+def _psql_is_safe(args, name_of, in_shell):
+    """`name_of` turns a user or database word into the name psql gets.
+    `in_shell` says a shell in the container reads the words, so it fills in any
+    `$` in a `-c` with text nobody checked."""
     options, positionals = split_options(args, _PSQL_VALUED, _PSQL_SWITCHES, keeps_equals=True)
     if any(name not in _PSQL_VALUED | _PSQL_SWITCHES for name, _ in options) or len(positionals) > 2:
         return False
@@ -73,10 +75,12 @@ def _psql_is_safe(args, name_of):
     if not commands and not any(name in ('-l', '--list') for name, _ in options):
         return False
     for command in (c.strip() for c in commands):
+        if in_shell and '$' in command:
+            return False
         if command.startswith('\\'):
             if not _PSQL_LISTING.fullmatch(command):
                 return False
-        elif command.startswith('$') or _SQL_REACHES_OUT.search(command):
+        elif _SQL_REACHES_OUT.search(command):
             return False
     return True
 
@@ -87,7 +91,7 @@ CLIENTS = {'psql': _psql_is_safe}
 def _docker(*args):
     """What `docker <args>` prints, or None when it fails."""
     try:
-        result = subprocess.run(['docker', *args], capture_output=True, text=True,
+        result = subprocess.run(['docker', *args], capture_output=True, encoding='utf-8', errors='replace',
                                 timeout=_DOCKER_TIMEOUT, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -130,9 +134,13 @@ def is_exec_safe(segment):
     container, run = words[0], words[1:]
     in_shell = len(run) == 3 and run[0] in ('sh', 'bash') and run[1] == '-c'
     if in_shell:
-        script = run[2]
+        # Comments come out first, so none hides a later line. `$'` is refused
+        # because `sh` here may be dash, which ends that quote where bash doesn't.
+        script, unsure, _ = rewrite_for_judging(run[2])
+        if unsure or "$'" in script or len([s for s in split_segments(script) if s.strip()]) != 1:
+            return False
         run = literal_words(script, keep_quoted=True)
-        if not run or len([s for s in split_segments(script) if s.strip()]) != 1:
+        if not run:
             return False
     check = CLIENTS.get(run[0])
     if not check:
@@ -144,4 +152,4 @@ def is_exec_safe(segment):
         return (environment() or {}).get(variable[1] or variable[2]) if variable else word
 
     # The text is judged before Docker is asked, unless it names a variable.
-    return check(run[1:], name_of) and environment() is not None
+    return check(run[1:], name_of, in_shell) and environment() is not None

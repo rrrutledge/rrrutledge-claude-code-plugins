@@ -460,6 +460,6 @@ def check_nested_segment(seg, spec):
     tokens = shell_tokenize(seg)
     if not tokens or '=' in tokens[0]:
         return False
-    if tokens[1:2] == ['exec'] and 'exec' in spec:
-        return spec['exec'](seg)
+    if tokens[1:2] == ['exec'] and 'exec' in spec and spec['exec'](seg):
+        return True
     return check_nested_tokens(tokens, spec)
