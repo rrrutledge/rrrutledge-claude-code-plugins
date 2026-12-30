@@ -1008,10 +1008,15 @@ def _update_paused(mutate):
 
 
 def record_pause(session_guid, name, cwd):
-    """Record that `session_guid` closed paused."""
+    """Record that `session_guid` closed paused. A session whose history already continues under a new
+    id (a resume that ran before it finished closing) is not waiting, so it is left unrecorded."""
     entry = {"pausedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(), "name": name or "",
              "cwd": cwd}
-    _update_paused(lambda d: d["paused"].__setitem__(session_guid, entry))
+
+    def mutate(d):
+        if latest_session(session_guid, d["successors"]) == session_guid:
+            d["paused"][session_guid] = entry
+    _update_paused(mutate)
 
 
 def record_resume(session_guid, continued_as=None):
@@ -1263,7 +1268,7 @@ def add_duplicate_check(path, parent_id=None, account=GENERAL):
 # launch prompt: the same
 # before-you-start section every launch prompt carries, between a wake-only opening and the wake-only
 # choice of what to do next. (schedule-resume.py's wake note is a different one: it tells a paused session
-# the work it waited on is done.)
+# its wait is over.)
 
 ORPHAN_WAKE_INTRO = """# You were woken
 

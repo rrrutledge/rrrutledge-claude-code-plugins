@@ -402,7 +402,7 @@ def _ansi_c_string(segment, start):
     return None, None
 
 
-def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, expand_variables=True):
+def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, expand_variables=True, slash_home=False):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
     Applies what bash does before the program sees its arguments: quote removal,
@@ -429,6 +429,8 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, ex
     bash fills it in without splitting the word, and an unquoted one is unsure.
     Without `expand_variables`, any variable bash would fill in is unsure, so
     the words hold only `$` text bash keeps as written.
+    With `slash_home`, a leading `~` is spelled `/c/...`, as Git Bash hands it to
+    a program built for it, for a caller that reads a `:` as more than a drive.
     """
     marks = EXPANSIONS if expansions else WILDCARDS if wildcards else {}
     words, current, in_word, quote = [], [], False, None
@@ -508,7 +510,7 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, ex
             home = _variable_value('HOME') if i + 1 == n or segment[i + 1] in '/ \t\n' else None
             if home is None:
                 return None
-            current.append(home)
+            current.append(re.sub(r'^([A-Za-z]):', r'/\1', home).replace('\\', '/') if slash_home else home)
             in_word = True
         else:
             current.append(c)
