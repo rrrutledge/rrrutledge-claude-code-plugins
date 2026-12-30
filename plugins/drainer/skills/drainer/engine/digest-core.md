@@ -77,7 +77,7 @@ Present the block verbatim from the runtime facts, at the spot step 4 places it 
 Surface the numbers only; the pending items behind them are the poller's, per the note at the top of this file.
 When a source reads "unavailable this run", say so plainly and move on - a listing that failed to load is a gap in the barometer, not a zero.
 
-The barometer is a per-machine toggle (`show_backlog_depth` in `drainer.local.md`, on by default).
+The barometer is a per-machine toggle (`show_backlog_depth` in `drainer-local/config.md`, on by default).
 When the runtime facts say it's turned off, skip this step and leave the section out of the digest entirely - no heading, no placeholder.
 Stuck-provider health (step 0) is separate and always runs.
 

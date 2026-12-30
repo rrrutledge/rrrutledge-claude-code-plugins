@@ -1,5 +1,5 @@
 ---
-# Per-machine drainer settings. Copy to .claude/drainer.local.md in your project and fill in.
+# Per-machine drainer settings. Copy to drainer-local/config.md in your project and fill in.
 # Everything machine/user-specific lives here; the plugin (engine + providers) stays generic.
 
 # Which providers to run, plus any config each needs. Reference a provider by name (they live in the
@@ -73,6 +73,6 @@ show_backlog_depth: true        # lead the digest with the per-source "N pending
                                 # the digest omits the section. Flip it back on if the backlog grows again.
 ---
 
-# drainer.local
+# Drainer config
 
 Free-form notes about this machine's drainer setup (which sources are live, quirks, etc.).
