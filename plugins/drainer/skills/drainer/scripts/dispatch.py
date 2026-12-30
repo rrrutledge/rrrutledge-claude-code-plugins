@@ -79,10 +79,10 @@ def order_needs(needs_you_items, now=None):
 # ---------------------------------------------------------------------------- pending list and dispatch
 
 DISPATCH_LOCK_FILE = "dispatch.lock"
-DISPATCH_LOCK_WAIT = 120  # seconds an on-demand run or a pass waits for another pass to finish
-# How many wake notes a pass sends, at up to 90s each, so an on-demand run waiting for its lock still gets it in time.
-# A run with --all-wake-notes sends every one it can.
-WAKE_NOTE_SENDS_PER_PASS = 1
+WAKE_NOTE_SENDS_PER_PASS = 1  # a run with --all-wake-notes sends every wake note it can
+# Seconds an on-demand run or a pass waits for the dispatch lock, enough for a keeper pass: one computer's status, the
+# wake notes at up to 90 each (session-mgr's bg_session.send_note), then the launches it waits for.
+DISPATCH_LOCK_WAIT = remote_workers.STATUS_TIMEOUT + 90 * WAKE_NOTE_SENDS_PER_PASS + launch_holds.LAUNCH_WAIT
 
 
 @contextlib.contextmanager

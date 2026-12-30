@@ -23,7 +23,7 @@ RESEND_AFTER = timedelta(minutes=5)   # how long an unanswered launch waits befo
 REFUSED_FOR = timedelta(minutes=15)   # how long a computer whose launch failed gets nothing more
 # Seconds a pass, which holds the dispatch lock, waits for an answer. The run goes on there after that: a later
 # pass reads the next status, and asks again about a launch.
-STATUS_TIMEOUT = 30
+STATUS_TIMEOUT = 90
 OPEN_TIMEOUT = 120
 OPENS_DIR = "opens"   # each launch's request, on both computers, and on the one it opened on its result
 
