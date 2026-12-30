@@ -257,7 +257,9 @@ def own_status(runtime_dir):
     computers.add_reading(runtime_dir)
     if agents is None:
         return None
+    serving, stopped = headless.account_states(runtime_dir)
     return {"at": datetime.now(timezone.utc).isoformat(), "runtime_dir": runtime_dir, "agents": agents,
+            "accounts": serving, "stopped_accounts": stopped,
             "conversations": sessions.open_conversations(runtime_dir, agents),
             "items": list(sessions.worker_items(runtime_dir, sessions.live_session_ids(agents))),
             "queue": json.loads(sessions.seen_state("queue-list", runtime_dir).stdout), **load}
@@ -397,7 +399,8 @@ def _saved_result(runtime_dir, launch_id):
 def open_here(request, cfg, repo, config_repo):
     """Open the worker another computer's poller asked for, once per launch id, and return the answer:
     `result` ("launched", "handed" or "failed"), the `session`'s id, and a fresh `status`. A request sent again
-    waits for the first to finish and gets its answer."""
+    waits for the first to finish and gets its answer. A launch that failed because its account can't take work
+    here has `account_stopped`."""
     runtime_dir = cfg["runtime_dir"]
     result_file = _open_file(runtime_dir, request["launch"], "result")
     remove_older_than(os.path.join(glob.escape(os.path.dirname(result_file)), "*.json"), 60 * 24 * 3600)
@@ -424,7 +427,10 @@ def open_here(request, cfg, repo, config_repo):
         if "result" not in done:
             # A receipt already there is from a try that ended before it saved its result.
             spawned, error = left_by(done["began"]), None
-            if not spawned:
+            if not spawned and (account := request.get("account")) and not _serves_here(account, runtime_dir):
+                error = f"the {account} account isn't registered here, is out of usage, or is signed out"
+                done["account_stopped"] = True
+            elif not spawned:
                 try:
                     spawned = _spawn_requested(request, cfg, repo, config_repo)
                 except Exception as e:
@@ -437,6 +443,15 @@ def open_here(request, cfg, repo, config_repo):
     finally:
         lock.release()
     return {**done, "status": own_status(runtime_dir)}
+
+
+def _serves_here(account, runtime_dir):
+    """Whether another computer's item on `account` can run here. A name nobody registered here can't: session-mgr
+    would run it on the general account."""
+    try:
+        return named_account({"account": account}) is not None and headless.can_serve(account, runtime_dir)
+    except ValueError:  # a mistake in the names file, which the status reports
+        return False
 
 
 def _spawn_requested(request, cfg, repo, config_repo):
@@ -1254,6 +1269,19 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                   and started - datetime.fromisoformat(entry["since"]) >= RESEND_AFTER]
     # The pass's outcome counts, for its summary line, including leftovers it finishes (run_launches).
     tally = Counter()
+    stopped_here = {}  # each named account that can't take work on this computer, and why
+
+    def account_serves(it, at):
+        """Whether the account an item runs on can take work on the computer `at`, "" for this one."""
+        account = named_account(it)
+        return not account or (account in (records[at].get("status") or {}).get("accounts", ()) if at
+                               else account not in stopped_here)
+
+    def may_open(it, at):
+        """Whether a new worker on `it` may open on the computer `at`, "" for this one, room aside."""
+        return account_serves(it, at) and not (at and (
+            it.get("needsThisComputer") or launcher_id or it["_source"] in cfg["computers"][at]["skip_sources"]))
+
     work_modes = [] if channel else opening.modes_on()
     mode_note = ("Russell asked for this work, so it goes ahead under any session mode that judges the work.\n" if channel
                  else "".join(f"{mode.title} mode's check already let this work through.\n" for mode in work_modes))
@@ -1273,16 +1301,15 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             tally["held_mode"] += 1
             continue
         try:
-            stopped = (account := named_account(it)) and not headless.can_serve(account, runtime_dir) and (
-                f"the {account} account is out of usage or signed out")
+            if (account := named_account(it)) and not headless.can_serve(account, runtime_dir):
+                stopped_here[account] = f"the {account} account is out of usage or signed out"
+            stopped = not any(may_open(it, at) for at in ("", *reached)) and stopped_here[account]
         except ValueError as e:  # a mistake in the account names file, which the digest reports too
             stopped = str(e)
         if stopped:  # it stays pending until the account can serve again
             tally["held_account"] += 1
             on_demand.append(f"held {it['_id']} - {stopped}")
             continue
-        if account:
-            it["needsThisComputer"] = True  # its account is registered, and its usage checked, on this one
         fresh.append(it)
     # A pass with only launches left to take over or ask about again still runs, to finish them, and one whose
     # every item a mode or an account's limit holds still runs, to say so in its summary line.
@@ -1407,9 +1434,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             return True
         if route == "forward":
             home = home_of(open_convs[key][0])
-            if home and (home not in reached or _refused(records[home]) or launcher_id):
-                # Its holder is on another computer that can't take it now, or the launching session waits on
-                # a worker, which only this computer can start for it.
+            if (home and (home not in reached or _refused(records[home]) or launcher_id)
+                    or not account_serves(it, home or "")):
+                # Its holder is on another computer that can't take it now, or its account can't take work where
+                # the holder is, or the launching session waits on a worker, which only this computer can start for it.
                 tally["held_away"] += 1
                 on_demand.append(f"held behind open worker {open_convs[key][0]} on {channel}.")
                 return True
@@ -1481,13 +1509,12 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     def place(it, must_open):
         """Where a new worker on `it` opens: "" for this computer, another computer's name, or None to wait. An
-        item that `must_open` opens here rather than wait."""
+        item that `must_open` opens here rather than wait, when its account can take work here."""
         if "max_launches" in cfg:
-            return "" if sum(bool(job.hold["slot"]) for job in launches) < cfg["max_launches"] else None
-        only_here = it.get("needsThisComputer") or launcher_id
-        at = next((at for at, n in room.items() if n > 0 and not (
-            at and (only_here or it["_source"] in cfg["computers"][at]["skip_sources"]))), None)
-        return "" if at is None and must_open else at
+            fits = sum(bool(job.hold["slot"]) for job in launches) < cfg["max_launches"]
+            return "" if fits and may_open(it, "") else None
+        at = next((at for at, n in room.items() if n > 0 and may_open(it, at)), None)
+        return "" if at is None and must_open and may_open(it, "") else at
 
     def send(at, request, title, hold, finish):
         """The Launch that has the computer `at` open the worker `request` describes. `finish` gets what
@@ -1504,7 +1531,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
         def settle(got, tally):
             save_status(runtime_dir, at, got.get("status"))
-            if got["result"] == "failed":
+            if got.get("account_stopped"):  # its next status leaves the account out, so only that account's items stay away
+                note(f"dispatch: {lead} did not launch on {at}: {got['error']}")
+            elif got["result"] == "failed":
                 note(f"dispatch: {lead} did not launch on {at}, which gets nothing more for a while: "
                      f"{got.get('error') or 'no session started there'}")
                 computers.save(runtime_dir, at, failed=datetime.now(timezone.utc).isoformat())
@@ -1529,7 +1558,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         Launch, listed to the workers after it as `peer_title`. `spawn` goes to spawn_worker there."""
         ledger = load_ack_ledger(runtime_dir)
         keys = {prov[it["_source"]].conversation_key(it) for it in items}
+        # `account` only when it is registered here: an item can name one nobody registered, and that runs as general.
         request = {"launch": uuid.uuid4().hex, "runtime_dir": runtime_dir, "items": items, "model": model,
+                   "account": named_account(items[0]),
                    "files": {name: data for it in items for name, data in _item_files(runtime_dir, it["_id"]).items()},
                    "acks": {key: ledger[key] for key in keys if key in ledger},
                    "spawn": {"peers": peers_for(None, at), "mode_note": away_note + mode_note, **spawn}}

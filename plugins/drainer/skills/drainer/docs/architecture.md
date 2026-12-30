@@ -24,7 +24,7 @@ The drainer runs as one long-running process, the **poller**, that holds each so
 
 Who clears an item, and when, is `engine/poller-core.md` steps 3, 5 and 6 for the poller and `engine/worker-core.md` §2d for the worker.
 
-When this computer has no room, the poller can open workers on another one (`engine/poller-core.md`, "Workers on another computer").
+The poller can open workers on another computer too (`engine/poller-core.md`, "Workers on another computer").
 
 ## The poller is code; AI is judgment
 
