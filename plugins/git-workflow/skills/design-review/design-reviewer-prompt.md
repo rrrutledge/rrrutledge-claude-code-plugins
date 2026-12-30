@@ -40,7 +40,7 @@ The same symptom from any other cause is a separate problem: the sketch names it
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
 That refactor is part of the job.
 When the change needs the same edit in several places that each hold their own copy of one job, the sketch merges those copies into one function every place calls and makes the edit once, inside it; that merge is part of the job too.
-Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding, unless what it adds is functions that keep a module's insides from its callers, by the rule on modules below.
+Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding, unless what it adds is functions that keep a module's insides from its callers, by the rule on modules below, or what the rule below on things meant to behave alike requires.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
 The design leaves the person as few steps as possible, even when that takes more code.
@@ -57,12 +57,17 @@ Each check, and the concept it is named and explained by, is that result, so eve
 Where more than one result is possible, the code gets each one from that source and decides on them all.
 A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
 Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
-Size is compared only between designs that decide from the result, keep each module's insides to itself by the rule on modules below, meet the rules above on what the project already does for the person and on the extreme cases, and leave the person equally few steps.
+Size is compared only between designs that decide from the result, keep each module's insides to itself by the rule on modules below, meet the rule below on things meant to behave alike, meet the rules above on what the project already does for the person and on the extreme cases, and leave the person equally few steps.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
-Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
+Things meant to behave alike share one implementation, and the code brings them onto one path at the earliest point in its flow that it can.
+Abstraction is what makes that possible: a difference the things themselves force goes behind an abstraction, any other difference is removed, and from there the one path handles every one of those things the same way.
+Where an operation has to be carried out differently for each kind of thing, every kind, the one the project has today included, sits behind one interface with the same operations, and the code calls the operation on the thing itself without knowing its kind.
+The code that lists, orders, chooses, and shows the things works from one collection of them all.
+A kind the person is meant to see is a value the thing carries, which the screen shows the way it shows any other value of the thing.
+The next kind is then one new implementation and one entry in the single place that adds kinds, and every caller stays as it is.
 Each piece of information has one source, and every use reads it from there, so the program itself guarantees that the information is the same at every point where it is used.
 When a system the code runs on or calls settles the information, so that its answer is what takes effect, and offers a call that gives that answer, that system is the source: the sketch asks it, uses the answer as given, and moves every use to it.
 For each other piece of information the change uses, the sketch finds where the project already produces it and reads it there; information the project lacks is produced once, where every use can read it.
@@ -79,7 +84,7 @@ Code moves into a module of its own when the move hides something from the files
 Deciding whether to act is a task of its own, done by the caller or by a module for that decision, and the module that acts does what it is told.
 Where the decision could stop being true before the action, the exact state it was made on is one of the inputs, and the acting module acts on that state or stops.
 These are the principles of information hiding, explicit dependencies, and separating policy from mechanism; settle a case this rule leaves open by them.
-Between the two PRs of a refactor stack, the shared code may name its callers and decide by them, as the rule on stacked PRs in `../git-workflow/SKILL.md` describes; this rule and the one on deciding from the result judge the code the behavior PR leaves.
+Between the two PRs of a refactor stack, the shared code may name its callers and decide by them, as the rule on stacked PRs in `../git-workflow/SKILL.md` describes; this rule, the one on deciding from the result, and the one on things meant to behave alike judge the code the behavior PR leaves.
 Ask whether the case Russell names is one of a broader pattern: can other similar cases reasonably be foreseen?
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
@@ -114,9 +119,13 @@ Read the note, then report each of these:
   Name the status, the records you read, and the result each one shows; when you can't reach any, name the records the author has to read before the design settles.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
-- **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
+- **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way.
   Name the existing way and the files that use it.
   When new code does a job existing code already does, go through the existing code and name each kind of input, state, and failure it handles that the new code leaves out.
+- **Code that asks which kind.** The design carries a special case on its own code path, or has code choose what to do by a thing's kind, its origin, or where it lives, against Step 1's rule that things meant to behave alike share one implementation.
+  A condition at the top of an operation that sends one kind elsewhere is one of these, however short it is and whatever the note calls it; so are separate paths that join at a later point in the code's flow than they could.
+  Follow each operation the change touches from the person's screen down to where the things themselves force a difference, and list every place on the way that tells them apart.
+  Name those places and what takes them over: for a difference the things themselves force, the one interface and what sits behind it for each kind; for any other special case, the earliest point where it can join the one path.
 - **The same information from two sources.** The design has information produced in more than one place, by working it out, asking a model for it, or keeping a copy; or predicts an answer another system could be asked for; or works out again a value Step 1 says to save; or settles something another part of the project settles from a different set of inputs; or acts on a value that may have stopped being true, against Step 1's rule that each piece of information has one source.
   For each value the design saves, and each one it reads before a wait, name what can change it before it is used and what clears or rereads it then: a mark that holds for one run is a finding when a later run acts on it.
   Name the information, every place that produces it, and the one source every use should read.
