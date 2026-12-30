@@ -31,7 +31,7 @@ CURL_WRITE_FLAGS = {
     '--data-urlencode', '--data-ascii', '--expand-data', '--expand-json', '-F', '--form', '--form-string', '-T', '--upload-file', '--json',
 }
 # This computer by name. curl trusts these on every machine, alongside the
-# configured `curl_domains`.
+# configured `curl_domains`, and `ssh` and `scp` may skip the host key check to them.
 LOOPBACK_HOSTS = ('localhost', '127.0.0.1')
 # A URL's scheme (optional, as curl allows) and host. A username or a glob in the
 # host fails the match.
