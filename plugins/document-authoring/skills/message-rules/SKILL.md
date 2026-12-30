@@ -70,9 +70,6 @@ Anchor by format:
   Email is always rich text: a staged email body is Markdown the stage script renders to HTML, so anchor with `[text](URL)` and use any other Markdown formatting the message needs.
 - **Composers with no rich-text anchoring** (e.g. LinkedIn's DM composer): put the plain URL right after the text, in parentheses or angle brackets — `Jordan Avery (https://www.linkedin.com/in/jordan-avery/)`.
 
-**When previewing a draft for approval, show where each link lands.**
-A rendered preview hides which words carry a link, so spell out the URL next to its anchor text — "right on my calendar (links to https://calendly.com/russell-rutledge)" — so the reviewer sees what's clickable before approving.
-
 **Represent every person, channel, event, document, or call a message references — never leave it as bare text.**
 - **A person on a platform with @-mentions (Slack, Teams)** - reference them by a real @-mention (Teams: the mention picker; Slack: a `<@U...>` token carrying that person's own id, sourced by the `slack` skill's **Mentions** rule under Send), never their plain name and never a typed `@Name` (which doesn't notify them).
   This is the default for every reference to them on that platform, the opening address or greeting included ("Hi @dana", not "Hi Dana") - not only when notifying them is the point, and a recipient's own coworkers included, as is a third person the reader brought up themselves.

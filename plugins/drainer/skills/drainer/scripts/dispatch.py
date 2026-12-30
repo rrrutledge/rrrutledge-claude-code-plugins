@@ -154,7 +154,7 @@ def _queue_here(runtime_dir, entry, their_dir):
     return not getattr(sessions.seen_state("queue-add", runtime_dir, entry["source"], entry["id"], path), "returncode", 0)
 
 
-def refresh_computers(cfg, merged=True):
+def refresh_computers(cfg, merged=True, log=print):
     """Ask each of the config's computers for its status and keep the answers. Returns the names that answered.
     Called under the dispatch lock. A computer no longer in the config is forgotten, when the config is the
     `merged` one: a checkout on some branch may lack a block that main has."""
@@ -165,9 +165,15 @@ def refresh_computers(cfg, merged=True):
     if merged and cfg.get("providers"):  # none at all means the config couldn't be read, so nothing was removed from it
         for name in records.keys() - wanted.keys():
             _forget_computer(runtime_dir, name, records[name].get("status") or {})
-    return {name for name, computer in wanted.items() if save_status(runtime_dir, name, (computers.ask(
-        computer, ["--status"], {"taken": records.get(name, {}).get("taken") or []},
-        timeout=STATUS_TIMEOUT) or {}).get("status"))}
+    reached = set()
+    for name, computer in wanted.items():
+        got = computers.ask(computer, ["--status"], {"taken": records.get(name, {}).get("taken") or []},
+                            timeout=STATUS_TIMEOUT) or {}
+        if got.get("update_errors"):
+            log(f"plugin update on {name}: {got['update_errors']}")
+        if save_status(runtime_dir, name, got.get("status")):
+            reached.add(name)
+    return reached
 
 
 def _forget_computer(runtime_dir, name, status):
@@ -484,7 +490,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     if IN_FLIGHT:  # restamped first, so a leftover's record is fresh when this pass reads the holds
         _mark_in_flight(runtime_dir, [job for job, _ in IN_FLIGHT])
-    reached = refresh_computers(cfg, merged=config_repo != repo)  # the same when git failed (ensure_main_worktree)
+    reached = refresh_computers(cfg, merged=config_repo != repo, log=log or print)  # the same when git failed (ensure_main_worktree)
     records = computers.load_all(runtime_dir)
     computers.add_reading(runtime_dir)
     started = datetime.now(timezone.utc)

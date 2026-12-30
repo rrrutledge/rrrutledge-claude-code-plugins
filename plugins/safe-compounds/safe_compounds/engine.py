@@ -83,7 +83,9 @@ The roles:
                        the repo the first positional names
                        (paths.is_dev_checkout); with `new_worktree`, it is
                        noted as a worktree the session made
-                       (paths.note_new_worktree)
+                       (paths.note_new_worktree), and a refused one blocks
+                       with `message`, which sends it to `.claude/worktrees`,
+                       unless it is already there or on another computer
     deletes, forces    prompt, unless `check` passes
     sets_config        on an option, its `key=value` (a bare `key` sets it to
                        true) goes to the config rule; on a positional, the
@@ -139,7 +141,7 @@ from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
 from .paths import (convert_msys_path_to_windows, from_folder, is_dev_checkout, is_in_trusted_location,
-                    is_path_within_cwd, note_new_worktree)
+                    is_path_within_cwd, is_under_claude_worktrees, note_new_worktree, on_another_computer)
 from .shell import BRACE_LIST, EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -426,6 +428,9 @@ def _judge_form(spec, form, value, call, pending, kind):
             if not (is_path_within_cwd(path) or is_in_trusted_location(path)
                     or (form.get('dev_checkout') and len(call.positional_words()) > 1
                         and is_dev_checkout(path, call.positional_words()[0]))):
+                # A repo on another computer can't be read here, so that computer's hook blocks it.
+                if form.get('new_worktree') and not (on_another_computer() or is_under_claude_worktrees(path)):
+                    raise _Stop('block', form['message'].format(value=value))
                 raise _Stop('prompt', f'{value} would make a repo outside the working directory and the '
                             'trusted locations')
             if form.get('new_worktree'):
