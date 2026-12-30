@@ -5,9 +5,9 @@ describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
 directory or .tmp/, and `fmt` may reformat files there too) and one local setup step that validation needs,
 `init` in a working or trusted folder (`_init_is_safe` says which forms), plus
-Terraform/OpenTofu `test` there when every `run` block plans (`_test_only_plans`). One thing
-here is not a live system: a local project's own database, which `docker exec` may read and
-change (containers.py). Everything else
+Terraform/OpenTofu `test` there when every `run` block plans (`_test_only_plans`). A local
+project's own database is no live system, so `docker exec` may read and change it
+(containers.py). Everything else
 prompts, including reads that print a secret or token and `psql` run outside such a container. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
 server, writes a file, or logs credentials prompts because it is unlisted.
@@ -36,6 +36,8 @@ because its subcommands run several words deep (`gcloud compute instances list`)
                  expand `{--,}` or `$X` into `--`, which turns the help flag
                  into an ordinary argument
   guard        - callable(words, args) that can veto an approved path
+  exec         - callable(segment) that approves an `exec` call the other keys
+                 leave to prompt (containers.py)
 """
 import itertools
 import os
@@ -370,8 +372,8 @@ CLOUD_SPECS = {
     ),
     'terraform': TERRAFORM_SPEC,
     'tofu': TERRAFORM_SPEC,
-    # SQL can't be judged from the command line, so psql run here prompts.
-    # Inside a local project's own container it passes (containers.py).
+    # SQL can't be judged from the command line, so psql prompts; containers.py
+    # says when `docker exec` may run it.
     'psql': _spec(set()),
 }
 

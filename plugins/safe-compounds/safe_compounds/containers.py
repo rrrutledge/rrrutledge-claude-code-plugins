@@ -4,8 +4,8 @@ A dev database is treated like the files in a Git work tree: the project's to
 change, so any SQL passes, deletes and drops included, and a read may print
 whatever a table holds. SQL can also make the database server run a program
 (`COPY ... TO PROGRAM`) or reach another server (`dblink`). Those pass too:
-reading the text can't reliably tell them apart. A call passes only when all of
-these hold:
+reading the SQL text can't reliably tell these apart from ordinary queries. A
+call passes only when all of these hold:
 
 - `exec` follows `docker` directly, so no `--context` or `-H` points it at
   another server, and the command sets no `DOCKER_*` variable.
