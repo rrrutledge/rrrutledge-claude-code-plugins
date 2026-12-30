@@ -813,7 +813,7 @@ def _is_written_segment_trusted(seg, trusted):
         if program != 'find':
             return True
 
-    if word == 'curl':
+    if word.lower().removesuffix('.exe') == 'curl':
         return commands.is_curl_safe(seg)
     if word == 'node':
         return check_node_segment(seg)

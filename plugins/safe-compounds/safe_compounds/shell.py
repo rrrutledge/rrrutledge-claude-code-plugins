@@ -184,8 +184,9 @@ EXPANSIONS = {**WILDCARDS, '[': '', '{': '', '}': ''}
 BRACE_LIST = re.compile(r'{o}.*,.*{c}|{o}[^{o}{c}]*\.\.[^{o}{c}]*{c}'.format(o=EXPANSIONS['{'], c=EXPANSIONS['}']), re.DOTALL)
 
 def unmark_wildcards(word):
-    """`word` with each WILDCARDS mark turned back into its `*` or `?`."""
-    for char, mark in WILDCARDS.items():
+    """`word` with each WILDCARDS or EXPANSIONS mark turned back into its
+    character."""
+    for char, mark in EXPANSIONS.items():
         word = word.replace(mark, char)
     return word
 
