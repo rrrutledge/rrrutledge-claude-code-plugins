@@ -515,6 +515,7 @@ class TestGitEngine:
         "git --version", "git -C dir", "git -C dir 2>/dev/null", "git status 2>/dev/null",
         "git reset --hard origin/main", "git -c core.pager=cat log", "git config user.name 'A B'",
         "git config --get core.pager", "git stash show -p", "git worktree list",
+        "git tag -d v1", "git tag --delete v1 v2",
     ])
     def test_allowed(self, cmd):
         assert git_decision(cmd) == 'allow', cmd
@@ -522,7 +523,7 @@ class TestGitEngine:
     @pytest.mark.parametrize("cmd", [
         "git reset --hard HEAD~2","git reset --hard origin/main -- x", "git -C /etc/other checkout .",
         "git checkout -f main", "git push --mirror origin", "git push --prune origin",
-        "git tag -d v1", "git switch -f main",
+        "git switch -f main",
     ])
     def test_role_prompts(self, cmd):
         assert git_decision(cmd) in ('prompt', 'fallback'), cmd
@@ -2329,12 +2330,12 @@ class TestFinalPlaces:
 
 
 class TestThrowawayClone:
-    """Commands that discard work or delete refs pass in a clone that lives
+    """Commands that discard work pass in a clone that lives
     wholly in a temp folder (checks.throwaway_clone). Here only a `.tmp` folder
     counts as temp, since pytest's own folders all sit in system temp."""
 
     COMMANDS = ['reset -q --hard HEAD~1', 'checkout -f main', 'switch -f main',
-                'switch --discard-changes main', 'tag -d v1', 'clean -fdx',
+                'switch --discard-changes main', 'clean -fdx',
                 '-c core.longpaths=true reset -q --hard HEAD~1']
 
     @pytest.fixture(autouse=True)
