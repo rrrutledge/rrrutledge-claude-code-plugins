@@ -14,8 +14,8 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_temp_location,
-    is_in_trusted_location, is_link, is_network_path, is_null_device, is_path_within_allowed_edits,
+    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_folder, is_in_temp_location,
+    is_in_trusted_location, is_link, is_network_path, is_null_device, is_own_config, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, links_named, local_script_path, names_scratch_file,
     overlaps_sensitive_read_path, scratch_text,
@@ -30,8 +30,9 @@ CURL_WRITE_FLAGS = {
     '-X', '--request', '-d', '--data', '--data-raw', '--data-binary',
     '--data-urlencode', '--data-ascii', '--expand-data', '--expand-json', '-F', '--form', '--form-string', '-T', '--upload-file', '--json',
 }
-# Trusted on every machine, alongside the configured `curl_domains`.
-_CURL_BUILTIN_DOMAINS = ('localhost', '127.0.0.1')
+# This computer by name. curl trusts these on every machine, alongside the
+# configured `curl_domains`.
+LOOPBACK_HOSTS = ('localhost', '127.0.0.1')
 # A URL's scheme (optional, as curl allows) and host. A username or a glob in the
 # host fails the match.
 _CURL_TARGET = re.compile(r'(?:https?://)?([a-z0-9.-]+)(?::[0-9]+)?(?=[/?#]|$)', re.IGNORECASE)
@@ -79,7 +80,7 @@ def _is_trusted_host(url):
         return False
     host = match.group(1).lower()
     return any(host == domain.lower() or host.endswith('.' + domain.lower())
-               for domain in (*_CURL_BUILTIN_DOMAINS, *config.get_config().get('curl_domains', [])))
+               for domain in (*LOOPBACK_HOSTS, *config.get_config().get('curl_domains', [])))
 
 
 def _curl_reaches_only_trusted_hosts(segment):
@@ -704,25 +705,37 @@ GH_SPECIALS = {
 }
 
 
+def gh_clone_as_git(words):
+    """The git call `gh repo clone <repo> [<directory>]` runs, for git's spec to
+    judge, or None when `words` is another call or carries one of gh's own
+    flags. gh reads the word after the repo as the folder, past a `--` too,
+    unless it is a flag, and puts the rest ahead of the repo."""
+    group_idx, group = _gh_find_group(words)
+    args = words[group_idx + 2:]
+    split = args.index('--') if '--' in args else len(args)
+    args, after = args[:split], args[split + 1:]
+    if (group != 'repo' or words[group_idx + 1:group_idx + 2] != ['clone']
+            or not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args)):
+        return None
+    repo, *rest = args + after
+    directory = [rest.pop(0)] if rest and not rest[0].startswith('-') else []
+    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo) and not _sets_api_host('gh'):
+        repo = f'https://github.com/{repo}'
+    return ['git', 'clone', *rest, repo, *directory]
+
+
 def _gh_repo_clone_ok(seg):
-    """`gh repo clone <repo> [<directory>]` runs git clone, so it is judged as
-    that git call, by git's spec. Any flag other than a bare help flag prompts,
-    since this check parses neither gh's flags nor the ones gh passes to git
-    after `--`; use `git clone` for flags. The answer is final, so the AI judge
-    can't approve what the spec refuses."""
+    """`gh repo clone` is judged as the git call it runs (gh_clone_as_git), and
+    one that reads as None prompts, apart from a bare help flag. The answer is
+    final, so the AI judge can't approve what the spec refuses."""
     from .engine import judge, segment_words  # engine imports this module
     words = segment_words(seg)
-    if not words or 'clone' not in words:
+    if not words:
         return False
-    args = words[words.index('clone') + 1:]
-    if args in (['-h'], ['--help']):
+    if words[-2:] in (['clone', '-h'], ['clone', '--help']):
         return True
-    if not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args):
-        return False
-    repo, *directory = args
-    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
-        repo = f'https://github.com/{repo}'
-    return judge(['git', 'clone', repo, *directory]).decision == 'allow'
+    call = gh_clone_as_git(words)
+    return bool(call) and judge(call).decision == 'allow'
 
 
 # gh global flags that consume the next token as their argument
@@ -1339,7 +1352,7 @@ HEADLESS_BROWSER_FLAGS = {
     '--no-first-run', '--no-default-browser-check',
 }
 HEADLESS_OUTPUT_FLAGS = {'--screenshot', '--print-to-pdf'}
-_LOCAL_URL = re.compile(r'^https?://(localhost|127\.0\.0\.1)(:\d+)?(/|$)', re.IGNORECASE)
+_LOCAL_URL = re.compile(rf'^https?://({"|".join(map(re.escape, LOOPBACK_HOSTS))})(:\d+)?(/|$)', re.IGNORECASE)
 
 
 def _file_url_to_path(url):
@@ -1624,6 +1637,8 @@ CWD_FILE_COMMAND_CONFIG = {
     'chmod': {'--reference'},
 }
 _HAS_SOURCES = ('cp', 'mv', 'ln', 'link')
+# The cp options that still leave one plain copy at the destination.
+_PLAIN_CP_OPTIONS = {'-f', '-n', '-p', '-v'}
 # The long options _linked_paths reads for each command that can link.
 _LINK_SWITCHES = {'cp': {'--link', '--symbolic-link'}, 'ln': {'--symbolic', '--relative'}, 'link': set()}
 # A dash word holding one of these is a chmod mode (`-w`, `-Rx`), not a switch.
@@ -1710,7 +1725,8 @@ def _dest_allowed(path):
 def _named_dest_allowed(path, keep_last=False):
     """Where cp, mv, ln, link, mkdir and curl may write a file. That is where _dest_allowed lets any command
     write, and the trusted destination dirs
-    (paths.is_path_within_trusted_destination)."""
+    (paths.is_path_within_trusted_destination). `cp` may also write the hook's
+    own config (check_cwd_file_command)."""
     return (is_null_device(path) or _place_allowed(path, keep_last)
             or is_path_within_trusted_destination(path, keep_last))
 
@@ -1722,8 +1738,9 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/link/chmod/mkdir only when every path it writes passes
-    _dest_allowed, or _named_dest_allowed for cp/mv/ln/link/mkdir.
+    """Approve cp/mv/touch/ln/link/chmod/mkdir when every path it writes passes
+    _dest_allowed, or _named_dest_allowed for cp/mv/ln/link/mkdir, with one
+    exception for the hook's own config, below.
     cp writes through a link that already has a source's name in the destination
     folder, so that name is judged too. mv removes its sources, each judged as
     the link itself when it is one, and a later write through a link changes the
@@ -1732,6 +1749,13 @@ def check_cwd_file_command(seg, command):
     folder catches a whole allowed folder that sits in a read-only place. Every
     source must also come from a place it may be read (_source_allowed). A
     source that mv removes needs only to be outside the credential stores.
+
+    One write outside those places passes: a `cp` of one file onto the hook's
+    own config (paths.is_own_config), named as the file or as the folder that
+    takes it under the source's name, as Write and Edit may replace it. Only
+    the options in _PLAIN_CP_OPTIONS pass there, so the result is a file of its
+    own with no backup beside it: -s and -l would leave the config a link to a
+    file anyone may edit.
 
     The paths judged are the ones bash hands the program (bash_words), so `$HOME`
     is read as the folder it names, and a word bash can't be read ahead of time
@@ -1766,6 +1790,10 @@ def check_cwd_file_command(seg, command):
     if None in into:
         return False
     options = {name for name, _ in split_options(args, CWD_FILE_COMMAND_CONFIG[command])[0]}
+    if command == 'cp' and options <= _PLAIN_CP_OPTIONS and len(sources) == 1:
+        written = f'{dests[0]}/{os.path.basename(sources[0])}' if is_folder(dests[0]) else dests[0]
+        if is_own_config(written):
+            return _source_allowed(sources[0])
     replaced = dests if _replaces_link(command, options, dests, sources) else []
     followed = [link for links in into for link in links] + changed + folders + ([] if replaced else dests)
 

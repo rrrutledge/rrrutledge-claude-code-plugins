@@ -25,6 +25,7 @@ So "Russell might not see the new session" or "I should wait to hear how it went
 Use when: the launched session takes over the work, which is what a handoff almost always means.
 
 Launch the session, confirm it started (the launcher prints its short id), then tell Russell its title in one line and close this session with the `session-mgr:close` skill in that same turn.
+When the launched session works in this session's worktree, that skill says how to leave the worktree in place first.
 The launched session is the new "main" session from this point on: questions, review, and the final send all happen there.
 
 ---

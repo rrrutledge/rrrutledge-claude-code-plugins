@@ -32,6 +32,7 @@ from .rules import names_protocol, value_paths_ok
 from .scripts import has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
+from .wrappers import without_timeout
 
 
 def _writable(path):
@@ -159,13 +160,14 @@ def _is_own_worktree_tmp(target, leads):
 def _only_reads_and_rms():
     """True when every segment of the command only reads
     (approve._writes_no_file) or is a plain rm, so each file an rm names holds
-    what the hook read until that rm deletes it. Git counts as writing, since
+    what the hook read until that rm deletes it. A `timeout` around a segment
+    is read past (wrappers.without_timeout). Git counts as writing, since
     a repo hook can rewrite any file. Position doesn't count:
     segments aren't listed in the order they run (a `<(...)` body comes last),
     and a pipeline runs its sides at once."""
     from .approve import _writes_no_file  # late: approve imports this module
     return all(words and words[0] != 'git' and (words[0] == 'rm' or _writes_no_file(words))
-               for words in (literal_words(strip_redirections(s) or '') for s in _segments))
+               for words in (without_timeout(literal_words(strip_redirections(s) or '')) for s in _segments))
 
 
 def _rm_ok(args):
@@ -834,11 +836,12 @@ def _leads_command(program, args, once, after_sleeps=False):
     the same words and would run on files the hook never read. Case is ignored,
     as it is for the program name, and a segment whose words can't be read is
     searched as written. With `after_sleeps`, `sleep` segments of plain times
-    may come first, since they print nothing and change nothing."""
-    words, later = _lead_words, _segments[1:]
+    may come first, since they print nothing and change nothing. A `timeout`
+    around the call is read past (wrappers.without_timeout)."""
+    words, later = without_timeout(_lead_words), _segments[1:]
     while (after_sleeps and later and words[:1] == ['sleep']
            and all(re.fullmatch(r'[0-9]+[smhd]?', time) for time in words[1:])):
-        words, later = bash_words((strip_redirections(later[0]) or '').strip()) or [], later[1:]
+        words, later = without_timeout(bash_words((strip_redirections(later[0]) or '').strip()) or []), later[1:]
     if not (words and checked_program(os.path.basename(words[0])) == program and words[1:] == args):
         return False
     for segment in later:
@@ -1082,6 +1085,8 @@ def _ssh_ok(args):
 # ----------------------------------------------------------------- scp -------
 # `-O` copies through the scp program on the other computer, for one with no sftp server.
 _SCP_SWITCHES = frozenset({'-4', '-6', '-B', '-C', '-O', '-p', '-q', '-r', '-v'})
+# A file on this computer named with a drive letter, which scp reads as a host name.
+_DRIVE_PATH = re.compile(r'[A-Za-z]:[/\\]')
 
 
 def _scp_option_ok(name, value):
@@ -1123,6 +1128,10 @@ def _scp_ok(args):
     With `-r`, both are `cp -r`. A link inside a copied folder is followed, as
     `cp -rL` follows it, and neither check reads inside the folder.
 
+    A file on this computer named with a drive letter (`C:/x`) is BLOCKed,
+    naming the `/c/x` form: scp reads the letter as a host name, so the copy
+    would fail.
+
     The options that pass are `-i` and `-o`, judged as `_ssh_ok` judges them,
     `-P`, `-l` and `_SCP_SWITCHES`. The rest prompt: `-o ProxyCommand`, `-S` and `-D` run a
     program; `-F` loads a config; `-J`, `-R` and `-3` reach other hosts; `-A`
@@ -1134,6 +1143,12 @@ def _scp_ok(args):
     opts, operands = split_options(args, {'-i', '-o', '-P', '-l', '-c', '-D', '-F', '-J', '-S', '-X'}, options_first=True)
     if (len(operands) < 2 or any(word.startswith('-') for word in operands)
             or not all(_scp_option_ok(name, value) for name, value in opts)):
+        return False
+    drive = next((word for word in operands if _DRIVE_PATH.match(word)), None)
+    if drive:
+        path = drive[2:].replace('\\', '/')
+        record_block_reason(f'BLOCKED: scp reads the `{drive[:2]}` of `{drive}` as the name of another computer. '
+                            f'Write the path on this computer as `/{drive[0].lower()}{path}`.')
         return False
     *sources, dest = operands
     # ssh gives scp's other options another meaning, or doesn't need them to connect.

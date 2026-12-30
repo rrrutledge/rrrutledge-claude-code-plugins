@@ -214,7 +214,7 @@ def waiting_count(agents):
 def waiting_room(waiting, cfg):
     """How many more needs-you workers may open before `waiting` sessions reach target_reviewable: each starts
     out working and will mature into one that waits. 0 when the session scan failed (`waiting` None). A run
-    given --max-launches opens up to that many instead, since the poller that asked for it has counted."""
+    given --max-launches opens up to that many instead."""
     if waiting is None:
         return 0
     return cfg.get("max_launches", cfg["target_reviewable"] - waiting)

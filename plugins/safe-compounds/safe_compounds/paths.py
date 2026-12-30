@@ -15,6 +15,7 @@ import re
 import shutil
 import tempfile
 
+from . import session_mgr
 from .log import log_debug
 
 
@@ -460,6 +461,14 @@ def is_folder(path):
     return os.path.isdir(_on_disk(path))
 
 
+def is_own_config(path):
+    """True if `path` ends up at this plugin's own config file, by exact name,
+    directly in the `.claude` folder in the home folder. A link at that name is
+    followed, so the file it leads to is the config. The config's path override
+    (config.py) is not read."""
+    return path_under(path, os.path.expanduser('~/.claude/safe-compounds-config.json'))
+
+
 LOOSE_PROJECT_FILE_REMEDY = (
     'where Claude Code keeps its transcripts. Put the file in .tmp/ in the current directory instead. '
     'If it truly has to be there, create it from a Python script in .tmp/.'
@@ -474,6 +483,32 @@ def is_new_loose_project_file(path):
     """
     segs = _canonical(_abs_against_cwd(path)).split('/')
     return len(segs) >= 4 and segs[-4:-2] == ['.claude', 'projects'] and not file_exists(path)
+
+
+def mode_switch_block(path):
+    """The reason to refuse a write of `path` when it is a session mode's switch file
+    (~/.claude/<name>-mode, session-mgr's modes.switch), else None. Setting one by hand tells no open
+    session the mode came on, and `modes.py on <name>` tells them all. None too where session-mgr isn't
+    installed, since there is no command to name. Removing a switch stays unblocked: `modes.py off`
+    rejects the name of a retired mode, so its file can only be removed by hand."""
+    config = os.path.expanduser('~/.claude')
+    folders = {_canonical(folder) for folder in (config, *final_places(config))}
+    places = (_canonical(place).rpartition('/') for place in (_abs_against_cwd(path), *final_places(path)))
+    found = next(filter(None, (re.fullmatch(r'([\w-]+)-mode', file_name)
+                               for folder, _, file_name in places if folder in folders)), None)
+    if not found:
+        return None
+    script = session_mgr.plugin_file('session-mgr', os.path.join('skills', 'modes', 'scripts', 'modes.py'))
+    if not script:
+        return None
+    name = found[1]
+    if on_another_computer():
+        run = f'Run `modes.py on {name}` from the session-mgr plugin installed on the computer this command runs on'
+    else:
+        run = f'Run `python "{os.path.normpath(script).replace(os.sep, "/")}" on {name}`'
+    return (f'BLOCKED: This sets the `{name}` session mode switch by hand, so open sessions are never told the '
+            f'mode came on. {run}, with a 600000 ms timeout. For a mode the installed session-mgr doesn\'t define yet, run '
+            f'`modes.py on {name}` from the checkout that adds it.')
 
 
 def is_null_device(path):
@@ -866,8 +901,7 @@ def git_work_tree_top(path, keep_last=False):
     Making a repo is a write: git's `new_repo` role (specs/git.json) lets
     `git init`, `clone` and `worktree add` make one only in the working
     directory or a trusted location, so a command can't turn another folder
-    into a work tree. `clone` may also make a GitHub repo's own checkout
-    (is_dev_checkout)."""
+    into a work tree. is_clone_in_place says where a `clone` differs."""
     if re.search(r'[$%*?\[{`]', path):
         return None
     tops = {_work_tree_top_of(place) for place in final_places(path, keep_last=keep_last)}
@@ -902,20 +936,32 @@ _GITHUB_REPO = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@g
                           r'([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?')
 
 
-def is_dev_checkout(path, source):
-    """True if `path` is where the GitHub repo at URL `source` gets checked
-    out: `~/Dev/<owner>/<repo>`, names matched without case, as GitHub matches
-    them. Links are followed, so a link leading elsewhere doesn't count. git
-    clones only into a new or empty folder, so a clone there replaces nothing."""
+def dev_checkout(source):
+    """Where the GitHub repo at URL `source` gets checked out,
+    `~/Dev/<owner>/<repo>`, or None when `source` names no GitHub repo."""
     match = _GITHUB_REPO.fullmatch(source)
-    real = one_place(path)
-    if not match or not real or match[2].endswith('.'):
+    return f'~/Dev/{match[1]}/{match[2]}' if match and not match[2].endswith('.') else None
+
+
+def is_dev_checkout(path, source):
+    """True if `path` is the dev_checkout of `source`, names matched without
+    case, as GitHub matches them. Links below `~/Dev` are followed, so a link
+    leading elsewhere doesn't count. git clones only into a new or empty
+    folder, so a clone there replaces nothing."""
+    checkout, real = dev_checkout(source), one_place(path)
+    if not checkout or not real:
         return False
-    owner_folder, repo = os.path.split(real)
-    dev, owner = os.path.split(owner_folder)
     home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
-    return (os.path.normcase(dev) == os.path.normcase(home_dev)
-            and [owner.lower(), repo.lower()] == [match[1].lower(), match[2].lower()])
+    return _canonical(real) == _canonical(os.path.join(home_dev, checkout.removeprefix('~/Dev/')))
+
+
+def is_clone_in_place(path, source):
+    """True if a repo may be made at `path` for where it sits: in the working
+    directory, or, for a clone of a GitHub repo at URL `source` below `~/Dev`,
+    in its own checkout folder alone (is_dev_checkout)."""
+    if dev_checkout(source) and path_under(path, '~/Dev'):
+        return is_dev_checkout(path, source)
+    return is_path_within_cwd(path)
 
 
 def is_in_git_work_tree(path, keep_last=False):
@@ -1122,6 +1168,19 @@ def is_node_path_folder(folder):
     only adds a place node looks for modules, so such a folder adds no code
     that couldn't already run unread."""
     return is_one_trusted_folder(folder, is_in_trusted_script_dir)
+
+
+# Where python.org's install manager puts python on Windows, under the home
+# folder. Over ssh a python here is judged as `python` even off PATH
+# (approve._is_path_program), so a file planted here under that name,
+# on any system, runs unasked.
+PER_USER_PYTHON_FOLDER = 'AppData/Local/Python/bin'
+
+
+def is_per_user_python_folder(folder):
+    """True when `folder`, a full path with no `..`, is PER_USER_PYTHON_FOLDER."""
+    own = os.path.join(os.path.expanduser('~'), PER_USER_PYTHON_FOLDER)
+    return os.path.normcase(os.path.normpath(folder)) == os.path.normcase(os.path.normpath(own))
 
 
 def is_on_inherited_path(folder):

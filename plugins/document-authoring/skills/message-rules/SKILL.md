@@ -49,6 +49,7 @@ Innocent: a sentence that asks nothing of him later, such as a request or a fact
 
 **Start a message on something warm and end it on something warm.**
 This holds wherever **Register** calls for warmth, difficult words above all, and the closing line stays even when the opening already carried the same wish.
+**Treat an image in the body as a paragraph of text,** so the warm close follows it as it would follow that paragraph.
 **Where Register calls for warmth, a short reply to someone who offered help still closes on a thanks for the help**, because brevity trims the middle and leaves the close in place; that includes a reply to a hedged offer, whose hedge governs the yes and leaves this thanks standing.
 **Open with warmth** and **Energizing close** say how each end runs.
 **A template whose wording is otherwise reused word for word, one that sets the whole message and ends on its own closing line included, still takes the long-gap acknowledgment, the trip, leave, or holiday well-wish, and the long-gap check-in wherever their own rules call for them** (see **After a long gap, acknowledge it first** and **When the recipient is heading away** under **Open with warmth**, and the how-they're-doing rule in the `1on1` persona under **Persona modes**).
@@ -376,7 +377,8 @@ The specifics that most often separate a message that reads as Russell's from on
     **For the first few days after a holiday, the closing line is about that holiday, even when the next one is close.**
     **Wish a holiday the recipient observes:** Christmas and the end of the year are marked in much of the world, while a national holiday, a US one included, is wished only to someone in that country.
     **An ask that already leaves the next step until after the holiday takes no holiday wish,** since the words putting it after the holiday already acknowledge their time off and close the message.
-    **A thread takes each well-wish once:** when an earlier message of yours on it already carried the wish, whatever day that was, leave it out and let the message end without a replacement warm line, which holds over **Warm sandwich**.
+    **Someone Russell sees or talks with all the time, whether at home or at work, takes no holiday wish,** since a seasonal greeting reads as odd between people in constant contact; a routine message to them ends on its business or on a closing thanks another rule calls for, which holds over **Warm sandwich**, **Register**'s warm default, and the personal check-in close under **React to the specific thing they shared** in **Persona modes**.
+    **Each person takes each well-wish once:** when an earlier message of yours to them, on any thread or channel, already carried the wish for this trip, leave, or holiday, whatever day that was, leave it out and close on a different warm line per **Warm sandwich**, where a "Thanks!" serves even after an earlier thanks, per **Light, genuine appreciation**.
     A group post or threaded channel reply that asks for or proposes something closes as **Close on the ask** in `groups-and-org.md` sets.
   - **A closing compliment lands as real appreciation of what they're already doing** - most of all to someone Russell leads or a member of his community, not a generic welcome or a forward-looking invitation to do more.
   - **React to being asked before diving into the answer** - when someone is specifically asking for his own expertise or experience, "I'm honored that you'd want to hear from me" reads warmer than a transactional "glad to help."
@@ -464,6 +466,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Light, genuine appreciation** — "Thanks!", "Thank you!", not "Thank you so much!!!". Thank once per thread, not once per message: if an earlier message on the same thread already thanked them for this favor, a later follow-up skips the thanks even though that later message itself opens with none.
   The first nudge on an unanswered favor with the original in view closes on its own thanks, per the broaden-and-release bullet in `follow-ups.md`.
   Thank once per thing, whether a second thanks would land in the opening line or at the close; a value-acknowledgment ("Good question.") counts as that thing's thanks.
+  **A closing "Thanks!" that takes the place of an already-sent well-wish stands even after an earlier thanks,** which holds over both once-only rules above.
   **A new thread on another matter counts what your reply on an earlier thread thanked them for as already thanked.**
   A big piece of past work that got only a passing thanks is thanked again, as set under **Reopening an old thread**.
   The credit ahead of a critique (see **Open with warmth**) counts as one thanks, its effort line included.
