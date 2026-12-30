@@ -28,7 +28,8 @@ import string
 import subprocess
 import tempfile
 
-from .approve import BATCH_SUFFIXES, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths, runs_unvetted_copy
+from .approve import (BATCH_SUFFIXES, PATH_SETTERS, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths,
+                      runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
@@ -1748,14 +1749,15 @@ def detect_full_path_program(command):
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
     (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
-    unjudged where the rules trust the folder; the PER_USER_PROGRAMS files in
-    approve.py are the exception, judged by name. Asking for the name sends the
+    unjudged where the rules trust the folder; the exceptions, judged by name,
+    are the PER_USER_PROGRAMS files and the programs approve._is_path_program
+    names. Asking for the name sends the
     same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
     as bash does. A command that arrives over ssh
     gives None, since the bare name may not be found there;
-    approve._is_path_program_over_ssh covers it."""
+    approve._is_path_program covers it."""
     if over_ssh():
         return None
     for words in _program_words(command):
@@ -1779,6 +1781,27 @@ def detect_full_path_program(command):
         except OSError:
             continue
     return None
+
+
+# A `PATH` assignment with a drive letter opening one of its folders.
+_DRIVE_LETTER_PATH = re.compile(r'PATH\+?=(.*[;:])?[A-Za-z]:[\\/]', re.DOTALL)
+
+
+def detect_drive_letter_path(command):
+    """True when `command` sets `PATH`, ahead of a command or through one of
+    PATH_SETTERS, to a value holding a drive-letter folder. Git Bash splits `PATH`
+    at every `:`, so `C:\\Windows` arrives as a folder `C`, taken from the working
+    directory, and a folder `\\Windows`. Some such values still find their
+    program, but the `/c/...` form always does and the hook can check it."""
+    # The second walk keeps an `env` whose options the first can't read.
+    for run in (*(run for seg in command_segments(command) for run in _program_runs(seg.strip().lstrip('({ '))),
+                *(run for _, run in _env_folder_runs(command, read_env_folder=False))):
+        given = [*run.env_set, *itertools.takewhile(lambda word: re.match(r'\w+\+?=', word), run.tokens)]
+        if _program(run.tokens[0]) in PATH_SETTERS:
+            given += run.tokens[1:]
+        if any(map(_DRIVE_LETTER_PATH.match, given)):
+            return True
+    return False
 
 
 # Programs with their own argument rules, which `start` may be handed: script
@@ -2027,6 +2050,12 @@ def enforce_bash(command, written=None):
                 'no cmd wrapper needed.' + hint +
                 ' To see the Windows form of a PATH list, run: cygpath -w -p \'<list>\'.'
                 ' For bash equivalents of Windows commands see the PowerShell cmdlet map in the hook.')
+
+    if detect_drive_letter_path(command):
+        return ('BLOCKED: this `PATH` names a folder by drive letter, and Git Bash splits `PATH` at every `:`, '
+                'the one after a drive letter included. Write each folder the Git Bash way, joined by `:`, and '
+                'give the list through `env`: `env "PATH=/c/Windows/System32:/c/Program Files/Git/cmd" '
+                '<command>`. A Windows program still receives the Windows form.')
 
     full_path = detect_full_path_program(command)
     if full_path:
