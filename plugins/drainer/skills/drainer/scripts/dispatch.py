@@ -1,8 +1,10 @@
 """The dispatch pass: which judged items on the pending list get a worker now, and on which computer.
 
-Holds the lock a pass runs under, the pass (DispatchPass), and the one that resumes sessions that crashed on another computer.
+Holds the lock a pass runs under, the pass (DispatchPass), and the one that resumes sessions that crashed on another
+computer.
 capacity.py works out the room a computer has, launch_holds.py runs a pass's launches and records what they hold, and
-remote_workers.py asks the other computers. The rules are in engine/poller-core.md. run-poller.py runs a pass.
+remote_workers.py keeps the other computers' status and launches workers there. The rules are in
+engine/poller-core.md. run-poller.py runs a pass.
 """
 import contextlib
 import json
@@ -21,7 +23,7 @@ import opening  # noqa: E402  (the gate a session's work passes while a session 
 import pending  # noqa: E402  (the on-disk list of judged items waiting for a worker)
 import provider_base  # noqa: E402  (load_seen and live_agent, which several modules call)
 import provider_health  # noqa: E402  (the session scan's health record and its diagnostic session)
-import remote_workers  # noqa: E402  (what this computer asks of the other ones)
+import remote_workers  # noqa: E402  (the other computers' status, and launching there)
 import sessions  # noqa: E402  (what is open, what each session holds, and the seen records)
 from provider_base import HANDED, band_rank, named_account, received_dt  # noqa: E402
 
@@ -116,7 +118,7 @@ def dispatch_lock(runtime_dir, timeout=DISPATCH_LOCK_WAIT):
 def run_dispatch(cfg, prov, repo, config_repo, items=None, log=None, leave_running=False):
     """One dispatch pass over `items` (the whole pending list when omitted), under the dispatch lock.
     `log` (the keeper's log) gets the pass's summary line, or the line saying it was skipped.
-    `leave_running` (the keeper's passes) lets a slow launch run on past the pass (dispatch_pass)."""
+    `leave_running` (the keeper's passes) lets a slow launch run on past the pass (DispatchPass)."""
     with dispatch_lock(cfg["runtime_dir"]) as locked:
         if not locked:
             skipped = "dispatch: another pass holds the dispatch lock; skipped."
@@ -147,7 +149,8 @@ HELD = {"held_corr": "same correspondent", "held_conv": "conversation's worker s
 
 
 def dispatch_pass(*args, **kwargs):
-    """Run one DispatchPass. Returns how many items a launch recorded seen."""
+    """Run one DispatchPass. Returns its `dispatched` plus `auto_dispatched` counts: one for each launch whose lead
+    item was recorded seen, hand-overs aside."""
     return DispatchPass(*args, **kwargs).run()
 
 
@@ -218,7 +221,8 @@ class DispatchPass:
             self.log(line)
 
     def hold(self, reason, line=None):
-        """Count an item that stays pending for a later pass under `reason` (HELD), with its on-demand line."""
+        """Count an item that stays pending for a later pass under `reason` (a HELD key, or `held_away`), with its
+        on-demand line when it has one."""
         self.tally[reason] += 1
         if line:
             self.on_demand.append(line)
@@ -232,9 +236,10 @@ class DispatchPass:
         self.on_demand.append(f"drain failed - could not prepare {it['_id']}: {e}")
 
     def claim(self, corr):
-        """Add one launch's correspondent to the shared record at once, so a pass that fails part way keeps it.
+        """Add one launch's correspondent, if it has one, to the shared record at once, so a pass that fails part way keeps it.
         Stamped when the launch finishes, so its LAUNCH_HOLD runs from when the worker exists."""
-        launch_holds.write_holds(self.runtime_dir, lambda holds, now: holds["corrs"].__setitem__(corr, now.isoformat()))
+        if corr:
+            launch_holds.write_holds(self.runtime_dir, lambda holds, now: holds["corrs"].__setitem__(corr, now.isoformat()))
 
     def recorded(self, it, triage_label):
         sessions.seen_record(self.runtime_dir, it["_source"], it["_id"], triage_label)
@@ -340,8 +345,8 @@ class DispatchPass:
             provider_health.spawn_scan_diagnostic(self.repo, self.runtime_dir, self.cfg["worker_model"])
 
     def read_claims(self):
-        """The correspondents and conversations that open workers and running launches hold, and the sessions a
-        new worker checks for the same work."""
+        """The correspondents and conversations that open workers, running launches and recent launches hold, and
+        the sessions a new worker checks for the same work."""
         # Correspondents that already have an open worker - seed of the dispatch hold, which applies only
         # to a source that holds by correspondent (hold_identity). A second needs-you item sharing one waits.
         # Grown as items dispatch (auto-handle and needs-you both register their hold identity), so even two
@@ -367,7 +372,8 @@ class DispatchPass:
 
     def read_room(self):
         """How many more needs-you workers may open this pass (`waiting_budget`), and how many workers each computer
-        can take (`room`, this one first), each one fewer for each launch decided."""
+        can take (`room`, this one first). A needs-you launch takes one from each, an auto-handle launch one from
+        `room`, and a hand-over neither."""
         # Launches still running whose session the scan doesn't list by name yet, so each is counted once.
         named = {(a.get("name") or "").strip() for a in self.agents or [] if a.get("pid")}
         unlisted = [entry for entry in self.inflight if not entry.get("title") or entry["title"] not in named]
@@ -394,12 +400,6 @@ class DispatchPass:
     def decide(self, fresh):
         """Decide the auto-handle items, then the needs-you items in order_needs order, or needs-you first while
         nothing waits for Russell."""
-        # Only job-search cards carry a non-neutral value in any band of order_needs; email/Slack, ordinary
-        # Trello cards, and cold Director/VP-level job cards all sit at the shared neutral ranks, so within a
-        # priority band those interleave purely by `received` date (an inbox message's arrival time, or a card's
-        # rank date - trello-adapter's _rank_dt). Because level leads referral, an IC-level job card drops below
-        # that neutral level and waits (a leadership role without a referral is worked before an IC role even
-        # with one); within a level a 🤝 Referral card lifts above and leads.
         self.needs = order_needs([it for it in fresh if it.get("_bucket") == "needs-you"])
         # auto-handle items get a worker too (they need a browser to act), but the worker acts and CLEARs the
         # source without ever waiting on Russell - so they resolve fast, and the count waiting for him, which
@@ -434,7 +434,7 @@ class DispatchPass:
                 self.skip(it, e)
 
     def decide_needs(self, it, pos):
-        """Decide one needs-you item, at `pos` in their order."""
+        """Decide one needs-you item, at `pos` in `self.needs`."""
         provider = self.prov[it["_source"]]
         iid = it["_id"]
         key = provider.conversation_key(it)
@@ -571,7 +571,7 @@ class DispatchPass:
 
     # ------------------------------------------------------------------------ the launches decided on
     #
-    # A `plan_` method captures its item and adds its Launch; the `finish_` one records how that launch ended.
+    # The `plan_` methods capture items and add Launches; each Launch's `finish` records how it ended.
 
     def peers_for(self, job, at=None):
         """Only the earlier launches, so of two workers on the same work the later one defers; `job` None (a wake
@@ -589,8 +589,8 @@ class DispatchPass:
         """Decide the launch at `at` of an auto-handle worker, which executes a standing rule and clears the source
         immediately. It is recorded with its own triage, so capture stamps the json and the seed
         names engine/auto-handle.md, whose branch the worker runs (act -> CLEAR -> queue digest -> close up). Its
-        correspondent is stamped, and registered when its source holds by correspondent, so a same-pass needs-you
-        item sharing it waits behind it.
+        correspondent is stamped, and registered when its source holds by correspondent, so a needs-you item
+        sharing it that is decided later in the pass waits behind it.
 
         Auto-handle sits outside conversation routing both ways: its worker runs a standing rule and
         closes without surfacing anything, so it can't hold a needs-you follow-up, and a needs-you
@@ -655,8 +655,7 @@ class DispatchPass:
             except Exception as e:  # the session is awake either way, so it is still recorded seen below
                 print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
             self.recorded(it, "needs-you")
-            if corr:
-                self.claim(corr)
+            self.claim(corr)
             tally["dispatched"] += 1
 
         self.launches.append(launch_holds.Launch(
@@ -724,9 +723,11 @@ class DispatchPass:
 
     def launch_there(self, at, request, title, hold, finish):
         lead = request["items"][0]["_id"]
-        return remote_workers.launch(
-            self.cfg, at, request, title, hold, finish, self.note,
-            unanswered=lambda: self.on_demand.append(f"held {lead} - its worker is still launching, retry shortly"))
+
+        def unanswered():
+            self.note(f"dispatch: {lead} - no answer from {at} about its launch; held until it answers.")
+            self.on_demand.append(f"held {lead} - its worker is still launching, retry shortly")
+        return remote_workers.launch(self.cfg, at, request, title, hold, finish, self.note, unanswered)
 
     def ask_again(self, entry):
         """The Launch that sends an unanswered launch's saved request again, or None when it can't be finished."""
@@ -753,8 +754,9 @@ class DispatchPass:
                                  {k: v for k, v in entry.items() if k not in ("title", "since")}, finish)
 
     def left_pending(self, iid, away, tally):
-        """Count a launch that opened nothing. True when its items stay unrecorded and pending, so the next pass
-        picks them up again; False when they are recorded all the same, and reconcile re-queues them."""
+        """Count a launch that opened nothing. True when its items all stay unrecorded and pending, so the
+        next pass picks them up again; False when its lead item is recorded all the same, for reconcile to re-queue,
+        while its batch stays pending."""
         tally["failed"] += 1
         if not (self.channel or away):
             return False
@@ -768,12 +770,12 @@ class DispatchPass:
         def finish(spawned, tally):
             if spawned:
                 tally["auto_launched"] += 1
+                tally["away"] += away
                 self.on_demand.append(f"launched auto-handle worker for {iid}")
             elif self.left_pending(iid, away, tally):
                 return
             self.recorded(it, "auto-handle")
-            if corr:
-                self.claim(corr)
+            self.claim(corr)
             tally["auto_dispatched"] += 1
         return finish
 
@@ -787,6 +789,7 @@ class DispatchPass:
                 return
             if spawned:
                 tally["launched"] += 1
+                tally["away"] += away
                 self.on_demand.append(f"launched worker for {iid}" + (f" with {len(batch)} more in its batch"
                                                                        if batch else ""))
                 # Each swept item is recorded and archived as its own launch is, under the one worker.
@@ -794,8 +797,7 @@ class DispatchPass:
                     self.recorded(other, "needs-you")
                     if provider.clear(other):
                         tally["spawn_archived"] += 1
-                    if other_corr := sessions.hold_identity(provider, other):
-                        self.claim(other_corr)
+                    self.claim(sessions.hold_identity(provider, other))
                 tally["batched"] += len(batch)
             elif self.left_pending(iid, away, tally):
                 return
@@ -808,8 +810,7 @@ class DispatchPass:
             # early clear.
             if spawned and provider.clear(it):
                 tally["spawn_archived"] += 1
-            if corr:
-                self.claim(corr)
+            self.claim(corr)
             tally["dispatched"] += 1
         return finish
 
@@ -821,7 +822,7 @@ class DispatchPass:
         launching.stamp_item_fields(json_file, conversationKey=key)
         self.recorded(it, "needs-you")
         tally["forwarded"] += 1
-        if key in self.conv_batches and corr:
+        if key in self.conv_batches:
             self.claim(corr)
         self.on_demand.append(f"held behind open worker {it['_handTo']} on {self.channel}.")
 

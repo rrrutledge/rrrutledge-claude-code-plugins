@@ -1,7 +1,7 @@
-"""What this computer asks of the other ones: their status, and what they need to open a worker there.
+"""The other computers' status, and launching a worker on one of them.
 
-computers.py carries a request and its answer; what they hold is here. run-poller.py answers the same requests when
-another computer asks this one (answer_request). The rules are in engine/poller-core.md, "Workers on another computer".
+computers.py carries each request and its answer. run-poller.py answers when another computer asks this one
+(answer_request). The rules are in engine/poller-core.md, "Workers on another computer".
 """
 import base64
 import contextlib
@@ -153,7 +153,6 @@ def launch(cfg, at, request, title, hold, finish, note, unanswered):
         got = computers.ask(cfg["computers"][at], ["--open"], request, timeout=OPEN_TIMEOUT)
         if got and got.get("result"):
             return got
-        note(f"dispatch: {lead} - no answer from {at} about its launch; held until it answers.")
         unanswered()
         return None
 
@@ -169,7 +168,6 @@ def launch(cfg, at, request, title, hold, finish, note, unanswered):
                 with open(os.path.join(runtime_dir, "seeds", f"{it['_id']}.prompt.txt.session"), "w",
                           encoding="utf-8") as f:
                     f.write(got.get("session") or "")
-            tally["away"] += got["result"] == "launched"
         finish({"launched": True, "handed": HANDED, "failed": False}[got["result"]], tally)
         with contextlib.suppress(OSError):
             os.remove(open_file(runtime_dir, request["launch"]))

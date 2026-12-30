@@ -92,7 +92,7 @@ import launching  # noqa: E402  (opening a worker, resuming a session, and the w
 import provider_base  # noqa: E402  (load_seen and live_agent, which several modules call)
 import provider_health  # noqa: E402  (provider health records and the diagnostic sessions they open)
 import reconcile  # noqa: E402  (re-queueing unfinished items and closing finished workers)
-import remote_workers  # noqa: E402  (what this computer asks of the other ones)
+import remote_workers  # noqa: E402  (the other computers' status, and launching there)
 import sessions  # noqa: E402  (what is open, what each session holds, and the seen records)
 # A page-size ceiling for each provider's own API list call - not a per-cycle work throttle. There is
 # no such throttle: every cycle enumerates everything currently eligible from every source, and the
@@ -152,8 +152,8 @@ def sweep_lock_leftovers(home=None):
 
 # ---------------------------------------------------------------------------- answering another computer
 #
-# The rules are in engine/poller-core.md, "Workers on another computer". What this computer asks of another is
-# in remote_workers.py, and it answers with the functions a local pass uses (answer_request).
+# The rules are in engine/poller-core.md, "Workers on another computer". This computer answers with the functions
+# a local pass uses (answer_request).
 
 def own_status(runtime_dir):
     """What another computer's poller needs to know about this one, or None when the session scan failed."""

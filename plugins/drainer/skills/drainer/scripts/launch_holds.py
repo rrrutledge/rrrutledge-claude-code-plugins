@@ -1,7 +1,7 @@
 """A dispatch pass's launches: running them together, and the record of what each one holds (launch-holds.json).
 
-The record is how a pass in any process knows what the launches still running, or just made, have claimed: their items,
-correspondents, conversation and computer. Which launches a pass makes is dispatch.py's.
+The record is how a pass in any process knows what other launches hold; load_launch_holds gives its shape. Which
+launches a pass makes is dispatch.py's.
 """
 import contextlib
 import json

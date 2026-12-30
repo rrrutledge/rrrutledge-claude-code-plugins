@@ -84,7 +84,7 @@ def open_correspondents(runtime_dir, live):
     Keyed off `live` (the live background sessions' short ids and full guids, so a receipt in either
     form matches): for each worker session file whose id is live, read its captured item's persisted
     `correspondent`. Bounded by the number of session files.
-    A None/empty `live` (scan failed, or nothing open) yields the empty set, so a hold across passes fails open - the same-pass dedup in dispatch_pass still
+    A None/empty `live` (scan failed, or nothing open) yields the empty set, so a hold across passes fails open - the same-pass dedup in DispatchPass still
     holds a burst."""
     return {rec["correspondent"] for _, rec in worker_items(runtime_dir, live) if rec.get("correspondent")}
 

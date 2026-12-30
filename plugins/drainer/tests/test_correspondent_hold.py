@@ -160,7 +160,7 @@ class LockStub(provider_base.ProviderBase):
 
 
 def replay(provider, items, active):
-    """Replays the needs-loop discipline from dispatch_pass: check held_for_correspondent on the item's
+    """Replays the needs-loop discipline from DispatchPass: check held_for_correspondent on the item's
     hold identity, and register that identity only on dispatch."""
     decisions = []
     for it in items:
