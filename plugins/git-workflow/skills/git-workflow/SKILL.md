@@ -92,6 +92,9 @@ The refactor PR reshapes the existing code, keeps behavior as it is, and is comp
 A place whose result the behavior PR will change moves onto the shared code in the refactor PR too: that code holds the difference between today's results, listing the places that get each one when it has to, and the behavior PR removes it there.
 The behavior PR branches from the refactor's branch, takes that branch as its base, and makes its change once, in the shared place; its other edits are the ones the shared place can't carry.
 Each diff then shows Russell one thing: the first how the code is now arranged, the second what it now does.
+**The behavior PR's description accounts for its size**, since a finished refactor leads him to expect a short diff.
+It names the edit in the shared place, then covers every other file the diff edits, test files included: the lines it adds and removes, what the edit does, and why the shared place can't carry it.
+The reasons come from the design note's **The PRs** item (`design-review`), brought up to date with the diff.
 When a new design brings a refactor to a PR that is already open, cut the refactor's branch from main, merge it into the open PR's branch with `git merge --no-commit` so the merge and the round's other work are one commit, and make it that PR's base with `gh pr edit <n> --base <refactor branch>`.
 Hand him both links in the same reply, refactor first.
 
