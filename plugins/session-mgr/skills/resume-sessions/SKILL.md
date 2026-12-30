@@ -238,12 +238,12 @@ instructions: |-
     `exit` twice (once for Claude Code, once for the PowerShell host); that path reads
     `CLAUDE_HOST_PID`, which the user's `$PROFILE` sets for any `powershell` host.
   - **Resume-on-completion** (`resume-on-completion.md`, with `scripts/schedule-resume.py`) is the
-    pattern for a session whose remaining work is blocked on another specific session finishing -
-    a peer already doing that work, or a fresh session it spawns. The blocked session runs
+    pattern for a session whose remaining work is blocked on another specific session -
+    a peer's answer or work, or a fresh session it spawns. The blocked session runs
     `schedule-resume.py` to capture the `ensure-session.py --resume` command that brings it back,
-    hands that to the session doing the blocking work (a `SendMessage` to a peer, or a line in a
+    hands that to the session with the answer or the blocking work (a `SendMessage` to a peer, or a line in a
     spawned session's handoff doc), and closes now via `end-session.py --pause`; the other session runs the
-    captured command when its work is done. Read that doc when a session needs to pause on a
+    captured command once it has what was asked. Read that doc when a session needs to pause on a
     specific in-flight session rather than on Russell in this session.
   - **Third-party wait** (`third-party-wait.md`) is the pattern for a session whose next step waits
     on a third party.

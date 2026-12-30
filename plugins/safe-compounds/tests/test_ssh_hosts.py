@@ -85,6 +85,9 @@ SCP = 'scp -q -o BatchMode=yes'
     f'{SCP} .tmp/job.py box:Downloads/',
     f'{SCP} box:work/.tmp/log.txt .tmp/log.txt',
     f"{SCP} 'box:~/work/.tmp/a.txt' box:work/.tmp/b.txt .tmp/",
+    f'{SCP} -r .tmp box:.tmp/',
+    f'{SCP} -O -r .tmp/ box:Downloads/trial',
+    f'{SCP} -r box:work/.tmp/out/ .tmp/',
 ])
 def test_scp_with_your_own_computer(run, command, tmp_path):
     # A remote source is judged as that path under this computer's home.
@@ -99,6 +102,21 @@ def test_scp_with_your_own_computer(run, command, tmp_path):
 def test_scp_gets_the_decision_cp_gets(run, path):
     assert run(f'scp box:.tmp/x.md {path}')[0] == run(f'cp .tmp/x.md {path}')[0]
     assert run(f'scp {path} box:.tmp/x.md')[0] == run(f'cp {path} .tmp/x.md')[0]
+    assert run(f'scp -r box:.tmp/x.md {path}')[0] == run(f'cp -rL .tmp/x.md {path}')[0]
+    assert run(f'scp -r {path} box:.tmp/x.md')[0] == run(f'cp -rL {path} .tmp/x.md')[0]
+
+
+@pytest.mark.parametrize('command', ['scp -r box:work/.tmp/out/ .tmp/dest/', 'scp -r .tmp/out/ box:{WORK}/.tmp/dest/',
+                                     "scp -r '.tmp\\out\\' box:{WORK}/.tmp/dest/"])
+def test_a_trailing_slash_keeps_the_name_of_the_folder(run, command, tmp_path):
+    # A link of that name in the destination leads outside every allowed place.
+    dest = tmp_path / 'work' / '.tmp' / 'dest'
+    dest.mkdir()
+    try:
+        os.symlink('/sc-nowhere', dest / 'out', target_is_directory=True)
+    except OSError:
+        pytest.skip('this account may not create links')
+    assert run(command)[0] != 'ALLOW'
 
 
 def test_a_block_of_the_cp_here_gives_its_reason(run):
@@ -128,7 +146,12 @@ def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
     f'{SCP} {{SLASH_HOME}}/.ssh/id_rsa box:.tmp/key',
     f'{SCP} ~/.ssh/id_rsa box:.tmp/key',
     f'{SCP} {{SLASH_HOME}}/.ssh/.tmp/key box:.tmp/key',
-    f'{SCP} -r .tmp box:.tmp/',
+    # A folder that is, or holds, a credential store.
+    f'{SCP} -r {{SLASH_HOME}}/.ssh box:.tmp/',
+    f'{SCP} -r ~ box:.tmp/',
+    f'{SCP} -r box:.ssh .tmp/',
+    f'{SCP} -r box:. .tmp/',
+    f'{SCP} -r box: .tmp/',
     'scp -o ProxyCommand=calc .tmp/job.py box:.tmp/job.py',
     'scp -S calc .tmp/job.py box:.tmp/job.py',
     'scp -F my.conf .tmp/job.py box:.tmp/job.py',
