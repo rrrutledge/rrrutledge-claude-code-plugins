@@ -27,6 +27,8 @@ The three choose among ways of doing what he asked; his words and the broader-pa
 Where his words agree to something a session proposed before any design review, they ask for the result the proposal was meant to bring; the way the proposal gets there is the session's inference, and the sketch picks its own.
 The sketch keeps what the project already does for the person at least as good as it is today, in how much gets done, how soon, and how much of it at once, except where Russell's own words ask to give some of that up, or agree to a proposal that told him it would.
 To hold the use of a resource under a limit, it lets through together as many units as fit, by an estimate of what each one takes.
+When the problem is that the person is short of one resource, and Russell's words let the design spend another in its place, the sketch caps how much of the short one each part of the design uses, at the least that keeps that part's content usable.
+Each part's use of the other resource is then worked out from its content, as much as the content takes to fit under the cap, so the largest content the project's data can produce costs more of the other resource and the same amount of the short one.
 
 Then write the change that does what Russell's words ask, less whatever the rules at the end of this step trade away, the smallest of those that leave the person the fewest steps, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop.
@@ -52,7 +54,7 @@ Each check, and the concept it is named and explained by, is that result, so eve
 Where more than one result is possible, the code gets each one from that source and decides on them all.
 A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
 Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
-Size is compared only between designs that decide from the result, meet the rule above on what the project already does for the person, and leave the person equally few steps.
+Size is compared only between designs that decide from the result, meet the rules above on what the project already does for the person and on capping the short resource, and leave the person equally few steps.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
@@ -147,6 +149,10 @@ Read the note, then report each of these:
   For each thing the change limits, orders, or makes wait, read in the code how many go through at once and how soon the next follows, today and under the design, and work out how long the largest backlog the project's records show takes each way.
   A loss the note itself names is still a finding; Step 1's rule settles which losses Russell's words or a proposal he agreed to allow.
   Name the loss, both figures, and the design that avoids it.
+- **A limit on the wrong resource.** A part of the design has a set or capped use of the resource Russell's words let it spend, so its use of the short one grows with its content, against Step 1's rule on capping the short resource.
+  For each size, count, or limit the design sets, work out which resource pays when the content is at its largest; a design that gains on today is still a finding when the short one pays.
+  A cap over several parts together leaves this finding standing, since one part's content then takes the room of the others.
+  Name the part, both resources, what the largest content takes of the short one under the design and under your sketch, and the cap on that part that replaces the design's limit.
 - **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
   Name the operation and the smallest thing that covers it.
 - **Proof that departs from the rule.** The design departs from what **The proof** in the same step asks, or plans a test the tool can't run.

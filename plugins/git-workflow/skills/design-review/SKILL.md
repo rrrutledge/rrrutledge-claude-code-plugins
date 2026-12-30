@@ -31,6 +31,7 @@ Read those members before asking, per the rule on statuses in Step 1 of `design-
      When his words leave one open and the design turns on it, ask him before going on.
    - **The design.** What the change builds to overcome the problem, how completing the task that way moves the person toward the goal, and anywhere it could move them away from it, in a few sentences; two sentences carry a small change.
      Name anything it gets done later than today, or less of, in total or at once, with both figures, settled by the rule on what the project already does for the person in Step 1 of `design-reviewer-prompt.md`.
+     When the rule on capping the short resource in the same step applies, name each part's cap on the short resource and the other resource whose use grows.
    - **The person's steps.** The fewest steps the design can leave the person: each step the change leaves for Russell or whoever uses what it makes, once or on every run, each act in the walk through the task included, with why only that person can do it, settled by the rule on steps in Step 1 of `design-reviewer-prompt.md`; or that it leaves none.
    - **Rough size.** Net lines of code the change adds, lines added minus lines removed.
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
