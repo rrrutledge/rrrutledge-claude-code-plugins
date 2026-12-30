@@ -1729,8 +1729,8 @@ def detect_full_path_program(command):
     same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
-    as bash does. A command for another computer gives None, since this
-    computer's PATH says nothing about what a name runs there."""
+    as bash does. A command for another computer
+    gives None; approve._is_python_on_path_elsewhere covers a python there."""
     if on_another_computer():
         return None
     search = os.environ.get('PATH', '')
