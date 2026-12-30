@@ -178,7 +178,8 @@ def untrusted_unless_blocked(segments, trusted):
 
 # Commands whose effect on the shell a second call wouldn't have, beyond the
 # ones shell.sets_variables knows. `export` is listed because sets_variables
-# passes the one NODE_PATH form, which a second call would still lose.
+# passes a checked export (shell.is_checked_export), which a second call would
+# still lose.
 _SHELL_STATE_WORDS = frozenset(
     {'exec', 'export', 'set', 'shopt', 'trap', 'umask', 'ulimit', 'alias', 'exit', 'return'})
 # A command with more boundaries than this prompts, since each one is tried.
