@@ -19,7 +19,6 @@ doesn't bring it. Another computer's poller passes it over SSH (computers.py), s
 one has all that poller's code expects.
 """
 import argparse
-import ctypes
 import json
 import os
 import re
@@ -132,6 +131,15 @@ def _bring_to(versions):
     return missing()
 
 
+def _hold_back():
+    """Put this run, and all it starts, below normal priority on the processors this computer's sessions are kept
+    to: it runs every minute on a computer someone else may be using."""
+    # Imported here because provider_base sits beside this file only in the marketplace checkout, where an
+    # --at-version run starts; the scheduled tasks' copy stands alone.
+    from provider_base import _load_session_mgr
+    _load_session_mgr("desktop_launch").hold_self_back()
+
+
 def main():
     ap = argparse.ArgumentParser(description="Version-independent drainer task launcher.")
     ap.add_argument("--mode", required=True, choices=["digest", "poller"])
@@ -143,9 +151,7 @@ def main():
     args, passthrough = ap.parse_known_args()
 
     if args.at_version:
-        # This runs every minute on a computer someone else may be using, so it and all it starts give way to
-        # them: BELOW_NORMAL_PRIORITY_CLASS, on this process (-1).
-        ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)
+        _hold_back()
         # An SSH login's PATH lacks the folder claude installs to, and the poller runs claude by name.
         os.environ["PATH"] = os.path.join(HOME, ".local", "bin") + os.pathsep + os.environ.get("PATH", "")
         missing = _bring_to(args.at_version)

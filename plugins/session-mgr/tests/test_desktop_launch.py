@@ -206,5 +206,22 @@ finally:
     for p in family:
         p.kill()
 
+print("\nholding another program back")
+HOLD_SELF = """import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import desktop_launch as dl
+real = subprocess.run
+subprocess.run = lambda *args, **kw: subprocess.CompletedProcess(args, 0, stdout=sys.argv[2])
+dl.hold_self_back()
+real([sys.executable, "-c", "import psutil; me = psutil.Process(); print(int(me.nice()), me.cpu_affinity())"])
+"""
+everywhere = psutil.Process().cpu_affinity()
+for name, registered, cpus in (("the task's processors", dl._task_xml("me", [0]), [0]),
+                               ("every processor when the task names none", dl._task_xml("me", None), everywhere),
+                               ("every processor when there is no task", "", everywhere)):
+    held = subprocess.run([sys.executable, "-c", HOLD_SELF, SCRIPTS, registered], capture_output=True, text=True)
+    check(f"what it starts runs below normal, on {name}", held.stdout.strip() or held.stderr,
+          f"{int(psutil.BELOW_NORMAL_PRIORITY_CLASS)} {cpus}")
+
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)
