@@ -294,13 +294,12 @@ def refresh_computers(cfg, merged=True, log=print):
         return set()
     runtime_dir, wanted = cfg["runtime_dir"], cfg["computers"]
     records = computers.load_all(runtime_dir)
-    plugins = computers.plugin_versions()
     if merged and cfg.get("providers"):  # none at all means the config couldn't be read, so nothing was removed from it
         for name in records.keys() - wanted.keys():
             _forget_computer(runtime_dir, name, records[name].get("status") or {})
     reached = set()
     for name, computer in wanted.items():
-        got = computers.ask(computer, ["--status"], {"taken": records.get(name, {}).get("taken") or [], "plugins": plugins},
+        got = computers.ask(computer, ["--status"], {"taken": records.get(name, {}).get("taken") or []},
                             timeout=STATUS_TIMEOUT) or {}
         if got.get("update_errors"):
             log(f"plugin update on {name}: {got['update_errors']}")
@@ -484,7 +483,7 @@ def answer_request(args, repo):
     if args.status:
         for iid in request.get("taken") or []:
             sessions.seen_state("queue-clear", runtime_dir, iid)
-        errors = computers.update_plugins(runtime_dir, request.get("plugins"))
+        errors = computers.update_plugins(runtime_dir)
         computers.answer({"status": own_status(runtime_dir), "update_errors": errors})
     elif args.stop:
         agent = provider_base.live_agent(request["session"], sessions.all_agents(runtime_dir))

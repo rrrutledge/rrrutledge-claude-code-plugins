@@ -183,8 +183,7 @@ def ask(computer, flags, request=None, timeout=90):
 
 real_ask, computers.ask = computers.ask, ask
 updates = []
-real_update, computers.update_plugins = computers.update_plugins, lambda rt, versions=None: updates.append((rt, versions)) or "ERR: offline"
-computers.plugin_versions = lambda: {"gmail": "2.0.0"}
+real_update, computers.update_plugins = computers.update_plugins, lambda rt: updates.append(rt) or "ERR: offline"
 prov = {}
 
 
@@ -673,7 +672,7 @@ cfg = setup(full=True)
 other.session("s1")
 dispatch(cfg)
 check("nothing pending still reads its status", asked, [["--status"]])
-check("which has it update its plugins, told the versions here", updates[-1], (other.rt, {"gmail": "2.0.0"}))
+check("which has it update its plugins", updates[-1], other.rt)
 logged = []
 dispatch(cfg, log=logged.append)
 check("and its update errors are logged here", f"plugin update on {PC}: ERR: offline" in logged, True)
@@ -716,22 +715,19 @@ real_load, computers._load_session_mgr = computers._load_session_mgr, lambda nam
 real_errors, computers.UPDATE_ERRORS = computers.UPDATE_ERRORS, os.path.join(rt, "errors.log")
 
 
-def update(versions=None):
+def update():
     """What an update_plugins call returned, and how many updates have started."""
-    return real_update(rt, versions), len(started)
+    return real_update(rt), len(started)
 
 
 check("starts at the first call", update(), ("", 1))
 check("runs ship-plugin's own update", [os.path.basename(started[0][1]), *started[0][2:]], ["ship.py", "--sync-only"])
 check("and not again within the interval", update(), (None, 1))
-check("a change in the asking computer's versions starts one at once", update({"gmail": "2.0.0"}), ("", 2))
-check("the same versions start none", update({"gmail": "2.0.0"}), (None, 2))
-check("nor does a call that names none", update(), (None, 2))
 with open(computers.UPDATE_ERRORS, "w", encoding="utf-8") as f:
     f.write("ERR: offline: clone [-]")
 real_every, computers.UPDATE_EVERY = computers.UPDATE_EVERY, timedelta(0)
 check("once the interval passes, the next starts and hands back what the last left",
-      update({"gmail": "2.0.0"}), ("ERR: offline: clone [-]", 3))
+      update(), ("ERR: offline: clone [-]", 2))
 computers._load_session_mgr = lambda name: None
 check("a start that fails is handed back, not raised", update()[0].startswith("it failed to start: AttributeError"), True)
 computers.UPDATE_EVERY, computers.UPDATE_ERRORS, computers._load_session_mgr = real_every, real_errors, real_load
