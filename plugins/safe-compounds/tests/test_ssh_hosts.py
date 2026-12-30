@@ -239,9 +239,9 @@ def test_a_full_python_path_passes_when_it_is_the_python_here(tmp_path, monkeypa
     monkeypatch.setattr(ssh_hosts, '_judge', lambda command: ('allow', None) if command.startswith('py C:/w/job.py') else (None, None))
     monkeypatch.setattr(ssh_hosts, '_fed_files', {'C:/w/job.py'})
     monkeypatch.setattr(enforce, 'detect_full_path_program', lambda command: (command.split()[0], 'py'))
-    assert ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3')
+    assert ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3', ('box',))
     monkeypatch.setattr(enforce, 'detect_full_path_program', lambda command: None)
-    assert not ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3')
+    assert not ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3', ('box',))
 
 
 @pytest.mark.parametrize('command, files', [

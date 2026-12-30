@@ -1061,7 +1061,9 @@ def _ssh_ok(args):
         return False
     remote = ' '.join(operands[1:])
     if ssh_hosts.is_own(operands[0]):
-        return ssh_hosts.is_remote_command_ok(remote)
+        # -n would keep the question off ssh's stdin.
+        options = [word for name, value in opts if name != '-n' for word in (name, value) if word]
+        return ssh_hosts.is_remote_command_ok(remote, (*options, operands[0]))
     if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
         return False
     if not re.fullmatch(r'[A-Za-z0-9 ;&|-]+', remote):

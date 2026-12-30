@@ -12,6 +12,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import tempfile
 
 from .log import log_debug
@@ -229,6 +230,14 @@ def on_another_computer():
     """True when the command being judged runs on another computer over ssh
     (ssh_hosts.py lists the proofs that then fail)."""
     return os.environ.get('SAFE_COMPOUNDS_REMOTE') == '1'
+
+
+def over_ssh():
+    """True when the command being judged arrives over ssh: it runs on another
+    computer, or another computer asked this one about it (answer.py). ssh's
+    shell can have a shorter PATH than a session's, so a program may have to be
+    named by its full path."""
+    return on_another_computer() or os.environ.get('SAFE_COMPOUNDS_OVER_SSH') == '1'
 
 
 def is_path_within_cwd(path, keep_last=False):
@@ -960,10 +969,11 @@ def assigned_vars():
 def unknown_variable(name):
     """True when this process's value of `name` may differ from the one the
     command reads: the command assigns it, only the hook holds it, or the
-    command runs on another computer (HOME and PWD there are taken to match,
-    as the folder rules take its disk to)."""
+    command arrives over ssh, whose shell holds its own values. HOME and PWD
+    are taken to match there, as the folder rules take another computer's disk
+    to."""
     return (name in _assigned_vars or name in HOOK_ONLY_VARS
-            or (on_another_computer() and name not in ('HOME', 'PWD')))
+            or (over_ssh() and name not in ('HOME', 'PWD')))
 
 
 def _expand_vars(path, from_config=False):
@@ -1116,6 +1126,18 @@ def is_on_inherited_path(folder):
     own = os.environ.get('PATH', '').split(os.pathsep)
     return local is not None and os.path.normcase(os.path.normpath(local)) in {
         os.path.normcase(os.path.normpath(entry)) for entry in own if os.path.isabs(entry)}
+
+
+def is_file_name_runs(name, local):
+    """True when the bare `name`, looked up on PATH, runs the file `local`. A file
+    found in the working directory, which Windows searches first and bash
+    doesn't, never counts."""
+    try:
+        found = shutil.which(name, path=os.environ.get('PATH', ''))
+        return (found is not None and is_on_inherited_path(os.path.dirname(found) or '.')
+                and os.path.samefile(found, local))
+    except OSError:
+        return False
 
 
 def is_admin_or_inherited_folder(folder):
