@@ -222,10 +222,49 @@ def strip_command_prefixes(words):
     return words
 
 
+def _is_findable_path_value(value):
+    """True for a PATH value, as written, that adds nowhere new to find a
+    program: each `:` entry is `$PATH` or `${PATH}`, or a folder
+    paths.is_admin_or_inherited_folder passes, written out or starting with
+    `$HOME`. No other variable passes, since its value can hold a `:` (a
+    Windows path's drive colon included) that bash splits into entries nobody
+    checked. `$HOME` also fails when another segment sets any variable or
+    changes folder, since not every way of changing HOME is read. The value may be in
+    one pair of double quotes. Any other quote, a backslash, a backtick or `%`
+    fails, since the text then isn't what bash reads, and so does `;`, which a
+    Windows program reads as one more separator."""
+    from .paths import _expand_vars, is_admin_or_inherited_folder
+    if len(value) > 1 and value[0] == value[-1] == '"':
+        value = value[1:-1]
+    if re.search(r'''["'\\`%;]''', value):
+        return False
+
+    def passes(entry):
+        if entry in ('$PATH', '${PATH}'):
+            return True
+        home = re.match(r'(\$HOME|\$\{HOME\})(?=/|$)', entry)
+        if '$' in entry[home.end() if home else 0:] or (home and variables_may_change()):
+            return False
+        folder = _expand_vars(entry)
+        return '$' not in folder and is_admin_or_inherited_folder(folder)
+
+    return all(map(passes, value.split(':')))
+
+
 def is_checked_export(segment):
-    """True for an `export` of a code-loading variable whose value passes a
-    check: `export NODE_PATH=<one folder>`, full or relative to the folder the
-    command runs in, where paths.is_node_path_folder passes it."""
+    """True for an `export` of one code-loading variable whose value passes a
+    check:
+
+    - `export NODE_PATH=<one folder>`, full or relative to the folder the
+      command runs in, where paths.is_node_path_folder passes it.
+    - `export PATH=<value>` where _is_findable_path_value passes it, so a name
+      looked up afterwards finds only what could already be found, in an order
+      the command chooses. A trusted-location folder, which `env PATH=` takes
+      for one script that runs unread, fails here, since an export applies to every command
+      name looked up after it."""
+    written = [segment[start:end] for start, end in raw_words(segment)]
+    if len(written) == 2 and written[0] == 'export' and written[1].startswith('PATH='):
+        return _is_findable_path_value(written[1][len('PATH='):])
     words = strip_command_prefixes(segment.split())
     if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
         return False
