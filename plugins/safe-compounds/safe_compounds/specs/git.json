@@ -1896,7 +1896,7 @@
      },
      "option_sets": ["worktree"],
      "positionals": [
-      {"name": "path", "role": "new_repo", "why": "a new worktree becomes a trusted location", "new_worktree": true},
+      {"name": "path", "role": "new_repo", "why": "a new worktree becomes a trusted location", "new_worktree": true, "message": "BLOCKED: `{value}` would make a worktree outside the working directory and the trusted locations. Make it at `.claude/worktrees/<name>` in the repo's main checkout (a bare repo has none: use `.tmp/<name>`) instead: `git -C <main checkout> worktree add .claude/worktrees/<name> ...`."},
       {"name": "commit-ish"}
      ]
     },

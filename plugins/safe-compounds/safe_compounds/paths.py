@@ -563,6 +563,12 @@ def worktrees_file():
     return os.environ.get('SAFE_COMPOUNDS_WORKTREES', WORKTREES_FILE)
 
 
+def is_under_claude_worktrees(path):
+    """True if `path` is a `.claude/worktrees` folder or is below one."""
+    normalized = '/' + path.replace('\\', '/').rstrip('/')
+    return normalized.endswith('/.claude/worktrees') or '/.claude/worktrees/' in normalized + '/'
+
+
 def reset_pending_worktree_paths():
     _pending_worktree_paths.clear()
 
