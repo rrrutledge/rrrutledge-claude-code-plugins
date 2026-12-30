@@ -2305,7 +2305,7 @@
     "--color": {"value": "optional"},
     "--no-color": {"value": "none"},
     "-i --ignore-case --no-ignore-case": {"value": "none"},
-    "-d --delete": {"value": "none", "role": "deletes", "check": "throwaway_clone", "with_only": ["-d", "--delete"], "why": "deletes the tag"}
+    "-d --delete": {"value": "none"}
    }
   },
   "switch": {

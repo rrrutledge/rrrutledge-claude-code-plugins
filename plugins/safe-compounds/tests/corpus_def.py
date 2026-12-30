@@ -142,6 +142,7 @@ CASES = [
     {"id": "git_checkout_root_pathspec_in_tmp_repo", "tool": "Bash", "command": "git -C .tmp/scratch checkout -- :/", "expect": "PROMPT"},
     {"id": "git_checkout_dot_out_of_tmp_repo", "tool": "Bash", "command": "git -C /etc/other checkout .", "expect": "PROMPT"},
     {"id": "git_branch_delete", "tool": "Bash", "command": "git branch -D old", "expect": "ALLOW"},
+    {"id": "git_tag_delete", "tool": "Bash", "command": "git tag -d old", "expect": "ALLOW"},
     {"id": "git_hash_object_write", "tool": "Bash", "command": "git hash-object -w notes.md", "expect": "ALLOW"},
     {"id": "git_hash_object_literally", "tool": "Bash", "command": "git hash-object -w --literally notes.md", "expect": "PROMPT"},
     {"id": "git_hash_object_literally_abbrev", "tool": "Bash", "command": "git hash-object -w --lit notes.md", "expect": "BLOCK"},
