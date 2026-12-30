@@ -199,7 +199,7 @@ def setup(entries=(), target=5, full=False, skip=(), block=True):
     load.update(QUIET)
     laptop_load.update(QUIET, cpu=95 if full else 10)
     link.update(up=True, lose=set(), drop=set())
-    here.launch_holds.IN_FLIGHT.clear()
+    here.launch_holds._IN_FLIGHT.clear()
     prov.clear()
     prov["sheet"] = Provider()
     for e in entries:
@@ -227,22 +227,15 @@ def where():
 
 
 def holds():
-    try:
-        with open(os.path.join(laptop.rt, here.launch_holds.LAUNCH_HOLDS_FILE), encoding="utf-8") as f:
-            return json.load(f)["inflight"]
-    except FileNotFoundError:
-        return {}
+    return {h.items[0]: h for h in here.launch_holds.Holds(laptop.rt, datetime.now(timezone.utc)).running}
 
 
 def backdate(minutes):
     """Make the in-flight records and the saved answers this much older."""
-    path = os.path.join(laptop.rt, here.launch_holds.LAUNCH_HOLDS_FILE)
-    with open(path, encoding="utf-8") as f:
-        saved = json.load(f)
-    for entry in saved["inflight"].values():
-        entry["since"] = (datetime.fromisoformat(entry["since"]) - timedelta(minutes=minutes)).isoformat()
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(saved, f)
+    def change(saved, now):
+        for entry in saved["inflight"].values():
+            entry["since"] = (datetime.fromisoformat(entry["since"]) - timedelta(minutes=minutes)).isoformat()
+    here.launch_holds._write(laptop.rt, change)
 
 
 def silent_for(minutes):
@@ -349,7 +342,7 @@ cfg = setup([item("a")], full=True)
 other.result = False
 dispatch(cfg)
 check("a launch that failed on another computer goes behind the others",
-      list(here.launch_holds.load_launch_holds(laptop.rt, here.datetime.now(here.timezone.utc))["failed"]), ["a"])
+      here.launch_holds.Holds(laptop.rt, here.datetime.now(here.timezone.utc)).failed, {"a"})
 cfg = setup([item("a")], full=True)
 laptop.agents = None
 dispatch(cfg)
@@ -422,7 +415,7 @@ dispatch(cfg)
 check("not asked again within five minutes, and its correspondent holds", (len(opens()), left()), (1, ["a", "b"]))
 backdate(6)
 pending.remove(laptop.rt, "sheet", "b")
-here.launch_holds.IN_FLIGHT.clear()  # a new keeper has none of the old one's launches
+here.launch_holds._IN_FLIGHT.clear()  # a new keeper has none of the old one's launches
 dispatch(cfg)
 check("asked again: the same launch, one worker", (len(opens()), other.ids()), (2, ["a"]))
 check("and settled as launched", (seen, left(), holds()), ({"a": "needs-you"}, [], {}))
@@ -447,7 +440,7 @@ laptop_load.update(QUIET)
 pending.put(laptop.rt, item("b"))
 dispatch(cfg)
 check("an unanswered launch counts as one that will wait for Russell", (laptop.ids(), left()), ([], ["a", "b"]))
-laptop.session("listed", status="busy", name=holds()["a"]["title"])
+laptop.session("listed", status="busy", name=holds()["a"].title)
 dispatch(cfg)
 check("until the scan lists its session, which is busy", laptop.ids(), ["b"])
 
@@ -471,10 +464,9 @@ other.delay = 1
 real_wait, here.launch_holds.LAUNCH_WAIT = here.launch_holds.LAUNCH_WAIT, 0
 dispatch(cfg, leave_running=True)
 check("a slow launch there is in flight",
-      (list(holds()), here.launch_holds.load_launch_holds(laptop.rt, datetime.now(timezone.utc))["inflight"]["a"]["computer"]),
-      (["a"], PC))
+      [(h.items, h.computer) for h in here.launch_holds.Holds(laptop.rt, datetime.now(timezone.utc)).running], [(["a"], PC)])
 here.launch_holds.LAUNCH_WAIT = real_wait
-wait([future for _, future in here.launch_holds.IN_FLIGHT])
+wait([future for _, future in here.launch_holds._IN_FLIGHT])
 other.delay = 0
 dispatch(cfg, leave_running=True)
 check("and a later pass finishes it", (other.ids(), len(opens()), left(), holds()), (["a"], 1, [], {}))

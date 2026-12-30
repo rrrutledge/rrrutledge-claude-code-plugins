@@ -38,14 +38,14 @@ def _ack_item(it):
         {k: v for k, v in it.items() if k not in ("_correspondent", "_conversationHolder", "_handTo")}, default=str))}
 
 
-def launched_peer(title, hold, earlier=False):
+def launched_peer(hold, earlier=False):
     """A `claude agents`-shaped entry for a worker this pass launches, or one an `earlier` pass started
     that is still launching, which the pass's one scan may not list, so the workers decided after it list
-    it in their duplicate checks too, with the account and computer its `hold` names. Its launch may yet fail, so
-    the entry says so."""
+    it in their duplicate checks too, with the title, account and computer its `hold` names. Its launch may
+    yet fail, so the entry says so."""
     when = "from an earlier pass" if earlier else "this pass"
-    return {"name": title, "pid": when, "kind": "background", "state": f"launching {when}, may not have started",
-            "configDir": hold.get("configDir"), "computer": hold.get("computer")}
+    return {"name": hold.title, "pid": when, "kind": "background", "state": f"launching {when}, may not have started",
+            "configDir": hold.configDir, "computer": hold.computer}
 
 
 def held_word(state):
@@ -86,8 +86,7 @@ def resume_crashed_there(cfg, agents):
     delivers the wake notes owed there, so it runs either way."""
     runtime_dir = cfg["runtime_dir"]
     records = computers.load_all(runtime_dir)
-    busy_computers = launch_holds.launching_on(
-        launch_holds.load_launch_holds(runtime_dir, datetime.now(timezone.utc))["inflight"].values())
+    busy_computers = launch_holds.Holds(runtime_dir, datetime.now(timezone.utc)).opening_on
     wanted = sessions.waiting_room(sessions.waiting_count(agents), cfg) > 0 and not opening.modes_on()
     for name, computer in cfg["computers"].items():
         record = records.get(name) or {}
@@ -200,7 +199,7 @@ class DispatchPass:
         fresh = self.set_aside()
         # A pass with only launches left to take over or ask about again still runs, to finish them, and one whose
         # every item a mode or an account's limit holds still runs, to say so in its summary line.
-        if not (fresh or launch_holds.IN_FLIGHT or self.unanswered
+        if not (fresh or launch_holds.leftovers() or self.unanswered
                 or self.tally["held_mode"] or self.tally["held_account"]):
             print("dispatch: nothing pending.")  # printed only, so a quiet day's empty passes don't roll keeper.log over
             return 0
@@ -239,7 +238,7 @@ class DispatchPass:
         """Add one launch's correspondent, if it has one, to the shared record at once, so a pass that fails part way keeps it.
         Stamped when the launch finishes, so its LAUNCH_HOLD runs from when the worker exists."""
         if corr:
-            launch_holds.write_holds(self.runtime_dir, lambda holds, now: holds["corrs"].__setitem__(corr, now.isoformat()))
+            launch_holds.claim(self.runtime_dir, corr)
 
     def recorded(self, it, triage_label):
         sessions.seen_record(self.runtime_dir, it["_source"], it["_id"], triage_label)
@@ -252,8 +251,7 @@ class DispatchPass:
 
     def read_computers(self):
         """Ask the other computers for their status, and deliver the wake notes owed here."""
-        if launch_holds.IN_FLIGHT:  # restamped first, so a leftover's record is fresh when this pass reads the holds
-            launch_holds.mark_in_flight(self.runtime_dir, [job for job, _ in launch_holds.IN_FLIGHT])
+        launch_holds.restamp_leftovers(self.runtime_dir)  # first, so their records are fresh when this pass reads the holds
         self.reached = remote_workers.refresh_computers(
             self.cfg, merged=self.config_repo != self.repo,  # the same when git failed (ensure_main_worktree)
             log=self.log or print)
@@ -268,12 +266,9 @@ class DispatchPass:
 
     def read_holds(self):
         """What earlier launches hold, and the modes that are on."""
-        self.holds = launch_holds.load_launch_holds(self.runtime_dir, self.started)
-        self.inflight = self.holds["inflight"].values()
+        self.holds = launch_holds.Holds(self.runtime_dir, self.started)
         # An on-demand run leaves these to the keeper, so its lines cover its own channel alone.
-        self.unanswered = [
-            entry for entry in self.inflight if not self.channel and entry.get("computer") in self.reached
-            and self.started - datetime.fromisoformat(entry["since"]) >= remote_workers.RESEND_AFTER]
+        self.unanswered = [] if self.channel else self.holds.unanswered(self.reached, remote_workers.RESEND_AFTER)
         self.work_modes = [] if self.channel else opening.modes_on()
         self.mode_note = (
             "Russell asked for this work, so it goes ahead under any session mode that judges the work.\n" if self.channel
@@ -286,7 +281,6 @@ class DispatchPass:
         # The dispatch lock makes this pass the only writer of needs-you and auto-handle seen records while it
         # runs, so one read of the seen record up front is the still-pending check for the whole pass.
         seen_by, fresh = {}, []
-        still_launching = {iid for entry in self.inflight for iid in entry.get("items") or []}
         for it in self.items:
             source = it["_source"]
             if source not in self.prov:
@@ -296,7 +290,7 @@ class DispatchPass:
             if self.prov[source].recorded(it, seen_by[source]):
                 pending.remove(self.runtime_dir, source, it["_id"])
                 continue
-            if it["_id"] in still_launching:  # its launch is still running; it stays pending until that finishes
+            if it["_id"] in self.holds.items:  # its launch is still running; it stays pending until that finishes
                 self.hold("held_launching", f"held {it['_id']} - its worker is still launching, retry shortly")
                 continue
             if opening.held_by(it, self.work_modes):  # it stays pending until the mode ends
@@ -353,22 +347,19 @@ class DispatchPass:
         # in the SAME pass don't both spawn - the first claims the identity and the rest wait.
         # Recomputed each pass from live sessions, never a stored flag, so a dead worker frees it within one
         # pass (see open_correspondents).
-        self.active_correspondents = (
-            sessions.open_correspondents(self.runtime_dir, self.live) | set(self.holds["corrs"])
-            | {c for entry in self.inflight for c in entry.get("corrs") or []})
+        self.active_correspondents = sessions.open_correspondents(self.runtime_dir, self.live) | self.holds.corrs
         # One conversation, one worker: a new item whose conversation a live worker already holds is handed
         # to that worker instead of getting its own, one whose worker closed paused waits for it to be
         # resumed, and a conversation whose worker is still starting, or launched this pass, holds its later
         # items until that worker can receive them.
         self.open_convs = sessions.open_conversations(self.runtime_dir, self.agents)
         # A conversation whose launch an earlier pass left running is held as one claimed this pass is.
-        self.claimed_convs = {entry["conv"] for entry in self.inflight if entry.get("conv")}
+        self.claimed_convs = set(self.holds.convs)
         # The duplicate check's session list: the scan and the launches still running from an earlier pass,
         # plus the workers this pass decided before this one (peers_for); None when the scan failed, so a seed
         # never claims a partial list is all the live sessions.
         self.peers = None if self.agents is None else list(self.agents) + [
-            launched_peer(entry["title"], entry, earlier=True)
-            for entry in self.inflight if entry.get("title")]
+            launched_peer(hold, earlier=True) for hold in self.holds.running if hold.title]
 
     def read_room(self):
         """How many more needs-you workers may open this pass (`waiting_budget`), and how many workers each computer
@@ -376,23 +367,19 @@ class DispatchPass:
         `room`, and a hand-over neither."""
         # Launches still running whose session the scan doesn't list by name yet, so each is counted once.
         named = {(a.get("name") or "").strip() for a in self.agents or [] if a.get("pid")}
-        unlisted = [entry for entry in self.inflight if not entry.get("title") or entry["title"] not in named]
+        unlisted = [hold for hold in self.holds.running if not hold.title or hold.title not in named]
         # A needs-you launch an earlier pass left running takes from the budget too, as one decided this
         # pass does, unless it is on a computer out of reach.
-        self.starting = sum(1 for entry in unlisted if entry.get("slot") == "needs" and not (
-            entry.get("computer") and computers.out_of_reach(self.records.get(entry["computer"], {}))))
+        self.starting = sum(1 for hold in unlisted if hold.slot == "needs" and not (
+            hold.computer and computers.out_of_reach(self.records.get(hold.computer, {}))))
         self.waiting_budget = sessions.waiting_room(
             None if self.waiting is None else self.waiting + self.starting, self.cfg)
-        # The computers an earlier pass's launches are still going to, "" for this one: each gets nothing more until
-        # they end. This computer counts only the launches this process still runs, so a record a dead keeper left
-        # can't close it. A hand-over (no `slot`) isn't one.
-        unfinished = launch_holds.launching_on(self.inflight) | {
-            "" for job, _ in launch_holds.IN_FLIGHT if job.hold.get("slot") and not job.hold.get("computer")}
         self.load = capacity.own_load(self.runtime_dir, self.agents)
-        room = {"": capacity.openings(self.load, capacity.CPU_LIMIT_HERE),
+        room = {"": capacity.openings(self.load),
                 **{name: remote_workers.openings_there(self.records[name])
                    for name in self.cfg.get("computers") or {} if name in self.reached}}
-        self.room = {at: 0 if at in unfinished else n for at, n in room.items()}
+        # A computer an earlier pass's launches are still going to gets nothing more until they end.
+        self.room = {at: 0 if at in self.holds.opening_on else n for at, n in room.items()}
         self.can_open = ", ".join(f"{n} on {at or os.environ['COMPUTERNAME']}" for at, n in self.room.items())
 
     # ------------------------------------------------------------------------ deciding each item
@@ -406,7 +393,7 @@ class DispatchPass:
         # gates needs-you, never holds them back. They wait for a computer with room like any other.
         auto = [it for it in fresh if it.get("_bucket") == "auto-handle"]
         for group in (self.needs, auto):  # an item whose launch failed lately goes behind the others (FAILED_BEHIND)
-            group.sort(key=lambda it: it["_id"] in self.holds["failed"])
+            group.sort(key=lambda it: it["_id"] in self.holds.failed)
         # Russell always has something to work on: with nothing waiting for him, needs-you items take the openings first.
         needs_first = bool(self.needs) and self.waiting is not None and self.waiting + self.starting == 0
         if not needs_first:
@@ -548,7 +535,7 @@ class DispatchPass:
         """Where a new worker on `it` opens: "" for this computer, another computer's name, or None to wait. An
         item that `must_open` opens here rather than wait."""
         if "max_launches" in self.cfg:
-            return "" if sum(bool(job.hold["slot"]) for job in self.launches) < self.cfg["max_launches"] else None
+            return "" if sum(bool(job.hold.slot) for job in self.launches) < self.cfg["max_launches"] else None
         only_here = it.get("needsThisComputer") or self.launcher_id
         at = next((at for at, n in self.room.items() if n > 0 and not (
             at and (only_here or it["_source"] in self.cfg["computers"][at]["skip_sources"]))), None)
@@ -580,7 +567,7 @@ class DispatchPass:
         if self.peers is None:
             return None
         earlier = self.launches[:self.launches.index(job)] if job in self.launches else self.launches
-        listed = self.peers + [launched_peer(other.title, other.hold) for other in earlier if other.title]
+        listed = self.peers + [launched_peer(other.hold) for other in earlier if other.hold.title]
         return [p if p.get("computer") == at else
                 {**p, "state": f"{p.get('state') or p.get('status')}, on {p.get('computer') or os.environ['COMPUTERNAME']}"}
                 for p in listed]
@@ -602,9 +589,9 @@ class DispatchPass:
         if corr:
             self.active_correspondents.add(corr)
         title = launching.worker_title(it["_id"], json_file)
-        hold = {"items": [it["_id"]], "corrs": [corr] if corr else [], "slot": "auto",
-                "configDir": launching.account_dir(it)}
-        self.add_worker([it], at, json_file, title, hold, self.finish_auto(it, corr, bool(at)), title=title)
+        hold = launch_holds.Hold([it["_id"]], [corr] if corr else [], slot="auto", title=title,
+                                 configDir=launching.account_dir(it))
+        self.add_worker([it], at, json_file, hold, self.finish_auto(it, corr, bool(at)), title=title)
 
     def plan_needs(self, it, pos, provider, key, corr, at):
         """Capture a needs-you item and decide its launch at `at`. False when it needs none after all."""
@@ -659,8 +646,8 @@ class DispatchPass:
             tally["dispatched"] += 1
 
         self.launches.append(launch_holds.Launch(
-            iid, None, lambda job: launching.spawn_resume(it["session_id"], it["cwd"], self.repo), finish,
-            {"items": [iid], "corrs": [corr] if corr else [], "slot": "needs"}))
+            launch_holds.Hold([iid], [corr] if corr else [], slot="needs"),
+            lambda job: launching.spawn_resume(it["session_id"], it["cwd"], self.repo), finish))
         return True
 
     def plan_worker(self, it, batch, provider, key, corr, json_file, claims_conv, at):
@@ -696,22 +683,21 @@ class DispatchPass:
         # usually opens no session.
         peer_title = None if it.get("_screen") or "_handTo" in it else title
         corrs = [c for c in [corr, *(sessions.hold_identity(provider, other) for other in batch)] if c]
-        hold = {"items": [iid, *(other["_id"] for other in batch)], "corrs": corrs,
-                "conv": key if claims_conv else None, "slot": None if "_handTo" in it else "needs",
-                "configDir": launching.account_dir(it)}
-        self.add_worker([it, *batch], at, json_file, peer_title, hold,
+        hold = launch_holds.Hold([iid, *(other["_id"] for other in batch)], corrs, key if claims_conv else None,
+                                 None if "_handTo" in it else "needs", peer_title, launching.account_dir(it))
+        self.add_worker([it, *batch], at, json_file, hold,
                         self.finish_worker(it, batch, provider, key, corr, json_file, bool(at)),
                         batch_files, title=title, work=work, own_only=bool(named))
 
-    def add_worker(self, items, at, json_file, peer_title, hold, finish, batch_files=(), **spawn):
-        """Add the Launch at `at` of a worker on `items` (the lead first), listed to the workers after it as
-        `peer_title`. `spawn` goes to spawn_worker."""
+    def add_worker(self, items, at, json_file, hold, finish, batch_files=(), **spawn):
+        """Add the Launch at `at` of a worker on `items` (the lead first), which holds `hold`. `spawn` goes
+        to spawn_worker."""
         lead, model = items[0], self.model_for(items)
         if at:
             keys = {self.prov[it["_source"]].conversation_key(it) for it in items}
             request = remote_workers.save_request(self.runtime_dir, items, model, keys, self.mode_note,
                                                   peers=self.peers_for(None, at), **spawn)
-            self.launches.append(self.launch_there(at, request, peer_title, hold, finish))
+            self.launches.append(self.launch_there(at, request, hold, finish))
             return
 
         def launch(job):
@@ -719,39 +705,35 @@ class DispatchPass:
                 lead["_id"], json_file, self.repo, self.runtime_dir, model, self.cfg["local_dir"], self.config_repo, lead,
                 peers=self.peers_for(job), resume_launcher=self.launcher_id, mode_note=self.mode_note,
                 batch=batch_files, **spawn)
-        self.launches.append(launch_holds.Launch(lead["_id"], peer_title, launch, finish, hold))
+        self.launches.append(launch_holds.Launch(hold, launch, finish))
 
-    def launch_there(self, at, request, title, hold, finish):
+    def launch_there(self, at, request, hold, finish):
         lead = request["items"][0]["_id"]
 
         def unanswered():
             self.note(f"dispatch: {lead} - no answer from {at} about its launch; held until it answers.")
             self.on_demand.append(f"held {lead} - its worker is still launching, retry shortly")
-        return remote_workers.launch(self.cfg, at, request, title, hold, finish, self.note, unanswered)
+        return remote_workers.launch(self.cfg, at, request, hold, finish, self.note, unanswered)
 
-    def ask_again(self, entry):
+    def ask_again(self, hold):
         """The Launch that sends an unanswered launch's saved request again, or None when it can't be finished."""
-        def give_up(iid):
-            launch_holds.write_holds(self.runtime_dir, lambda holds, now: holds["inflight"].pop(iid, None))
-
         try:
-            request = remote_workers.saved_request(self.runtime_dir, entry["launch"])
+            request = remote_workers.saved_request(self.runtime_dir, hold.launch)
         except (OSError, ValueError) as e:
-            self.note(f"dispatch: {entry['items'][0]}'s saved request can't be read ({e}); its launch is given up on.")
-            give_up(entry["items"][0])
+            self.note(f"dispatch: {hold.items[0]}'s saved request can't be read ({e}); its launch is given up on.")
+            launch_holds.drop(self.runtime_dir, hold.items[0])
             return None
         it, *batch = request["items"]
         provider = self.prov.get(it["_source"])
         if not provider:  # its adapter didn't load, so the answer couldn't be recorded: held until it does
             if it["_source"] not in self.cfg["providers"]:
-                give_up(it["_id"])
+                launch_holds.drop(self.runtime_dir, it["_id"])
             return None
         corr = sessions.hold_identity(provider, it)
-        finish = (self.finish_auto(it, corr, True) if entry["slot"] == "auto" else
+        finish = (self.finish_auto(it, corr, True) if hold.slot == "auto" else
                   self.finish_worker(it, batch, provider, provider.conversation_key(it), corr,
                                      os.path.join(self.runtime_dir, "items", f"{it['_id']}.json"), True))
-        return self.launch_there(entry["computer"], request, entry.get("title"),
-                                 {k: v for k, v in entry.items() if k not in ("title", "since")}, finish)
+        return self.launch_there(hold.computer, request, hold, finish)
 
     def left_pending(self, iid, away, tally):
         """Count a launch that opened nothing. True when its items all stay unrecorded and pending, so the

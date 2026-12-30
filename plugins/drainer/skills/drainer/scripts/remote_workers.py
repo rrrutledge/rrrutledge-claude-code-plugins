@@ -105,11 +105,7 @@ def _forget_computer(runtime_dir, name, status):
         if not _queue_here(runtime_dir, {"id": rec["id"], "source": rec.get("source") or "unknown",
                                          "item": {**rec, "leftOn": name}}, status["runtime_dir"]):
             return  # tried again next pass
-
-    def drop(holds, now):
-        for iid in [i for i, entry in holds["inflight"].items() if entry.get("computer") == name]:
-            del holds["inflight"][iid]
-    launch_holds.write_holds(runtime_dir, drop)
+    launch_holds.drop_computer(runtime_dir, name)
     computers.forget(runtime_dir, name)
     print(f"{name} is no longer in the config: forgotten, and the items it held are on the digest queue.")
 
@@ -121,7 +117,7 @@ def refused(record):
 
 def openings_there(record):
     """How many sessions may open at once on another computer, by its saved record."""
-    return 0 if refused(record) else capacity.openings(record["status"], capacity.CPU_LIMIT_THERE)
+    return 0 if refused(record) else capacity.openings(record["status"], elsewhere=True)
 
 
 def save_request(runtime_dir, items, model, keys, mode_note, **spawn):
@@ -144,7 +140,7 @@ def saved_request(runtime_dir, launch_id):
         return json.load(f)
 
 
-def launch(cfg, at, request, title, hold, finish, note, unanswered):
+def launch(cfg, at, request, hold, finish, note, unanswered):
     """The Launch that has the computer `at` open the worker `request` describes. `finish` gets what spawn_worker
     returned there. `note` takes a line for the log, and `unanswered` is called when no answer comes."""
     lead, runtime_dir = request["items"][0]["_id"], cfg["runtime_dir"]
@@ -172,4 +168,4 @@ def launch(cfg, at, request, title, hold, finish, note, unanswered):
         with contextlib.suppress(OSError):
             os.remove(open_file(runtime_dir, request["launch"]))
 
-    return launch_holds.Launch(lead, title, ask, settle, {**hold, "computer": at, "launch": request["launch"]})
+    return launch_holds.Launch(hold._replace(computer=at, launch=request["launch"]), ask, settle)
