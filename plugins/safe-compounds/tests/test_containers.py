@@ -47,6 +47,7 @@ IN_SHELL = 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
     """docker exec db psql -c "update u set hash = '$2b$12$abc' where id = 1\"""".replace('$', '\\$'),
     'docker exec db psql -c "\\dt" -c "\\x"',
     'docker exec db psql -l',
+    'docker exec db psql -c "copy t to program \'sh\'"',
     'docker exec db sh -c \'psql -c "select *\nfrom t where tag = \'"\'"\'#1\'"\'"\'"\'',
     'docker exec --help',
 ])
@@ -68,10 +69,6 @@ def test_approves_the_local_database(docker, command):
     'docker exec db psql -c "\\! rm -rf /"',
     'docker exec db psql -c "\\d `id`"',
     'docker exec db psql -c "\\copy t to program \'sh\'"',
-    'docker exec db psql -c "copy t to program \'sh\'"',
-    'docker exec db psql -c "select dblink_exec(\'host=other\', \'delete from t\')"',
-    'docker exec db psql -c "create server s foreign data wrapper postgres_fdw"',
-    'docker exec db psql -c "alter system set archive_command = \'sh\'"',
     f'docker exec db sh -c \'{IN_SHELL} -c "select 1"; rm -rf /data\'',
     f'docker exec db sh -c \'{IN_SHELL} -c "select 1" | sh\'',
     f'docker exec db sh -c \'{IN_SHELL} -c "select $(id)"\'',

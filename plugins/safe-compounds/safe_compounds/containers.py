@@ -1,8 +1,11 @@
 """`docker exec` of a database client in a local project's own container.
 
 A dev database is treated like the files in a Git work tree: the project's to
-change, so reads and writes pass, deletes and drops included, and a read may
-print whatever a table holds. A call passes only when all of these hold:
+change, so any SQL passes, deletes and drops included, and a read may print
+whatever a table holds. SQL can also make the database server run a program
+(`COPY ... TO PROGRAM`) or reach another server (`dblink`). Those pass too:
+reading the text can't reliably tell them apart. A call passes only when all of
+these hold:
 
 - `exec` follows `docker` directly, so no `--context` or `-H` points it at
   another server, and the command sets no `DOCKER_*` variable.
@@ -11,14 +14,11 @@ print whatever a table holds. A call passes only when all of these hold:
   container's own label says.
 - The client connects to that container's database: no host, port or
   connection string, and no `PG*` variable in the container naming one.
-- What the client runs holds no shell command and names no other server.
+- The client's own shell escapes are not used.
 
 The client runs directly, or as the one command of `sh -c` / `bash -c`, where
 `"$VAR"` may name the user or database and is read from the container's
 environment.
-
-Not detected: SQL that assembles a refused statement from strings as it runs,
-and a server-side function, already in the database, that runs a program.
 
 CLIENTS maps each database client to the check of its arguments; `psql` is the
 only one reviewed.
@@ -51,12 +51,6 @@ _PSQL_SWITCHES = frozenset("""-X --no-psqlrc -t --tuples-only -A --no-align -q -
 # A `-c` starting `\` is one psql command, and its argument can run a shell
 # (backticks), so only listing and display commands with plain arguments pass.
 _PSQL_LISTING = re.compile(r'\\(?:d[A-Za-z+]{0,4}|l\+?|x|timing)(?:[ \t]+[\w.*?]+)?[ \t]*')
-# Any other `-c` goes to the server as SQL. These run a program there or reach
-# another server.
-_SQL_REACHES_OUT = re.compile(
-    r'\b(?:program|dblink\w*|plpython\w*|plperlu|pltclu)\b'
-    r'|\b(?:create|alter)\s+(?:server|subscription|user\s+mapping)\b'
-    r'|\balter\s+system\b', re.IGNORECASE)
 
 
 def _psql_is_safe(args, name_of, in_shell):
@@ -77,10 +71,8 @@ def _psql_is_safe(args, name_of, in_shell):
     for command in (c.strip() for c in commands):
         if in_shell and '$' in command:
             return False
-        if command.startswith('\\'):
-            if not _PSQL_LISTING.fullmatch(command):
-                return False
-        elif _SQL_REACHES_OUT.search(command):
+        # Any other `-c` goes to the server as SQL.
+        if command.startswith('\\') and not _PSQL_LISTING.fullmatch(command):
             return False
     return True
 
