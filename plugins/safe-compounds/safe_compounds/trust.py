@@ -25,7 +25,7 @@ TRUSTED_COMMANDS = {
     'cal', 'cat', 'cd', 'clip', 'cmp', 'column', 'comm', 'compgen', 'cut', 'cygpath',
     'df', 'diff', 'dir', 'dirname', 'disown', 'du',
     'echo', 'exit', 'expand', 'explorer', 'export', 'expr',
-    'factor', 'ffprobe', 'fg', 'file', 'findstr', 'fmt', 'fold', 'free',
+    'factor', 'fg', 'file', 'findstr', 'fmt', 'fold', 'free',
     'getconf', 'gh', 'git', 'grep', 'groups',
     'head', 'hexdump',
     'id', 'identify',

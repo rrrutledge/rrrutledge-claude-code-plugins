@@ -1,6 +1,6 @@
 """The drainer's side of the headless worker path: how it finds session-mgr's bg_session launcher, the
-diagnostic launch, the `claude agents --json` reads (live_session_ids / worker_counts), and the
-dynamic-concurrency dispatch rule (worker_room). The launcher's own command, env, and id parsing are
+diagnostic launch, the `claude agents --json` reads (live_session_ids / waiting_count), and how
+many more may wait for Russell (waiting_room). The launcher's own command, env, and id parsing are
 session-mgr's and tested there.
 
 Run directly:
@@ -90,7 +90,7 @@ check("prompt file holds the body, then the before-you-start section",
       body and body.startswith("BODY\n") and bg.DUPLICATE_CHECK_HEADING in body, True)
 
 
-# --------------------------------------------------------- agents-json reads: live_session_ids, worker_counts
+# --------------------------------------------------------- agents-json reads: live_session_ids, waiting_count
 AGENTS = [
     {"kind": "background", "id": "aaa", "sessionId": "aaa-1111-2222", "pid": 111, "status": "busy",
      "state": "working"},                                                                  # working -> not waiting
@@ -110,25 +110,23 @@ check("short ids and guids of aaa/bbb/ccc, not the stopped ddd or the interactiv
 print("\nlive_session_ids fails safe to None when the scan fails")
 check("None when the scan returns None", sessions.live_session_ids(None), None)
 
-print("\nworker_counts: waiting = any LIVE session not busy (bg OR interactive, any account); total = live only")
-check("(waiting=3, total=4) - the pid-less ddd counts toward neither", sessions.worker_counts(AGENTS), (3, 4))
+print("\nwaiting_count: any LIVE session not busy (bg OR interactive, any account)")
+check("the pid-less ddd is left out", sessions.waiting_count(AGENTS), 3)
 
-print("\nworker_counts fails safe to None")
-check("None when the scan fails", sessions.worker_counts(None), None)
+print("\nwaiting_count fails safe to None")
+check("None when the scan fails", sessions.waiting_count(None), None)
 
 
-# ---------------------------------------------------------------------------- dispatch rule: worker_room
-cfg = {"target_reviewable": 5, "max_concurrent": 18}
+# ---------------------------------------------------------------------------- how many more may wait
+cfg = {"target_reviewable": 5}
 
-print("\nworker_room: what is left of target_reviewable, and of max_concurrent")
-check("nothing open -> all of both", sessions.worker_room(0, 0, cfg), (5, 18))
-check("2 waiting of 4 -> 3 more may wait, 14 more fit", sessions.worker_room(2, 4, cfg), (3, 14))
-check("at target, with slots free", sessions.worker_room(5, 8, cfg), (0, 10))
-check("over target reads below 0", sessions.worker_room(7, 9, cfg), (-2, 9))
-check("at the cap, with nothing waiting", sessions.worker_room(0, 18, cfg), (5, 0))
-
-print("\nworker_room fails closed on an unreadable count")
-check("None -> no room (fail closed)", sessions.worker_room(None, None, cfg), (0, 0))
+print("\nwaiting_room: what is left of target_reviewable")
+check("nothing waiting -> all of it", sessions.waiting_room(0, cfg), 5)
+check("2 waiting -> 3 more", sessions.waiting_room(2, cfg), 3)
+check("over target reads below 0", sessions.waiting_room(7, cfg), -2)
+check("an unreadable count -> none (fail closed)", sessions.waiting_room(None, cfg), 0)
+check("--max-launches takes its place", sessions.waiting_room(7, {**cfg, "max_launches": 1}), 1)
+check("but not that of an unreadable count", sessions.waiting_room(None, {**cfg, "max_launches": 1}), 0)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

@@ -104,7 +104,7 @@ def setup(entries):
     seen.clear()
     launches.clear()
     conv_holders.clear()
-    cfg = {"runtime_dir": rt_, "target_reviewable": 3, "max_concurrent": 18, "worker_model": "sonnet",
+    cfg = {"runtime_dir": rt_, "target_reviewable": 3, "max_launches": 3, "worker_model": "sonnet",
            "worker_model_complex": "opus", "local_dir": rt_}
     return rt_, cfg
 
@@ -199,10 +199,10 @@ check("a handed item is recorded seen and leaves the pending list",
 check("a handed item names its conversation, so it counts against the holder",
       stamped(rt, "late", "conversationKey"), K)
 
-print("\ndispatch_pass: a forward whose note can't be delivered launches its own worker, past a full buffer")
+print("\ndispatch_pass: a forward whose note can't be delivered launches its own worker, whether or not there is room")
 rt, cfg = setup([item("miss", "sheet|thread", "acme")])
 hold(rt, "t0", "guid-batch", {"conversationKey": "sheet|thread", "correspondent": "acme"})
-cfg["target_reviewable"] = 0
+cfg["max_launches"] = 0
 forwarded.clear()
 deliver[0] = False
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
@@ -275,7 +275,7 @@ prov["sheet"].subject = "Capture Rate check-ins"
 rt, cfg = setup([item("r1", K, "acme"), item("r2", K, "bolt"), item("t1", "sheet|thread", "cora"),
                  item("x1", "sheet|flagged", "dyna", _screen={"flag": True, "reason": "odd"}),
                  item("solo", None, "eon")])
-cfg["target_reviewable"] = 5
+cfg["max_launches"] = 5
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 prov["sheet"].subject = None
 check("named batch: own_only, so a session it hands one item to never holds the conversation",

@@ -172,18 +172,17 @@ def record_scan_ok(health):
 
 
 def spawn_scan_diagnostic(repo, runtime_dir, worker_model):
-    """Launch a single diagnostic worker session to find out why worker_counts() failed to scan/parse.
+    """Launch a single diagnostic worker session to find out why waiting_count() failed to scan/parse.
 
-    A failed scan means the worker-buffer throttle can't see how many background workers are running or
-    waiting, so the dispatch pass fail-CLOSES (holds every needs-you item) instead of dispatching
-    unbounded. This session is Russell's visible signal that it happened, and a chance to
+    A failed scan means the dispatch pass can't see how many sessions are waiting for Russell, so it
+    fail-CLOSES (holds every needs-you item) instead of dispatching unbounded. This session is Russell's visible signal that it happened, and a chance to
     find and fix the real cause rather than it recurring silently every pass.
     """
     body = (
         "You are a drainer diagnostic worker. Read `~/.claude/CLAUDE.md` first.\n\n"
-        "The drainer poller's `worker_counts()` (sessions.py, drainer plugin scripts/) just failed to "
-        "run or parse its `claude agents --json` scan. That scan feeds the worker-buffer throttle "
-        "(DRAINER_TARGET_REVIEWABLE / DRAINER_MAX_CONCURRENT), so a failed scan means dispatch was held "
+        "The drainer poller's `waiting_count()` (sessions.py, drainer plugin scripts/) just failed to "
+        "run or parse its `claude agents --json` scan. That scan counts the sessions waiting for "
+        "Russell against DRAINER_TARGET_REVIEWABLE, so a failed scan means dispatch was held "
         "back entirely on that pass rather than risking an unbounded burst.\n\n"
         "Diagnose why the scan failed: run the scan yourself the way `list_agents` in session-mgr's "
         "`bg_session.py` does, once per account with the command and environment it builds, and see "

@@ -354,7 +354,7 @@ def _parse(spec, marked, lenient=False):
         if use.separate and re.match(r'--?[A-Za-z0-9]', use.value):
             shadow = Call()
             table = _Table(spec, owner if owner is not spec else {'options': spec.get('global_options', {})})
-            if not lenient and table.options.get(use.value, {}).get('role') == 'writes':
+            if not lenient and any(form.get('role') == 'writes' for form in _forms(table.options.get(use.value, {}))):
                 raise _Stop('prompt', f'{use.name} takes {use.value} as its value here, but the program may '
                             'read it as the option that writes a file')
             _read_options(spec, table, [use.value], 0, False, shadow, owner, lenient=True)

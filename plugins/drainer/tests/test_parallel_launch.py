@@ -113,7 +113,7 @@ def setup(entries, target=5):
     outcome.clear()
     running[:] = [0, 0]
     delay[0] = 0.0
-    cfg = {"runtime_dir": rt_, "target_reviewable": target, "max_concurrent": 40, "worker_model": "sonnet",
+    cfg = {"runtime_dir": rt_, "target_reviewable": target, "max_launches": target, "worker_model": "sonnet",
            "worker_model_complex": "opus", "local_dir": rt_}
     return rt_, cfg
 
@@ -234,8 +234,8 @@ log = []
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), log=log.append)
 check("one line", len(log), 1)
 line = log[0] if log else ""
-for part in ("2 slot(s) open", "launched 1 worker(s)", "1 failed", "held 1:", "1 no slot",
-             "buffer 0/2 waiting, 0/40 total"):
+for part in ("launched 1 worker(s)", "1 failed", "held 1:", "1 enough waiting for Russell",
+             "0/2 waiting for Russell", "GB free"):
     check(f"says {part!r}", part in line, True)
 rt, cfg = setup([item("h1", None, "zed"), item("h2", None, "zed")], target=0)
 log = []
@@ -279,6 +279,8 @@ poller.launching.spawn_worker = gated_spawn
 try:
     rt, cfg = setup([item("slow", "sheet|s", "uma", received=LEAD), item("s2", "sheet|s", "uma2"),
                      item("quick", None, "val")], target=2)
+    poller.computers._save_readings(rt, [(poller.datetime.now(poller.timezone.utc) - poller.timedelta(minutes=5), 0, 0)])
+    measured = poller.computers.load(rt)["cpu"] is not None
     t0 = time.monotonic()
     poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
     check("the pass returned without waiting for the slow launch", time.monotonic() - t0 < 5, True)
@@ -287,16 +289,34 @@ try:
     check("the slow one is recorded in flight with its batch",
           (list(holds["inflight"]), holds["inflight"].get("slow", {}).get("items")), (["slow"], ["slow", "s2"]))
 
-    # The next pass: the slow launch's items wait, its correspondent and conversation stay held, and it
-    # takes a slot, so of two new items for a target of two only one launches. (The quick worker has
-    # started, and a started worker is busy, not waiting, so it takes no slot from the target.)
+    # The next pass: the slow launch's items wait, its correspondent and conversation stay held, and
+    # nothing more opens here until it finishes.
     for e in [item("uma-again", None, "uma"), item("conv-again", "sheet|s", "wes"),
               item("n1", None, "xia", received=LEAD), item("n2", None, "yul")]:
         pending.put(rt, e)
     launched.clear()
+    del cfg["max_launches"]
+    poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
+    check("a launch here started the CPU average over, so this computer has no room",
+          (measured, poller.computers.load(rt)["cpu"], launched), (True, None, []))
+    real_load, poller.computers.load = poller.computers.load, lambda rt: {
+        "cpu": 1, "free_physical_gb": 16, "free_commit_gb": 16}
+    poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
+    check("and it has none while the launch runs, whatever the CPU reads", launched, [])
+    still_running, poller._IN_FLIGHT[:] = poller._IN_FLIGHT[:], []
+    rt2, cfg2 = setup([item("alone", None, "zed")])
+    del cfg2["max_launches"]
+    poller._write_holds(rt2, lambda h, now: h["inflight"].update(
+        dead={"items": ["dead"], "corrs": [], "slot": "needs", "since": now.isoformat()}))
+    poller.dispatch_pass(cfg2, prov, rt2, rt2, pending.load_all(rt2), leave_running=True)
+    check("a record a dead keeper left doesn't close this computer", [e[0] for e in launched], ["alone"])
+    launched.clear()
+    poller._IN_FLIGHT[:] = still_running
+    poller.computers.load = real_load
+    cfg["max_launches"] = 1
     log = []
     poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True, log=log.append)
-    check("one new worker, for the one slot left", [e[0] for e in launched], ["n1"])
+    check("a new worker opens beside it", [e[0] for e in launched], ["n1"])
     check("the slow launch's items, correspondent and conversation all wait",
           ids(pending.load_all(rt)), ["conv-again", "n2", "s2", "slow", "uma-again"])
     check("the summary counts the held launch", "2 launch still running" in (log[0] if log else ""), True)
@@ -316,18 +336,11 @@ try:
     check("a running launch's record is restamped, not lapsed",
           list(poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]), ["slow"])
 
-    # Once the scan lists the slow launch's session by name, its slot counts once, from the scan.
-    slow_title = poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]["slow"]["title"]
-    real_agents = sessions.all_agents
-    sessions.all_agents = lambda rt: [{"name": slow_title, "pid": 1, "sessionId": "g-slow", "status": "busy"}]
+    cfg["max_launches"] = 2
     pending.put(rt, item("n3", None, "zak"))
     launched.clear()
     t0 = time.monotonic()
-    try:
-        poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
-    finally:
-        sessions.all_agents = real_agents
-    check("a listed launch takes no second slot", sorted(e[0] for e in launched), ["n2", "n3"])
+    poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
     check("a pass's own quick launches don't make it wait for the leftover", time.monotonic() - t0 < 5, True)
 
     # The next pass takes the returned launch over and records and counts it as one of its own.
@@ -366,7 +379,7 @@ try:
     def fake_run(runtime_dir, dispatch, feed_cmd, **k):
         dispatch()
         poller.futures_wait([f for j, f in poller._IN_FLIGHT if j.iid == "late"], timeout=5)
-        pending.put(rt, item("fresh", None, "cy"))  # waiting for a slot, so a pass over the pending list would launch it
+        pending.put(rt, item("fresh", None, "cy"))  # still pending, so a pass over the pending list would launch it
         launched.clear()
         return "ran 4.0h"
 

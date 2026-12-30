@@ -142,7 +142,7 @@ class ZoomClient:
         secret = credential(self.client_secret_env)
         if not self.client_id or not secret:
             raise ProviderError(
-                f"{self.error_prefix}: set client_id in drainer.local.md and {self.client_secret_env} "
+                f"{self.error_prefix}: set client_id in drainer-local/config.md and {self.client_secret_env} "
                 f"in the environment.", kind="config")
         auth = base64.b64encode(f"{self.client_id}:{secret}".encode()).decode()
         body = urllib.parse.urlencode(

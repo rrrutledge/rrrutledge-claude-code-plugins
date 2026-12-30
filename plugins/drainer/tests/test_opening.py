@@ -115,7 +115,7 @@ def setup(*entries):
     launched.clear()
     seen.clear()
     return {"runtime_dir": rt, "triage_model": "m", "background_config_dir": "", "worker_model": "sonnet",
-            "worker_model_complex": "opus", "local_dir": rt, "target_reviewable": 9, "max_concurrent": 18,
+            "worker_model_complex": "opus", "local_dir": rt, "target_reviewable": 9, "max_launches": 9,
             "digest_model": "m"}
 
 
@@ -360,6 +360,7 @@ poller.ensure_main_worktree = lambda repo: repo
 poller.read_config = lambda repo, runtime_root=None: cfg
 poller.load_providers = lambda c, health: [Cards("trello")]
 poller.sweep_lock_leftovers = lambda: 0
+poller.computers.load = lambda rt: {"cpu": 1, "free_physical_gb": 16, "free_commit_gb": 16}
 reconcile.reconcile_unhandled = reconcile.close_finished_workers = lambda *a, **k: 0
 
 

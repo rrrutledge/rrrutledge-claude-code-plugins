@@ -26,6 +26,7 @@ from .paths import (
     path_under, session_wrote_these_bytes, system_temp_roots,
 )
 from .process_prompt import _claude_dir
+from .rules import names_protocol, value_paths_ok
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
 
@@ -1069,7 +1070,6 @@ def _ssh_ok(args):
 _SETX_NAME = r"[A-Za-z0-9][A-Za-z0-9 ()._:@&'-]{0,63}"
 _SETX_TUNING_VARIABLES = {
     'DRAINER_TARGET_REVIEWABLE': r'[0-9]{1,2}',
-    'DRAINER_MAX_CONCURRENT': r'[0-9]{1,2}',
     'DRAINER_SELF_NAME': _SETX_NAME,
     'DRAINER_TEAMS_WATCHED_TEAM_ID': _SETX_NAME,
     'DRAINER_TEAMS_WATCHED_TEAM_NAME': _SETX_NAME,
@@ -1282,7 +1282,25 @@ def _icacls_ok(args):
     return _icacls_locks_to_self(args) and _leads_command('icacls', args, r'/(inheritance|grant)')
 
 
+# ----------------------------------------------------------- ffprobe ---------
+def _ffprobe_ok(args):
+    """Read any media file. `-o` writes its report into the write areas. An
+    option or filter graph read from a file (`-/opt`, `-graph_file`) and the
+    options that save a capture device's settings prompt. Under `-f lavfi` the input is a filter graph,
+    which can name an output file, so every path in the words must pass
+    (rules.value_paths_ok)."""
+    for i, arg in enumerate(args):
+        name = arg.split(':', 1)[0]  # ffprobe reads `-o:v` as `-o`
+        if arg.startswith('-/') or name in ('-graph_file', '-audio_device_save', '-video_device_save'):
+            return False
+        output = ''.join(args[i + 1:i + 2])
+        if name == '-o' and (names_protocol(output) or not _writable(output)):
+            return False
+    return not any(arg.lower() == 'lavfi' for arg in args) or all(map(value_paths_ok, args))
+
+
 CHECKERS = {
+    'ffprobe': _ffprobe_ok,
     'icacls': _icacls_ok,
     'ssh-keygen': _ssh_keygen_ok,
     'onedrive': _onedrive_ok,

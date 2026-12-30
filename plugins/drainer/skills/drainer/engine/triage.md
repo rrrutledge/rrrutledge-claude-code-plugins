@@ -71,7 +71,7 @@ Whether a sign-in exists doesn't decide it here.
     When it's genuinely unclear whether the note asks for an action, lean **needs-you** (the standing "unsure → act" tie-breaker below): a false needs-you costs one worker session, a false fyi leaves a directive sitting untouched until the digest.
 - **Russell wrote it to an unknown address** - the payload flags this as `ownMail: true` and lists the To and Cc addresses in `recipients`.
   Judge from the content and the recipients which of two things it is:
-  - **a note or task for himself**, sent to an address of his that `own_addresses` in `drainer.local.md` doesn't name yet: treat it exactly as the self-email above.
+  - **a note or task for himself**, sent to an address of his that `own_addresses` in `drainer-local/config.md` doesn't name yet: treat it exactly as the self-email above.
     A bare screenshot, photo, or link with no greeting is this case.
   - **mail to other people** that landed back in his inbox: judge it by what it still leaves him or the pod to do.
     His words are already sent, so it owes no reply from him.

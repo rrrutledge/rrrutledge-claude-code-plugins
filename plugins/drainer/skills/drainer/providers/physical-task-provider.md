@@ -27,7 +27,7 @@ The event's own duration (end minus start, while still queued) is Russell's own 
 Outlook's recurrence engine expands every date the pattern ever produced between its start and today, so a daily or weekly task left unstarted for a while genuinely has several individually-queued occurrences sitting in Graph - but Russell only ever sees ONE drainable item for it (`enumerate` collapses them to the most recent queued occurrence, see the adapter), and starting it catches the backlog up rather than requiring one CLEAR per missed occurrence (see CLEAR).
 
 **The second gate, unique to this source:** even once a task is queued, the adapter's `enumerate` only returns it when a live free gap of at least that duration **plus a buffer** currently exists before Russell's next REAL commitment (any non-all-day event on any of his editable calendars, whether solo or not, organized by him or not - except an event on the Physical Tasks calendar itself, which the gap check always excludes, since that calendar is the to-do queue, not a commitment).
-The buffer covers the lag between the gap being detected and Russell actually opening the session - waiting on worker budget, or just being deep in a different one when this one pops - so a task's own duration alone isn't the bar; duration + buffer is.
+The buffer covers the lag between the gap being detected and Russell actually opening the session - waiting for room, or just being deep in a different one when this one pops - so a task's own duration alone isn't the bar; duration + buffer is.
 That gap is recomputed fresh every poll cycle, so a task becomes eligible the moment enough room opens up and simply waits, unenumerated, until then.
 
 **An opt-in third gate: the time of day.**
@@ -48,7 +48,7 @@ A held task waits on the pending list for a later dispatch pass; one still waiti
 Every task is estimated at about an hour, even one that might genuinely take two or three, since Russell can always make an hour of progress on it and doesn't need to wait for a rarer multi-hour gap.
 That's *why* `lookahead_hours` defaults short (see Config): the gap check never needs to see further ahead than the longest task plus its buffer.
 
-## Config (`.claude/drainer.local.md` → `providers.physical-task`)
+## Config (`drainer-local/config.md` → `providers.physical-task`)
 - `calendar` - the dedicated calendar's name (default `Physical Tasks`).
 - `lookahead_hours` - how far ahead the gap check looks for the next real commitment (default `2`).
   Kept short on purpose (see "The model" above) - raise it only if a task genuinely needs more than about an hour plus its buffer, which shouldn't normally happen.

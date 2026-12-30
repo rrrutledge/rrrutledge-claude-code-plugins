@@ -100,7 +100,7 @@ class Provider(ProviderBase):
         return path
 
     def configure(self, cfg):
-        """`providers.slack` in drainer.local.md: `skip_posts`, a list of `<user id>:<text prefix>`
+        """`providers.slack` in drainer-local/config.md: `skip_posts`, a list of `<user id>:<text prefix>`
         entries whose unread messages never become items."""
         entries = self._list_knob(self._config_block(cfg.get("repo")), "skip_posts")
         bad = [e for e in entries if not all(e.partition(":")[::2])]
