@@ -222,9 +222,11 @@ def strip_command_prefixes(words):
     return words
 
 
-def _is_checked_node_path_export(words):
-    """True for `export NODE_PATH=<one folder>`, full or relative to the
-    folder the command runs in, where paths.is_node_path_folder passes it."""
+def is_checked_export(segment):
+    """True for an `export` of a code-loading variable whose value passes a
+    check: `export NODE_PATH=<one folder>`, full or relative to the folder the
+    command runs in, where paths.is_node_path_folder passes it."""
+    words = strip_command_prefixes(segment.split())
     if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
         return False
     value = bash_words(words[1].partition('=')[2])
@@ -252,9 +254,8 @@ def _is_cd_to_cwd(segment):
 
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
-    for the segments after it. `export NODE_PATH=<folder whose scripts run
-    unread>` doesn't count (_is_checked_node_path_export), and neither
-    does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
+    for the segments after it. A checked `export` doesn't count
+    (is_checked_export), and neither does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
     no variable that loads code (OLDPWD is already treated as unknown), so a
     later python or node segment can still be read."""
     words = strip_command_prefixes(segment.split())
@@ -262,7 +263,7 @@ def sets_variables(segment):
         return False
     if _is_cd_to_cwd(segment):
         return False
-    if _is_checked_node_path_export(words):
+    if is_checked_export(segment):
         return False
     word = first_word(' '.join(words))
     if word == 'printf':

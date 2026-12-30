@@ -8,8 +8,8 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    HOME_FOLDER_VARIABLES, is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
-    is_one_trusted_folder, is_trusted_location_program, local_script_path,
+    HOME_FOLDER_VARIABLES, is_admin_only_program, is_admin_or_inherited_folder, is_full_local_path, is_node_path_folder,
+    is_null_device, is_one_trusted_folder, is_trusted_location_program, local_script_path,
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
@@ -199,16 +199,22 @@ def per_user_paths():
     return [os.path.join(os.path.expanduser('~'), program) for program in PER_USER_PROGRAMS]
 
 
-def _is_per_user_program(seg):
-    """True when the program `seg` starts with is the full path of a
-    PER_USER_PROGRAMS file once bash expands it, so `~` and `$HOME` count where
-    bash would read them as the home folder."""
+def _expanded_program(seg):
+    """The local path of the program `seg` starts with, when it is a full path
+    once bash expands it, so `~` and `$HOME` count where bash would read them
+    as the home folder; else None."""
     body = split_leading_assignments(strip_redirections(seg) or '')[1]
     start, end = next(raw_words(body), (0, 0))
     program = bash_words(body[start:end])
     if not program or not is_full_local_path(program[0]):
-        return False
-    local = local_script_path(program[0])
+        return None
+    return local_script_path(program[0])
+
+
+def _is_per_user_program(seg):
+    """True when the program `seg` starts with (_expanded_program) is a
+    PER_USER_PROGRAMS file."""
+    local = _expanded_program(seg)
     return local is not None and os.path.normcase(local) in {
         os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
@@ -297,15 +303,11 @@ def _is_trusted_value_folder(folder):
 
 
 def _is_path_entry(folder):
-    """True for a PATH entry that is admin-only (is_admin_only_program), or is
-    a full path with no `~` or `%` that the session's PATH already names or
-    that sits in a trusted location. An empty entry, which means the working
+    """True for a PATH entry that is admin-only or already on the session's PATH
+    (is_admin_or_inherited_folder), or is a full path with no `~` or `%` that
+    sits in a trusted location. An empty entry, which means the working
     directory, fails, as does a variable or a relative folder."""
-    if is_admin_only_program(folder.rstrip('/') + '/x'):
-        return True
-    if re.search(r'[~%]', folder) or not is_full_local_path(folder):
-        return False
-    return is_on_inherited_path(folder) or _is_trusted_value_folder(folder)
+    return is_admin_or_inherited_folder(folder) or ('%' not in folder and _is_trusted_value_folder(folder))
 
 
 def is_checked_folder_assignment(word):
