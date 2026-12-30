@@ -211,9 +211,14 @@ def _program_word(seg):
 
 def _is_per_user_program(seg):
     """True when the program `seg` starts with (_program_word) is a
-    PER_USER_PROGRAMS file, named by its full path."""
+    PER_USER_PROGRAMS file, named by its full path. A command that arrives over
+    ssh starts in the home folder, so there it may also be named from that
+    folder. `find -execdir`, which would run such a name from another folder,
+    prompts for it anyway, since none of these programs may take unseen
+    arguments (is_run_trusted)."""
     word = _program_word(seg)
-    local = local_script_path(word) if word and is_full_local_path(word) else None
+    named = word and (is_full_local_path(word) or (over_ssh() and re.search(r'[/\\]', word)))
+    local = local_script_path(word) if named else None
     return local is not None and os.path.normcase(local) in {
         os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 

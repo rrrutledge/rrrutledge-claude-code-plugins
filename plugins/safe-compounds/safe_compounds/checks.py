@@ -13,13 +13,11 @@ it reads.
 import functools
 import os
 import re
-import shlex
 import subprocess
 
 from .paths import (
     is_in_git_work_tree, is_in_temp_location, is_in_trusted_location, is_path_within_cwd, on_another_computer,
 )
-from .scripts import record_block_reason
 
 # Branches a remote delete never takes without a prompt, whatever the remote
 # says is its default.
@@ -111,22 +109,6 @@ def delete_targets(call):
     return words[0], [w.removeprefix('refs/heads/') for w in words[1:]]
 
 
-# Where git looks for the ref a short name means (`ref_rev_parse_rules`).
-_REF_NAME_RULES = ('{}', 'refs/{}', 'refs/tags/{}', 'refs/heads/{}', 'refs/remotes/{}', 'refs/remotes/{}/HEAD')
-
-
-def _absent_message(git, remote, names, absent):
-    """The block for a delete naming refs `remote` does not have. `git` starts
-    each command it suggests, any `-C` included."""
-    listed = ', '.join(f'`{name}`' for name in absent)
-    left = ', '.join(f'`{name}`' for name in names if name not in absent)
-    then = (f' Then delete only {left}, with its own `{git} push {remote} --delete` call.' if left
-            else ' There is nothing left to delete.')
-    return (f'BLOCKED: `{remote}` has no branch or tag {listed}, so there is nothing to delete by that name. '
-            f'Run `{git} fetch --prune {remote}` as its own call to clear stale remote-tracking branches '
-            f'(`{git} ls-remote --heads --tags {remote}` shows what is there).{then}')
-
-
 def remote_branch_held(call):
     """A remote branch delete (`git push <remote> --delete <branch>...`)
     passes when every branch it names is unprotected, isn't the remote's
@@ -137,15 +119,14 @@ def remote_branch_held(call):
     `user.email` as author (a branch renamed or rewritten since the push still
     qualifies, since its work lives on under the new name).
     A pull request's head ref (`refs/pull/<n>/head`, which GitHub keeps for
-    closed and merged pull requests too) holds a tip as well.
-    A delete naming a ref the remote does not have records a block, which the
-    hook gives in place of the prompt: there is nothing there to delete. A name
-    deleted by `gh api` or `glab api` prompts: that call names a
-    repository on the host, not a remote this folder can list."""
+    closed and merged pull requests too) holds a tip as well."""
     targets = delete_targets(call)
     if targets is None:
         return False, 'a delete names its remote and at least one branch'
     remote, branches = targets
+    protected = PROTECTED_BRANCHES.intersection(branches)
+    if protected:
+        return False, f'{sorted(protected)[0]} is a protected branch'
     folder = call.folder()
     if not os.path.isdir(folder):
         return False, f'{folder} is not a folder'
@@ -155,17 +136,6 @@ def remote_branch_held(call):
     if listed is None:
         return False, f'the branches of {remote} could not be read'
     default, refs = listed
-    # A non-ASCII name may be decoded unlike the listing, so it is never called absent.
-    absent = [b for b in branches if b.isascii() and not any(rule.format(b) in refs for rule in _REF_NAME_RULES)]
-    # git reads `tag <name>` as one ref, which the names here split in two.
-    if absent and 'tag' not in branches:
-        # Quoted, a `~` stays literal, so it is expanded first.
-        git = ' '.join(['git', *(f'-C {shlex.quote(os.path.expanduser(c))}' for c in call.chdirs if c)])
-        record_block_reason(_absent_message(git, remote, branches, absent))
-        return False, f'{remote} has no branch or tag {absent[0]}'
-    protected = PROTECTED_BRANCHES.intersection(branches)
-    if protected:
-        return False, f'{sorted(protected)[0]} is a protected branch'
     if default is None:
         return False, f'{remote} does not say which branch is its default'
     pull_commits = {c for r, c in refs.items() if r.startswith('refs/pull/') and r.endswith('/head')}
