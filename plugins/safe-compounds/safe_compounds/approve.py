@@ -530,11 +530,48 @@ def _takes_reversible_args(run):
     return run.tokens[:2] if bare else None
 
 
+HARMLESS_VARIABLES = frozenset({'TZ', 'LANG', 'NO_COLOR', 'FORCE_COLOR'})
+# Characters bash hands over as written inside an assignment, so a value of these
+# can't split into another command. `%` stays out: ffmpeg expands it in a report
+# path, so the file written could differ from the one judged.
+PLAIN_VALUE = re.compile(r'[\w@+=:,./-]*')
+
+
+def _is_report_setting(value):
+    """True for an FFREPORT value made of `level=N` and `file=<path>` parts whose
+    paths the session may write, as `ffprobe -o` requires. ffmpeg and ffprobe
+    replace that file with their log; with no `file=` the log lands in the
+    working folder."""
+    for part in value.split(':'):
+        key, _, setting = part.partition('=')
+        if key == 'file':
+            if not program_forms._writable(setting):
+                return False
+        elif key != 'level' or not setting.isdigit():
+            return False
+    return True
+
+
+def is_harmless_setting(word):
+    """True for an assignment that changes neither which code runs nor what a
+    program may write: a name in HARMLESS_VARIABLES, an LC_ name, or an
+    FFREPORT that passes _is_report_setting. The value must be a PLAIN_VALUE."""
+    name, _, value = word.partition('=')
+    if not PLAIN_VALUE.fullmatch(value):
+        return False
+    if name == 'FFREPORT':
+        return _is_report_setting(value)
+    return name in HARMLESS_VARIABLES or bool(re.fullmatch(r'LC_[A-Z]+', name))
+
+
 def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
-    whole-command block checks. A command given a variable prompts, as a
-    variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
-    LD_PRELOAD can each run another program), except a python or node script
+    whole-command block checks. A harmless variable (is_harmless_setting) is
+    set aside and the command judged without it, unless the run takes arguments
+    the hook can't see, since `xargs -I` input can rewrite an assignment. A
+    command given any other variable prompts, as a variable set before a plain
+    command is blocked (PATH, GIT_SSH_COMMAND and LD_PRELOAD can each run
+    another program), except a python or node script
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
@@ -567,8 +604,9 @@ def is_run_trusted(run, trusted, words):
     expanded value, which would reach the debug log and the AI script check.
     An `ssh` run is judged on its words, each one quoted. Any other run is
     judged on its rebuilt text (`wrappers.join`)."""
+    env_set = [w for w in run.env_set if run.appended or not is_harmless_setting(w)]
     if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
-        if run.env_set:
+        if env_set:
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
@@ -593,9 +631,9 @@ def is_run_trusted(run, trusted, words):
         text = wrappers.join(run.tokens)
     if enforce_bash(text):
         return False
-    names = [word.partition('=')[0] for word in run.env_set
+    names = [word.partition('=')[0] for word in env_set
              if not is_checked_folder_assignment(word) and not is_switch_off_setting(*word.split('=', 1))]
-    if run.env_set and not (
+    if env_set and not (
             sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
     if run.appended:
