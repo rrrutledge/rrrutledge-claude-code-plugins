@@ -830,7 +830,7 @@ def main():
               f"{buf}; this computer: {load_text(load)}")
         work_modes, held_by_mode = opening.modes_on(), {}
         for it in auto + needs:
-            it["_modeVerdicts"] = pending.mode_verdicts(cfg["runtime_dir"], it)
+            it["_verdicts"] = pending.verdicts(cfg["runtime_dir"], it)
             if why := opening.held_by(it, work_modes):
                 held_by_mode[it["_source"], it["_id"]] = (it, why)
         if held_by_mode:
