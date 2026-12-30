@@ -51,8 +51,8 @@ the file named by its full path here.
 
 In step 1 this computer's PATH also stands for the other computer's. So step 1
 passes one call that prompts when run on this computer: a python in a folder on
-PATH, named by its full path or one from the home folder, is judged as `python`
-(approve._is_path_program_over_ssh).
+PATH or in the per-user Python folder, named by its full path or one from the
+home folder, is judged as `python` (approve._is_path_program_over_ssh).
 An exported PATH is checked against PATH here too (shell.is_checked_export), and
 an account's config folder is looked for in the home folder here
 (paths.is_home_config_dir).
@@ -70,7 +70,7 @@ from . import ai, scripts, wrappers
 from .cloud import _program
 from .config import get_config
 from .log import log_debug
-from .paths import is_full_local_path, local_script_path
+from .paths import PER_USER_PYTHON_FOLDER, is_full_local_path, local_script_path
 from .session_mgr import PLUGIN_DIR
 from .shell import bash_words, split_options, split_segments, strip_redirections
 
@@ -82,7 +82,7 @@ _PYTHONS = ('python', 'python3', 'py')
 _PIPE_FORM = '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own'
 _CHILD_TIMEOUT = 50
 # How ship-plugin's ship.py finds python on another computer (its REMOTE_PYTHON).
-_PYTHON_THERE = 'PATH="$HOME/AppData/Local/Python/bin:$PATH"; "$(command -v python || command -v python3)"'
+_PYTHON_THERE = f'PATH="$HOME/{PER_USER_PYTHON_FOLDER}:$PATH"; "$(command -v python || command -v python3)"'
 # In the marketplace checkout, whose path has no version in it; relative, since ssh starts in the home folder.
 _ANSWER_THERE = '.claude/plugins/marketplaces/rrrutledge-claude-code-plugins/plugins/safe-compounds/answer.py'
 

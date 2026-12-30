@@ -65,6 +65,7 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'{BOX} "~/.local/bin/claude.exe agents --json"',
     f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
     f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe auth status"',
+    f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe stop 1a2b3c4d"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
@@ -119,6 +120,35 @@ def test_a_trailing_slash_keeps_the_name_of_the_folder(run, command, tmp_path):
     except OSError:
         pytest.skip('this account may not create links')
     assert run(command)[0] != 'ALLOW'
+
+
+@pytest.mark.parametrize('dest', ['box:{HOME}/.claude/safe-compounds-config.json', 'box:.claude/safe-compounds-config.json',
+                                  'box:.claude/'])
+def test_scp_of_the_hooks_config(run, dest, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    (tmp_path / 'work' / '.tmp' / 'safe-compounds-config.json').write_text('{}\n')
+    assert run(f'{SCP} .tmp/safe-compounds-config.json {dest}')[0] == 'ALLOW'
+
+
+def test_cp_into_the_folder_of_the_hooks_config(run, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    assert run('cp -p .tmp/safe-compounds-config.json ~/.claude/')[0] == 'ALLOW'
+
+
+def test_cp_onto_a_linked_config(run, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    real = tmp_path / 'plain' / 'synced.json'
+    real.write_text('{}\n')
+    try:
+        os.symlink(real, tmp_path / 'home' / '.claude' / 'safe-compounds-config.json')
+    except OSError:
+        pytest.skip('this account may not create links')
+    assert run('cp .tmp/note.md ~/.claude/safe-compounds-config.json')[0] == 'ALLOW'
+
+
+def test_an_scp_of_a_drive_letter_file_names_the_form_that_works(run):
+    decision, out = run(f"{SCP} 'C:\\work\\a.txt' box:.tmp/")
+    assert decision == 'BLOCK' and '/c/work/a.txt' in out
 
 
 def test_a_block_of_the_cp_here_gives_its_reason(run):
@@ -385,6 +415,28 @@ def test_a_folder_on_path_here_counts_there(on_path, command):
     '{HOME}/py/bin/python.exe .tmp/job.py',
 ])
 def test_a_folder_off_path_or_a_local_full_path_prompts(on_path, command):
+    assert on_path(command)[0] == 'PROMPT'
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "AppData/Local/Python/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{FED} "{{HOME}}/AppData/Local/Python/bin/python.exe -"',
+    f'{FED} "AppData/Local/Python/bin/python.exe -"',
+])
+def test_the_per_user_python_counts_there_off_path(on_path, command):
+    assert on_path(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/pip.exe list"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/../bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/python.exe {{PLAIN}}/job.py"',
+    # On this computer the folder has to be on PATH.
+    '{HOME}/AppData/Local/Python/bin/python.exe .tmp/job.py',
+])
+def test_only_the_per_user_python_itself_counts_off_path(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
 
 

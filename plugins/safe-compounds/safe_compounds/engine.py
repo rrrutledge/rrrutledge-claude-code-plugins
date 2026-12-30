@@ -79,9 +79,13 @@ The roles:
                        them differently
     new_repo           the value, a folder the call makes a repo in, must sit
                        in the working directory or a trusted location; with
-                       `dev_checkout`, it may also be the checkout folder of
-                       the repo the first positional names
-                       (paths.is_dev_checkout); with `new_worktree`, it is
+                       `dev_checkout`, a GitHub repo the first positional
+                       names may also go in its checkout folder
+                       (paths.is_clone_in_place), and a refused one blocks
+                       with `message`, which names that folder, unless
+                       a clone there would be refused too, the clone is bare,
+                       or the call runs on another computer; with
+                       `new_worktree`, it is
                        noted as a worktree the session made
                        (paths.note_new_worktree), and a refused one blocks
                        with `message`, which sends it to `.claude/worktrees`,
@@ -121,7 +125,9 @@ Where a call lands, in this order:
   unlisted word where a subcommand with nested ones and no positionals
   expects its nested subcommand.
 - A role that refuses prompts.
-- A live check runs, and the call is approved if it passes.
+- A live check runs, and the call is approved if it passes. A check that finds
+  the call would fail as written records a block, which the hook gives in place
+  of the prompt.
 
 A value read from the next word that itself starts with `-` is also read as
 options in its place, and each listed option that reading finds is judged
@@ -140,8 +146,8 @@ from . import checks
 from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
-from .paths import (convert_msys_path_to_windows, from_folder, is_dev_checkout, is_in_trusted_location,
-                    is_path_within_cwd, is_under_claude_worktrees, note_new_worktree, on_another_computer)
+from .paths import (convert_msys_path_to_windows, dev_checkout, from_folder, is_clone_in_place, is_dev_checkout,
+                    is_in_trusted_location, is_under_claude_worktrees, note_new_worktree, on_another_computer)
 from .shell import BRACE_LIST, EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -424,13 +430,19 @@ def _judge_form(spec, form, value, call, pending, kind):
             raise _Stop('prompt', f'{value} is outside where a command may write. {why}'.strip())
     elif role == 'new_repo':
         if value is not None:
+            words = call.positional_words()
+            bare = any(use.name in ('--bare', '--mirror') for use, _ in call.uses)   # no checkout
+            source = words[0] if form.get('dev_checkout') and words and not bare else ''
+            checkout = dev_checkout(source)
+            if checkout and len(words) == 1:
+                value = os.path.basename(checkout)   # the folder git makes when the call names none
             path = call.located(value)
-            if not (is_path_within_cwd(path) or is_in_trusted_location(path)
-                    or (form.get('dev_checkout') and len(call.positional_words()) > 1
-                        and is_dev_checkout(path, call.positional_words()[0]))):
+            if not (is_clone_in_place(path, source) or is_in_trusted_location(path)):
                 # A repo on another computer can't be read here, so that computer's hook blocks it.
                 if form.get('new_worktree') and not (on_another_computer() or is_under_claude_worktrees(path)):
                     raise _Stop('block', form['message'].format(value=value))
+                if checkout and is_dev_checkout(checkout, source) and not on_another_computer():
+                    raise _Stop('block', form['message'].format(checkout=checkout))
                 raise _Stop('prompt', f'{value} would make a repo outside the working directory and the '
                             'trusted locations')
             if form.get('new_worktree'):

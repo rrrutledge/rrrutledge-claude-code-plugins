@@ -623,6 +623,7 @@ class TestGitEngine:
         "git clone git@github.com:octo-example/widgets.git ~/Dev/octo-example/widgets",
         "git clone ssh://git@github.com/octo-example/.github ~/Dev/octo-example/.github",
         "git -C ~/Dev clone https://github.com/octo-example/widgets octo-example/widgets",
+        "git -C ~/Dev/octo-example clone https://github.com/octo-example/widgets",
     ])
     def test_clone_into_the_repos_dev_checkout(self, tmp_path, monkeypatch, command):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
@@ -633,13 +634,49 @@ class TestGitEngine:
         "git clone https://github.com/octo-example/widgets ~/Dev/other/widgets",
         "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/other",
         "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets/deeper",
+        "git clone https://github.com/octo-example/widgets ~/Documents/widgets",
+        "git -C ~/Dev clone https://github.com/octo-example/widgets",
+        "git -C ~/Dev/octo-example/widgets clone https://github.com/octo-example/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/widgets",
+        "timeout 60 gh repo clone octo-example/widgets ~/Dev/widgets",
+        "echo hi && gh repo clone octo-example/widgets ~/Dev/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/widgets -- --depth 1",
+        "gh repo clone octo-example/widgets -- ~/Dev/widgets --depth 1",
+    ])
+    def test_a_misplaced_clone_blocks_with_its_own_folder(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert "`~/Dev/octo-example/widgets`" in (enforce_bash(command) or '')
+
+    @pytest.mark.parametrize('command', [
+        "git clone https://github.com/octo-example/widgets",
+        "gh repo clone octo-example/widgets",
+        "git clone https://github.com/octo-example/widgets widgets",
+    ])
+    def test_a_clone_made_from_dev_itself_blocks(self, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', os.path.expanduser('~/Dev'))
+        assert "`~/Dev/octo-example/widgets`" in (enforce_bash(command) or '')
+
+    @pytest.mark.parametrize('command', [
+        "git clone --mirror https://github.com/octo-example/widgets ~/backups/widgets.git",
+        "git clone --bare https://github.com/octo-example/widgets ~/backups/widgets.git",
+    ])
+    def test_a_clone_with_no_dev_checkout_is_not_blocked(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert enforce_bash(command) is None
+
+    def test_a_misplaced_clone_on_another_computer_prompts(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+        assert git_decision("git clone https://github.com/octo-example/widgets ~/Dev/widgets") == 'prompt'
+
+    @pytest.mark.parametrize('command', [
         "git clone https://example.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git clone https://github.com/octo-example/.. ~/Dev/octo-example/..",
         "git clone -c core.hooksPath=h https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git clone -u x https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git init ~/Dev/octo-example/widgets",
-        "git -C ~/Dev/octo-example/widgets clone https://github.com/octo-example/widgets",
         "git -C ~/Documents clone",
+        "git -C ~/Dev/octo-example clone --bare https://github.com/octo-example/widgets",
     ])
     def test_other_clones_into_dev_prompt(self, tmp_path, monkeypatch, command):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
@@ -655,9 +692,12 @@ class TestGitEngine:
         assert paths.is_dev_checkout('~/Dev/o/r', url)
         make_folder_link(tmp_path / 'elsewhere', home / 'Dev' / 'o' / 'r')
         assert not paths.is_dev_checkout('~/Dev/o/r', url)
+        assert git_decision(f'git clone {url} ~/Dev/o/r') == 'prompt'
 
     @pytest.mark.parametrize('command', [
         "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets -- -q",
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets -- --depth 1",
         "gh repo clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "gh repo clone octo-example/widgets .tmp/w",
         "gh repo clone octo-example/widgets",
@@ -670,7 +710,6 @@ class TestGitEngine:
 
     @pytest.mark.parametrize('command', [
         "gh repo clone octo-example/widgets ~/Documents/widgets",
-        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets -- -q",
         "gh repo clone -u origin octo-example/widgets .tmp/w -- --depth 1",
         "gh repo clone octo-example/widgets ~/Documents/widgets --help=false",
         "gh repo clone octo-example/widgets ~/Documents/widgets -h=false",
@@ -722,7 +761,7 @@ class TestGitEngine:
         assert len(listings) == 2
         checks._remote_refs.cache_clear()
 
-    def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch):
+    def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch, capsys):
         def git(repo, *args):
             subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
                             *args], check=True, capture_output=True)
@@ -783,10 +822,33 @@ class TestGitEngine:
             assert git_decision(cmd) == 'allow', cmd
         for cmd in ("git push origin --delete teammate", "git push origin --delete fetched",
                     "git push origin --delete kept fetched",
-                    "git push origin --delete no-such-branch", "git push origin --delete main",
+                    "git push origin --delete main",
                     "git push --delete origin", "git push elsewhere --delete kept",
                     "git push -qd origin teammate", "git -c a.b=c push origin --delete kept"):
             assert git_decision(cmd) == 'prompt', cmd
+
+        # A delete naming a ref the remote lacks would fail, so the hook blocks it and says which.
+        from test_process_prompt import run_hook
+
+        def hook_answer(command):
+            answer = run_hook(command, capsys) or {}
+            return answer.get('permissionDecision'), answer.get('permissionDecisionReason', '')
+
+        decision, reason = hook_answer("git push origin --delete kept no-such-branch develop")
+        assert decision == 'deny'
+        assert 'no branch or tag `no-such-branch`, `develop`,' in reason
+        assert 'delete only `kept`' in reason
+        decision, reason = hook_answer("git push origin --delete no-such-branch")
+        assert decision == 'deny' and 'nothing left to delete' in reason
+        # A tag is there under its short name, so the delete is not blocked.
+        git(work, "push", "-q", "origin", "trunky:refs/tags/v1")
+        checks._remote_refs.cache_clear()
+        assert hook_answer("git push origin --delete v1")[0] is None
+        assert hook_answer("git push origin --delete tag v1")[0] is None
+        assert hook_answer("git push origin --delete féature")[0] is None
+        # The commands the block suggests act on the same repository as the call.
+        reason = hook_answer(f"git -C '{work.as_posix()}' push origin --delete no-such-branch")[1]
+        assert f"git -C {work.as_posix()} fetch --prune origin" in reason.replace("'", "")
         assert git_decision("git push origin :kept") == 'block'
         assert git_decision("git push origin --delete kept", alone=False) == 'block'
 

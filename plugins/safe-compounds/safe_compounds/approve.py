@@ -10,7 +10,7 @@ from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
     HOME_FOLDER_VARIABLES, is_admin_only_program, is_admin_or_inherited_folder, is_file_name_runs, is_full_local_path,
     is_home_config_dir, is_node_path_folder, is_null_device, is_on_inherited_path, is_one_trusted_folder,
-    is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
+    is_per_user_python_folder, is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
@@ -63,7 +63,8 @@ READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
 # One input list can stop every session at once, which is accepted for that reason.
 # Each is approved only bare, with no word of its own after it but the `xargs -I`
 # replace string. `respawn` and `rm` stay out: input could add `--all` or
-# `--discard-unpushed`.
+# `--discard-unpushed`. A `stop` or `kill` that names its session id may also run
+# under another of the user's account folders (is_harmless_setting).
 REVERSIBLE_FOR_UNSEEN_ARGS = (('claude', 'stop'), ('claude', 'kill'))
 
 
@@ -222,11 +223,12 @@ def _is_path_program_over_ssh(seg):
     """True for a command that arrives over ssh (paths.over_ssh) whose program,
     given by a path (_program_word), is judged by its name:
 
-    - a python in a folder PATH names, by its full path or one relative to the
-      folder the command runs in, the home folder ssh starts in. When the
-      command is judged for another computer, this computer's PATH stands for
-      the other's, just as the folder rules let this computer's disk stand for
-      the other's (ssh_hosts.py).
+    - a python in a folder PATH names, or in the per-user Python folder whether
+      or not PATH names it, by its full path or one relative to the folder the
+      command runs in, the home folder ssh starts in. When the command is judged
+      for another computer, this computer's PATH and home folder stand for the
+      other's, just as the folder rules let this computer's disk stand for the
+      other's (ssh_hosts.py).
     - on the computer that runs it, any program that is the file its bare name
       runs there, by its full path. A relative one prompts: `find -execdir`
       would run it from another folder, and it passes the reads that may run
@@ -240,7 +242,8 @@ def _is_path_program_over_ssh(seg):
     if local is None or not is_full_local_path(local):
         return False
     name = os.path.basename(local).removesuffix('.exe')
-    if name in ('python', 'python3', 'py') and is_on_inherited_path(os.path.dirname(local)):
+    folder = os.path.dirname(local)
+    if name in ('python', 'python3', 'py') and (is_on_inherited_path(folder) or is_per_user_python_folder(folder)):
         return True
     return is_full_local_path(word) and not on_another_computer() and is_file_name_runs(name, local)
 
@@ -248,8 +251,8 @@ def _is_path_program_over_ssh(seg):
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
     folders, trusted locations (is_trusted_location_program),
-    PER_USER_PROGRAMS and, for a command that arrives over ssh, a program on PATH
-    (_is_path_program_over_ssh). The rest of the checks judge a program
+    PER_USER_PROGRAMS and, for a command that arrives over ssh, the programs
+    _is_path_program_over_ssh names. The rest of the checks judge a program
     by its file name, and a file elsewhere the user can write could carry any
     name.
 
@@ -593,13 +596,16 @@ def is_harmless_setting(word, tokens):
     program may write: a name in HARMLESS_VARIABLES, an LC_ name, or an
     FFREPORT that passes _is_report_setting. The value must be a PLAIN_VALUE.
 
-    Also true for a CLAUDE_CONFIG_DIR given to a `claude` read
-    (program_forms.is_claude_read), `tokens` being that command. A config folder
+    Also true for a CLAUDE_CONFIG_DIR given to a `claude` call that reads
+    (program_forms.is_claude_read) or stops a session
+    (REVERSIBLE_FOR_UNSEEN_ARGS), `tokens` being that command. A config folder
     can name commands Claude runs, so it must be one of the user's own account
     folders (paths.is_home_config_dir)."""
     name, _, value = word.partition('=')
     if name == 'CLAUDE_CONFIG_DIR':
-        return (bool(tokens) and _program(tokens[0]) == 'claude' and program_forms.is_claude_read(tokens[1:])
+        return (bool(tokens) and _program(tokens[0]) == 'claude'
+                and (('claude', *tokens[1:2]) in REVERSIBLE_FOR_UNSEEN_ARGS
+                     or program_forms.is_claude_read(tokens[1:]))
                 and is_home_config_dir(value))
     if not PLAIN_VALUE.fullmatch(value):
         return False

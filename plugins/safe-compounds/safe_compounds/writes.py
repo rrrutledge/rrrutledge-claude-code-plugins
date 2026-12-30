@@ -30,8 +30,8 @@ from . import ai
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
-    file_exists, final_places, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
-    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, path_under, stray_root_entry, stray_root_reason,
+    file_exists, final_places, is_in_trusted_script_dir, is_new_loose_project_file, is_own_config, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
+    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, stray_root_entry, stray_root_reason,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -198,10 +198,7 @@ def decide_write_edit(file_path):
     if places and all(re.search(r'[\\/]\.claude[\\/](skills|commands|screenshots)[\\/]', place) for place in places):
         return 'allow', None
 
-    # The hook's own machine-local config (config.py) is this plugin's file: the one file, by exact
-    # name, directly in a .claude folder in the home folder. No other file in that folder joins it.
-    # A link at that name is followed, so the file it leads to is the config. The config's path override is not read.
-    if path_under(file_path, os.path.expanduser('~/.claude/safe-compounds-config.json')):
+    if is_own_config(file_path):
         return 'allow', None
 
     if looks_like_temp_file_by_name(file_path):
