@@ -10,10 +10,11 @@ Each heading names the core section its rules extend, and a pointer to a section
 ## Follow-up nudges
 
 **Follow-up nudges** — the thread already holds the history, so nudge lean:
-- **A channel switch asks: did you see?**
-  When a follow-up moves to another channel because what you sent on the first one went unanswered, ask only whether they saw it, naming where you sent it and, in a few words, what it was about, so they can find it: "Hi Dana - did you see I emailed you about a venue I came across?"
-  The message is that question, with the usual greeting and sign-off, since the explanation, the ask, and anything newer can follow once they answer.
-  This holds over every rule in this file and the core that would add to or change that question.
+- **A channel switch asks or starts fresh.**
+  When what you sent on one channel went unanswered and you follow up on another, either ask whether they saw it or make the whole request as if for the first time.
+  **Make the request fresh when the earlier send likely never reached them and hearing they missed it would make them feel bad:** write it as a first message on the subject, under the rules for a first ask, with the earlier send left unmentioned; this holds over the follow-up bullets in this file, the repeat-nudge and receipt-check forms included.
+  **Otherwise ask whether they saw it, including when they probably saw it and are hesitating, or when you can't tell,** since the question presses little: name where you sent it and, in a few words, what it was about, so they can find it ("Hi Dana - did you see I emailed you about a venue I came across?").
+  The message is that question, with the usual greeting and sign-off, and it holds over every rule in this file and the core that would add to or change the question.
 - **Say a timeline is a fine answer.**
   A nudge or status ask on work the recipient may not have finished says, in its own short sentence, that it's OK to reply with when it will be finished, so they don't read a finished result as the only acceptable reply and the nudge presses less.
   Where a release is already due, this sentence is that release.
