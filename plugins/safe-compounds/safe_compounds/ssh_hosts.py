@@ -14,7 +14,7 @@ A call that neither step settles prompts, and so does one whose computer can't
 answer: it can't be reached, or its plugin is missing or older than this one.
 Step 2 is skipped, so the call prompts, when:
 
-- the ssh or scp call isn't the only part of the command that may change a file
+- another part of the command may change a file the other computer reads
   (note_feeds), since step 2 sees that computer's disk as it is now
 - the AI judged the command, or a script or request in it, unsafe in step 1, since asking again
   could draw a different answer
@@ -88,7 +88,8 @@ _ANSWER_THERE = '.claude/plugins/marketplaces/rrrutledge-claude-code-plugins/plu
 
 # The files the command's ssh calls are fed, or None when a feed can't be named.
 _fed_files = None
-# True when the command's one ssh or scp call is all in it that may change a file.
+# True when the command's one ssh or scp call is all in it that may change a file
+# the other computer reads (note_feeds).
 _ssh_alone = False
 
 
@@ -102,10 +103,17 @@ def _runs(program, words):
     return _program(_unwrapped(words)[0]) == program
 
 
+def _untimed(words):
+    """The words a `time` ahead of a pipeline times; any other words as given."""
+    if not words or words[0] != 'time':
+        return words
+    return words[2:] if words[1:2] == ['-p'] else words[1:]
+
+
 def _pipelines(command):
     """The pipelines of `command` in order, comments and blank parts left out,
-    each a list of the words of its segments, redirections dropped. A segment
-    bash_words can't read is None or empty."""
+    each a list of the words of its segments, redirections and a leading `time`
+    dropped. A segment bash_words can't read is None or empty."""
     boundaries = []
     split_segments(command, boundaries=boundaries)
     starts = [0] + [end for _, end, _ in boundaries]
@@ -113,7 +121,8 @@ def _pipelines(command):
     for start, end in zip(starts, ends):
         part = command[start:end].strip()
         if part and not part.startswith('#'):
-            yield [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
+            stages = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
+            yield [_untimed(stages[0]), *stages[1:]] if stages else stages
 
 
 def is_destination(word):
@@ -139,32 +148,60 @@ def scp_remote_path(word):
     return path if ok else None
 
 
+def _may_connect(words):
+    """True when a segment runs ssh or scp, itself or through a wrapper, or
+    runs something the wrapper's options hide."""
+    runs = wrappers.unwrap(words)
+    if runs is False:
+        return True
+    return any(_program(run[0]) in ('ssh', 'scp') for run in [words, *(run.tokens for run in runs or ())] if run)
+
+
 def note_feeds(command):
     """Note what feeds the ssh calls in `command`, read as it was written, since
-    the hook's rewrite opens groups. A feed has a name only when `cat <file>`
-    alone is piped into ssh, or into `timeout` running it, and every other
-    part of the command is a `sleep` or a read (approve._writes_no_file) in
-    plain words: neither changes folder nor opens a compound construct, which
-    would hide a feed. An scp may rewrite a file fed after it, so no feed has a
-    name beside one. The same reading tells whether an ssh or scp call is the
-    only part that may change a file on any computer (_ssh_alone)."""
-    from .approve import _writes_no_file
+    the hook's rewrite opens groups. A `time` ahead of a pipeline is looked
+    past (_untimed).
+
+    Feeds are named, and an ssh call can count as alone, only when every part of
+    the command is a `sleep`, an ssh or scp call, or a read
+    (approve._writes_no_file) in plain words, so none changes folder or opens a
+    compound construct, which would hide a feed. The exception is a stage that
+    ssh's output is piped to, which may be any program that runs no ssh or scp
+    (_may_connect). A script in such a stage that opens its own ssh connection
+    isn't detected; the hook judges the script like any other segment.
+
+    A feed has a name only when `cat <file>` alone is piped into ssh, or into
+    `timeout` running it. Other input leaves the feeds unnamed. So does an scp,
+    or a stage after ssh that may write a file (approve.files_written_by), since
+    that write may change what a feed sends.
+
+    The same reading tells whether an ssh or scp call is the only part that may
+    change a file the other computer reads (_ssh_alone)."""
+    from .approve import _writes_no_file, files_written_by
     global _fed_files, _ssh_alone
     _fed_files, _ssh_alone = None, False
-    files, ssh_calls, scp_calls = set(), 0, 0
+    files, after_ssh, ssh_calls, scp_calls = set(), [], 0, 0
     for pipeline in _pipelines(command):
-        if not all(words and (words[0] == 'sleep' or _writes_no_file(words) or _runs('ssh', words) or _runs('scp', words))
-                   for words in pipeline):
-            return
-        ssh_calls += sum(_runs('ssh', words) for words in pipeline)
-        scp_calls += sum(_runs('scp', words) for words in pipeline)
+        reading_ssh = False
         for position, words in enumerate(pipeline):
-            if position and _runs('ssh', words):
-                source = pipeline[0]
-                if position > 1 or len(source) != 2 or source[0] != 'cat' or source[1].startswith('-'):
+            if not words:
+                return
+            if _runs('ssh', words):
+                ssh_calls += 1
+                reading_ssh = True
+                if position:
+                    source = pipeline[0]
+                    named = position == 1 and len(source) == 2 and source[0] == 'cat' and not source[1].startswith('-')
+                    files.add(local_script_path(source[1]) if named else None)
+            elif reading_ssh:
+                if _may_connect(words):
                     return
-                files.add(local_script_path(source[1]))
-    _fed_files = None if scp_calls or None in files else files
+                after_ssh.append(shlex.join(words))
+            elif _runs('scp', words):
+                scp_calls += 1
+            elif not (words[0] == 'sleep' or _writes_no_file(words)):
+                return
+    _fed_files = None if scp_calls or None in files or files_written_by(after_ssh) != [] else files
     _ssh_alone = ssh_calls + scp_calls == 1
 
 

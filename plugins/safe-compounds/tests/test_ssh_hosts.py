@@ -66,6 +66,8 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
     f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe auth status"',
     f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe stop 1a2b3c4d"',
+    # ssh starts in the home folder, so a relative path starts there.
+    f'{BOX} ".local/bin/claude.exe agents --json"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
@@ -268,6 +270,10 @@ def test_a_copy_then_run_the_hook_approves_stays_approved(run):
     f'{BOX} "python -m platform"',
     f'{BOX} "python -m py_spy dump --pid 1"',
     f'{BOX} "tofu -chdir={{WORK}} test"',
+    # `-execdir` would run the name from another folder.
+    f'{BOX} "find . -execdir .local/bin/claude.exe agents --json \';\'"',
+    # A home-relative name passes only in the forms the full path passes in.
+    f'{BOX} ".local/bin/claude.exe purge --all --yes"',
     f'cat {{PLAIN}}/job.py | {BOX} "python -"',
     # The connection's own options stay limited.
     'ssh -A me@box "git status"',
@@ -487,9 +493,37 @@ def test_a_full_python_path_passes_when_it_is_the_python_here(tmp_path, monkeypa
     ('cat b.py & ssh box "python -"', None),
     ('cat - | ssh box "python -"', None),
     ('cat *.py | ssh box "python -"', None),
+    ('time cat a.py | ssh box "python -"', {'a.py'}),
+    ('echo x | ssh box "python job.py"', None),
+    ('cat a.py | ssh box "python -" | tee out.txt', None),
+    ('cat a.py | ssh box "python -" | python .tmp/compare.py', {'a.py'}),
+    ('cat a.py | ssh box "python -" | rm a.py', None),
 ])
 def test_only_one_plain_cat_names_a_feed(tmp_path, monkeypatch, command, files):
     from safe_compounds import ssh_hosts
     monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
     ssh_hosts.note_feeds(command)
     assert ssh_hosts._fed_files == (files if files is None else {str(tmp_path / name) for name in files})
+
+
+@pytest.mark.parametrize('command, alone', [
+    ('time timeout 55 ssh box "git status" | tail -c 100', True),
+    ('time -p ssh box "git status"', True),
+    ("time echo '{}' | timeout 55 ssh box \"python job.py\"", True),
+    ('ssh box "python job.py" | python compare.py', True),
+    ("echo '{}' | jq -c . | ssh box \"python job.py\"", True),
+    ('ssh box "python job.py" | timeout 5 python compare.py | tee out.txt', True),
+    # Another part may change a file before the other computer reads it.
+    ('python write.py; ssh box "python job.py"', False),
+    ('python make.py | ssh box "python job.py"', False),
+    ('ssh box "git status" | xargs ssh box rm', False),
+    ('ssh box "git status" | timeout 5 ssh box "rm x"', False),
+    ('ssh box "git status" | find . -exec scp {} box:x ";"', False),
+    ('ssh box "git status" | tail; rm x', False),
+    ('ssh box "git status"; ssh box "git log"', False),
+])
+def test_only_what_may_change_a_file_there_stops_the_asking(tmp_path, monkeypatch, command, alone):
+    from safe_compounds import ssh_hosts
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    ssh_hosts.note_feeds(command)
+    assert ssh_hosts._ssh_alone is alone
