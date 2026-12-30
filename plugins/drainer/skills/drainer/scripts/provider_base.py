@@ -57,6 +57,20 @@ def band_rank(it):
             it.get("_referral_band", 0))
 
 
+def config_path(repo):
+    """Where `repo`'s drainer config is."""
+    return os.path.join(repo, ".claude", "drainer.local.md")
+
+
+def config_text(repo):
+    """The text of `repo`'s drainer config, or "" when it can't be read."""
+    try:
+        with open(config_path(repo), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def spawn_silent(prompt_file, model, cwd):
     """Run a Claude worker silently: a one-shot `claude --print` call, not a session, so nothing to
     reach from the phone and no self-close needed.
@@ -1052,13 +1066,8 @@ class ProviderBase:
         drainer.local.md, or "" when there is no repo, file, or block."""
         if not repo:
             return ""
-        try:
-            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            return ""
         out, in_block = [], False
-        for line in text.splitlines():
+        for line in config_text(repo).splitlines():
             if re.match(rf"^  {re.escape(name or self.name)}\s*:\s*(?:#.*)?$", line):
                 in_block = True
                 continue

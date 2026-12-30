@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 
-from provider_base import ProviderBase, run_subprocess_bounded
+from provider_base import ProviderBase, config_text, run_subprocess_bounded
 
 # The provider adapters and docs shipped with the plugin.
 PROVIDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "providers")
@@ -65,15 +65,6 @@ def ensure_main_worktree(source_repo, worktree=DEFAULT_MAIN_WORKTREE):
         return worktree
     except (OSError, subprocess.SubprocessError):
         return source_repo
-
-
-def _read_local(repo):
-    path = os.path.join(repo, ".claude", "drainer.local.md")
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return ""
 
 
 def parse_provider_names(text):
@@ -136,7 +127,7 @@ def read_config(repo, runtime_root=None):
     seeds/, items/) - the REAL repo, passed separately so a relative `runtime_dir` stays anchored there
     and never migrates into the throwaway worktree. Defaults to `repo` when omitted (single-root callers
     and tests), preserving the original behavior."""
-    text = _read_local(repo)
+    text = config_text(repo)
     runtime_root = runtime_root or repo
 
     def scalar(key, default):
