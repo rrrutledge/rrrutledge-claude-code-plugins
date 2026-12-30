@@ -2,7 +2,7 @@
 
 The drainer runs as **the poller**: one long-running process that holds each source at **zero un-started actionable items**.
 Its feed cycle finds and judges new items, and its dispatch loop opens workers for them (see "How the poller runs" below).
-Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/dispatch.py`, `scripts/judging.py`, `scripts/launching.py`, `scripts/provider_health.py`, `scripts/sessions.py`, `scripts/reconcile.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
+Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/dispatch.py`, `scripts/capacity.py`, `scripts/launch_holds.py`, `scripts/remote_workers.py`, `scripts/judging.py`, `scripts/launching.py`, `scripts/provider_health.py`, `scripts/sessions.py`, `scripts/reconcile.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
 This doc is the *contract*: what the script does and where AI is (and isn't) used.
 Every other drainer file that describes the poller points here.
 
@@ -48,7 +48,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
   An item that opens a worker, or is handed to a live one, is recorded seen and leaves the list; a held item stays on it for the next pass.
   Every pass holds the dispatch lock (`<runtime_dir>/dispatch.lock`), so two passes never open workers from two views of the same sessions.
   A keeper pass leaves a slow launch running and goes on; the next keeper pass takes it over and, once it returns, records and counts it as one of its own.
-  Until it returns, its in-flight record holds what it claims (`run_launches` and `dispatch_pass` in `dispatch.py`).
+  Until it returns, its in-flight record holds what it claims (`run_launches` in `launch_holds.py` and `DispatchPass` in `dispatch.py`).
 - **Recycling.**
   The poller exits on age, on memory, or once a newer drainer version is installed, and the task starts a fresh one; it logs what it does to `<runtime_dir>/keeper.log` (the thresholds and the exit steps live in `scripts/keeper.py`, the version check in `run-poller.py`).
   A launch still running then is cut off, so the new keeper starts on time; its in-flight record holds its items for as long as "Hold by correspondent" says (`serve` in `run-poller.py`).
@@ -104,7 +104,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
      Auto-handle items take a pass's openings ahead of needs-you items, except while nothing waits for Russell: then needs-you items go first, so he always has something to work on.
      It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch.
      The digest reports it under "Auto-handled."
-   - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `dispatch_pass` and `run_launches` in `dispatch.py` hold the order, what each launch claims, and what a failed launch leaves pending.
+   - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `DispatchPass` in `dispatch.py` and `run_launches` in `launch_holds.py` hold the order, what each launch claims, and what a failed launch leaves pending.
    - **fyi / junk** → capture, add to the digest queue (`seen-state.js queue-add`), record seen, **then archive the source** (the provider's `clear`) so mail that Russell has effectively already dispositioned leaves his inbox at triage instead of sitting there as noise through to the digest.
      The archive runs **last**, after the item is safely queued and recorded, so a failed or absent archive never loses it: an item whose archive fails just stays in the inbox until the digest, which still clears it on review.
      A provider with a reversible-archive CLEAR overrides `clear` in its adapter (gmail, outlook-graph, and Slack via its read-cursor advance); a provider whose CLEAR isn't a plain archive (e.g. outlook-graph-junk, which never queues an item: the poller un-junks misfiled mail into the inbox and the inbox provider takes it from there) or that has no inbox returns `None` and stays in the inbox for the digest to clear.
@@ -120,13 +120,13 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 
 ## When a computer has room
 
-A new worker opens only on a computer with room, by the same test on every computer (`openings` and `place` in `dispatch.py`).
+A new worker opens only on a computer with room, by the same test on every computer (`openings` in `capacity.py` and `place` in `dispatch.py`).
 With no room anywhere, the item waits on the pending list.
 
 - **Its CPU has room**: each new worker adds `SESSION_CPU` to the computer's CPU average, and the total stays within `CPU_LIMIT_HERE` on this computer, or the lower `CPU_LIMIT_THERE` on another.
   The CPU average covers at least the last `MEASURED_OVER` (`load` in `scripts/computers.py`).
 - **Its memory has room**: each new worker counts as `SESSION_MEMORY_GB`, and `ROOM_MEMORY_GB` of physical and of commit memory stays free.
-- **Its earlier launches have started**: no launch there is unfinished, and no session there is stuck starting (`own_load`).
+- **Its earlier launches have started**: no launch there is unfinished, and no session there is stuck starting (`own_load` in `capacity.py`).
 
 So a pass opens as many workers on each computer as fit, all at once.
 Each launch starts its computer's CPU average over, so more open there only after an average that includes it.
@@ -159,6 +159,15 @@ It asks another computer over SSH to run the same drainer code at this computer'
 - **A finished worker over there** ("Close a parked worker whose item already finished") is found here and stopped there, by the same test.
 - **Digest entries queued over there** move to this computer's queue.
 - **Taking a computer out of the block** forgets it, and puts the items it held on the digest queue.
+
+## Keeping every computer's plugins current
+
+A merged plugin change reaches the workers on every computer, whichever computer shipped it.
+Each computer updates its plugins and its clone of the plugins repo in the background with `ship.py --sync-only` (ship-plugin), started by `computers.update_plugins` every `computers.UPDATE_EVERY`.
+The poller's own computer checks whether one is due on each dispatch pass, and each other listed computer when it answers a status request, so a computer that was off catches up on the first request it answers.
+
+A plugin or clone that failed to update is tried again the next time an update starts.
+Each start also reports the errors the update before it left, and this computer's drainer logs them for every computer.
 
 ## Which account an item runs on
 
@@ -259,7 +268,7 @@ If one matches, the item is left **unrecorded** on the pending list - the same p
 
 "Currently has an open item" is recomputed **every pass from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
 Two stored records cover a worker launched within the last few minutes.
-The dispatcher's own launch record (`launch-holds.json`, written by `dispatch.py`) holds a launched worker's identity when its source holds by correspondent.
+The dispatcher's own launch record (`launch-holds.json`, written by `launch_holds.py`) holds a launched worker's identity when its source holds by correspondent.
 While the launch runs, the launch's in-flight record holds it (see "The dispatch loop" above).
 A record lapses once nothing can still settle it: `INFLIGHT_MAX` after its launch was last seen running here, and, for a launch on another computer, only when that computer answers or the config drops the computer or the item's source.
 After the launch returns, its correspondent claim holds it until the session scan lists the worker, for at most `LAUNCH_HOLD`.

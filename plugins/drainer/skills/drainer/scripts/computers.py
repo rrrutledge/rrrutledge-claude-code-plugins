@@ -1,5 +1,5 @@
 """The other computers named in the config's `computers:` block: ask one to run the drainer and read its
-answer, keep what each last answered, and measure this computer's load.
+answer, keep what each last answered, measure this computer's load, and keep this computer's plugins current.
 
 A request runs `run-poller.py` there over SSH, through the marketplace checkout's launch-drainer.py, at the
 drainer and session-mgr versions running here or newer ones. The request goes in as JSON on stdin and the answer comes back as
@@ -9,9 +9,10 @@ import ctypes
 import json
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
-from provider_base import NO_WINDOW, bg_session, run_subprocess_bounded, write_json_atomic
+from provider_base import NO_WINDOW, _load_session_mgr, bg_session, run_subprocess_bounded, write_json_atomic
 
 ANSWER_MARK = "drainer-answer: "
 SSH = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh.exe")
@@ -20,12 +21,20 @@ MARKETPLACE = "rrrutledge-claude-code-plugins"
 LAUNCHER = f".claude/plugins/marketplaces/{MARKETPLACE}/plugins/drainer/skills/drainer/scripts/launch-drainer.py"
 DRAINER_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 SESSION_MGR_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(bg_session.__file__)), "..", "..", ".."))
+PLUGINS_HOME = os.path.join(os.path.expanduser("~"), ".claude", "plugins")
+SHIP = os.path.join(PLUGINS_HOME, "marketplaces", MARKETPLACE, "plugins", "ship-plugin", "skills", "ship-plugin", "scripts", "ship.py")
+UPDATE_ERRORS = os.path.join(os.path.expanduser("~"), ".claude", "plugin-update-errors.log")  # ship.py writes it
+UPDATE_FILE = "plugin-update.json"
+UPDATE_EVERY = timedelta(minutes=15)
 STATE_DIR = "computers"
 READINGS_FILE = "cpu-readings.json"
 MEASURED_OVER = timedelta(minutes=3)    # a CPU average covers at least this long, since one moment misleads
 READINGS_KEPT = timedelta(minutes=10)   # and at most this long
 # A computer that hasn't answered for this long is out of reach: its sessions no longer count as waiting for Russell.
 OUT_OF_REACH = timedelta(minutes=30)
+# What ssh prints when the server closes the connection before the login, as OpenSSH's does to some of the
+# connections past the first ten logging in at once (its MaxStartups setting). Nothing has run there.
+TURNED_AWAY = "kex_exchange_identification"
 
 
 def _version(plugin_root):
@@ -36,7 +45,9 @@ def _version(plugin_root):
 def ask(computer, flags, request=None, timeout=90):
     """The answer (a dict) `computer`, a `computers:` entry, gives to the drainer run with `flags`, or None when
     none came back: it can't be reached, it couldn't run these versions, or the connection dropped. A run that
-    started there goes on after a dropped connection, so None never means nothing happened."""
+    started there goes on after a dropped connection, so None never means nothing happened. A connection the
+    server turned away (TURNED_AWAY) is made again each second, until `timeout` seconds have passed in all."""
+    deadline = time.monotonic() + timeout
     if not (computer["host"] and computer["python"] and computer["repo"]):
         print("a computers: entry has no host, python or repo, so it can't be asked.")
         return None
@@ -44,10 +55,15 @@ def ask(computer, flags, request=None, timeout=90):
         remote = [computer["python"], LAUNCHER, "--mode", "poller", "--repo", computer["repo"],
                   "--at-version", f"drainer@{_version(DRAINER_ROOT)}",
                   "--at-version", f"session-mgr@{_version(SESSION_MGR_ROOT)}", *map(str, flags)]
-        res = run_subprocess_bounded(
-            [SSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", computer["host"],
-             " ".join(f'"{part}"' for part in remote)],
-            timeout=timeout, input=json.dumps(request or {}, default=str), creationflags=NO_WINDOW)
+        while True:
+            res = run_subprocess_bounded(
+                [SSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", computer["host"],
+                 " ".join(f'"{part}"' for part in remote)],
+                timeout=deadline - time.monotonic(), input=json.dumps(request or {}, default=str),
+                creationflags=NO_WINDOW)
+            if TURNED_AWAY not in (res.stderr or "") or time.monotonic() + 1 >= deadline:
+                break
+            time.sleep(1)
     except (OSError, ValueError, KeyError) as e:
         print(f"{computer.get('host')}: could not be asked - {e}")
         return None
@@ -123,6 +139,34 @@ def age(record):
 
 def out_of_reach(record):
     return age(record) >= OUT_OF_REACH
+
+
+# ---------------------------------------------------------------------------- this computer's plugins
+
+def update_plugins(runtime_dir):
+    """Start this computer's plugin update in the background when UPDATE_EVERY has passed since the last start.
+    Returns what went wrong, starting this one or in the last one, or None when it starts none."""
+    path = os.path.join(runtime_dir, UPDATE_FILE)
+    now = datetime.now(timezone.utc)
+    try:
+        with open(path, encoding="utf-8") as f:
+            last = datetime.fromisoformat(json.load(f)["at"])
+        if now - last < UPDATE_EVERY:
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # none has started yet
+    try:
+        write_json_atomic(path, {"at": now.isoformat()})
+        # python.exe, since each console program a pythonw process starts opens a window of its own.
+        python = os.path.join(os.path.dirname(sys.executable), "python.exe")
+        _load_session_mgr("background_process").spawn_background([python, SHIP, "--sync-only"])
+    except Exception as e:  # the caller has a request to answer or a pass to run
+        return f"it failed to start: {type(e).__name__}: {e}"
+    try:
+        with open(UPDATE_ERRORS, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 # ---------------------------------------------------------------------------- this computer's load
