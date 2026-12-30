@@ -717,6 +717,8 @@ CASES = [
     {"id": "help_gh_pr", "tool": "Bash", "command": "gh pr --help", "expect": "ALLOW"},
     {"id": "help_glab_ci", "tool": "Bash", "command": "glab ci --help", "expect": "ALLOW"},
     {"id": "help_docker_run_image", "tool": "Bash", "command": "docker run alpine --help", "expect": "PROMPT"},
+    {"id": "docker_exec_psql_shell_escape", "tool": "Bash", "command": "docker exec db psql -c '\\! ls'", "expect": "PROMPT"},
+    {"id": "docker_exec_other_server", "tool": "Bash", "command": "docker --context prod exec db psql -c 'select 1'", "expect": "PROMPT"},
     {"id": "help_glab_api_delete", "tool": "Bash", "command": "glab api -X DELETE projects/1 --help", "expect": "PROMPT"},
     {"id": "help_env_wrapper", "tool": "Bash", "command": "env glab mr --help", "expect": "ALLOW"},
     {"id": "help_variable_word", "tool": "Bash", "command": "glab mr $X --help", "expect": "PROMPT"},
