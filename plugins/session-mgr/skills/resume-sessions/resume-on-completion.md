@@ -32,7 +32,7 @@ Reach for resume-on-completion only when a **specific, identifiable session** ha
   It gets the same resume instruction.
 
 When the blocker is instead a **third party**, use the **tracker-card** pattern in `third-party-wait.md`.
-Resume-on-completion supplements that pattern for the identifiable-session case, and files its own backstop card when no card tracks the work (step 3).
+Resume-on-completion supplements that pattern for the identifiable-session case.
 
 ## The steps
 
@@ -54,9 +54,9 @@ Steps 1 and 2 below are the by-hand path for a session already running, the one 
 
    When you are asking a question, do step 3 first, then send the question and the command in one message as your last act before step 4.
 
-3. **Record a paper trail**, so the pause is recoverable if the other session never follows through.
-   Leave a dated comment on the work's Trello card noting the pause and naming the session you handed the resume to, and keep the card in an active list with its Start set to when to check back (see the `trello` skill), so the drainer surfaces it again even if the resume never lands.
-   When no card tracks the work and the source holds nothing that would resurface it, file a backstop card for the remaining steps on the board the work belongs to (a drainer worker uses Russell's board per its `context.md`), and give it that comment and Start.
+3. **Record a paper trail** when a Trello card tracks the work.
+   Leave a dated comment on it noting the pause and naming the session you handed the resume to, and keep the card in an active list with its Start set to when to check back (see the `trello` skill).
+   A terminal session that no card tracks files a backstop card for the remaining steps on the board the work belongs to, with that comment and Start, since the drainer wakes only background sessions.
    The resumed session finishes that card along with the work.
 
 4. **Close this session now, paused**, via the **`session-mgr:close`** skill with `--pause` (a drainer worker: `python <skill>/scripts/close-session.py --pause`).
@@ -65,10 +65,14 @@ Steps 1 and 2 below are the by-hand path for a session already running, the one 
 
 The resume carries the wake note as a follow-up prompt, so the session comes back under a new session id (the old id leaves the live-session registry), carrying the full history, and starts a turn on that note, registers that id when `SessionStart` fires, and finishes the remaining work exactly where it stopped.
 
+## When the other session never runs the command
+
+Once nothing a paused background session waits on can still resume it, the drainer wakes it with a note saying no answer came; `stranded_waits` in `scripts/find-orphans.py` holds the rule.
+
 ## Why this is safe against a duplicate worker (drainer)
 
 When a drainer worker's item is a Trello card, the poller stamps that card's id into seen-state the moment it dispatches the worker.
 The id stays "already seen" for as long as the card's Start date holds, and a card with a future Start is not startable, so a worker that closes under this pattern **without clearing the card**, its Start either untouched or moved to step 3's check-back date, gets no second worker dispatched onto it while the resume is pending (see `providers/trello-provider.md`, CAPTURE and DUE-CARD outcome 4).
 Leave the card un-cleared: the work is not done, and the resumed session is what CLEARs it once the remaining work finishes.
 
-The resumed session is not mistaken for a stale orphan: while it runs it appears in `claude agents --json`, which `find-orphans.py` reads for liveness, and the original session's clean self-close already deregistered it, so `find-orphans.py` has nothing to resurrect in the gap between close and resume.
+The resumed session is not mistaken for a stale orphan: while it runs it appears in `claude agents --json`, which `find-orphans.py` reads for liveness, and the original session's clean self-close already deregistered it, so `find-orphans.py` leaves it asleep between close and resume ("When the other session never runs the command" covers a resume that never comes).

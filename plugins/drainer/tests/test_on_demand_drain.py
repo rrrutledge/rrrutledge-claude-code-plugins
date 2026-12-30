@@ -71,6 +71,14 @@ check("the seed carries the resume heading",
 check("the seed carries the command", (command or "") in body, True)
 check("the wake note sits beside the seed", os.path.exists(seed + ".resume-note.md"), True)
 
+print("\n_mark_launcher_resume: the launcher's wait on the worker is recorded")
+module, waits = poller.launching.ensure_session_cli(), []
+real_wait, real_write = module.record_wait, module.launch_marker.write
+module.record_wait, module.launch_marker.write = (lambda *a: waits.append(a)), (lambda *a: True)
+poller.launching._mark_launcher_resume("launcher-guid", "DM from Addie", "bg-1")
+module.record_wait, module.launch_marker.write = real_wait, real_write
+check("on the worker, by its title", waits, [("launcher-guid", "bg-1", "DM from Addie")])
+
 print("\nspawn_worker with --resume-me: a worker that can't carry the resume instruction never launches")
 launches, marks = [], []
 poller.provider_base.ensure_session = lambda **k: launches.append(k) or ("bg-1", "bg-1")

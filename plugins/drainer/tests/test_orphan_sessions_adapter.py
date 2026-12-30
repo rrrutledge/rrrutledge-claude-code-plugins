@@ -80,6 +80,19 @@ def test_enumerate_returns_seeded_orphan():
             fire_event("SessionEnd", session_id)
 
 
+def test_enumerate_carries_who_never_answered():
+    print("test: enumerate() carries find-orphans.py's no_answer_from as noAnswerFrom")
+    saved = adapter_mod.run_subprocess_bounded
+    listed = json.dumps([{"session_id": "abc-123", "cwd": "C:/r", "no_answer_from": ["The peer"]}])
+    adapter_mod.run_subprocess_bounded = lambda *a, **kw: subprocess.CompletedProcess([], 0, listed, "")
+    try:
+        items = adapter_mod.Provider().enumerate(5)
+    finally:
+        adapter_mod.run_subprocess_bounded = saved
+    check("carried, and with no time, so it reads as recent",
+          [(it["noAnswerFrom"], it["received"]) for it in items] == [(["The peer"], "")], items)
+
+
 def test_capture_writes_json():
     print("test: capture() writes items/<id>.json with the documented shape")
     provider = adapter_mod.Provider()
@@ -141,6 +154,7 @@ if __name__ == "__main__":
     test_timeout_is_its_own_transient_kind()
     test_resolver_finds_find_orphans()
     test_enumerate_returns_seeded_orphan()
+    test_enumerate_carries_who_never_answered()
     test_capture_writes_json()
     test_stable_id_follows_retirement()
     print()
