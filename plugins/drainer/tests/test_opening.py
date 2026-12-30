@@ -195,7 +195,7 @@ answers["b"] = RuntimeError("killed")
 with contextlib.suppress(RuntimeError):
     opening.judge_pending([item("a"), item("b")], prov, cfg, "R")
 check("a cycle cut off part way keeps what it judged",
-      [bool(e.get("_modeVerdicts")) for e in sorted(pending.load_all(cfg["runtime_dir"]), key=lambda e: e["_id"])],
+      [bool(e.get("_verdicts")) for e in sorted(pending.load_all(cfg["runtime_dir"]), key=lambda e: e["_id"])],
       [True, False])
 
 cfg = setup(item("a"), item("b"))
@@ -208,10 +208,10 @@ check("so both wait", dispatch(cfg)[0], [])
 cfg = setup(item("a"))
 stale = item("a")
 pending.put(cfg["runtime_dir"], item("a", subject="edited"))
-pending.put_mode_verdict(cfg["runtime_dir"], stale, "focus", {"fits": True})
-pending.put_mode_verdict(cfg["runtime_dir"], item("gone"), "focus", {"fits": True})
+pending.put_verdict(cfg["runtime_dir"], stale, "focus", {"fits": True})
+pending.put_verdict(cfg["runtime_dir"], item("gone"), "focus", {"fits": True})
 check("a verdict on a listing since replaced, or an entry since gone, is dropped",
-      [("_modeVerdicts" in e) for e in pending.load_all(cfg["runtime_dir"])], [False])
+      [("_verdicts" in e) for e in pending.load_all(cfg["runtime_dir"])], [False])
 
 print("\ntwo modes: an item passes both, and a mode that asks about steps holds nothing here")
 on[:] = [mode(), mode("quiet", test="Is it quiet?"), mode("phone", judges="step")]
@@ -220,7 +220,7 @@ answers["a"] = FITS
 check("asked once by each mode that judges the work", judge(cfg), ["a", "a"])
 entry = pending.load_all(cfg["runtime_dir"])[0]
 check("both let it through", opening.held_by(entry, opening.modes_on()), {})
-entry["_modeVerdicts"]["quiet"].update(fits=False, reason="loud")
+entry["_verdicts"]["quiet"].update(fits=False, reason="loud")
 check("one that doesn't is named", opening.held_by(entry, opening.modes_on()), {"quiet": "loud"})
 on[:] = [mode()]
 

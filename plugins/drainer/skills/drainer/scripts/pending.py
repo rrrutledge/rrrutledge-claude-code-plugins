@@ -12,8 +12,8 @@ item again in its source and writes it back, so a lost entry costs one cycle, ne
 
 An entry is the item dict exactly as the poller holds it (its `_id`, `_source`, `_bucket`, `_screen` and
 the other `_` fields included), plus two fields this module keeps from cycle to cycle: `_pendingSince`, the
-time it first entered the list, and `_modeVerdicts`, whether it suits each session mode that judged it
-(opening.py), kept while the item's listing is unchanged.
+time it first entered the list, and `_verdicts`, the answer to each question asked of it (opening.py),
+kept while the item's listing is unchanged.
 """
 import hashlib
 import json
@@ -72,36 +72,36 @@ def same_listing(item, entry):
     return _stored_form(listing(item)) == listing(entry)
 
 
-def mode_verdicts(runtime_dir, item):
-    """The mode verdicts stored for `item`, `{mode name: verdict}`; empty once its listing has changed."""
+def verdicts(runtime_dir, item):
+    """The verdicts stored for `item`, `{question name: verdict}`; empty once its listing has changed."""
     entry = get(runtime_dir, item["_source"], item["_id"])
-    return entry.get("_modeVerdicts") or {} if entry and same_listing(item, entry) else {}
+    return entry.get("_verdicts") or {} if entry and same_listing(item, entry) else {}
 
 
 def put(runtime_dir, item):
-    """Store or refresh one item's entry. Keeps an earlier entry's `_pendingSince`, and its `_modeVerdicts`
+    """Store or refresh one item's entry. Keeps an earlier entry's `_pendingSince`, and its `_verdicts`
     while the listing is unchanged, and skips the write when nothing changed, so a feed cycle re-finding a
     held item costs a read, not a write."""
     path = _path(runtime_dir, item["_source"], item["_id"])
     old = _read(path)
     entry = _stored_form(item)
     entry["_pendingSince"] = (old or {}).get("_pendingSince") or datetime.now(timezone.utc).isoformat()
-    entry.pop("_modeVerdicts", None)
-    if verdicts := mode_verdicts(runtime_dir, item):
-        entry["_modeVerdicts"] = verdicts
+    entry.pop("_verdicts", None)
+    if kept := verdicts(runtime_dir, item):
+        entry["_verdicts"] = kept
     if old == entry:
         return False
     _write(path, entry)
     return True
 
 
-def put_mode_verdict(runtime_dir, item, mode, verdict):
-    """Store one mode's verdict on the item's entry. Does nothing when the entry has gone, or now holds a
-    listing other than the one judged."""
+def put_verdict(runtime_dir, item, question, verdict):
+    """Store the item's verdict on the question named `question`. Does nothing when the entry has gone, or now
+    holds a listing other than the one judged."""
     path = _path(runtime_dir, item["_source"], item["_id"])
     entry = _read(path)
     if entry and same_listing(item, entry):
-        entry.setdefault("_modeVerdicts", {})[mode] = verdict
+        entry.setdefault("_verdicts", {})[question] = verdict
         _write(path, entry)
 
 
