@@ -572,9 +572,10 @@ def _fsutil_ok(args):
 
 
 # ------------------------------------------------------------- powercfg -------
-# Every command `powercfg /?` lists, judged once. These only print:
+# Every command `powercfg /?` lists, judged once, and `qh` (a query that
+# includes hidden settings), which the help leaves out. These only print:
 _POWERCFG_READ_COMMANDS = {
-    'list', 'l', 'query', 'q', 'queryaltitudes', 'qa', 'getactivescheme', 'aliases', 'availablesleepstates',
+    'list', 'l', 'query', 'q', 'qh', 'queryaltitudes', 'qa', 'getactivescheme', 'aliases', 'availablesleepstates',
     'a', 'devicequery', 'lastwake', 'waketimers', 'requests', 'getsecuritydescriptor', '?', 'help',
 }
 _POWERCFG_VALUE_COMMANDS = {'setacvalueindex', 'setdcvalueindex'}
