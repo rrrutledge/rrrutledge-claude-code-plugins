@@ -33,7 +33,8 @@ the file named by its full path here.
 This computer's PATH also stands for the other computer's. So one call passes
 there that prompts here: a python named by a full path in a folder on PATH is
 judged as `python` (approve._is_python_on_path_elsewhere), and an exported PATH
-is checked against PATH here (shell.is_checked_export).
+is checked against PATH here (shell.is_checked_export). An account's config
+folder is likewise looked for in the home folder here (paths.is_home_config_dir).
 """
 import functools
 import json

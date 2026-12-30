@@ -368,6 +368,27 @@ SAVED_FILE_PATTERN = re.compile(
 ALT_CONFIG_DIR_PREFIX = '.claude-'
 
 
+def is_claude_config_name(name):
+    """True for the folder name `.claude` or `.claude-<anything>`."""
+    return name == '.claude' or name.startswith(ALT_CONFIG_DIR_PREFIX)
+
+
+def is_home_config_dir(path):
+    """True if `path` is a full literal path to an existing Claude config folder
+    directly in home, both as written and where it ends up, so a folder in a repo
+    or a link that leads elsewhere fails. The name and place alone mark it as one
+    of the user's own accounts."""
+    folder = path.rstrip('/\\')
+    name = re.split(r'[\\/]', folder)[-1]
+    home = os.path.expanduser('~')
+    if not (is_claude_config_name(name) and is_full_local_path(folder)
+            and is_same_folder(folder, os.path.join(home, name)) and is_folder(folder)):
+        return False
+    homes, places = final_places(home), final_places(folder)
+    return bool(places) and all(
+        any(is_same_folder(place, os.path.join(base, name)) for base in homes) for place in places)
+
+
 def _in_jobs_folder(place):
     """True if a folder named `.claude` or `.claude-<anything>` (`.claude-backup`
     is the config folder this machine's sessions use) is followed by `jobs`
@@ -380,7 +401,7 @@ def _in_jobs_folder(place):
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
     segs = _canonical(place).split('/')
-    return any((segs[i] == '.claude' or segs[i].startswith(ALT_CONFIG_DIR_PREFIX)) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
+    return any(is_claude_config_name(segs[i]) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
 def is_within_claude_jobs_dir(path):
