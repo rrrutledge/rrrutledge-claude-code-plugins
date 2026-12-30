@@ -8,7 +8,7 @@ import re
 from typing import NamedTuple
 from urllib.parse import unquote, unquote_plus
 
-from . import ai, config, curl_judge, rules, transcript_approval
+from . import ai, config, curl_files, curl_judge, rules, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
 from . import journal
 from .log import log_debug
@@ -43,13 +43,6 @@ _CURL_BARE_OPTIONS = {
     '--silent', '--show-error', '--include', '--verbose', '--fail', '--fail-with-body', '--insecure',
     '--location', '--head', '--globoff', '--no-buffer', '--get', '--compressed',
 }
-_CURL_VALUE_OPTIONS = {
-    '-X', '-H', '-d', '-F', '-T', '-m', '-o', '-w', '-D', '-u', '-A', '-b', '-c', '-e',
-    '--request', '--header', '--data', '--data-raw', '--data-binary', '--data-urlencode',
-    '--data-ascii', '--json', '--form', '--form-string', '--upload-file', '--max-time',
-    '--connect-timeout', '--output', '--write-out', '--dump-header', '--user', '--user-agent',
-    '--cookie', '--cookie-jar', '--referer', '--retry', '--retry-delay', '--url',
-}
 
 
 def _curl_targets(args):
@@ -61,7 +54,7 @@ def _curl_targets(args):
         if arg.startswith('--'):
             if arg in _CURL_BARE_OPTIONS:
                 continue
-            if arg not in _CURL_VALUE_OPTIONS:
+            if arg not in curl_files.VALUE_OPTIONS:
                 return None
             value = next(args, None)
             if arg == '--url':
@@ -69,7 +62,7 @@ def _curl_targets(args):
         elif arg.startswith('-'):
             for i in range(1, len(arg)):
                 option = '-' + arg[i]
-                if option in _CURL_VALUE_OPTIONS:
+                if option in curl_files.VALUE_OPTIONS:
                     if not arg[i + 1:]:
                         next(args, None)
                     break
@@ -119,13 +112,18 @@ def is_curl_safe(segment):
     """Allow read-only (no write flag) requests, and any method when every target
     is a trusted domain (built in or configured) or a subdomain of one, with or
     without `http://`. Let the AI judge any other write-flagged request (see
-    curl_judge).
+    curl_judge). Whatever the request, every local file the call writes
+    (curl_files.written_files) must be where a command may write
+    (_dest_allowed), and one whose files can't be told prompts.
 
-    Rationale: a GET is read-only, and trusted domains are treated as safe for
-    reversible work. A POST to an arbitrary public URL is approved
-    only when the AI reads it as a read-only query, since many search APIs take
-    their query as a POST body.
+    Rationale: a GET changes nothing on the server, and trusted domains are
+    treated as safe for reversible work. A POST to an arbitrary public URL is
+    approved only when the AI reads it as a read-only query, since many search
+    APIs take their query as a POST body.
     """
+    files = curl_files.written_files(segment)
+    if files is None or not all(_dest_allowed(f) for f in files):
+        return False
     if not _curl_has_write_flag(segment) or _curl_reaches_only_trusted_hosts(segment):
         return True
     return curl_judge.judge_curl(segment)
