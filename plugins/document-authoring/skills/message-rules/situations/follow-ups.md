@@ -10,6 +10,10 @@ Each heading names the core section its rules extend, and a pointer to a section
 ## Follow-up nudges
 
 **Follow-up nudges** — the thread already holds the history, so nudge lean:
+- **A channel switch asks: did you see?**
+  When a follow-up moves to another channel because what you sent on the first one went unanswered, ask only whether they saw it, naming where you sent it and, in a few words, what it was about, so they can find it: "Hi Dana - did you see I emailed you about a venue I came across?"
+  The message is that question, with the usual greeting and sign-off, since the explanation, the ask, and anything newer can follow once they answer.
+  This holds over every rule in this file and the core that would add to or change that question.
 - **Say a timeline is a fine answer.**
   A nudge or status ask on work the recipient may not have finished says, in its own short sentence, that it's OK to reply with when it will be finished, so they don't read a finished result as the only acceptable reply and the nudge presses less.
   Where a release is already due, this sentence is that release.
@@ -34,7 +38,6 @@ Each heading names the core section its rules extend, and a pointer to a section
   Exception: the first nudge that directly addresses someone previously only cc'd should restate the concrete ask, since they may not have engaged.
   Exception: a deadline nudge whose ask is to click through and act on a specific link (a submission form, a registration page) re-includes that link directly, since a last-chance reminder should remove friction to the click.
   When they report they missed or couldn't find it, supply the information itself as the whole reply, since a mention of having sent it reads as blaming them or telling them what to do.
-  Exception: a nudge switching to a channel with no visible prior thread to anchor it (e.g. LinkedIn to email) restates the one concrete detail that identifies the ask (a role title, a specific request, a code), since the new channel has no other way to carry which ask this is.
 - **A repeat nudge on an already-unanswered ask shrinks further than the first** (except after silent repeats, where the receipt check below takes over, and a later ping on a favor or task they took on, per the favor bullet below) — drop the warm-up context line and any separate reassurance clause, and ask one direct binary question with the release folded into the question itself rather than tacked on after (on unfinished work, **Say a timeline is a fine answer** sets the release).
   **When the ask is whether a deliverable exists rather than a decision to make, recast per the "Keep asks open and tentative" rule in the core instead of the binary-release formula** — "let me know if you have the headshot" asks whether it's in hand at all, not a release on a choice already made.
   When the unanswered message sits visibly elsewhere in the same thread, pair a brief soft verbal frame ("wanted to ask again if you can let me know about this") with the emoji gesture matching its actual position: 👆 for a Slack/Teams or text-message (SMS/iMessage) thread, where the earlier message sits above; 👇 for an email reply, where the quoted original sits below the new text.
@@ -68,7 +71,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   The thanks takes the place of a warm well-wish, even when the original thanked them; the core's holiday well-wish still follows it (see **When the recipient is heading away**).
   It holds over **Thank once per thread** and **Warm sandwich** in the core, and over the favor presumption below, the multi-ask pointer, and the nudge on all open asks.
   The release stays even when the ask is already phrased low-effort, since a nudge is the one case Core voice's low-effort skip-condition doesn't cover.
-  With no original in view, soften the restated ask ("if you have time") and keep the same release.
+  On the same channel with no original in view, soften the restated ask ("if you have time") and keep the same release.
   A first nudge on a touchy ask takes the touchy form under **Let the thread carry the context** instead.
   A second nudge on the same still-unanswered favor shrinks past this back to the repeat-nudge form above (release folded into the question itself).
   **Once their silence makes the favor's fit doubtful, stop re-asking them to do it and ask whether it still works for them at all** — "does this even work out for you?" checks the premise instead of pressing for action, the same recast the "Keep asks open and tentative" rule (core) uses for a deliverable's existence, applied here to whether the favor is still workable.
@@ -89,9 +92,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   This holds over the release folded into the question in the repeat-nudge bullet above and over the cut of a separate release under **Lead with a genuine fresh reason**.
   A months-later job-lead check-back takes no thanks, per `job-search.md`.
   **When the favor was itself flagged low-probability by the other person, front-load that acknowledgment as the question's lead-in instead of skipping the release** — "I know you said it was super unlikely, but I'll just check back - did you hear anything?" The presumptive framing still carries the trust, but a long-shot favor gets its release stated up front rather than omitted, so the check-in doesn't read as expecting a yes.
-  **A nudge sent on a different channel than the original ask drops the presumptive thanks and asks a plain status question instead** — a channel switch means it isn't yet known whether the recipient even saw the ask, so presuming their part is done and thanking them for it overreaches; the thanks belongs once a reply confirms the favor actually happened.
-  **When the ask is whether they want to take part, the plain question is that one, and it ends there with no "or" alternative folded in,** since the earlier messages may never have reached them; this holds over the repeat-nudge release folded into the question.
-  **A status check on a task that takes real, multi-step effort to complete also drops the presumptive framing - recast it per the "Keep asks open and tentative" rule in the core.** The outcome is genuinely uncertain rather than a low-effort favor, so presuming it's done reads as inaccurate, not as trust.
+  **A status check on a task that takes real, multi-step effort to complete drops the presumptive framing - recast it per the "Keep asks open and tentative" rule in the core.** The outcome is genuinely uncertain rather than a low-effort favor, so presuming it's done reads as inaccurate, not as trust.
 
 ## Core voice
 
