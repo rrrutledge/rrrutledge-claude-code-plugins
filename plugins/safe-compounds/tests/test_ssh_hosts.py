@@ -2,6 +2,7 @@
 docstring. Each test runs hook.py as Claude Code does; none opens a connection."""
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -35,6 +36,8 @@ def run(tmp_path, monkeypatch, trusted_json):
     def decide(command):
         command = command.replace('{PLAIN}', (tmp_path / 'plain').as_posix()).replace('{WORK}', work.as_posix())
         command = command.replace('{HOME}', home.as_posix())
+        # Git Bash's spelling of a drive path, which holds no `:`.
+        command = command.replace('{SLASH_HOME}', re.sub(r'^([A-Za-z]):', r'/\1', home.as_posix()))
         data = {'tool_name': 'Bash', 'tool_input': {'command': command}}
         out = subprocess.run([sys.executable, HOOK], input=json.dumps(data), cwd=str(work),
                              capture_output=True, text=True).stdout
@@ -61,6 +64,60 @@ def run(tmp_path, monkeypatch, trusted_json):
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
+
+
+SCP = 'scp -q -o BatchMode=yes'
+
+
+@pytest.mark.parametrize('command', [
+    f'{SCP} .tmp/job.py me@box:Dev/repo/.tmp/job.py',
+    'scp -p -P 22 -i key .tmp/job.py .tmp/note.md box:~/.tmp/',
+    f'{SCP} .tmp/job.py box:.tmp',
+    f'{SCP} box:work/.tmp/log.txt .tmp/log.txt',
+    f"{SCP} 'box:~/work/.tmp/a.txt' box:work/.tmp/b.txt .tmp/",
+])
+def test_scp_with_your_own_computer(run, command, tmp_path):
+    # A remote source is judged as that path under this computer's home.
+    (tmp_path / 'home' / 'work' / '.tmp').mkdir(parents=True)
+    assert run(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    f'{SCP} .tmp/job.py other:.tmp/job.py',
+    f'{SCP} .tmp/job.py box:Dev/repo/job.py',
+    f'{SCP} .tmp/job.py box:',
+    f'{SCP} .tmp/job.py box:.tmp/../.bashrc',
+    f'{SCP} .tmp/job.py /c/sc-nowhere/job.py box:.tmp/',
+    f"{SCP} '~/.tmp/a' box:.tmp/a",
+    f"{SCP} .tmp/job.py 'box:.tmp/$TOKEN'",
+    f'{SCP} .tmp/job.py box:.tmp/$TOKEN',
+    f"{SCP} '.tmp/*' box:.tmp/",
+    # Outside every temp folder and work tree.
+    f'{SCP} /c/sc-nowhere/job.py box:.tmp/job.py',
+    f'{SCP} .tmp/../../plain/job.py box:.tmp/job.py',
+    f'{SCP} {{SLASH_HOME}}/.ssh/id_rsa box:.tmp/key',
+    f'{SCP} {{SLASH_HOME}}/.ssh/.tmp/key box:.tmp/key',
+    f'{SCP} -r .tmp box:.tmp/',
+    'scp -o ProxyCommand=calc .tmp/job.py box:.tmp/job.py',
+    'scp -S calc .tmp/job.py box:.tmp/job.py',
+    'scp -F my.conf .tmp/job.py box:.tmp/job.py',
+    f'{SCP} box:.bashrc .tmp/bashrc',
+    f'{SCP} box:.ssh/id_rsa .tmp/key',
+    # A credential store, though a `.tmp` folder is a trusted location.
+    f'{SCP} box:.ssh/.tmp/key .tmp/key',
+    f'{SCP} box:work/.tmp/log.txt /c/sc-nowhere/log.txt',
+    f'{SCP} box:.tmp/a box:.tmp/b',
+    f'{SCP} .tmp/job.py .tmp/copy.py',
+    # scp reads an option after the first file as one more file.
+    f'{SCP} .tmp/job.py -i key box:.tmp/',
+    f'{SCP} box:work/.tmp/.bashrc .tmp/ -i {{SLASH_HOME}}',
+    'scp .tmp/job.py -q box:.tmp/',
+    # Git's scp reads a drive letter as a host name.
+    f'{SCP} C:/sc/.tmp/job.py box:.tmp/',
+])
+def test_scp_that_prompts(run, command, tmp_path):
+    (tmp_path / 'home' / 'work' / '.tmp').mkdir(parents=True)
+    assert run(command)[0] != 'ALLOW'
 
 
 @pytest.mark.parametrize('command', [

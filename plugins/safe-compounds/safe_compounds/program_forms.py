@@ -8,25 +8,28 @@ check, so a name trusted in config or settings.json is still judged here.
 
 Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a trusted location, a
-worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm,
-ssh-keygen and icacls have their own sets, in _rm_ok, _ssh_keygen_ok and
-_icacls_ok.
+worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm, scp,
+ssh-keygen and icacls have their own sets, in _rm_ok, _scp_ok, _ssh_keygen_ok
+and _icacls_ok.
 """
 import json
 import os
 import re
+import shlex
 
 from . import procs, ssh_hosts
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
-from .commands import _dest_allowed, is_runner_package_safe
+from .commands import _dest_allowed, check_cwd_file_command, is_runner_package_safe
 from .paths import (
+    _has_tmp_folder, overlaps_sensitive_read_path,
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
     is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, on_another_computer, one_place,
     path_under, session_wrote_these_bytes, system_temp_roots,
 )
 from .process_prompt import _claude_dir
 from .rules import names_protocol, value_paths_ok
+from .scripts import has_parent_part
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
 
@@ -968,6 +971,7 @@ def _hostname_ok(args):
 # ----------------------------------------------------------------- ssh -------
 _SSH_SWITCHES = frozenset({'-4', '-6', '-a', '-C', '-k', '-n', '-q', '-T', '-v', '-x'})
 _SSH_NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
+_SSH_DESTINATION = f'(?:{_SSH_NAME}@)?{_SSH_NAME}'
 _SSH_SETTINGS = {
     'batchmode': r'yes|no',
     'identitiesonly': r'yes|no',
@@ -1044,7 +1048,7 @@ def _ssh_ok(args):
         return False
     if len(operands) < 2 or operands[1].startswith('-'):
         return False
-    if not re.fullmatch(f'(?:{_SSH_NAME}@)?{_SSH_NAME}', operands[0]):
+    if not re.fullmatch(_SSH_DESTINATION, operands[0]):
         return False
     remote = ' '.join(operands[1:])
     if ssh_hosts.is_own(operands[0]):
@@ -1060,6 +1064,75 @@ def _ssh_ok(args):
         if words[0] not in _SSH_REPORTS or not _SSH_REPORTS[words[0]](words[1:]):
             return False
     return True
+
+
+# ----------------------------------------------------------------- scp -------
+_SCP_SWITCHES = frozenset({'-4', '-6', '-B', '-C', '-p', '-q', '-v'})
+
+
+def _scp_option_ok(name, value):
+    if name in _SCP_SWITCHES:
+        return True
+    if name in ('-P', '-l'):
+        return re.fullmatch(r'[0-9]+', value) is not None
+    return name in ('-i', '-o') and _ssh_option_ok(name, value)
+
+
+def _scp_remote_path(word):
+    """The path under the home folder that `[user@]host:path` names on one of
+    your own computers, '' for the home folder itself; None for any other
+    word."""
+    host, colon, path = word.partition(':')
+    if not colon or not re.fullmatch(_SSH_DESTINATION, host) or not ssh_hosts.is_own(host):
+        return None
+    path = path.removeprefix('~/')
+    return path if re.fullmatch(r'(?!/)[A-Za-z0-9._/-]*', path) and not has_parent_part(path) else None
+
+
+def _is_scp_local_path(word):
+    """True when scp reads `word` as one file on this computer, as written:
+    a `:` would make it a host, scp may expand a quoted wildcard itself, and it
+    opens a quoted `~` as a folder of that name."""
+    return (_is_local_file(word) and not word.startswith('~') and not set(word) & set(':$*?[')
+            and not has_parent_part(word))
+
+
+def _is_scp_source(path):
+    return is_in_trusted_location(path) and not overlaps_sensitive_read_path(path)
+
+
+def _scp_ok(args):
+    """Approve `scp` copying files to or from one of your own computers, named in
+    the `trusted_ssh_hosts` config, where only you see what changed.
+
+    Every source sits in a trusted location and outside the credential stores;
+    a remote one is read as that path under this computer's home folder, since
+    the config lists computers that keep repos at the same paths. A copy to the
+    other computer lands in a `.tmp` folder there, which is throwaway. A copy
+    back passes the check `cp` of the same path would.
+
+    The options that pass are `-i` and `-o`, judged as `_ssh_ok` judges them,
+    `-P`, `-l` and `_SCP_SWITCHES`. The rest prompt: `-o ProxyCommand`, `-S` and `-D` run a
+    program; `-F` loads a config; `-J`, `-R` and `-3` reach other hosts; `-A`
+    hands over your keys; `-r` follows links inside the folder it copies; `-T`
+    drops the check on the names a server sends; `-c`, `-O`, `-s` and `-X` are
+    unneeded."""
+    # scp reads a `-` word after the first file as one more file, so `-i key`
+    # there would send the key.
+    opts, operands = split_options(args, {'-i', '-o', '-P', '-l', '-c', '-D', '-F', '-J', '-S', '-X'}, options_first=True)
+    if (len(operands) < 2 or any(word.startswith('-') for word in operands)
+            or not all(_scp_option_ok(name, value) for name, value in opts)):
+        return False
+    *sources, dest = operands
+    remote_dest = _scp_remote_path(dest)
+    if remote_dest is not None:
+        return _has_tmp_folder(remote_dest) and all(
+            _is_scp_local_path(source) and _is_scp_source(source) for source in sources)
+    paths = [_scp_remote_path(source) for source in sources]
+    if not all(paths) or not _is_scp_local_path(dest):
+        return False
+    here = [os.path.expanduser(f'~/{path}').replace('\\', '/') for path in paths]
+    return all(map(_is_scp_source, here)) and check_cwd_file_command(shlex.join(['cp', '--', *here, dest]), 'cp')
 
 
 # ----------------------------------------------------------------- setx -------
@@ -1355,6 +1428,7 @@ CHECKERS = {
     'npx': _npx_ok,
     'notepad': _notepad_ok,
     'ssh': _ssh_ok,
+    'scp': _scp_ok,
     **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
 }
 
@@ -1384,10 +1458,10 @@ def is_program_form_safe(name, seg):
         return False
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
-    # setx stores what it is handed and ssh sends it to another machine, so a
-    # variable bash fills in could put a credential there. A `$` bash keeps as
-    # written is plain text.
+    # setx stores what it is handed and ssh and scp send it to another machine,
+    # so a variable bash fills in could put a credential there. A `$` bash keeps
+    # as written is plain text.
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'),
-                       expand_variables=name not in ('setx', 'ssh'))
+                       expand_variables=name not in ('setx', 'ssh', 'scp'))
     return words is not None and CHECKERS[name](words[1:])
