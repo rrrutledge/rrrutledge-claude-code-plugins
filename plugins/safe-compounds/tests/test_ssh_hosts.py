@@ -36,6 +36,7 @@ def run(tmp_path, monkeypatch, trusted_json):
     def decide(command):
         command = command.replace('{PLAIN}', (tmp_path / 'plain').as_posix()).replace('{WORK}', work.as_posix())
         command = command.replace('{HOME}', home.as_posix())
+        command = command.replace('{NATIVE_HOME}', str(home))
         # Git Bash's spelling of a drive path, which holds no `:`.
         command = command.replace('{SLASH_HOME}', re.sub(r'^([A-Za-z]):', r'/\1', home.as_posix()))
         data = {'tool_name': 'Bash', 'tool_input': {'command': command}}
@@ -74,6 +75,14 @@ SCP = 'scp -q -o BatchMode=yes'
     f'{SCP} .tmp/job.py me@box:Dev/repo/.tmp/job.py',
     'scp -p -P 22 -i key .tmp/job.py .tmp/note.md box:~/.tmp/',
     f'{SCP} .tmp/job.py box:.tmp',
+    f'{SCP} -O .tmp/job.py box:.tmp/',
+    f'{SCP} {{SLASH_HOME}}/Documents/a.txt box:.tmp/',
+    f'{SCP} box:Documents/a.txt .tmp/a.txt',
+    f'{SCP} ~/Documents/a.txt box:.tmp/',
+    f'{SCP} box:Documents/a.txt ~/Downloads/',
+    f'{SCP} box:{{HOME}}/Documents/a.txt .tmp/a.txt',
+    f'{SCP} .tmp/job.py box:{{HOME}}/work/.tmp/job.py',
+    f'{SCP} .tmp/job.py box:Downloads/',
     f'{SCP} box:work/.tmp/log.txt .tmp/log.txt',
     f"{SCP} 'box:~/work/.tmp/a.txt' box:work/.tmp/b.txt .tmp/",
 ])
@@ -85,7 +94,9 @@ def test_scp_with_your_own_computer(run, command, tmp_path):
 
 @pytest.mark.parametrize('command', [
     f'{SCP} .tmp/job.py other:.tmp/job.py',
-    f'{SCP} .tmp/job.py box:Dev/repo/job.py',
+    f'{SCP} .tmp/job.py box:Documents/job.py',
+    f'{SCP} .tmp/job.py box:.ssh/config',
+    f'{SCP} .tmp/job.py box:/c/work/.tmp/job.py',
     f'{SCP} .tmp/job.py box:',
     f'{SCP} .tmp/job.py box:.tmp/../.bashrc',
     f'{SCP} .tmp/job.py /c/sc-nowhere/job.py box:.tmp/',
@@ -97,12 +108,12 @@ def test_scp_with_your_own_computer(run, command, tmp_path):
     f'{SCP} /c/sc-nowhere/job.py box:.tmp/job.py',
     f'{SCP} .tmp/../../plain/job.py box:.tmp/job.py',
     f'{SCP} {{SLASH_HOME}}/.ssh/id_rsa box:.tmp/key',
+    f'{SCP} ~/.ssh/id_rsa box:.tmp/key',
     f'{SCP} {{SLASH_HOME}}/.ssh/.tmp/key box:.tmp/key',
     f'{SCP} -r .tmp box:.tmp/',
     'scp -o ProxyCommand=calc .tmp/job.py box:.tmp/job.py',
     'scp -S calc .tmp/job.py box:.tmp/job.py',
     'scp -F my.conf .tmp/job.py box:.tmp/job.py',
-    f'{SCP} box:.bashrc .tmp/bashrc',
     f'{SCP} box:.ssh/id_rsa .tmp/key',
     # A credential store, though a `.tmp` folder is a trusted location.
     f'{SCP} box:.ssh/.tmp/key .tmp/key',
@@ -114,6 +125,8 @@ def test_scp_with_your_own_computer(run, command, tmp_path):
     f'{SCP} box:work/.tmp/.bashrc .tmp/ -i {{SLASH_HOME}}',
     'scp .tmp/job.py -q box:.tmp/',
     # Git's scp reads a drive letter as a host name.
+    f"{SCP} '{{NATIVE_HOME}}/Documents/a.txt' box:.tmp/",
+    f"{SCP} box:Documents/a.txt '{{NATIVE_HOME}}/Downloads/'",
     f'{SCP} C:/sc/.tmp/job.py box:.tmp/',
 ])
 def test_scp_that_prompts(run, command, tmp_path):
