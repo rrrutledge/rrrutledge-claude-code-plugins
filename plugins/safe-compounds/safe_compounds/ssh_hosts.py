@@ -51,8 +51,8 @@ the file named by its full path here.
 
 In step 1 this computer's PATH also stands for the other computer's. So step 1
 passes one call that prompts when run on this computer: a python in a folder on
-PATH or in the per-user Python folder, named by its full path or one from the
-home folder, is judged as `python` (approve._is_path_program_over_ssh).
+PATH, named by a path from the home folder, or in the per-user Python folder,
+named by its full path or one from the home folder, is judged as `python` (approve._is_path_program).
 An exported PATH is checked against PATH here too (shell.is_checked_export), and
 an account's config folder is looked for in the home folder here
 (paths.is_home_config_dir).

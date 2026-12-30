@@ -411,10 +411,8 @@ def test_a_folder_on_path_here_counts_there(on_path, command):
     f'{BOX} "find . -execdir py/bin/python.exe {{WORK}}/.tmp/job.py \';\'"',
     f'{BOX} "{{HOME}}/py/bin/other.exe {{WORK}}/.tmp/job.py"',
     f'{BOX} "{{HOME}}/py/bin/python.exe {{PLAIN}}/job.py"',
-    # A local call by full path prompts.
-    '{HOME}/py/bin/python.exe .tmp/job.py',
 ])
-def test_a_folder_off_path_or_a_local_full_path_prompts(on_path, command):
+def test_a_folder_off_path_over_ssh_prompts(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
 
 
@@ -438,6 +436,10 @@ def test_the_per_user_python_counts_there_off_path(on_path, command):
 ])
 def test_only_the_per_user_python_itself_counts_off_path(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
+
+
+def test_a_local_python_on_path_by_full_path_is_judged_as_python(on_path):
+    assert on_path('{HOME}/py/bin/python.exe .tmp/job.py')[0] == 'ALLOW'
 
 
 def test_a_relative_python_after_a_folder_change_is_refused(on_path):

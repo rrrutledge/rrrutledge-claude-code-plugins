@@ -1145,7 +1145,7 @@ def is_node_path_folder(folder):
 
 # Where python.org's install manager puts python on Windows, under the home
 # folder. Over ssh a python here is judged as `python` even off PATH
-# (approve._is_path_program_over_ssh), so a file planted here under that name,
+# (approve._is_path_program), so a file planted here under that name,
 # on any system, runs unasked.
 PER_USER_PYTHON_FOLDER = 'AppData/Local/Python/bin'
 
