@@ -184,7 +184,8 @@ Run the check below before authoring the new message.
 
     python ~/.claude/drainer/launch-drainer.py --mode poller --repo <drainer project> --channel=<C> --now --resume-me
 
-`--repo` is the project the scheduled DrainerKeeper task drains (on this machine, `C:/Users/russe/Dev/personal-ai-pod`).
+`--repo` is the project the scheduled DrainerKeeper task drains: the `--repo` value in the output of `schtasks //query //tn DrainerKeeper //xml`.
+On a computer with no such task, it is `C:/Users/russe/Dev/rrrutledge/personal-ai-pod`.
 Run it in the background, since it can wait several minutes for a running dispatch pass to finish.
 When it exits, act on its `on-demand:` line:
 

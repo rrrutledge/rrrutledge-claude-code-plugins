@@ -3775,7 +3775,7 @@ class TestPluginCacheBlocking:
 
     def test_detects_ls_against_cache(self):
         cmd = (r'ls "C:\Users\russe\.claude\plugins\cache\repo\drainer\1.45.2\skills\drainer\providers" '
-               r'&& echo "---LOCAL---" && ls "C:\Users\russe\Dev\personal-ai-pod\drainer-local\providers"')
+               r'&& echo "---LOCAL---" && ls "C:\Users\russe\Dev\rrrutledge\personal-ai-pod\drainer-local\providers"')
         assert detect_plugin_cache_reference(cmd) is True
 
     def test_detects_cat_against_cache(self):
