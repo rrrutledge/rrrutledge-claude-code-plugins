@@ -327,13 +327,13 @@ def finished_run(workers, agents, resumed=None):
         open(path, "w").close()
         os.utime(path, (time.time() - written_ago,) * 2)
         transcripts[guid] = path
-    stopped, real = [], (poller.bg_session.stop_session, poller.bg_session.transcript_file)
-    poller.bg_session.stop_session = lambda short, cfg_dir: stopped.append(short)
-    poller.bg_session.transcript_file = transcripts.get
+    stopped, real = [], (poller.dispatch.bg_session.stop_session, poller.dispatch.bg_session.transcript_file)
+    poller.dispatch.bg_session.stop_session = lambda short, cfg_dir: stopped.append(short)
+    poller.dispatch.bg_session.transcript_file = transcripts.get
     try:
         n = reconcile.close_finished_workers(rt, [make_provider(CardUtils(FIN_CARDS))], agents)
     finally:
-        poller.bg_session.stop_session, poller.bg_session.transcript_file = real
+        poller.dispatch.bg_session.stop_session, poller.dispatch.bg_session.transcript_file = real
     return n, sorted(stopped)
 
 

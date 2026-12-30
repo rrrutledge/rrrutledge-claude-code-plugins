@@ -2,7 +2,7 @@
 orphaned session and its wake note, and the Teams mark-read worker.
 
 The item's captured record, the session title, the seed prompt and the note a routed item sends its
-conversation's live worker are all built here. Which items open, and when, is run-poller.py's dispatch.
+conversation's live worker are all built here. Which items open, and when, is dispatch.py's pass.
 """
 import contextlib
 import functools
@@ -443,7 +443,7 @@ wake_note = getattr(bg_session, "orphan_wake_note", None)  # None on a session-m
 # A wake returns before the session is reachable, so the pointer goes out from a later dispatch pass.
 WAKE_NOTES_OWED_FILE = "orphan-wake-notes-owed.json"
 WAKE_NOTE_TTL = timedelta(minutes=30)
-# One send (up to 90s) per pass keeps the dispatch lock under run-poller.py's DISPATCH_LOCK_WAIT for an on-demand run.
+# One send (up to 90s) per pass keeps the dispatch lock under dispatch.py's DISPATCH_LOCK_WAIT for an on-demand run.
 WAKE_NOTE_SENDS_PER_PASS = 1
 
 

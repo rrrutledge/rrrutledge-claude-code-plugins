@@ -135,7 +135,7 @@ def judge(cfg):
 
 def dispatch(cfg, **kw):
     launched.clear()
-    _, out = quiet(poller.dispatch_pass, cfg, prov, "R", "R", pending.load_all(cfg["runtime_dir"]), **kw)
+    _, out = quiet(poller.dispatch.dispatch_pass, cfg, prov, "R", "R", pending.load_all(cfg["runtime_dir"]), **kw)
     return sorted(launched), out
 
 

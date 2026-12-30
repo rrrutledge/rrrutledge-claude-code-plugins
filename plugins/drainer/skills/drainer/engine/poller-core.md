@@ -2,7 +2,7 @@
 
 The drainer runs as **the poller**: one long-running process that holds each source at **zero un-started actionable items**.
 Its feed cycle finds and judges new items, and its dispatch loop opens workers for them (see "How the poller runs" below).
-Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/judging.py`, `scripts/launching.py`, `scripts/provider_health.py`, `scripts/sessions.py`, `scripts/reconcile.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
+Both are deterministic algorithms, so they are implemented as **scripts** - `scripts/run-poller.py`, `scripts/dispatch.py`, `scripts/judging.py`, `scripts/launching.py`, `scripts/provider_health.py`, `scripts/sessions.py`, `scripts/reconcile.py`, `scripts/keeper.py`, `scripts/pending.py`, `scripts/headless.py`, `scripts/opening.py` - not prose an AI re-derives each run.
 This doc is the *contract*: what the script does and where AI is (and isn't) used.
 Every other drainer file that describes the poller points here.
 
@@ -48,7 +48,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
   An item that opens a worker, or is handed to a live one, is recorded seen and leaves the list; a held item stays on it for the next pass.
   Every pass holds the dispatch lock (`<runtime_dir>/dispatch.lock`), so two passes never open workers from two views of the same sessions.
   A keeper pass leaves a slow launch running and goes on; the next keeper pass takes it over and, once it returns, records and counts it as one of its own.
-  Until it returns, its in-flight record holds what it claims (`run_launches` and `dispatch_pass` in `run-poller.py`).
+  Until it returns, its in-flight record holds what it claims (`run_launches` and `dispatch_pass` in `dispatch.py`).
 - **Recycling.**
   The poller exits on age, on memory, or once a newer drainer version is installed, and the task starts a fresh one; it logs what it does to `<runtime_dir>/keeper.log` (the thresholds and the exit steps live in `scripts/keeper.py`, the version check in `run-poller.py`).
   A launch still running then is cut off, so the new keeper starts on time; its in-flight record holds its items for as long as "Hold by correspondent" says (`serve` in `run-poller.py`).
@@ -104,7 +104,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
      Auto-handle items take a pass's openings ahead of needs-you items, except while nothing waits for Russell: then needs-you items go first, so he always has something to work on.
      It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch.
      The digest reports it under "Auto-handled."
-   - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `dispatch_pass` and `run_launches` in `run-poller.py` hold the order, what each launch claims, and what a failed launch leaves pending.
+   - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `dispatch_pass` and `run_launches` in `dispatch.py` hold the order, what each launch claims, and what a failed launch leaves pending.
    - **fyi / junk** → capture, add to the digest queue (`seen-state.js queue-add`), record seen, **then archive the source** (the provider's `clear`) so mail that Russell has effectively already dispositioned leaves his inbox at triage instead of sitting there as noise through to the digest.
      The archive runs **last**, after the item is safely queued and recorded, so a failed or absent archive never loses it: an item whose archive fails just stays in the inbox until the digest, which still clears it on review.
      A provider with a reversible-archive CLEAR overrides `clear` in its adapter (gmail, outlook-graph, and Slack via its read-cursor advance); a provider whose CLEAR isn't a plain archive (e.g. outlook-graph-junk, which never queues an item: the poller un-junks misfiled mail into the inbox and the inbox provider takes it from there) or that has no inbox returns `None` and stays in the inbox for the digest to clear.
@@ -120,7 +120,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 
 ## When a computer has room
 
-A new worker opens only on a computer with room, by the same test on every computer (`openings` and `place` in `run-poller.py`).
+A new worker opens only on a computer with room, by the same test on every computer (`openings` and `place` in `dispatch.py`).
 With no room anywhere, the item waits on the pending list.
 
 - **Its CPU has room**: each new worker adds `SESSION_CPU` to the computer's CPU average, and the total stays within `CPU_LIMIT_HERE` on this computer, or the lower `CPU_LIMIT_THERE` on another.
@@ -253,7 +253,7 @@ If one matches, the item is left **unrecorded** on the pending list - the same p
 
 "Currently has an open item" is recomputed **every pass from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
 Two stored records cover a worker launched within the last few minutes.
-The dispatcher's own launch record (`launch-holds.json`, written by `run-poller.py`) holds a launched worker's identity when its source holds by correspondent.
+The dispatcher's own launch record (`launch-holds.json`, written by `dispatch.py`) holds a launched worker's identity when its source holds by correspondent.
 While the launch runs, the launch's in-flight record holds it (see "The dispatch loop" above).
 A record lapses once nothing can still settle it: `INFLIGHT_MAX` after its launch was last seen running here, and, for a launch on another computer, only when that computer answers or the config drops the computer or the item's source.
 After the launch returns, its correspondent claim holds it until the session scan lists the worker, for at most `LAUNCH_HOLD`.
@@ -281,7 +281,7 @@ When the conversation's worker handed its work to another session, the item wait
 When the conversation's worker launched in the last few minutes and may not take a message yet, the item waits unrecorded on the pending list too.
 Each provider names the conversation (`conversation_key()`), and each worker's launch names that conversation to session-mgr as its work.
 session-mgr keeps the record of which session holds which work and answers who holds a conversation now, following resumes and handoffs (`bg_session.work_holders`).
-The drainer's hold policy lives in `sessions.py` (`open_conversations`, `conversation_route`) and in `routed` in `run-poller.py`'s dispatch.
+The drainer's hold policy lives in `sessions.py` (`open_conversations`, `conversation_route`) and in `routed` in `dispatch.py`.
 The hand-over itself is session-mgr's too: an item routed to a live worker launches with a note, which goes to that worker, and a note that can't be delivered launches the item's own worker (`bg_session.ensure_session` documents both), so the worst case is a duplicate.
 
 **A batch launches as one worker.**
@@ -291,7 +291,7 @@ A screen-flagged item gets its own worker, and an item held by correspondent wai
 The worker runs a batch by `engine/batch.md`.
 
 A source keys a batch of like items on one conversation and names it through `batch_title()`, which also titles the session.
-Forwarding into a named batch's live worker holds a later item back by the batch cap, so one session's context stays bounded, and, for a source that holds by correspondent, by its identity's open worker outside the batch; both holds are at `BATCH_MAX` in `run-poller.py`.
+Forwarding into a named batch's live worker holds a later item back by the batch cap, so one session's context stays bounded, and, for a source that holds by correspondent, by its identity's open worker outside the batch; both holds are at `BATCH_MAX` in `dispatch.py`.
 Same work arriving by another source shares no key; the launch-time duplicate check that session-mgr gives every launched session catches it when the running session is in that check's list (`resume-sessions/duplicate-sessions.md`).
 
 ## On demand: drain one Slack conversation now
