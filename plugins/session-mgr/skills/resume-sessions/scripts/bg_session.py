@@ -848,7 +848,7 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False, account=GE
                 return None
             if not live_agent(resume, agents) and not respawn_session(short_id, owner):
                 return None
-            record_resume(resume)
+            record_resume(resume, continued_as=resume)
             return short_id
     args = ["claude", "--bg", "--remote-control", "--permission-mode", "manual"]
     env = _account_env(account, _launch_env())
@@ -954,12 +954,35 @@ ORPHAN_WAKE_LEAD = "The drainer woke this session."
 # work key a caller named at launch -> the sessions launched on it, oldest first (record_work, read by
 # work_holders).
 PAUSED_PATH = os.path.expanduser("~/.claude/session-mgr/paused.json")
+# guid -> the sessions it arranged to be resumed by (record_wait); record_resume, drop_waits and end_waits_on
+# say when a wait ends. A pause alone doesn't say a session waits, since many pause only to keep a worktree their successor works in, so
+# find-orphans.py wakes one only on a wait recorded here. The waits have a file of their own because a running
+# session keeps the session-mgr version it started with, and a version that doesn't know a key of paused.json
+# drops it when it writes. It sits beside paused.json (_waits_path).
+WAITS_FILE = "waits.json"
 # How long a paused record counts. A paused session is meant to be resumed, but one whose resume never
 # comes must not hold its work forever.
 PAUSE_HOLD = datetime.timedelta(days=3)
-# How long a handoff link and a guard-off record are kept. A link only carries a hold while the session
-# it names is live, so for links this bounds the record's size, not how long anything is held.
+# How long a handoff link, a guard-off record, and the wait of a session that isn't paused are kept. A link
+# only carries a hold while the session it names is live, so for links this bounds the record's size, not how
+# long anything is held. A paused session's waits, and its pause with them, stay until the waits end.
 HANDOFF_KEEP = datetime.timedelta(days=30)
+
+
+def _waits_path():
+    return os.path.join(os.path.dirname(PAUSED_PATH), WAITS_FILE)
+
+
+def _entries(record, field):
+    """`record`, a map of lists whose entries each name a session in `field`, without any malformed entry. The
+    poller reads these every cycle, unattended, so a hand-edited one is dropped here, once, and never reaches a
+    reader or a write."""
+    return {k: [e for e in links if isinstance(e, dict) and isinstance(e.get(field), str) and e[field]]
+            for k, links in (record if isinstance(record, dict) else {}).items() if isinstance(links, list)}
+
+
+def _load_waits():
+    return {g: on for g, on in _entries(_load_record(_waits_path()), "on").items() if on}
 
 
 def _load_paused():
@@ -969,14 +992,8 @@ def _load_paused():
     except (OSError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}
-    # The poller reads the handoff links every cycle, unattended, so a hand-edited link is dropped here,
-    # once, and never reaches a reader or a write.
-    handoffs = data.get("handoffs") if isinstance(data.get("handoffs"), dict) else {}
-    handoffs = {g: [e for e in kids if isinstance(e, dict) and isinstance(e.get("to"), str) and e["to"]]
-                for g, kids in handoffs.items() if isinstance(kids, list)}
-    work = data.get("work") if isinstance(data.get("work"), dict) else {}
-    work = {k: [e for e in launches if isinstance(e, dict) and isinstance(e.get("session"), str) and e["session"]]
-            for k, launches in work.items() if isinstance(launches, list)}
+    handoffs = _entries(data.get("handoffs"), "to")
+    work = _entries(data.get("work"), "session")
     return {"paused": dict(data.get("paused") or {}), "successors": dict(data.get("successors") or {}),
             "handoffs": handoffs, "unguarded": dict(data.get("unguarded") or {}), "work": work}
 
@@ -992,13 +1009,16 @@ def _iso_at(entry, key):
 
 def _update_paused(mutate):
     """Apply `mutate` to the record and write it back, dropping pauses past PAUSE_HOLD, which no
-    longer count, and handoff links past HANDOFF_KEEP. Best effort."""
+    longer count (one with a recorded wait stays, so it can still be woken), and handoff links past
+    HANDOFF_KEEP. Best effort."""
     now = datetime.datetime.now(datetime.timezone.utc)
     cutoff, keep = now - PAUSE_HOLD, now - HANDOFF_KEEP
 
     def mutate_and_prune(data):
         mutate(data)
-        data["paused"] = {g: e for g, e in data["paused"].items() if (_iso_at(e, "pausedAt") or cutoff) > cutoff}
+        waits = _load_waits()
+        data["paused"] = {g: e for g, e in data["paused"].items()
+                          if g in waits or (_iso_at(e, "pausedAt") or cutoff) > cutoff}
         handoffs = {g: [e for e in kids if (_iso_at(e, "at") or keep) > keep] for g, kids in data["handoffs"].items()}
         data["handoffs"] = {g: kids for g, kids in handoffs.items() if kids}
         work = {k: [e for e in launches if (_iso_at(e, "at") or keep) > keep] for k, launches in data["work"].items()}
@@ -1021,12 +1041,24 @@ def record_pause(session_guid, name, cwd):
 
 def record_resume(session_guid, continued_as=None):
     """Record that `session_guid` is no longer paused (it was resumed, or closed for good), and when a
-    resume continued it under a new guid, `continued_as` is that guid's successor."""
+    resume continued it under a new guid, `continued_as` is that guid's successor, which goes on waiting on every
+    session but the one that ran the resume."""
+    others = _unanswered(_load_waits().get(session_guid, []))
+
     def mutate(d):
         d["paused"].pop(session_guid, None)
         if continued_as and continued_as != session_guid:
             d["successors"][session_guid] = continued_as
     _update_paused(mutate)
+    drop_waits(session_guid)
+    if continued_as and others:
+        _update_waits(continued_as, lambda own: own + others)
+
+
+def _unanswered(waits):
+    """`waits` without those that the session running this answers, itself or for one it carries on from."""
+    me, holders = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").split("-", 1)[0], holder_resolver()
+    return [w for w in waits if me not in {ident.split("-", 1)[0] for ident, _ in holders(w["on"])}]
 
 
 def record_unguarded(session_guid):
@@ -1063,12 +1095,54 @@ def record_handoff(session_guid, handed_to):
 
 
 def drop_handoff(session_guid, short_id):
-    """Remove the link `session_guid` recorded to the session whose short id is `short_id`, for a launch
-    declared a side quest after the fact (launch_marker.py keep-open)."""
+    """Remove the link and the wait `session_guid` recorded on the session whose short id is `short_id`, for
+    a launch declared a side quest after the fact (launch_marker.py keep-open)."""
     def mutate(d):
         kids = [e for e in d["handoffs"].get(session_guid) or [] if e["to"].split("-", 1)[0] != short_id]
         d["handoffs"][session_guid] = kids
     _update_paused(mutate)
+    end_waits_on(session_guid, {short_id})
+
+
+def _update_waits(session_guid, change):
+    """Replace `session_guid`'s waits with `change` of them, dropping the waits past HANDOFF_KEEP of
+    every session that isn't paused."""
+    keep, paused = datetime.datetime.now(datetime.timezone.utc) - HANDOFF_KEEP, _load_paused()["paused"]
+
+    def mutate(waits):
+        waits[session_guid] = change(waits.get(session_guid) or [])
+        for guid in list(waits):
+            waits[guid] = [e for e in waits[guid] if guid in paused or (_iso_at(e, "at") or keep) > keep]
+            if not waits[guid]:
+                del waits[guid]
+    update_record(_waits_path(), mutate, load=lambda _path: _load_waits())
+
+
+def drop_waits(session_guid):
+    """Forget every session `session_guid` waits on: it was resumed, closed for good, handed its work off, or was told no
+    answer came."""
+    if session_guid in _load_waits():
+        _update_waits(session_guid, lambda waits: [])
+
+
+def end_waits_on(session_guid, short_ids):
+    """Forget the waits of `session_guid`, under the id it now has, on the sessions `short_ids`."""
+    _update_waits(latest_session(session_guid),
+                  lambda waits: [e for e in waits if e["on"].split("-", 1)[0] not in short_ids])
+
+
+def record_wait(session_guid, awaited, title):
+    """Record that `session_guid` arranged to be resumed by the session `awaited` (full guid or short id),
+    known to people as `title`. It counts once the session pauses."""
+    entry = {"on": awaited, "title": title or "", "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    _update_waits(session_guid, lambda waits: [e for e in waits if e["on"] != awaited] + [entry])
+
+
+def waiting_sessions():
+    """`{guid: (paused record, [wait, ...])}` for every paused session with a recorded wait, however long
+    ago it paused."""
+    paused = _load_paused()["paused"]
+    return {g: (paused[g], waits) for g, waits in _load_waits().items() if g in paused}
 
 
 def holder_resolver(data=None):
@@ -1221,15 +1295,16 @@ def live_peers(agents, parent_id):
     return lines[-MAX_PEERS:], parent_title
 
 
-def duplicate_check_section(agents, parent_id=None, account=GENERAL):
+def duplicate_check_section(agents, parent_id=None, account=GENERAL, reader=None):
     """The before-you-start section of a launch prompt or wake note: STATUS_CHECK, then the live sessions to
     compare against (the newest MAX_PEERS, the parent left out and named) and the paused ones with the guid
     a resume takes, pointing at duplicate-sessions.md. When the scan failed (`agents` is None) or there is
     nothing to list, it is STATUS_CHECK alone. `account` is the one the session runs on: under a registered
-    name it is shown that account's sessions alone."""
+    name it is shown that account's sessions alone. `reader` is the guid of the session the section is for,
+    left out of the list, when it is itself still recorded as paused."""
     peers, parent_title = [], ""
     if agents is not None:
-        paused = paused_sessions(agents)
+        paused = {guid: e for guid, e in paused_sessions(agents).items() if guid != reader}
         if account != GENERAL and account in account_names():
             agents = [a for a in agents if account_name(a.get("configDir")) == account]
             paused = {guid: e for guid, e in paused.items() if session_account(guid) == account}
@@ -1267,26 +1342,42 @@ def add_duplicate_check(path, parent_id=None, account=GENERAL):
 # A session woken after it ended without being closed, and not waiting on Russell, gets this in place of a
 # launch prompt: the same
 # before-you-start section every launch prompt carries, between a wake-only opening and the wake-only
-# choice of what to do next. (schedule-resume.py's wake note is a different one: it tells a paused session
-# its wait is over.)
+# choice of what to do next. A session that paused to wait on another, which never resumed it, gets the same
+# note with its own opening and outcomes (NO_ANSWER_INTRO, NO_ANSWER_OUTCOMES). (schedule-resume.py's wake note is a different one: it
+# tells a paused session its wait is over.)
 
 ORPHAN_WAKE_INTRO = """# You were woken
 
 This session ended without being closed, and time has passed since its last turn.
 Do the checks below before anything else."""
+NO_ANSWER_INTRO = """# You were woken without an answer
+
+You closed paused, waiting on {titles}.
+Nothing you wait on has resumed you: each session has ended, has done nothing for {days} days, or is itself waiting on you.
+No answer or report came with this note, so find out for yourself whether the work you waited on was done.
+Do the checks below before anything else, and read any card you or that session commented on."""
 ORPHAN_WAKE_OUTCOMES = """
 Then do exactly one of these:
 - The work is done or no longer needed: say so in one line, and close this session the way your instructions say to.
 - You can carry on without Russell: carry on from where things stand now.
 - You still need something from Russell: restate in a few lines what you need from him and why, written for someone reading it cold, and end your message with a line of its own: `blocked: <what you need from Russell>`.
 """
+NO_ANSWER_OUTCOMES = ORPHAN_WAKE_OUTCOMES + """- A session still has to answer or finish first: ask it again and close paused, by the steps in `{doc}`.
+- A card now holds the wait: close, since the card brings the work back.
+"""
+RESUME_DOC = os.path.join(os.path.dirname(DUPLICATE_DOC), "resume-on-completion.md")
 
 
-def orphan_wake_note(agents, account=GENERAL):
+def orphan_wake_note(agents, account=GENERAL, no_answer_from=(), reader=None):
     """The prompt for a session woken after it ended without being closed: ORPHAN_WAKE_INTRO, the
     before-you-start section against `agents` (a `claude agents` scan) for a session on `account`, then
-    ORPHAN_WAKE_OUTCOMES."""
-    return ORPHAN_WAKE_INTRO + duplicate_check_section(agents, account=account) + ORPHAN_WAKE_OUTCOMES
+    ORPHAN_WAKE_OUTCOMES. `no_answer_from` holds the titles of the sessions that never answered a paused one,
+    which picks NO_ANSWER_INTRO and NO_ANSWER_OUTCOMES, and `reader` is that session's guid."""
+    intro, outcomes = ORPHAN_WAKE_INTRO, ORPHAN_WAKE_OUTCOMES
+    if no_answer_from:
+        intro = NO_ANSWER_INTRO.format(titles=", ".join(f"`{t}`" for t in no_answer_from), days=PAUSE_HOLD.days)
+        outcomes = NO_ANSWER_OUTCOMES.replace("{doc}", RESUME_DOC.replace("\\", "/"))
+    return intro + duplicate_check_section(agents, account=account, reader=reader) + outcomes
 
 
 def linked_worktree(path):
@@ -1368,13 +1459,29 @@ def hand_over(key, note, cwd, anchor=None):
     anchor and returns the id; else None."""
     agents = claude_agents() or []
     ident, state = work_holders(key, agents).get(key) or (None, None)
-    address = state in ("live", "handoff") and session_address(ident, agents)
+    return _deliver(ident, agents, note, cwd, anchor) if state in ("live", "handoff") else None
+
+
+def _deliver(ident, agents, note, cwd, anchor):
+    address = session_address(ident, agents)
     if not address or not send_note(address, note, cwd):
         return None
     if anchor:
         with open(anchor + ".session", "w", encoding="utf-8") as f:
             f.write(ident)
     return ident
+
+
+def _hand_to_continuation(resume, seed, cwd, anchor):
+    """Send `seed` to the running session that an earlier resume continued `resume` under, and return its
+    guid once the delivery is verified, else None. The session `resume` itself is never sent it: one
+    running under its own guid may be about to close paused, and a message to it would be lost, as it would to
+    a continuation that has recorded its own pause."""
+    latest = latest_session(resume)
+    if latest == resume or paused_record(latest) or not _deliver(latest, claude_agents(), seed, cwd, anchor):
+        return None
+    _update_waits(latest, _unanswered)
+    return latest
 
 
 def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None,
@@ -1391,6 +1498,10 @@ def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, 
     that launches is recorded on the key (record_work, with `own_only`), so the next launch on it finds
     it. A holder still starting (WORK_STARTING) can't take a note yet, so a launch beside it goes ahead.
 
+    A resume with a follow-up whose session is already running under a new guid, as when find-orphans gave
+    up on the wait this resume answers, hands it the follow-up and starts nothing, on the
+    conditions _hand_to_continuation holds.
+
     Returns `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief or prompt
     file, or the new session's guid (short id if unlisted) when there is no file; `(HANDED, holder id)`
     after a hand-over; `(None, None)` when nothing launched."""
@@ -1402,6 +1513,10 @@ def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, 
     if anchor and not resume:
         add_duplicate_check(anchor, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"), account=account)
     seed = brief_seed(brief) if brief else prompt_seed(prompt_file, lead) if prompt_file else None
+    if resume and seed:
+        holder = _hand_to_continuation(resume, seed, cwd, anchor)
+        if holder:
+            return HANDED, holder
     short_id = spawn_bg(seed, model, cwd, name, resume=resume, scratch_only=scratch_only, account=account)
     if not short_id:
         return None, None

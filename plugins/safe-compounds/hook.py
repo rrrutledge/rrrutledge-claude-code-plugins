@@ -47,8 +47,11 @@ proposer in the background (journal.start_proposer).
 The same entrypoint also takes the PermissionRequest event, which Claude Code
 sends only when it is about to show a prompt. For that event the hook first
 offers the call to transcript_approval.approves_general, the general path for
-a call no entry covers, and allows it when that approves; otherwise it starts
-the call's investigation (prompts.on_prompt) and decides nothing.
+a call no entry covers, and allows it when that approves. A Bash call that runs
+a script it just copied to another computer is then denied
+(ssh_hosts.find_copied_run_block); this block waits for this event, so it never
+overrides an allow rule. Otherwise the hook starts the call's investigation
+(prompts.on_prompt) and decides nothing.
 
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
@@ -294,7 +297,8 @@ def bash_refused(command):
 
 def on_permission_request(data):
     """Claude Code is about to prompt for the call in `data`: allow it when the
-    general transcript path approves it, else start its investigation. Only a
+    general transcript path approves it, deny it when it runs a script it just
+    copied to another computer, else start its investigation. Only a
     call that would really prompt pays for the general path's AI call, and an
     error in that path counts as no approval."""
     reset_state(data)
@@ -308,6 +312,14 @@ def on_permission_request(data):
                 return
     except Exception:
         log_debug(f"transcript approval: general: failed, prompting:\n{traceback.format_exc()}")
+    if data.get('tool_name') == 'Bash':
+        command = (data.get('tool_input') or {}).get('command', '')
+        block = ssh_hosts.find_copied_run_block(command, lambda: bash_refused(command))
+        if block:
+            log_debug(f"DECISION: Deny at PermissionRequest (copy then run): {block[:80]}")
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',
+                                                     'decision': {'behavior': 'deny', 'message': block}}}))
+            return
     prompts.on_prompt(data)
 
 

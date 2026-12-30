@@ -148,7 +148,7 @@ sessions.seen_state = lambda cmd, rt, source, iid, label: seen.setdefault(source
 provider_base.load_seen = lambda rt, source: dict(seen.get(source, {}))
 notes = []
 poller.launching.spawn_worker = lambda iid, *a, mode_note="", **k: launched.append(iid) or notes.append(mode_note) or True
-poller.launching.spawn_resume = lambda sid, cwd, repo: launched.append(sid)
+poller.launching.spawn_resume = lambda sid, cwd, repo, note_file=None: launched.append(sid)
 poller.launching.wake_baseline = lambda sid: (sid, 0)
 poller.launching.stamp_item_fields = lambda *a, **k: None
 sessions.work_holders = lambda prefix, agents: {}

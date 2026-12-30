@@ -43,9 +43,9 @@ Russell talks to exactly one session per topic, the keeper, so the session that 
    When any does, hand the keeper your resume command and close paused, per `resume-on-completion.md`'s "When this pattern applies" (which covers a keeper on another computer), so the keeper resumes you once its work is done and you finish those steps as the one session left on the topic.
    Those steps stay yours because you hold who asked and why, and the skills your source needs, which the keeper may not have loaded; a keeper that is Russell's interactive session runs one command instead of taking on your bookkeeping.
    A step inside the keeper's own conversation, such as Russell's send of a draft the keeper staged, is the keeper's; confirm the keeper takes it before standing down.
-6. Your source bookkeeping tells the item's source the work is carried, and every step that waits on the keeper gets a record that resurfaces it if the resume never runs:
+6. Your source bookkeeping tells the item's source the work is carried:
    - **When none of your steps wait**, CLEAR your item now when it is not cleared already (an email archived, a chat thread marked read, a card advanced), and close for good.
-   - **When some of your steps wait**, record the pause on a card per `resume-on-completion.md` step 3.
+   - **When some of your steps wait**, record the pause per `resume-on-completion.md` step 3.
      Then CLEAR a source that clears at capture, leave a card un-cleared, and close paused per `resume-on-completion.md`'s "When this pattern applies".
 
    When the keeper resumes you, read its report, do the waiting steps, then finish the card: comment, CLEAR, and `cascade_unblock` as the outcome calls for.
