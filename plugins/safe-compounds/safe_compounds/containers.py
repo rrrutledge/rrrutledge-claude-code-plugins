@@ -80,22 +80,34 @@ def _psql_is_safe(args, name_of, in_shell):
 CLIENTS = {'psql': _psql_is_safe}
 
 
-def _docker(*args):
+def _docker(*args, env=None):
     """What `docker <args>` prints, or None when it fails."""
+    from .unknown_flags import _which   # imported late: that module imports this one's importers
+    docker = _which('docker')   # never one in the working directory, which Windows searches first
+    if not docker:
+        return None
     try:
-        result = subprocess.run(['docker', *args], capture_output=True, encoding='utf-8', errors='replace',
-                                timeout=_DOCKER_TIMEOUT, stdin=subprocess.DEVNULL)
+        result = subprocess.run([docker, *args], capture_output=True, encoding='utf-8', errors='replace',
+                                env=env, timeout=_DOCKER_TIMEOUT, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def _docker_is_local():
+    """True when every endpoint the command could reach is a local pipe or
+    socket: the one this environment picks, and the saved context's, which the
+    command falls back to if it unsets a `DOCKER_*` variable."""
+    show = ('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}')
+    saved = {name: value for name, value in os.environ.items() if not name.startswith('DOCKER_')}
+    endpoints = [os.environ.get('DOCKER_HOST') or _docker(*show), _docker(*show, env=saved)]
+    return all((endpoint or '').startswith(('npipe://', 'unix://')) for endpoint in endpoints)
+
+
 def _local_project_environment(container):
     """The container's environment as a dict when it is a local project's
     container on this computer's Docker, else None."""
-    endpoint = os.environ.get('DOCKER_HOST') or _docker(
-        'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}')
-    if not (endpoint or '').startswith(('npipe://', 'unix://')):
+    if not _docker_is_local():
         return None
     try:
         config = json.loads(_docker('inspect', '--type', 'container', '--format',

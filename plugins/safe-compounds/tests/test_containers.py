@@ -18,9 +18,9 @@ def docker(tmp_path, monkeypatch):
     state = {'endpoint': 'npipe:////./pipe/dockerDesktopLinuxEngine', 'env': list(ENVIRONMENT),
              'labels': {'com.docker.compose.project.working_dir': str(tmp_path)}}
 
-    def answer(*args):
+    def answer(*args, env=None):
         if args[0] == 'context':
-            return state['endpoint']
+            return state.get('saved', state['endpoint']) if env is not None else state['endpoint']
         return json.dumps({'Env': state['env'], 'Labels': state['labels']})
 
     monkeypatch.setattr(containers, '_docker', answer)
@@ -87,6 +87,7 @@ def test_prompts(docker, command):
 @pytest.mark.parametrize('change', [
     {'endpoint': 'tcp://other:2375'},
     {'endpoint': 'ssh://me@other'},
+    {'saved': 'ssh://me@other'},
     {'labels': {}},
     {'labels': None},
     {'env': ENVIRONMENT + ['PGHOST=other']},
