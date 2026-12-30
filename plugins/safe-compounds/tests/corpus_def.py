@@ -848,6 +848,7 @@ CASES = [
     {"id": "powercfg_wake_password_off", "tool": "Bash", "command": "powercfg //setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0", "expect": "PROMPT"},
     {"id": "powercfg_power_mode", "tool": "Bash", "command": "powercfg //overlaysetactive OVERLAY_SCHEME_MAX", "expect": "ALLOW"},
     {"id": "powercfg_no_overlay_lookup", "tool": "Bash", "command": "powercfg //getactiveoverlayscheme", "expect": "BLOCK"},
+    {"id": "powercfg_query_hidden", "tool": "Bash", "command": "powercfg //qh SCHEME_CURRENT SUB_BUTTONS LIDACTION | grep -i \"Current AC\"", "expect": "ALLOW"},
     {"id": "powercfg_unthrottle_program", "tool": "Bash", "command": "powercfg //powerthrottling disable //path \"C:\\\\Tools\\\\app.exe\"", "expect": "ALLOW"},
     {"id": "glab_api_other_host", "tool": "Bash", "command": "glab api --hostname evil.example user", "expect": "PROMPT"},
     {"id": "glab_api_gitlab_com_read", "tool": "Bash", "command": "glab api --hostname gitlab.com \"projects/o%2Fr/pipelines?per_page=12\" | jq -r '.[]|[.id,.status]|@tsv'", "expect": "ALLOW"},
