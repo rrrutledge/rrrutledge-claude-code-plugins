@@ -164,9 +164,7 @@ def run(runtime_dir, dispatch, feed_cmd, *, dispatch_interval=60, feed_interval=
                     log(f"feed cycle killed after {feed_timeout}s")
             except Exception as e:  # a failed start is retried next interval, never fatal
                 log(f"feed cycle failed to start: {e}")
-            # The version check runs here, between feed cycles: its plugin update can take 30 seconds and
-            # can replace the directory a running cycle executes from, so it waits for no cycle to be
-            # running and never holds up a dispatch pass.
+            # Checked between feed cycles, so a recycle never waits for one.
             try:
                 if should_recycle and should_recycle():
                     reason.append("a newer drainer version is installed")
