@@ -358,8 +358,8 @@ def test_subclass_swaps_discovery_and_fetch():
     print("test: a renamed subclass overriding discovery and fetch keeps its own config block and state files")
     now = datetime.now(timezone.utc)
     repo, rt = tempfile.mkdtemp(), tempfile.mkdtemp()
-    os.makedirs(os.path.join(repo, ".claude"))
-    with open(os.path.join(repo, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.join(repo, "drainer-local"))
+    with open(os.path.join(repo, "drainer-local", "config.md"), "w", encoding="utf-8") as f:
         f.write("providers:\n  zoom:\n    lookback_hours: 1\n  other-host:\n    lookback_hours: 72\n")
 
     class OtherHost(adapter_mod.Provider):

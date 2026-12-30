@@ -1575,7 +1575,10 @@ def detect_program_run_as_module(command):
     (_has_module), else None. The call then fails as written, with any
     arguments, ones xargs adds included. The `py` launcher's version word
     (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
-    it."""
+    it. A command for another computer gives None, since this computer's
+    modules say nothing about what is installed there."""
+    if on_another_computer():
+        return None
     for run in _program_runs(command):
         program, words = _program(run.tokens[0]), list(run.tokens)
         if program not in ('python', 'python3', 'py'):
@@ -1606,7 +1609,9 @@ def detect_missing_flake8(command):
     speak for the `python` it runs as, so a call that may find flake8 elsewhere
     is left alone: an interpreter under another name or a path, or a command
     that activates an environment, sets where Python looks, installs something,
-    or runs a tool that can do either."""
+    or runs a tool that can do either. So is a command for another computer."""
+    if on_another_computer():
+        return False
     if re.search(r'activate|install|PATH=|PYTHONHOME=', command):
         return False
     runs = list(_program_runs(command))
@@ -1932,9 +1937,12 @@ def enforce_bash(command, written=None):
 
     sync_script = detect_own_marketplace_update(command)
     if sync_script:
-        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run exactly '
-                f'`python "{sync_script}" --sync-only` as its own command: it '
-                'updates every Claude account on this machine and runs each plugin\'s post-update steps.')
+        host, where = ((' --host <host>', 'here, with the host your ssh call names (a key or port it '
+                        'needs goes in `~/.ssh/config`),') if on_another_computer()
+                       else ('', 'exactly'))
+        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run {where} '
+                f'`python "{sync_script}" --sync-only{host}` as its own command: it '
+                'updates every Claude account on the machine and runs each plugin\'s post-update steps.')
 
     started = detect_start_direct_only(command)
     if started:

@@ -9,7 +9,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 
 > This is the Web-API counterpart to the Gmail-REST `gmail-provider.md` / Graph `outlook-graph-provider.md`.
 
-## Config (in `.claude/drainer.local.md` → `providers.slack`)
+## Config (in `drainer-local/config.md` → `providers.slack`)
 - `skip_posts` (optional) - `[<user id>:<text prefix>, ...]`, for a bot post that never needs Russell while the rest of its channel does.
   An unread message by that user whose text starts with the prefix never reaches triage or the digest.
   The poller marks a channel, DM, or thread read when everything unread in it is skipped.
