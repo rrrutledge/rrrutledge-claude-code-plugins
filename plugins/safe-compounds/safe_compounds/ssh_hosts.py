@@ -59,6 +59,7 @@ an account's config folder is looked for in the home folder here
 import functools
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -76,6 +77,8 @@ _NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 # `[user@]host`
 _DESTINATION = f'(?:{_NAME}@)?{_NAME}'
 _PYTHONS = ('python', 'python3', 'py')
+# The form that runs a script here on another computer, named by each block that asks for it.
+_PIPE_FORM = '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own'
 _CHILD_TIMEOUT = 50
 # How ship-plugin's ship.py finds python on another computer (its REMOTE_PYTHON).
 _PYTHON_THERE = 'PATH="$HOME/AppData/Local/Python/bin:$PATH"; "$(command -v python || command -v python3)"'
@@ -185,11 +188,61 @@ def is_remote_command_ok(remote, connection):
             scripts.record_block_reason(
                 f'BLOCKED: ssh to your own computer is judged like the same command run {where}, and scp like the same '
                 f'copy made with cp {where}, and `{command[:200]}` is blocked {where}: {reason} To run code there, including a script the reason above asks you to write, '
-                'put it in a .tmp/<name>.py file and pipe it in: '
-                '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own.')
+                f'put it in a .tmp/<name>.py file and pipe it in: {_PIPE_FORM}.')
         if decision != 'allow':
             return False
     return True
+
+
+def _home_path(path):
+    """`path` on another computer, relative to its home folder where it is
+    written under it, so two spellings of one file compare equal."""
+    path = path.replace('\\', '/')
+    home = os.path.expanduser('~').replace('\\', '/') + '/'
+    for prefix in ('~/', '$HOME/', '${HOME}/', home, './'):
+        path = path.removeprefix(prefix)
+    return path
+
+
+def find_copied_run_block(command, refused):
+    """A message naming the form to use when `command` writes a file on one of
+    your own computers, with `tee` or `scp`, and later runs that file there
+    with python in an ssh call the hook refuses, else None. `refused` gives the
+    segments the hook refuses, and is asked only when a copy is run. A copy and
+    a run in two calls aren't matched."""
+    from .program_forms import writer_outputs  # late: program_forms imports this module
+    copied = set()
+    for words in (words for pipeline in _pipelines(command) for words in pipeline if words):
+        words = _unwrapped(words)
+        if _program(words[0]) == 'scp':
+            host, path = words[-1].partition(':')[0], scp_remote_path(words[-1])
+            if path is not None:
+                # The destination is the file itself, or a folder that takes each source's name.
+                names = [os.path.basename(word.rpartition(':')[2].replace('\\', '/')) for word in words[1:-1]]
+                copied |= {(host.rpartition('@')[2], _home_path(written))
+                           for written in (path, *(posixpath.join(path, name) for name in names))}
+        elif _program(words[0]) == 'ssh':
+            operands = split_ssh_args(words[1:])[1]
+            if len(operands) < 2 or not is_own(operands[0]):
+                continue
+            host = operands[0].rpartition('@')[2]
+            for run in (run for pipeline in _pipelines(' '.join(operands[1:])) for run in pipeline if run):
+                run = _unwrapped(run)
+                program = _program(run[0])
+                if program == 'tee':
+                    copied |= {(host, _home_path(word)) for word in writer_outputs('tee', run[1:])[1]}
+                elif program in _PYTHONS:
+                    kind, script = scripts.classify_interpreter_call(shlex.join(run), program)
+                    if (kind == 'file' and (host, _home_path(script)) in copied
+                            and words in [_unwrapped(found) for segment in refused() or ()
+                                          for stages in _pipelines(segment) for found in stages if found]):
+                        return (
+                            f'BLOCKED: this command writes `{script}` on {host} and runs it there, in a call that was '
+                            f'about to prompt the user. Pipe the script in instead, which is judged from '
+                            f'the file here: {_PIPE_FORM}. If the script has to be a file there (it imports a file '
+                            'beside it, reads `__file__`, or stays installed), copy it in one call and run it in '
+                            'the next.')
+    return None
 
 
 def _as_local_calls(remote):
