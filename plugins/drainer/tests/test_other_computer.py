@@ -1,6 +1,6 @@
 """Tests for workers on another computer (engine/poller-core.md, "Workers on another computer"): where a new
 worker opens, a launch whose answer is lost, a connection the other computer's SSH server turns away, a follow-up to a worker there, the views that cover both computers,
-the crashed-session pass, and a computer that goes silent or leaves the config.
+the crashed-session pass, a computer that goes silent or leaves the config, and each computer's plugin updates.
 
 The other computer is a second copy of the poller with its own runtime folder, asked through a stand-in for SSH.
 Run directly:
@@ -182,6 +182,8 @@ def ask(computer, flags, request=None, timeout=90):
 
 
 real_ask, computers.ask = computers.ask, ask
+updates = []
+real_update, computers.update_plugins = computers.update_plugins, lambda rt: updates.append(rt) or "ERR: offline"
 there.dispatch.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load)})
 prov = {}
 
@@ -670,6 +672,10 @@ cfg = setup(full=True)
 other.session("s1")
 dispatch(cfg)
 check("nothing pending still reads its status", asked, [["--status"]])
+check("which has it update its plugins", updates[-1], other.rt)
+logged = []
+dispatch(cfg, log=logged.append)
+check("and its update errors are logged here", f"plugin update on {PC}: ERR: offline" in logged, True)
 check("with room, one", crashed(cfg), limit(1))
 skipped, cfg["computers"][PC]["skip_sources"] = cfg["computers"][PC]["skip_sources"], ["orphan-sessions"]
 check("with orphan-sessions skipped there, none", crashed(cfg), limit(0))
@@ -701,6 +707,30 @@ del cfg["computers"]
 computers.save(laptop.rt, PC, asked="2026-12-01T00:00:00+00:00", status={"agents": [], "items": []})
 dispatch(cfg)
 check("a run asked for by another computer asks none, and forgets none", (asked, list(computers.load_all(laptop.rt))), ([], [PC]))
+
+print("\na computer's plugin update")
+rt, started = tempfile.mkdtemp(), []
+background = types.SimpleNamespace(spawn_background=started.append)
+real_load, computers._load_session_mgr = computers._load_session_mgr, lambda name: background
+real_errors, computers.UPDATE_ERRORS = computers.UPDATE_ERRORS, os.path.join(rt, "errors.log")
+
+
+def update():
+    """What an update_plugins call returned, and how many updates have started."""
+    return real_update(rt), len(started)
+
+
+check("starts at the first call", update(), ("", 1))
+check("runs ship-plugin's own update", [os.path.basename(started[0][1]), *started[0][2:]], ["ship.py", "--sync-only"])
+check("and not again within the interval", update(), (None, 1))
+with open(computers.UPDATE_ERRORS, "w", encoding="utf-8") as f:
+    f.write("ERR: offline: clone [-]")
+real_every, computers.UPDATE_EVERY = computers.UPDATE_EVERY, timedelta(0)
+check("once the interval passes, the next starts and hands back what the last left",
+      update(), ("ERR: offline: clone [-]", 2))
+computers._load_session_mgr = lambda name: None
+check("a start that fails is handed back, not raised", update()[0].startswith("it failed to start: AttributeError"), True)
+computers.UPDATE_EVERY, computers.UPDATE_ERRORS, computers._load_session_mgr = real_every, real_errors, real_load
 
 print("\nthe versions a run accepts")
 spec = importlib.util.spec_from_file_location("launch_drainer", os.path.join(SCRIPTS, "launch-drainer.py"))
