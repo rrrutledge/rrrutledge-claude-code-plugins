@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,7 +66,7 @@ try:
                  "woken_at": (now - timedelta(hours=1)).isoformat(), "notes": 0}
     owed["junk"] = "x"
     poller.write_json_atomic(os.path.join(tmp, poller.launching.WAKE_NOTES_OWED_FILE), owed)
-    poller.launching.deliver_wake_notes(tmp, ".", agents, now)
+    poller.launching.deliver_wake_notes(tmp, ".", agents, now, 1)
     check("a reachable session gets the note", sent, [("pipe-a", None)])
     check("it is sent a short pointer to the note's file",
           messages and messages[0].startswith(poller.launching.WAKE_MARK) and owed["a"]["note_file"].replace("\\", "/")
@@ -74,11 +75,43 @@ try:
     check("the sent one waits to show up, the unreachable one stays owed, the landed, expired and malformed ones are dropped",
           sorted(left), ["a", "c"])
     check("the expired one's note file is removed", os.path.exists(expired_note), False)
-    poller.launching.deliver_wake_notes(tmp, ".", agents, now)
+    poller.launching.deliver_wake_notes(tmp, ".", agents, now, 1)
     check("a confirmed send isn't repeated while it waits to show up", sent, [("pipe-a", None)])
     notes_seen["guid-a"] = 1
-    poller.launching.deliver_wake_notes(tmp, ".", agents, now)
+    poller.launching.deliver_wake_notes(tmp, ".", agents, now, 1)
     check("once it shows up it leaves the owed list", sorted(poller.launching.load_wake_notes_owed(tmp)), ["c"])
+
+    print("\nmany owed at once")
+    many = [f"m{n}" for n in range(12)]
+    agents = [{"id": short, "sessionId": "guid-" + short, "pid": 1} for short in [*many, "late"]]
+
+    def owe(short):
+        poller.launching.owe_wake_note(tmp, short, {"session_id": "guid-" + short, "_id": "orphan-" + short}, agents,
+                                       ("guid-" + short, 0))
+
+    threads = [threading.Thread(target=owe, args=(short,)) for short in many]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    check("sessions resumed beside each other are all owed one", sorted(set(poller.launching.load_wake_notes_owed(tmp)) - {"c"}),
+          sorted(many))
+    poller.sessions.all_agents = lambda rt: agents
+    cfg = {"runtime_dir": tmp, "target_reviewable": 1, "worker_model": "sonnet", "providers": []}
+    sent.clear()
+    poller.dispatch.dispatch_pass(cfg, {}, ".", ".", [])
+    check("a pass sends one", len(sent), 1)
+    owe("again")
+    poller.launching._change_wake_notes_owed(
+        tmp, lambda owed: owed["again"].update(woken_at=(now - timedelta(hours=1)).isoformat()))
+    provider_base.send_note = lambda address, message, cwd: (
+        sent.append(address) or (len(sent) > 2 or owe("late") or owe("again")) or True)
+    poller.dispatch.dispatch_pass({**cfg, "wake_note_sends": float("inf")}, {}, ".", ".", [])
+    check("one told to send them all sends the rest", len(sent), 12)
+    left = poller.launching.load_wake_notes_owed(tmp)
+    check("and one owed meanwhile is kept", "sent" in left["late"], False)
+    check("as is a second wake's, whose first note expired",
+          (left["again"]["woken_at"] >= now.isoformat(), os.path.exists(left["again"]["note_file"])), (True, True))
 finally:
     for module, n, v in saved:
         setattr(module, n, v)
