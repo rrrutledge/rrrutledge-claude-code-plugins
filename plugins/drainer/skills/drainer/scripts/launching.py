@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 import drainer_config  # noqa: E402  (the shipped providers folder)
 import judging  # noqa: E402  (the context.md slice a worker reads)
+import pending  # noqa: E402  (the on-disk list of judged items waiting for a worker)
 import provider_base  # noqa: E402  (ensure_session, spawn_bg and the other calls that reach a session)
 import sessions  # noqa: E402  (the prefix a worker's launch names its conversation under)
 from provider_base import (HANDED, WORK_KEYS, account_names, bg_session, duplicate_check_section,  # noqa: E402
@@ -431,6 +432,35 @@ def spawn_resume(session_id, cwd, repo, note_file=None):
     elif note_file:  # told now that no answer came, before it can arrange a new wait
         bg_session.drop_waits(bg_session.latest_session(session_id))
     return short_id
+
+
+def resumed_since(it, baseline, agents):
+    """Whether an orphan's session was resumed since it was listed, under its own id or a successor's (`baseline` is
+    its wake_baseline), so it is no longer an orphan: resuming a running one would open a second process on the same
+    transcript. `agents` is a session scan; every kind of session counts, so an interactive resume does too. One that
+    paused to wait is no longer waiting once anything resumed it, running or not."""
+    if it.get("noAnswerFrom") and (baseline[0] != it["session_id"] or not bg_session.paused_record(it["session_id"])):
+        return True
+    return bool({it["session_id"], baseline[0]} & {a.get("sessionId") for a in agents or [] if a.get("pid")})
+
+
+def resume_orphan(runtime_dir, it, agents, mode_note, repo):
+    """Resume an orphan's session (spawn_resume), with its wake note as the prompt when its wait got no answer."""
+    note_file = write_wake_note(runtime_dir, it["session_id"].split("-", 1)[0], it, agents,
+                                mode_note) if it.get("noAnswerFrom") else None
+    return spawn_resume(it["session_id"], it["cwd"], repo, note_file)
+
+
+def record_resumed(runtime_dir, short_id, it, agents, baseline, mode_note):
+    """Owe the session just resumed as `short_id` its wake note (owe_wake_note), unless it resumed with one, and
+    record its item seen."""
+    try:
+        if not it.get("noAnswerFrom"):
+            owe_wake_note(runtime_dir, short_id, it, agents, baseline, mode_note)
+    except Exception as e:  # the session is awake either way, so it is still recorded seen below
+        print(f"wake note: {it['_id']} - could not write it ({e}); the session was woken without one.")
+    sessions.seen_record(runtime_dir, it["_source"], it["_id"], "needs-you")
+    pending.remove(runtime_dir, it["_source"], it["_id"])
 
 
 # ---------------------------------------------------------------------------- the orphan wake note
