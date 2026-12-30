@@ -21,7 +21,7 @@ A failed Trello request prints as "(failed: ...)" and the other searches still r
 Sessions and cards rank by how many terms they matched, then by recency; the top `MAX_SHOWN` of each
 print.
 
-Provider records: every provider enabled in `--repo`'s drainer.local.md whose adapter keeps records of
+Provider records: every provider enabled in `--repo`'s drainer-local/config.md whose adapter keeps records of
 its own (a tracking sheet; see `ProviderBase.search_records`) is searched for the same terms, and each
 matching record prints in full, so an item that arrives on one source finds its record on another.
 
@@ -48,7 +48,7 @@ from pathlib import Path
 
 import drainer_config
 from drainer_config import provider_search_dirs, read_config
-from provider_base import ProviderBase, find_skill_script, load_providers
+from provider_base import ProviderBase, config_path, find_skill_script, load_providers
 
 DAYS = 14
 CARDS_WITH_COMMENTS = 5
@@ -384,7 +384,7 @@ def main(argv=None):
     p.add_argument("--term", action="append", required=True)
     p.add_argument("--item", help="the captured item json; sessions about this same item are skipped")
     p.add_argument("--repo", required=True,
-                   help="the merged-main config repo, whose .claude/drainer.local.md names the providers")
+                   help="the merged-main config repo, whose drainer-local/config.md names the providers")
     args = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     exclude_id = None
@@ -401,7 +401,7 @@ def main(argv=None):
     ]
     others = len(sources)
 
-    config = os.path.join(args.repo, ".claude", "drainer.local.md")
+    config = config_path(args.repo)
     cfg, no_records = None, None
     try:
         if os.path.isfile(config):

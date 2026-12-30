@@ -38,13 +38,14 @@ from datetime import datetime, timedelta, timezone
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
-from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, written_by_owner,  # noqa: E402
-                           ProviderError, NO_WINDOW, _plugins_root)
+from provider_base import (load_ack_ledger, received_dt, run_node, written_by_owner,  # noqa: E402
+                           ProviderError, NO_WINDOW, SEEN_STATE, _plugins_root)
 import drainer_config  # noqa: E402  (the shipped providers folder)
 import pending  # noqa: E402
+import provider_base  # noqa: E402  (load_seen, paused_sessions, live_agent)
+import sessions  # noqa: E402  (what is open and what each session holds)
 from business_days import business_hours_between  # noqa: E402
 
-SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 DUE_FILE = "ack-due.json"
 # Conversations the sweep already found Russell answered, keyed to the wait he answered, so a dispatched
 # conversation's thread is read once per wait rather than once a day for the whole lookback.
@@ -437,7 +438,7 @@ def daily_sweep(review, now=None, dry_run=False):
     for name, p in review.providers.items():
         if name not in SOURCES:
             continue  # out of the sweep's scope; skip its listing entirely
-        seen = load_seen(review.runtime_dir, name)
+        seen = provider_base.load_seen(review.runtime_dir, name)
         try:
             listing = review.listing(name)
         except Exception as e:  # one dark source never stops the others' acks
@@ -556,31 +557,27 @@ class Review:
 
     def open_holders(self):
         """`{conversation key or correspondent: session title}` for every conversation something holds
-        (`open_conversations` in run-poller.py, from session-mgr's work record), and every correspondent
+        (`open_conversations` in sessions.py, from session-mgr's work record), and every correspondent
         whose item a live worker, or a live session it handed its work off to, carries; None when the
         session scan fails. A named batch's correspondents are held by its own worker alone."""
         if self._open is _SCAN_FAILED:
             return None
         if self._open is None:
-            import importlib.util
-            spec = importlib.util.spec_from_file_location("drainer_run_poller", os.path.join(SCRIPT_DIR, "run-poller.py"))
-            poller = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(poller)
-            agents = poller._claude_agents(self.runtime_dir)
-            live = poller.live_session_ids(agents)
+            agents = sessions.all_agents(self.runtime_dir)
+            live = sessions.live_session_ids(agents)
             if live is None:
                 self._open = _SCAN_FAILED
                 return None
-            paused = poller.paused_sessions(agents)
+            paused = provider_base.paused_sessions(agents)
             paused_names = {i: (e or {}).get("name") for g, e in paused.items() for i in (g, g.split("-", 1)[0])}
 
             def title(sid):
-                return ((poller.live_agent(sid, agents) or {}).get("name") or paused_names.get(sid) or sid).strip()
+                return ((provider_base.live_agent(sid, agents) or {}).get("name") or paused_names.get(sid) or sid).strip()
 
             holders = {key: title(holder)
-                       for key, (holder, _) in poller.open_conversations(self.runtime_dir, agents).items()}
+                       for key, (holder, _) in sessions.open_conversations(self.runtime_dir, agents).items()}
             # A paused session holds its own conversation; only a live one holds the person's others too.
-            for hits, rec in poller._worker_items(self.runtime_dir, live):
+            for hits, rec in sessions.worker_items(self.runtime_dir, live):
                 if rec.get("batch"):
                     hits = [h for h in hits if not h[1]]
                 if hits and rec.get("correspondent"):
@@ -595,7 +592,7 @@ class Review:
         p = self.providers.get(entry["source"])
         if not p:
             return None, f"provider {entry['source']} not loaded", None
-        seen = load_seen(self.runtime_dir, p.name)
+        seen = provider_base.load_seen(self.runtime_dir, p.name)
         try:
             waiting = [it for it in self.listing(p.name)
                        if conversation_key(p, it) == entry["key"] and not p.recorded(it, seen)]

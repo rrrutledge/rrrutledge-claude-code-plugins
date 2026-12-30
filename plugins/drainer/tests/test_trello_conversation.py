@@ -29,6 +29,7 @@ spec.loader.exec_module(adapter_mod)
 
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import sessions  # noqa: E402
 
 failures = []
 
@@ -66,7 +67,7 @@ def test_resurfaced_card_routes_to_its_worker():
     print("test: a card that resurfaces while its worker is open goes to that worker")
     p = make_provider()
     key = p.conversation_key(card_item("5f0000000000000000000001"))
-    route = poller.conversation_route(key, {key: ("w1", "live")}, set(), False)
+    route = sessions.conversation_route(key, {key: ("w1", "live")}, set(), False)
     check("forwarded to the live worker", route == "forward", route)
 
 

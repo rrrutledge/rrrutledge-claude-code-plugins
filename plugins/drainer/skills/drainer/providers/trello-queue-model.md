@@ -7,7 +7,7 @@ Read this when changing the adapter (`trello-adapter.py`), the queue policy (`pr
 ## Config
 - **Boards** - the single source of truth is `<repo>/trello-boards.yaml` (a `boards:` list of `{name, id}`), the same registry the `trello-outreach` skill reads.
   The drainer drains **every** board in it, so adding a board is a one-file edit.
-  (Fallback: a `providers.trello.boards` list in `.claude/drainer.local.md` if no registry file exists.)
+  (Fallback: a `providers.trello.boards` list in `drainer-local/config.md` if no registry file exists.)
   - **Format the adapter parses:** the poller runs on bare stdlib Python (no PyYAML), so the adapter extracts boards by a fixed indent convention rather than full YAML - each board is `  - name:` at **two-space** indent with its `    id:` at **four-space** indent.
     Keep that shape.
     Any deeper per-board fields (`purpose`, `template_cards`, …) are free-form and ignored by the drainer.
@@ -31,7 +31,7 @@ Read this when changing the adapter (`trello-adapter.py`), the queue policy (`pr
   `initiative-doc-template.md` covers when an initiative uses it.
 - **In-progress lists:** a four-space inline list `in_progress_lists: [A, B, ...]` on a board entry in `trello-boards.yaml` names that board's in-progress lists, matched case-insensitively against the card's list name.
   A card on one of them is pinned above neutral (see ENUMERATE).
-- Drainer knobs in `.claude/drainer.local.md` → `providers.trello`:
+- Drainer knobs in `drainer-local/config.md` → `providers.trello`:
   - `skip_lists` - terminal/parking lists to ignore (e.g. Abandoned, Finished, Adopted, Templates).
   - `skip_labels` - labels whose cards are suppressed (default `[Blocked]` → hides ⛔ Blocked cards).
     Matched as a case-insensitive substring, so `blocked` catches `⛔ Blocked`.

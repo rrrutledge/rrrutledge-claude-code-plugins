@@ -16,7 +16,7 @@ The generic handling rules - how to classify an item and how to carry one out - 
 ## Systems the user acts in (where actions usually land)
 - <System> (<how to access it - CLI / API / MCP>) - <what it's for>.
 - <System> - <…>.
-- <Tracker board> - where "waiting on someone else" follow-ups go (board id in `.claude/drainer.local.md`).
+- <Tracker board> - where "waiting on someone else" follow-ups go (board id in `drainer-local/config.md`).
 - <Internal knowledge source, if any> - the thing to ask first for org-internal "how does X work" questions before asking the user.
   (Omit if none.)
 

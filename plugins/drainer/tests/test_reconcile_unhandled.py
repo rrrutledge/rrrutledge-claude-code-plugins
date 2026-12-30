@@ -1,4 +1,4 @@
-"""Tests for run-poller.py's reconcile_unhandled: which items it re-queues, and every guard that
+"""Tests for reconcile.py's reconcile_unhandled: which items it re-queues, and every guard that
 keeps it off work that is fine.
 
 Run directly:
@@ -17,6 +17,8 @@ SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import reconcile  # noqa: E402
+import sessions  # noqa: E402
 
 failures = []
 
@@ -59,7 +61,7 @@ def workspace(seen, items=None, queue=None, handled=None):
         with open(os.path.join(rt, "digest-queue.json"), "w", encoding="utf-8") as f:
             json.dump(queue, f)
     if handled is not None:
-        with open(os.path.join(rt, poller.HANDLED_FILE), "w", encoding="utf-8") as f:
+        with open(os.path.join(rt, reconcile.HANDLED_FILE), "w", encoding="utf-8") as f:
             json.dump(handled, f)
     return rt
 
@@ -88,13 +90,13 @@ def write_session(rt, iid, guid, launched_ago_s=3 * GRACE_S):
 def run(rt, providers, live=(), dry_run=False):
     """Drive the reconcile with a pinned live-session set, and report what it re-queued."""
     requeued = []
-    real_seen_state = poller.seen_state
-    poller.seen_state = _recording_seen_state(rt, requeued, real_seen_state)
+    real_seen_state = sessions.seen_state
+    sessions.seen_state = _recording_seen_state(rt, requeued, real_seen_state)
     try:
-        n = poller.reconcile_unhandled(rt, CFG, providers, live=set(live) if live is not None else None,
+        n = reconcile.reconcile_unhandled(rt, CFG, providers, live=set(live) if live is not None else None,
                                        dry_run=dry_run)
     finally:
-        poller.seen_state = real_seen_state
+        sessions.seen_state = real_seen_state
     return n, requeued
 
 
@@ -140,7 +142,7 @@ n, requeued = run(rt, [FakeProvider(GMAIL, {"msg-other"})])
 check("gone from the inbox -> left alone", requeued, [])
 check(
     "and memoized so the next cycle skips it",
-    json.load(open(os.path.join(rt, poller.HANDLED_FILE), encoding="utf-8")),
+    json.load(open(os.path.join(rt, reconcile.HANDLED_FILE), encoding="utf-8")),
     {GMAIL: ["a"]},
 )
 
@@ -154,7 +156,7 @@ n, requeued = run(rt, [FakeProvider(GMAIL, {"msg-q"})])
 check("queued item is not re-queued", requeued, [])
 check(
     "and is not memoized either, so it is re-checked once the digest clears it",
-    json.load(open(os.path.join(rt, poller.HANDLED_FILE), encoding="utf-8")),
+    json.load(open(os.path.join(rt, reconcile.HANDLED_FILE), encoding="utf-8")),
     {GMAIL: []},
 )
 
@@ -195,12 +197,12 @@ check("and one that wrote the record back without its id does too", requeued, []
 def run_agents(rt, providers, agents):
     """Drive the reconcile through the REAL live_session_ids, over the `claude agents` scan `agents`."""
     requeued = []
-    real_seen_state = poller.seen_state
-    poller.seen_state = _recording_seen_state(rt, requeued, real_seen_state)
+    real_seen_state = sessions.seen_state
+    sessions.seen_state = _recording_seen_state(rt, requeued, real_seen_state)
     try:
-        poller.reconcile_unhandled(rt, CFG, providers, live=poller.live_session_ids(agents))
+        reconcile.reconcile_unhandled(rt, CFG, providers, live=sessions.live_session_ids(agents))
     finally:
-        poller.seen_state = real_seen_state
+        sessions.seen_state = real_seen_state
     return requeued
 
 
@@ -288,7 +290,7 @@ n, requeued = run(rt, [FakeProvider(GMAIL, {"msg-a"})])
 check("a memoized id is not re-checked, even though it is in the inbox", requeued, [])
 check(
     "and an id no longer in seen-state is pruned",
-    json.load(open(os.path.join(rt, poller.HANDLED_FILE), encoding="utf-8")),
+    json.load(open(os.path.join(rt, reconcile.HANDLED_FILE), encoding="utf-8")),
     {GMAIL: ["a"]},
 )
 
@@ -300,7 +302,7 @@ rt = workspace(
 n, requeued = run(rt, [FakeProvider(GMAIL, {"msg-a"})], dry_run=True)
 check("counts what it would re-queue", n, 1)
 check("but re-queues nothing", requeued, [])
-check("and writes no memo", os.path.exists(os.path.join(rt, poller.HANDLED_FILE)), False)
+check("and writes no memo", os.path.exists(os.path.join(rt, reconcile.HANDLED_FILE)), False)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

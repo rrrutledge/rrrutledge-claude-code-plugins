@@ -1,4 +1,4 @@
-"""Shared reader for `.claude/drainer.local.md` - the per-machine drainer settings.
+"""Shared reader for `drainer-local/config.md` - the per-machine drainer settings.
 
 Both entry points use it: the fast-loop poller (`run-poller.py`) and the once-a-day digest
 launcher (`run-digest.py`). Keeping the parse in one place means the two never drift on knob
@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 
-from provider_base import ProviderBase, run_subprocess_bounded
+from provider_base import ProviderBase, config_text, run_subprocess_bounded
 
 # The provider adapters and docs shipped with the plugin.
 PROVIDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "providers")
@@ -39,7 +39,7 @@ def ensure_main_worktree(source_repo, worktree=DEFAULT_MAIN_WORKTREE):
     """Return the path the poller/digest should read CONFIG from: a drainer-owned git worktree pinned
     to origin/main, refreshed to the latest merged main on every call.
 
-    Why this exists: the poller/digest read their config (drainer.local.md knobs, context.md, provider
+    Why this exists: the poller/digest read their config (drainer-local/config.md knobs, context.md, provider
     overlays, trello-boards.yaml, initiatives/) from a working tree. Pointed at the real repo root, that
     tree sits on whatever branch a human session last checked out, so a merged config change stays
     dormant until someone restores main by hand. A worktree that ONLY the drainer owns, and that only
@@ -67,15 +67,6 @@ def ensure_main_worktree(source_repo, worktree=DEFAULT_MAIN_WORKTREE):
         return source_repo
 
 
-def _read_local(repo):
-    path = os.path.join(repo, ".claude", "drainer.local.md")
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return ""
-
-
 def parse_provider_names(text):
     """The immediate child keys under the `providers:` block (e.g. outlook-graph, trello)."""
     names, in_block = [], False
@@ -97,10 +88,10 @@ def parse_provider_names(text):
 
 def parse_computers(text):
     """The other computers the poller may open workers on, from the top-level `computers:` block:
-    `{Windows computer name: {"host", "python", "repo", "max_sessions", "skip_sources"}}`. Every computer reads
+    `{Windows computer name: {"host", "python", "repo", "skip_sources"}}`. Every computer reads
     the same file, so the entry naming this one is left out. Any other entry stays, a half-filled one
     included, since a computer missing from here counts as removed (run-poller.py refresh_computers): without
-    `host`, `python` or `repo` it can't be reached, and a `max_sessions` that is no whole number reads as 0."""
+    `host`, `python` or `repo` it can't be reached."""
     here = os.environ.get("COMPUTERNAME", "").lower()
     block = re.search(r"^computers\s*:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*(?:#.*)?\n)*)", text, re.MULTILINE)
     found, fields, indent = {}, None, None
@@ -117,28 +108,26 @@ def parse_computers(text):
     for name, fields in found.items():
         if name.lower() == here:
             continue
-        limit = fields.get("max_sessions", "")
         sources = fields.get("skip_sources", "").strip("[]").split(",")
         computers[name] = {**{k: fields.get(k, "") for k in ("host", "python", "repo")},
-                           "max_sessions": int(limit) if limit.isdecimal() else 0,
                            "skip_sources": [s.strip().strip("\"'") for s in sources if s.strip()]}
     return computers
 
 
 def read_config(repo, runtime_root=None):
-    """Pull the scalar knobs + enabled provider names out of .claude/drainer.local.md frontmatter.
+    """Pull the scalar knobs + enabled provider names out of drainer-local/config.md frontmatter.
 
     `repo` is the CONFIG root - under the main-worktree setup this is the drainer-owned worktree pinned
     to origin/main (see `ensure_main_worktree`), so a feature branch left checked out at the real repo
     root can't make the poller read stale config. Everything config-shaped resolves against it:
-    drainer.local.md itself, a relative `local_dir` (context.md, provider overlays), and `cfg["repo"]`
+    drainer-local/config.md itself, a relative `local_dir` (context.md, provider overlays), and `cfg["repo"]`
     (which the trello adapter re-reads for trello-boards.yaml).
 
     `runtime_root` is where RUNTIME state lives (seen.json, provider-health.json, digest-queue.json,
     seeds/, items/) - the REAL repo, passed separately so a relative `runtime_dir` stays anchored there
     and never migrates into the throwaway worktree. Defaults to `repo` when omitted (single-root callers
     and tests), preserving the original behavior."""
-    text = _read_local(repo)
+    text = config_text(repo)
     runtime_root = runtime_root or repo
 
     def scalar(key, default):
@@ -150,7 +139,7 @@ def read_config(repo, runtime_root=None):
         runtime_dir = os.path.join(runtime_root, runtime_dir)
     # A relative local_dir resolves against the config root (the main-worktree), so context.md and the
     # provider overlays come from merged main; an absolute local_dir is honored verbatim (the pre-setup
-    # form, and the safe no-op during rollout before drainer.local.md is switched to the relative value).
+    # form, and the safe no-op during rollout before drainer-local/config.md is switched to the relative value).
     local_dir = scalar("local_dir", "drainer-local")
     if not os.path.isabs(local_dir):
         local_dir = os.path.join(repo, local_dir)
@@ -162,22 +151,11 @@ def read_config(repo, runtime_root=None):
         "local_dir": local_dir,
         # Every email address that is Russell's, as an inline list (ProviderBase.mark_own_mail).
         "own_addresses": ProviderBase._list_knob(text, "own_addresses"),
-        # The worker buffer, expressed as two numbers the dispatch loop reads together (see `dispatch_pass`
-        # in run-poller). The point of the buffer was never "N workers" - it is "whenever Russell turns
-        # his attention there is always something waiting for his review, so he is never idle waiting on
-        # the AI". So each dispatch pass tops the WAITING pile up toward target_reviewable (any live
-        # session not actively busy - a parked background worker, or an idle interactive session Russell
-        # left open), opening `target_reviewable - waiting` fresh needs-you workers, floored at 0 - no
-        # in-flight accounting. max_concurrent caps the live sessions on
-        # this computer as a load guard - background drainer workers and interactive sessions Russell started
-        # himself alike; another computer's cap is its `max_sessions` - so the drainer also backs off when he already has a lot
-        # open, and it bounds the working pile-up that "open the difference" can create over several passes
-        # before fresh workers mature into the waiting state. At ~1 worker/minute matured and a pass about
-        # once a minute, a target of 5 keeps a full review buffer. Both are read from the process
+        # How many sessions the dispatch loop keeps waiting for Russell, across every computer
+        # (sessions.waiting_count, engine/poller-core.md step 5). It is read from the process
         # environment, so the keeper sees a changed value when it recycles (at most 4 hours) and each
         # feed cycle, a fresh process, sees it at once.
         "target_reviewable": int(os.environ.get("DRAINER_TARGET_REVIEWABLE", "5")),
-        "max_concurrent": int(os.environ.get("DRAINER_MAX_CONCURRENT", "18")),
         # Worker sessions need an explicit model - otherwise they inherit the session default, which may
         # not be what a given worker should run. The poller picks per item by triage complexity:
         # simple -> worker_model, complex -> worker_model_complex. Both models report a 1M context
@@ -196,7 +174,7 @@ def read_config(repo, runtime_root=None):
         # `claude -p` subprocesses - so they draw from a dedicated background Claude subscription
         # instead of the account Russell types into interactively. Empty (the default) leaves
         # CLAUDE_CONFIG_DIR unset, so those calls use the same account as everything else. Set it in the
-        # machine-local drainer.local.md once that background account's CLI is authenticated under the
+        # machine-local drainer-local/config.md once that background account's CLI is authenticated under the
         # given directory. Background sessions - workers, diagnostics, the digest, orphan resumes - don't read
         # it: session-mgr's launcher picks their account (engine/poller-core.md, "Which account an item runs on").
         "background_config_dir": scalar("background_config_dir", ""),
@@ -206,7 +184,7 @@ def read_config(repo, runtime_root=None):
         "orphan_grace_minutes": int(scalar("orphan_grace_minutes", "15")),
         # Wall-clock time (HH:MM, 24h) the daily digest task fires; consumed by the installer.
         "digest_time": scalar("digest_time", "17:00"),
-        # Whether the digest leads with the backlog-depth barometer - see drainer.local.example.md.
+        # Whether the digest leads with the backlog-depth barometer - see config.example.md.
         "show_backlog_depth": scalar("show_backlog_depth", "true").split("#")[0].strip().strip('"\'').lower()
                               not in ("false", "no", "off", "0"),
     }
@@ -216,7 +194,7 @@ def provider_search_dirs(plugin_providers_dir, local_dir):
     """Where a provider's files are looked up, in order: the plugin's own `providers/`, then the
     machine-local `<local_dir>/providers/`. The plugin ships the generic, identity-free providers; a
     machine keeps work- or personal-specific providers (that shouldn't live in the shared plugin) in
-    `<local_dir>/providers/` and enables them by name in drainer.local.md exactly like a shipped one."""
+    `<local_dir>/providers/` and enables them by name in drainer-local/config.md exactly like a shipped one."""
     dirs = [plugin_providers_dir]
     if local_dir:
         dirs.append(os.path.join(local_dir, "providers"))

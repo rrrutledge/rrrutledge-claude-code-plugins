@@ -21,6 +21,9 @@ LAUNCHER = f".claude/plugins/marketplaces/{MARKETPLACE}/plugins/drainer/skills/d
 DRAINER_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 SESSION_MGR_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(bg_session.__file__)), "..", "..", ".."))
 STATE_DIR = "computers"
+READINGS_FILE = "cpu-readings.json"
+MEASURED_OVER = timedelta(minutes=3)    # a CPU average covers at least this long, since one moment misleads
+READINGS_KEPT = timedelta(minutes=10)   # and at most this long
 # A computer that hasn't answered for this long is out of reach: its sessions no longer count as waiting for Russell.
 OUT_OF_REACH = timedelta(minutes=30)
 
@@ -131,17 +134,58 @@ class _MemoryStatus(ctypes.Structure):
                     "ullAvailVirtual", "ullAvailExtendedVirtual"))]
 
 
-def cpu_percent():
-    """This computer's CPU use over the next two seconds."""
-    import psutil  # here, since only a config with a `computers:` block needs it
-    return psutil.cpu_percent(interval=2)
+def _cpu_times():
+    """How much processor time this computer has spent idle, and in all, since it started."""
+    idle, kernel, user = ctypes.c_ulonglong(), ctypes.c_ulonglong(), ctypes.c_ulonglong()
+    if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        raise OSError("GetSystemTimes failed")
+    return idle.value, kernel.value + user.value  # the kernel time includes the idle time
 
 
-def load():
-    """This computer's CPU use, and its free physical and commit memory in GB. Commit memory, which psutil
-    doesn't report, is what runs out first when sessions reserve more than they touch."""
+def _readings(runtime_dir, now):
+    """The saved `(when, idle, total)` readings that are recent enough to use, oldest first."""
+    try:
+        with open(os.path.join(runtime_dir, READINGS_FILE), encoding="utf-8") as f:
+            saved = [(datetime.fromisoformat(when), idle, total) for when, idle, total in json.load(f)]
+    except (OSError, ValueError, TypeError):
+        return []
+    return [reading for reading in saved if timedelta(0) <= now - reading[0] < READINGS_KEPT]
+
+
+def _save_readings(runtime_dir, readings):
+    write_json_atomic(os.path.join(runtime_dir, READINGS_FILE),
+                      [(when.isoformat(), idle, total) for when, idle, total in readings])
+
+
+def add_reading(runtime_dir):
+    """Save a CPU reading now, for a later load() to average from."""
+    now = datetime.now(timezone.utc)
+    _save_readings(runtime_dir, [*_readings(runtime_dir, now), (now, *_cpu_times())])
+
+
+def measure_afresh(runtime_dir):
+    """Start this computer's CPU average over from now, so load() has none until MEASURED_OVER has passed."""
+    _save_readings(runtime_dir, [(datetime.now(timezone.utc), *_cpu_times())])
+
+
+def _cpu_average(runtime_dir):
+    """This computer's CPU use in percent since the newest reading at least MEASURED_OVER old, or None when
+    there is none: nothing was saved lately, or the average started over."""
+    now = datetime.now(timezone.utc)
+    then = next((r for r in reversed(_readings(runtime_dir, now)) if now - r[0] >= MEASURED_OVER), None)
+    if not then:
+        return None
+    idle, total = _cpu_times()
+    if total <= then[2] or idle < then[1]:  # the computer restarted since, which starts its counters over
+        return None
+    return 100 * (1 - (idle - then[1]) / (total - then[2]))
+
+
+def load(runtime_dir):
+    """This computer's average CPU use (_cpu_average), and its free physical and commit memory in GB. Commit
+    memory is what runs out first when sessions reserve more than they touch."""
     memory = _MemoryStatus(dwLength=ctypes.sizeof(_MemoryStatus))
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory)):
         raise OSError("GlobalMemoryStatusEx failed")
-    return {"cpu": cpu_percent(), "free_physical_gb": memory.ullAvailPhys / 2**30,
+    return {"cpu": _cpu_average(runtime_dir), "free_physical_gb": memory.ullAvailPhys / 2**30,
             "free_commit_gb": memory.ullAvailPageFile / 2**30}

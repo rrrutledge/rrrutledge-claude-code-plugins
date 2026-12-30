@@ -13,7 +13,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 **Shared email rules:** See `email-base.md` for CAPTURE shape, SITUATIONAL-CHECK decision logic, DRAFT-MODE voice rules, and JUNK-LEARNING priority order.
 This file covers only the Gmail-specific mechanisms.
 
-## Config (in `.claude/drainer.local.md` → `providers.gmail`)
+## Config (in `drainer-local/config.md` → `providers.gmail`)
 No config - auth is the gmail skill's cached OAuth token, minted once via its sign-in.
 The only env vars are the OAuth client id/secret (`GMAIL_OAUTH_CLIENT_ID` / `GMAIL_OAUTH_CLIENT_SECRET`); the token itself lives at `~/.claude/gmail/oauth-token.json` and auto-refreshes.
 Optionally `GMAIL_SIGNATURE_HTML` (an HTML snippet) - when set, `gmail.js` appends it to every staged draft automatically.

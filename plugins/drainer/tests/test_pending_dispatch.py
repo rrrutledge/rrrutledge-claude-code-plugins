@@ -15,6 +15,8 @@ SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import provider_base  # noqa: E402
+import sessions  # noqa: E402
 import judging  # noqa: E402
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
@@ -117,7 +119,7 @@ check("a cycle where every source failed to list keeps every entry",
       ids(pending.load_all(rt)), ["auto", "new", "s1"])
 
 # ---------------------------------------------------------------------------- dispatch_pass
-print("\ndispatch_pass: opens workers up to the free slots and leaves the rest pending")
+print("\ndispatch_pass: opens workers up to --max-launches and leaves the rest pending")
 
 
 class Provider(ProviderBase):
@@ -141,14 +143,14 @@ class Provider(ProviderBase):
 
 seen = {}
 launched = []
-poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
-poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
+sessions.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
+provider_base.load_seen = lambda rt_, source: dict(seen.get(source, {}))
 poller.spawn_worker = lambda iid, *a, **k: launched.append(iid) or True
 poller._stamp_item_fields = lambda *a, **k: None
-poller.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
+sessions.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
 poller._worker_title = lambda iid, jf: iid
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
-poller._claude_agents = lambda rt: agents_scan
+sessions.all_agents = lambda rt: agents_scan
 
 
 def setup(entries):
@@ -157,7 +159,7 @@ def setup(entries):
         pending.put(rt_, e)
     seen.clear()
     launched.clear()
-    cfg = {"runtime_dir": rt_, "target_reviewable": 3, "max_concurrent": 18, "worker_model": "sonnet",
+    cfg = {"runtime_dir": rt_, "target_reviewable": 3, "max_launches": 2, "worker_model": "sonnet",
            "worker_model_complex": "opus", "local_dir": rt_}
     return rt_, cfg
 
@@ -166,7 +168,6 @@ prov = {"gmail": Provider("gmail"), "slack": Provider("slack")}
 rt, cfg = setup([item("a", received="2026-11-11T05:00Z"), item("b", received="2026-11-11T04:00Z"),
                  item("c", received="2026-11-11T03:00Z"), item("d", received="2026-11-11T02:00Z")])
 n = poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-# One live session is already waiting, so a target of 3 leaves 2 slots.
 check("two workers open, newest first", launched, ["a", "b"])
 check("the pass reports two", n, 2)
 check("both are recorded seen", sorted(seen.get("gmail", {})), ["a", "b"])
@@ -200,12 +201,23 @@ poller.dispatch_pass(cfg, {"gmail": SenderProvider("gmail")}, rt, rt, pending.lo
 check("both launch", launched, ["a", "b"])
 check("and claim no correspondent", poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["corrs"], {})
 
-print("\ndispatch_pass: auto-handle opens even with no needs-you slots")
+print("\ndispatch_pass: auto-handle opens when no more may wait for Russell")
 rt, cfg = setup([item("x", bucket="auto-handle"), item("y")])
-cfg["target_reviewable"] = 1  # the one waiting session already fills it
+del cfg["max_launches"]
+cfg["target_reviewable"] = 0
+real_load = poller.computers.load
+poller.computers.load = lambda rt: {"cpu": 10, "free_physical_gb": 16, "free_commit_gb": 16}
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+poller.computers.load = real_load
 check("only the auto-handle item opens", launched, ["x"])
 check("its seen label is auto-handle", seen.get("gmail", {}).get("x"), "auto-handle")
+
+print("\ndispatch_pass: --max-launches bounds auto-handle and needs-you workers together")
+for most, opened in ((0, 0), (1, 1), (2, 2)):
+    rt, cfg = setup([item("x", bucket="auto-handle"), item("y"), item("w", bucket="auto-handle")])
+    cfg["max_launches"] = most
+    poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+    check(f"at most {most}", len(launched), opened)
 
 print("\ndispatch_pass: an item whose source isn't loaded waits for a pass that has it")
 rt, cfg = setup([item("z", source="teams")])
@@ -226,11 +238,26 @@ agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"},
 rt, cfg = setup([item("o-live", source="orphan-sessions", session_id="guid-live", cwd="."),
                  item("o-old", source="orphan-sessions", session_id="guid-old", cwd="."),
                  item("o-dead", source="orphan-sessions", session_id="guid-dead", cwd=".")])
-cfg["target_reviewable"] = 5
+cfg["max_launches"] = 5
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("only the session with no process is resumed", resumed, ["guid-dead"])
 check("the running ones' entries are gone, a successor's included; the failed resume stays",
       ids(pending.load_all(rt)), ["o-dead"])
+
+print("\ndispatch_pass: an item whose launch failed lets the others go first")
+now = poller.datetime.now(poller.timezone.utc)
+rt, cfg = setup([item("o-dead", source="orphan-sessions", session_id="guid-dead", cwd=".", received=now.isoformat()),
+                 item("other")])
+cfg["max_launches"] = 1
+resumed.clear()
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("the crashed session is tried first, and fails", (resumed, launched), (["guid-dead"], []))
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("the next pass opens the other item", (resumed, launched), (["guid-dead"], ["other"]))
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("then the crashed session is tried again", resumed, ["guid-dead"] * 2)
+check("the failure outlasts LAUNCH_HOLD", list(poller.load_launch_holds(rt, now + 2 * poller.LAUNCH_HOLD)["failed"]), ["o-dead"])
+check("and lapses after FAILED_BEHIND", poller.load_launch_holds(rt, now + 2 * poller.FAILED_BEHIND)["failed"], {})
 poller.spawn_resume, poller.wake_baseline = real_spawn_resume, real_wake_baseline
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
@@ -246,16 +273,6 @@ poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("the follow-up waits on the next pass", (launched, ids(pending.load_all(rt))), (["a"], ["b"]))
 later = poller.datetime.now(poller.timezone.utc) + poller.LAUNCH_HOLD
 check("the claim lapses after LAUNCH_HOLD", poller.load_launch_holds(rt, later)["corrs"], {})
-
-print("\ndispatch_pass: workers launched by an earlier pass count against max_concurrent until the scan lists them")
-rt, cfg = setup([item("a", received="2026-11-11T05:00Z"), item("b", received="2026-11-11T04:00Z"),
-                 item("c", received="2026-11-11T03:00Z")])
-cfg["max_concurrent"] = 3  # the scan lists 1 session, so 2 slots are left
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-check("the first pass fills the 2 slots", launched, ["a", "b"])
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-check("the next pass, with a and b still unlisted, opens nothing", (launched, ids(pending.load_all(rt))),
-      (["a", "b"], ["c"]))
 
 print("\nsave_feed_health keeps the scan fields a dispatch pass wrote meanwhile")
 rt = tempfile.mkdtemp(prefix="health-")

@@ -27,6 +27,9 @@ def load(name, filename):
 
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import provider_base  # noqa: E402
+import reconcile  # noqa: E402
+import sessions  # noqa: E402
 digest = load("run_digest", "run-digest.py")
 import headless  # noqa: E402
 import opening  # noqa: E402
@@ -112,7 +115,7 @@ def setup(*entries):
     launched.clear()
     seen.clear()
     return {"runtime_dir": rt, "triage_model": "m", "background_config_dir": "", "worker_model": "sonnet",
-            "worker_model_complex": "opus", "local_dir": rt, "target_reviewable": 9, "max_concurrent": 18,
+            "worker_model_complex": "opus", "local_dir": rt, "target_reviewable": 9, "max_launches": 9,
             "digest_model": "m"}
 
 
@@ -141,16 +144,16 @@ def ids(cfg):
 
 
 launched, seen = [], {}
-poller.seen_state = lambda cmd, rt, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
-poller.load_seen = lambda rt, source: dict(seen.get(source, {}))
+sessions.seen_state = lambda cmd, rt, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
+provider_base.load_seen = lambda rt, source: dict(seen.get(source, {}))
 notes = []
 poller.spawn_worker = lambda iid, *a, mode_note="", **k: launched.append(iid) or notes.append(mode_note) or True
 poller.spawn_resume = lambda sid, cwd, repo: launched.append(sid)
 poller.wake_baseline = lambda sid: (sid, 0)
 poller._stamp_item_fields = lambda *a, **k: None
-poller.work_holders = lambda prefix, agents: {}
+sessions.work_holders = lambda prefix, agents: {}
 poller._worker_title = lambda iid, jf: iid
-poller._claude_agents = lambda rt: [{"pid": 1, "status": "idle", "kind": "interactive"}]
+sessions.all_agents = lambda rt: [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("dispatch: an item opens only once a verdict says it fits")
 cfg = setup(item("a"), item("b"), item("rule", bucket="auto-handle"), item("card", source="trello"))
@@ -273,32 +276,32 @@ answers["T"] = headless.Unavailable("down")
 check("unavailable: neither yes nor no", quiet(opening.may_open, "T", "w", cfg, "R")[0], None)
 
 print("\nthe digest and the ack review wait on any mode that judges the work, with no AI call")
-sessions = []
+opened = []
 digest.ensure_main_worktree = lambda repo: repo
 digest.read_config = lambda repo, runtime_root=None: cfg
 digest.measure_auto_sent = lambda queue: ("", [])
 digest.measure_backlog = lambda rt, c: None
-digest.ensure_session = lambda name, **kw: sessions.append(name) or ("id", "id")
-digest.launch_ack_review = lambda *a: sessions.append("ack review")
+digest.ensure_session = lambda name, **kw: opened.append(name) or ("id", "id")
+digest.launch_ack_review = lambda *a: opened.append("ack review")
 sys.argv = ["run-digest.py", "--repo", cfg["runtime_dir"]]
 asked.clear()
 quiet(digest.main)
-check("neither opens", (sessions, asked), ([], []))
+check("neither opens", (opened, asked), ([], []))
 on.clear()
 quiet(digest.main)
-check("both open with the mode off", sessions, ["Drainer EOD digest", "ack review"])
+check("both open with the mode off", opened, ["Drainer EOD digest", "ack review"])
 on[:] = [mode()]
 
 print("\nthe scan repair waits too")
 poller.SCAN_FAILURE_ALERT_THRESHOLD = 1
-poller._spawn_scan_diagnostic = lambda *a: sessions.append("repair")
-real_agents, poller._claude_agents = poller._claude_agents, lambda rt: None
+poller._spawn_scan_diagnostic = lambda *a: opened.append("repair")
+real_agents, sessions.all_agents = sessions.all_agents, lambda rt: None
 for modes_now in ([mode()], []):
     on[:] = modes_now
-    sessions.clear()
+    opened.clear()
     dispatch(setup(item("a")))
-    check(f"with {len(on)} mode(s) on", sessions, [] if on else ["repair"])
-poller._claude_agents = real_agents
+    check(f"with {len(on)} mode(s) on", opened, [] if on else ["repair"])
+sessions.all_agents = real_agents
 on[:] = [mode()]
 
 print("\nthe command line: 0 opens, 3 waits")
@@ -357,7 +360,8 @@ poller.ensure_main_worktree = lambda repo: repo
 poller.read_config = lambda repo, runtime_root=None: cfg
 poller.load_providers = lambda c, health: [Cards("trello")]
 poller.sweep_lock_leftovers = lambda: 0
-poller.reconcile_unhandled = poller.close_finished_workers = lambda *a, **k: 0
+poller.computers.load = lambda rt: {"cpu": 1, "free_physical_gb": 16, "free_commit_gb": 16}
+reconcile.reconcile_unhandled = reconcile.close_finished_workers = lambda *a, **k: 0
 
 
 def cycle(flag):

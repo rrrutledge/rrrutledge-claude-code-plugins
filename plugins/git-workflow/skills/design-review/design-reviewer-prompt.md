@@ -25,6 +25,8 @@ Where the data supports none, the feature reports empty or unknown.
 The same holds for sorting things into groups: a thing joins a group on what the data shows about that thing itself, and everything the data leaves open goes to the one place the project keeps for open cases, whichever source or rule it came through.
 The three choose among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
 Where his words agree to something a session proposed before any design review, they ask for the result the proposal was meant to bring; the way the proposal gets there is the session's inference, and the sketch picks its own.
+The sketch keeps what the project already does for the person at least as good as it is today, in how much gets done, how soon, and how much of it at once, except where Russell's own words ask to give some of that up, or agree to a proposal that told him it would.
+To hold the use of a resource under a limit, it lets through together as many units as fit, by an estimate of what each one takes.
 
 Then write the change that does what Russell's words ask, less whatever the rules at the end of this step trade away, the smallest of those that leave the person the fewest steps, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop.
@@ -50,7 +52,7 @@ Each check, and the concept it is named and explained by, is that result, so eve
 Where more than one result is possible, the code gets each one from that source and decides on them all.
 A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
 Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
-Size is compared only between designs that decide from the result and leave the person equally few steps.
+Size is compared only between designs that decide from the result, meet the rule above on what the project already does for the person, and leave the person equally few steps.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
@@ -141,6 +143,10 @@ Read the note, then report each of these:
   Quote the claim, and name the input and what the code does with it.
 - **A design that misses the goal.** The note names a different person, goal, task, or problem than Step 1 finds; or, in a case your sketch covers, its design eases the task and leaves the person no closer to the goal or further from it.
   Name the person, the goal, the task, the problem, the case, and what would serve the person there.
+- **A loss against today.** The design gets less done than the project does today, or gets it done later or less of it at once, against Step 1's rule on what the project already does for the person.
+  For each thing the change limits, orders, or makes wait, read in the code how many go through at once and how soon the next follows, today and under the design, and work out how long the largest backlog the project's records show takes each way.
+  A loss the note itself names is still a finding; Step 1's rule settles which losses Russell's words or a proposal he agreed to allow.
+  Name the loss, both figures, and the design that avoids it.
 - **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
   Name the operation and the smallest thing that covers it.
 - **Proof that departs from the rule.** The design departs from what **The proof** in the same step asks, or plans a test the tool can't run.

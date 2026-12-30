@@ -275,11 +275,11 @@ def test_group_filters(env):
         {"program": "shutdown", "command": "shutdown /s", "verdict": "DANGEROUS"},
         {"program": "mycli", "command": "mycli go", "verdict": "SAFE"},
         {"program": "terraform", "command": "terraform plan", "verdict": "SAFE"},
-        {"program": "ffprobe.EXE", "command": "ffprobe a.mp4", "verdict": "SAFE"},
+        {"program": "identify.EXE", "command": "identify a.png", "verdict": "SAFE"},
         {"program": "npm", "command": "npm view x", "verdict": "SAFE"},
     ]
     groups = sl.group_by_program(entries, sl.share_exclusions())
-    assert set(groups) == {"winget", "ffprobe", "npm"}
+    assert set(groups) == {"winget", "identify", "npm"}
     assert len(groups["winget"]) == 2
 
 
@@ -788,3 +788,28 @@ def test_fresh_claim_is_not_taken_as_stale(env):
     _, first = sl.claim_journal()
     entries, second = sl.claim_journal()
     assert first and not second and not entries
+
+
+@pytest.mark.parametrize("proposed", [
+    {"paths_inside_repo": True},
+    {"unless_flags": ["-/", "-fpre"]},
+    {"unless_flags": ["-report"]},
+])
+def test_a_proposal_keeps_every_refused_flag(proposed):
+    current = rules.load_rules()["ffmpeg"]
+    programs = {"ffmpeg": {"kind": "program", "current_rule": current}}
+    raw = {"program": "ffmpeg", "scope": "rule", "rule": proposed, "reason": "x", "allow": [], "prompt": []}
+    rule = sl.validate(raw, programs)["rule"]
+    assert rule == {**current, "unless_flags": sorted({*current["unless_flags"], *proposed.get("unless_flags", [])})}
+
+
+def test_a_proposal_never_trusts_a_program_with_refused_flags():
+    programs = {"rg": {"kind": "program", "current_rule": rules.load_rules()["rg"]}}
+    raw = {"program": "rg", "scope": "program", "reason": "x", "allow": ["rg foo"], "prompt": []}
+    assert sl.validate(raw, programs) is None
+
+
+def test_a_proposal_keeps_the_keys_it_cannot_set():
+    current = rules.load_rules()["gcc"]
+    raw = {"program": "gcc", "scope": "rule", "rule": {"paths_inside_repo": True}, "reason": "x", "allow": [], "prompt": []}
+    assert sl.validate(raw, {"gcc": {"kind": "program", "current_rule": current}})["rule"] == current

@@ -257,7 +257,10 @@
    "--default-prefix": {"value": "none"},
    "--line-prefix": {"value": "required"},
    "--ita-invisible-in-index": {"value": "none"},
-   "--output": {"value": "required", "role": "writes", "why": "git writes its output to this file"}
+   "--output": {"value": "required", "forms": [
+    {"on_use": "block", "when": "^/(dev/std(out|err)|(dev|proc/self)/fd/[12])$", "message": "BLOCKED: leave `--output {value}` off, since git prints to stdout already (for format-patch, use `--stdout`). Git on Windows can't open a stream by name."},
+    {"role": "writes", "why": "git writes its output to this file"}
+   ]}
   },
   "diff-filter": {
    "--raw": {"value": "none"},
@@ -917,7 +920,10 @@
     "--no-remote": {"value": "none"},
     "--no-exec": {"value": "none"},
     "--exec": {"value": "required", "role": "runs_program", "why": "names the program git runs on the remote end"},
-    "-o --output": {"value": "required", "role": "writes", "why": "git writes the archive to this file"}
+    "-o --output": {"value": "required", "forms": [
+     {"on_use": "block", "when": "^/(dev/std(out|err)|(dev|proc/self)/fd/[12])$", "message": "BLOCKED: leave `-o`/`--output {value}` off, since git archive writes to stdout already. Git on Windows can't open a stream by name."},
+     {"role": "writes", "why": "git writes the archive to this file"}
+    ]}
    }
   },
   "diff-tree": {
@@ -1143,7 +1149,10 @@
     "--notes": {"value": "optional"},
     "--no-notes": {"value": "none"},
     "--root": {"value": "none"},
-    "-o --output-directory": {"value": "required", "role": "writes", "why": "git writes the patches into this folder"}
+    "-o --output-directory": {"value": "required", "forms": [
+     {"on_use": "block", "when": "^/(dev/std(out|err)|(dev|proc/self)/fd/[12])$", "message": "BLOCKED: `{value}` is read as a folder name here. Use `git format-patch --stdout` to print the patches."},
+     {"role": "writes", "why": "git writes the patches into this folder"}
+    ]}
    },
    "option_sets": ["diff", "diff-output"]
   },

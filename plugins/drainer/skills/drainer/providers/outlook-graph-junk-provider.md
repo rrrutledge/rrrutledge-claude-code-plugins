@@ -14,7 +14,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 **Shared email rules:** See `email-base.md` for CAPTURE shape, SITUATIONAL-CHECK, DRAFT-MODE voice rules, and JUNK-LEARNING priority order.
 This file covers only the Junk-specific bits.
 
-## Config (in `.claude/drainer.local.md` → `providers.outlook-graph-junk`)
+## Config (in `drainer-local/config.md` → `providers.outlook-graph-junk`)
 
 No config - you sign in once via `ms-graph`.
 Credentials: same as `outlook-graph` (shared mailbox).

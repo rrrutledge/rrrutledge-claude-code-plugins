@@ -38,6 +38,8 @@ def _load(mod_name, path):
 
 from load_script import load_poller  # noqa: E402
 poller = load_poller()
+import reconcile  # noqa: E402
+import sessions  # noqa: E402
 adapter_mod = _load("physical_task_adapter", ADAPTER)
 Provider = adapter_mod.Provider
 
@@ -113,7 +115,7 @@ def write_session(rt, iid_, guid, launched_ago_s=3 * GRACE_S):
 
 def run(rt, providers, live=()):
     requeued = []
-    real_seen_state = poller.seen_state
+    real_seen_state = sessions.seen_state
 
     class Result:
         stdout = ""
@@ -128,11 +130,11 @@ def run(rt, providers, live=()):
             return r
         return real_seen_state(*args)
 
-    poller.seen_state = fake_seen_state
+    sessions.seen_state = fake_seen_state
     try:
-        n = poller.reconcile_unhandled(rt, CFG, providers, live=set(live) if live is not None else None)
+        n = reconcile.reconcile_unhandled(rt, CFG, providers, live=set(live) if live is not None else None)
     finally:
-        poller.seen_state = real_seen_state
+        sessions.seen_state = real_seen_state
     return n, requeued
 
 
@@ -168,7 +170,7 @@ n, requeued = run(rt, [p])
 check("a started task is not re-queued", requeued, [])
 check(
     "and is memoized handled",
-    json.load(open(os.path.join(rt, poller.HANDLED_FILE), encoding="utf-8")),
+    json.load(open(os.path.join(rt, reconcile.HANDLED_FILE), encoding="utf-8")),
     {Provider.name: [FIX_SINK_ID]},
 )
 
