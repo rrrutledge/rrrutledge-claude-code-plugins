@@ -38,7 +38,7 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
 6. The review is two rounds at most: steps 2 and 3, then step 5.
    Apply the second round's findings you accept as in step 4, and go straight to step 7.
    Rejecting a finding follows `writing-review`'s **Standing to disagree**.
-   A finding that is a **missed requirement** (`design-reviewer-prompt.md`'s Step 2) is settled per `design-review`'s step 4.
+   A finding that is a **missed requirement** (`design-reviewer-prompt.md`'s Step 3) is settled per `design-review`'s step 4.
 7. Mint the code receipt on every file the gate still lists, those the fixes touched included: `python <gate> mint --kind code --pending`.
    Then open the PR.
 
