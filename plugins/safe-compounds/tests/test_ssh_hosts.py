@@ -92,6 +92,24 @@ def test_scp_with_your_own_computer(run, command, tmp_path):
     assert run(command)[0] == 'ALLOW'
 
 
+@pytest.mark.parametrize('path', [
+    '.tmp/a.md', 'a.md', '~/Downloads/a.md', '~/Documents/a.md', '~/a.md', '~/.bashrc', '~/.ssh/a', '~/tmp/a.md',
+    '~/.claude/projects/p/a.md', '~/.claude/jobs/x/a.md', '~/.claude/settings.json', '/c/sc-nowhere/a.md',
+])
+def test_scp_gets_the_decision_cp_gets(run, path):
+    assert run(f'scp box:.tmp/x.md {path}')[0] == run(f'cp .tmp/x.md {path}')[0]
+    assert run(f'scp {path} box:.tmp/x.md')[0] == run(f'cp {path} .tmp/x.md')[0]
+
+
+def test_a_block_of_the_cp_here_gives_its_reason(run):
+    assert 'temp folder in the home folder' in run('scp box:.tmp/x.md ~/tmp/a.md')[1]
+
+
+def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / 'home' / '.claude' / 'jobs' / 'x'))
+    assert run('scp report.md box:.tmp/')[0] != 'BLOCK'
+
+
 @pytest.mark.parametrize('command', [
     f'{SCP} .tmp/job.py other:.tmp/job.py',
     f'{SCP} .tmp/job.py box:Documents/job.py',
