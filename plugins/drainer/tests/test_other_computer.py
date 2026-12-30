@@ -1,6 +1,6 @@
 """Tests for workers on another computer (engine/poller-core.md, "Workers on another computer"): where a new
-worker opens, a launch whose answer is lost, a follow-up to a worker there, the views that cover both computers,
-the crashed-session pass, and a computer that goes silent or leaves the config.
+worker opens, a launch whose answer is lost, a connection the other computer's SSH server turns away, a follow-up to a worker there, the views that cover both computers,
+the crashed-session pass, a computer that goes silent or leaves the config, and each computer's plugin updates.
 
 The other computer is a second copy of the poller with its own runtime folder, asked through a stand-in for SSH.
 Run directly:
@@ -26,7 +26,7 @@ sys.path.insert(0, SCRIPTS)
 
 from load_script import load_poller  # noqa: E402
 def load_quiet_poller(name):
-    module = load_poller(name, own=("sessions", "reconcile", "launching", "dispatch"))
+    module = load_poller(name, own=("sessions", "reconcile", "launching", "capacity", "launch_holds", "remote_workers", "dispatch"))
     module.opening.modes_on = lambda: []  # never this machine's own modes
     return module
 
@@ -182,7 +182,9 @@ def ask(computer, flags, request=None, timeout=90):
 
 
 real_ask, computers.ask = computers.ask, ask
-there.dispatch.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load)})
+updates = []
+real_update, computers.update_plugins = computers.update_plugins, lambda rt: updates.append(rt) or "ERR: offline"
+there.capacity.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load)})
 prov = {}
 
 
@@ -197,7 +199,7 @@ def setup(entries=(), target=5, full=False, skip=(), block=True):
     load.update(QUIET)
     laptop_load.update(QUIET, cpu=95 if full else 10)
     link.update(up=True, lose=set(), drop=set())
-    here.dispatch.IN_FLIGHT.clear()
+    here.launch_holds._IN_FLIGHT.clear()
     prov.clear()
     prov["sheet"] = Provider()
     for e in entries:
@@ -225,22 +227,15 @@ def where():
 
 
 def holds():
-    try:
-        with open(os.path.join(laptop.rt, here.dispatch.LAUNCH_HOLDS_FILE), encoding="utf-8") as f:
-            return json.load(f)["inflight"]
-    except FileNotFoundError:
-        return {}
+    return {h.items[0]: h for h in here.launch_holds.Holds(laptop.rt, datetime.now(timezone.utc)).running}
 
 
 def backdate(minutes):
     """Make the in-flight records and the saved answers this much older."""
-    path = os.path.join(laptop.rt, here.dispatch.LAUNCH_HOLDS_FILE)
-    with open(path, encoding="utf-8") as f:
-        saved = json.load(f)
-    for entry in saved["inflight"].values():
-        entry["since"] = (datetime.fromisoformat(entry["since"]) - timedelta(minutes=minutes)).isoformat()
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(saved, f)
+    def change(saved, now):
+        for entry in saved["inflight"].values():
+            entry["since"] = (datetime.fromisoformat(entry["since"]) - timedelta(minutes=minutes)).isoformat()
+    here.launch_holds._write(laptop.rt, change)
 
 
 def silent_for(minutes):
@@ -333,10 +328,10 @@ for name, minutes, written, room in (
     for module, computer, there_too in ((here, laptop, False), (there, other, True)):
         cfg = setup([item("a")], full=there_too, block=there_too)
         computer.session("s1", startedAt=int((time.time() - 60 * minutes) * 1000))
-        real_file = module.dispatch.bg_session.transcript_file
-        module.dispatch.bg_session.transcript_file = lambda sid: transcript if written else None
+        real_file = module.capacity.bg_session.transcript_file
+        module.capacity.bg_session.transcript_file = lambda sid: transcript if written else None
         dispatch(cfg)
-        module.dispatch.bg_session.transcript_file = real_file
+        module.capacity.bg_session.transcript_file = real_file
         check(f"with a session {name} {'there' if there_too else 'here'}, {'one opens' if room else 'nothing opens'}",
               len(computer.spawned), int(room))
 cfg = setup([item("a")])
@@ -347,7 +342,7 @@ cfg = setup([item("a")], full=True)
 other.result = False
 dispatch(cfg)
 check("a launch that failed on another computer goes behind the others",
-      list(here.dispatch.load_launch_holds(laptop.rt, here.datetime.now(here.timezone.utc))["failed"]), ["a"])
+      here.launch_holds.Holds(laptop.rt, here.datetime.now(here.timezone.utc)).failed, {"a"})
 cfg = setup([item("a")], full=True)
 laptop.agents = None
 dispatch(cfg)
@@ -420,7 +415,7 @@ dispatch(cfg)
 check("not asked again within five minutes, and its correspondent holds", (len(opens()), left()), (1, ["a", "b"]))
 backdate(6)
 pending.remove(laptop.rt, "sheet", "b")
-here.dispatch.IN_FLIGHT.clear()  # a new keeper has none of the old one's launches
+here.launch_holds._IN_FLIGHT.clear()  # a new keeper has none of the old one's launches
 dispatch(cfg)
 check("asked again: the same launch, one worker", (len(opens()), other.ids()), (2, ["a"]))
 check("and settled as launched", (seen, left(), holds()), ({"a": "needs-you"}, [], {}))
@@ -445,7 +440,7 @@ laptop_load.update(QUIET)
 pending.put(laptop.rt, item("b"))
 dispatch(cfg)
 check("an unanswered launch counts as one that will wait for Russell", (laptop.ids(), left()), ([], ["a", "b"]))
-laptop.session("listed", status="busy", name=holds()["a"]["title"])
+laptop.session("listed", status="busy", name=holds()["a"].title)
 dispatch(cfg)
 check("until the scan lists its session, which is busy", laptop.ids(), ["b"])
 
@@ -466,13 +461,12 @@ check("an on-demand run reports it as still launching", (lines, list(holds())),
 
 cfg = setup([item("a")], full=True)
 other.delay = 1
-real_wait, here.dispatch.LAUNCH_WAIT = here.dispatch.LAUNCH_WAIT, 0
+real_wait, here.launch_holds.LAUNCH_WAIT = here.launch_holds.LAUNCH_WAIT, 0
 dispatch(cfg, leave_running=True)
 check("a slow launch there is in flight",
-      (list(holds()), here.dispatch.load_launch_holds(laptop.rt, datetime.now(timezone.utc))["inflight"]["a"]["computer"]),
-      (["a"], PC))
-here.dispatch.LAUNCH_WAIT = real_wait
-wait([future for _, future in here.dispatch.IN_FLIGHT])
+      [(h.items, h.computer) for h in here.launch_holds.Holds(laptop.rt, datetime.now(timezone.utc)).running], [(["a"], PC)])
+here.launch_holds.LAUNCH_WAIT = real_wait
+wait([future for _, future in here.launch_holds._IN_FLIGHT])
 other.delay = 0
 dispatch(cfg, leave_running=True)
 check("and a later pass finishes it", (other.ids(), len(opens()), left(), holds()), (["a"], 1, [], {}))
@@ -505,7 +499,7 @@ def can_serve(account, rt):
 for poller in (here, there):
     poller.headless.can_serve = can_serve
 real_dir, here.launching.account_dir = here.launching.account_dir, lambda it: None
-here.dispatch.named_account = lambda it: it.get("account")
+here.dispatch.named_account = here.remote_workers.named_account = lambda it: it.get("account")
 there.named_account = lambda it: it.get("account") if registered["there"] else None
 there.headless.account_states = lambda rt: (["acme"], {}) if registered["there"] and states["there"] else (
     [], {"acme": "auth"} if registered["there"] else {})
@@ -565,11 +559,11 @@ states["there"], registered["there"] = True, False
 there.headless.account_states = lambda rt: (["acme"], {})
 dispatch(setup([acme("a")], full=True))
 check("nor does one for a name no longer registered there", (where(), left()), (([], []), ["a"]))
-here.dispatch.named_account = lambda it: None
+here.dispatch.named_account = here.remote_workers.named_account = lambda it: None
 dispatch(setup([acme("a")], full=True))
 check("a name nobody registered goes there as general work", (where(), left()), (([], ["a"]), []))
 here.launching.account_dir = real_dir
-here.dispatch.named_account = there.named_account = real_named
+here.dispatch.named_account = here.remote_workers.named_account = there.named_account = real_named
 for poller in (here, there):
     poller.headless.can_serve, poller.headless.account_states = real_serve, real_states
 
@@ -589,13 +583,13 @@ other.delay = 0
 answers.append(there.open_here(request, {"runtime_dir": other.rt, "local_dir": other.rt}, "R", "R"))
 check("two at once and one after", (other.ids(), {(a["result"], a["session"]) for a in answers}),
       (["z"], {("launched", "there-guid-1")}))
-check("the acknowledgement entry came along", there.dispatch.load_ack_ledger(other.rt), {"sheet|z": {"status": "sent"}})
+check("the acknowledgement entry came along", there.remote_workers.load_ack_ledger(other.rt), {"sheet|z": {"status": "sent"}})
 request["launch"] = "L2"
-with open(there.dispatch.open_file(other.rt, "L2", "result"), "w", encoding="utf-8") as f:
+with open(there.remote_workers.open_file(other.rt, "L2", "result"), "w", encoding="utf-8") as f:
     json.dump({"began": time.time() - 60}, f)
 again = there.open_here(request, {"runtime_dir": other.rt, "local_dir": other.rt}, "R", "R")
 check("a try that died after its receipt counts as launched", (again["result"], other.ids()), ("launched", ["z"]))
-with open(there.dispatch.open_file(other.rt, "L3", "result"), "w", encoding="utf-8") as f:
+with open(there.remote_workers.open_file(other.rt, "L3", "result"), "w", encoding="utf-8") as f:
     json.dump({"began": time.time() - 60}, f)
 handover = {**request, "launch": "L3", "items": [{**request["items"][0], "_handTo": "there-guid-1"}]}
 again = there.open_here(handover, {"runtime_dir": other.rt, "local_dir": other.rt}, "R", "R")
@@ -618,12 +612,12 @@ def through_desktop(launch, output, code):
 NOTHING = "desktop_launch: the task did not start"
 check("a desktop that starts nothing is a failure", through_desktop("L4", NOTHING, 1), (["failed"], 1))
 check("any other silence is no answer", through_desktop("L4", "Traceback", 1), ([], 1))
-with open(there.dispatch.open_file(other.rt, "L5", "result"), "w", encoding="utf-8") as f:
+with open(there.remote_workers.open_file(other.rt, "L5", "result"), "w", encoding="utf-8") as f:
     json.dump({"began": time.time()}, f)
 check("nor is it a failure once an earlier try has begun", through_desktop("L5", NOTHING, 1), ([], 1))
 check("and a saved result is answered without the desktop", through_desktop("L2", NOTHING, 1), (["launched"], 0))
 check("paths move whatever their slashes, and only whole folder names",
-      there.dispatch.moved(rb"C:\\Lap\\rt\\items c:/lap/RT/x C:\Lap\rt2", "C:/Lap/rt", r"D:\far"),
+      there.remote_workers.moved(rb"C:\\Lap\\rt\\items c:/lap/RT/x C:\Lap\rt2", "C:/Lap/rt", r"D:\far"),
       rb"D:/far\\items D:/far/x C:\Lap\rt2")
 
 print("\na worker there is in every view here")
@@ -751,6 +745,10 @@ cfg = setup(full=True)
 other.session("s1")
 dispatch(cfg)
 check("nothing pending still reads its status", asked, [["--status"]])
+check("which has it update its plugins", updates[-1], other.rt)
+logged = []
+dispatch(cfg, log=logged.append)
+check("and its update errors are logged here", f"plugin update on {PC}: ERR: offline" in logged, True)
 check("with room, one", crashed(cfg), limit(1))
 skipped, cfg["computers"][PC]["skip_sources"] = cfg["computers"][PC]["skip_sources"], ["orphan-sessions"]
 check("with orphan-sessions skipped there, none", crashed(cfg), limit(0))
@@ -782,6 +780,30 @@ del cfg["computers"]
 computers.save(laptop.rt, PC, asked="2026-12-01T00:00:00+00:00", status={"agents": [], "items": []})
 dispatch(cfg)
 check("a run asked for by another computer asks none, and forgets none", (asked, list(computers.load_all(laptop.rt))), ([], [PC]))
+
+print("\na computer's plugin update")
+rt, started = tempfile.mkdtemp(), []
+background = types.SimpleNamespace(spawn_background=started.append)
+real_load, computers._load_session_mgr = computers._load_session_mgr, lambda name: background
+real_errors, computers.UPDATE_ERRORS = computers.UPDATE_ERRORS, os.path.join(rt, "errors.log")
+
+
+def update():
+    """What an update_plugins call returned, and how many updates have started."""
+    return real_update(rt), len(started)
+
+
+check("starts at the first call", update(), ("", 1))
+check("runs ship-plugin's own update", [os.path.basename(started[0][1]), *started[0][2:]], ["ship.py", "--sync-only"])
+check("and not again within the interval", update(), (None, 1))
+with open(computers.UPDATE_ERRORS, "w", encoding="utf-8") as f:
+    f.write("ERR: offline: clone [-]")
+real_every, computers.UPDATE_EVERY = computers.UPDATE_EVERY, timedelta(0)
+check("once the interval passes, the next starts and hands back what the last left",
+      update(), ("ERR: offline: clone [-]", 2))
+computers._load_session_mgr = lambda name: None
+check("a start that fails is handed back, not raised", update()[0].startswith("it failed to start: AttributeError"), True)
+computers.UPDATE_EVERY, computers.UPDATE_ERRORS, computers._load_session_mgr = real_every, real_errors, real_load
 
 print("\nthe versions a run accepts")
 spec = importlib.util.spec_from_file_location("launch_drainer", os.path.join(SCRIPTS, "launch-drainer.py"))
@@ -833,6 +855,33 @@ check("no block", drainer_config.parse_computers("providers:\n  - sheet\n"), {})
 check("a commented-out block", drainer_config.parse_computers("# computers:\n#   A:\n#     host: h\n"), {})
 check("an answer is found among other output, and a cut-off one is none",
       (computers.read_answer('x\ndrainer-answer: {"a": 1}\nbye'), computers.read_answer('drainer-answer: {"a"')), ({"a": 1}, None))
+
+print("\nask: a connection turned away before the login is made again; no other failure is, since it may have run")
+clock = [0.0]
+computers.time = types.SimpleNamespace(monotonic=lambda: clock[0],
+                                       sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+turned_away = types.SimpleNamespace(stdout="", stderr="kex_exchange_identification: read: Unknown error")
+answered = types.SimpleNamespace(stdout=computers.ANSWER_MARK + '{"result": "launched"}', stderr="")
+
+
+def connections(*results, timeout=30):
+    """What ask returned, and the timeout each connection got, when they end as `results`; the last one repeats."""
+    clock[0], timeouts = 0.0, []
+
+    def run(args, timeout, **kw):
+        timeouts.append(timeout)
+        return results[min(len(timeouts), len(results)) - 1]
+    computers.run_subprocess_bounded = run
+    with contextlib.redirect_stdout(io.StringIO()):
+        return real_ask({"host": "h", "python": "p", "repo": "R"}, ["--open"], timeout=timeout), timeouts
+
+
+check("until it gets through, each within the time left",
+      connections(turned_away, turned_away, answered), ({"result": "launched"}, [30, 29, 28]))
+check("or until the timeout", connections(turned_away, timeout=3), (None, [3, 2, 1]))
+for name, stderr in (("one that dropped later", "client_loop: send disconnect: Connection reset"),
+                     ("a computer that can't be reached", "ssh: connect to host h port 22: Connection timed out")):
+    check(name, connections(types.SimpleNamespace(stdout="", stderr=stderr)), (None, [30]))
 
 if failures:
     print(f"\n{len(failures)} failure(s)")

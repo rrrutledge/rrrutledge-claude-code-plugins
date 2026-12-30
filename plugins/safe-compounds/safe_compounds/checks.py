@@ -259,7 +259,7 @@ def can_be_cloned_again(folder, target):
 
 
 def throwaway_clone(call):
-    """A command that discards work or deletes refs passes when git, run where
+    """A command that discards work passes when git, run where
     the call acts, uses a repository that lives wholly in a temp folder: the
     work tree is in a temp folder, and the git folder is that work tree's own
     `.git`. Everything the command can lose is then in a temp folder. Git

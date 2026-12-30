@@ -33,7 +33,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **A status-check nudge into a stalled thread, where it's unclear whose job the task was, skips Core voice's warmth opener.**
   Lead with the plain fact that prompted the check, not a credit or appreciative line, since this isn't a reply to something the other person just said or did.
   A follow-up on the recipient's own work follows **Save status questions on their own work** below.
-- **Don't re-paste something you already shared upthread** — a link, file, date, or detail the recipient already has.
+- **Don't re-paste something you already shared upthread** - a link, file, date, or detail, the follow-up case of **Give the reader only the information they lack** in `authoring-rules`.
   Just ask plainly, as a direct imperative when the nudge is the whole message.
   This applies the same way to a broad channel reminder, not only a 1:1 thread: once a deadline's been established for the group, a follow-up nudge leads with the ask and drops the restated date.
   Exception: the first nudge that directly addresses someone previously only cc'd should restate the concrete ask, since they may not have engaged.

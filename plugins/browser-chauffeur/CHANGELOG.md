@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.0] - 2026-12-30
+
+### Changed
+- **Your own session presses the button.**
+  A browser subagent stages a flow and returns what pressing the final button takes.
+  The session that hears your go-ahead presses that button itself, after re-reading the target from the live page; see **The return contract** in `SKILL.md`.
+
 ## [1.30.0] - 2026-12-29
 
 ### Added

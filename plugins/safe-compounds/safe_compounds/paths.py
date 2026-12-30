@@ -511,8 +511,8 @@ def is_path_within_trusted_destination(path, keep_last=False):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
     safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir,
-    curl, `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
-    the repo."""
+    an `scp` copy back, curl, `unzip -n`, `ffmpeg -n` and Write/Edit may write to
+    even though they're outside the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
     return path_under(path, *bases, keep_last=keep_last)
@@ -561,6 +561,12 @@ def _session_id():
 
 def worktrees_file():
     return os.environ.get('SAFE_COMPOUNDS_WORKTREES', WORKTREES_FILE)
+
+
+def is_under_claude_worktrees(path):
+    """True if `path` is a `.claude/worktrees` folder or is below one."""
+    normalized = '/' + path.replace('\\', '/').rstrip('/')
+    return normalized.endswith('/.claude/worktrees') or '/.claude/worktrees/' in normalized + '/'
 
 
 def reset_pending_worktree_paths():
