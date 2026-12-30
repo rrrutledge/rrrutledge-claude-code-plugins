@@ -388,6 +388,28 @@ def test_a_folder_off_path_or_a_local_full_path_prompts(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
 
 
+@pytest.mark.parametrize('command', [
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "AppData/Local/Python/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{FED} "{{HOME}}/AppData/Local/Python/bin/python.exe -"',
+    f'{FED} "AppData/Local/Python/bin/python.exe -"',
+])
+def test_the_per_user_python_counts_there_off_path(on_path, command):
+    assert on_path(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/pip.exe list"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/../bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/python.exe {{PLAIN}}/job.py"',
+    # On this computer the folder has to be on PATH.
+    '{HOME}/AppData/Local/Python/bin/python.exe .tmp/job.py',
+])
+def test_only_the_per_user_python_itself_counts_off_path(on_path, command):
+    assert on_path(command)[0] == 'PROMPT'
+
+
 def test_a_relative_python_after_a_folder_change_is_refused(on_path):
     assert on_path(f'{BOX} "pushd Downloads && py/bin/python.exe {{WORK}}/.tmp/job.py"')[0] == 'BLOCK'
 

@@ -1124,6 +1124,16 @@ def is_node_path_folder(folder):
     return is_one_trusted_folder(folder, is_in_trusted_script_dir)
 
 
+# Where python.org's install manager puts python, under the home folder.
+PER_USER_PYTHON_FOLDER = 'AppData/Local/Python/bin'
+
+
+def is_per_user_python_folder(folder):
+    """True when `folder`, a full path with no `..`, is PER_USER_PYTHON_FOLDER."""
+    own = os.path.join(os.path.expanduser('~'), PER_USER_PYTHON_FOLDER)
+    return os.path.normcase(os.path.normpath(folder)) == os.path.normcase(os.path.normpath(own))
+
+
 def is_on_inherited_path(folder):
     """True when `folder` is one the hook's own PATH, which it takes from the
     session, already names in full. Letter case counts wherever the filesystem
