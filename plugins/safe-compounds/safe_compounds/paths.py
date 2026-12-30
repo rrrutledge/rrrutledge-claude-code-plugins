@@ -866,8 +866,7 @@ def git_work_tree_top(path, keep_last=False):
     Making a repo is a write: git's `new_repo` role (specs/git.json) lets
     `git init`, `clone` and `worktree add` make one only in the working
     directory or a trusted location, so a command can't turn another folder
-    into a work tree. `clone` may also make a GitHub repo's own checkout
-    (is_dev_checkout)."""
+    into a work tree. is_clone_in_place says where a `clone` differs."""
     if re.search(r'[$%*?\[{`]', path):
         return None
     tops = {_work_tree_top_of(place) for place in final_places(path, keep_last=keep_last)}
@@ -902,20 +901,32 @@ _GITHUB_REPO = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@g
                           r'([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?')
 
 
-def is_dev_checkout(path, source):
-    """True if `path` is where the GitHub repo at URL `source` gets checked
-    out: `~/Dev/<owner>/<repo>`, names matched without case, as GitHub matches
-    them. Links are followed, so a link leading elsewhere doesn't count. git
-    clones only into a new or empty folder, so a clone there replaces nothing."""
+def dev_checkout(source):
+    """Where the GitHub repo at URL `source` gets checked out,
+    `~/Dev/<owner>/<repo>`, or None when `source` names no GitHub repo."""
     match = _GITHUB_REPO.fullmatch(source)
-    real = one_place(path)
-    if not match or not real or match[2].endswith('.'):
+    return f'~/Dev/{match[1]}/{match[2]}' if match and not match[2].endswith('.') else None
+
+
+def is_dev_checkout(path, source):
+    """True if `path` is the dev_checkout of `source`, names matched without
+    case, as GitHub matches them. Links below `~/Dev` are followed, so a link
+    leading elsewhere doesn't count. git clones only into a new or empty
+    folder, so a clone there replaces nothing."""
+    checkout, real = dev_checkout(source), one_place(path)
+    if not checkout or not real:
         return False
-    owner_folder, repo = os.path.split(real)
-    dev, owner = os.path.split(owner_folder)
     home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
-    return (os.path.normcase(dev) == os.path.normcase(home_dev)
-            and [owner.lower(), repo.lower()] == [match[1].lower(), match[2].lower()])
+    return _canonical(real) == _canonical(os.path.join(home_dev, checkout.removeprefix('~/Dev/')))
+
+
+def is_clone_in_place(path, source):
+    """True if a repo may be made at `path` for where it sits: in the working
+    directory, or, for a clone of a GitHub repo at URL `source` below `~/Dev`,
+    in its own checkout folder alone (is_dev_checkout)."""
+    if dev_checkout(source) and path_under(path, '~/Dev'):
+        return is_dev_checkout(path, source)
+    return is_path_within_cwd(path)
 
 
 def is_in_git_work_tree(path, keep_last=False):

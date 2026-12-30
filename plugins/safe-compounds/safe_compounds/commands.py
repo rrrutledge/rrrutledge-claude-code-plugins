@@ -704,25 +704,37 @@ GH_SPECIALS = {
 }
 
 
+def gh_clone_as_git(words):
+    """The git call `gh repo clone <repo> [<directory>]` runs, for git's spec to
+    judge, or None when `words` is another call or carries one of gh's own
+    flags. gh reads the word after the repo as the folder, past a `--` too,
+    unless it is a flag, and puts the rest ahead of the repo."""
+    group_idx, group = _gh_find_group(words)
+    args = words[group_idx + 2:]
+    split = args.index('--') if '--' in args else len(args)
+    args, after = args[:split], args[split + 1:]
+    if (group != 'repo' or words[group_idx + 1:group_idx + 2] != ['clone']
+            or not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args)):
+        return None
+    repo, *rest = args + after
+    directory = [rest.pop(0)] if rest and not rest[0].startswith('-') else []
+    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo) and not _sets_api_host('gh'):
+        repo = f'https://github.com/{repo}'
+    return ['git', 'clone', *rest, repo, *directory]
+
+
 def _gh_repo_clone_ok(seg):
-    """`gh repo clone <repo> [<directory>]` runs git clone, so it is judged as
-    that git call, by git's spec. Any flag other than a bare help flag prompts,
-    since this check parses neither gh's flags nor the ones gh passes to git
-    after `--`; use `git clone` for flags. The answer is final, so the AI judge
-    can't approve what the spec refuses."""
+    """`gh repo clone` is judged as the git call it runs (gh_clone_as_git), and
+    one that reads as None prompts, apart from a bare help flag. The answer is
+    final, so the AI judge can't approve what the spec refuses."""
     from .engine import judge, segment_words  # engine imports this module
     words = segment_words(seg)
-    if not words or 'clone' not in words:
+    if not words:
         return False
-    args = words[words.index('clone') + 1:]
-    if args in (['-h'], ['--help']):
+    if words[-2:] in (['clone', '-h'], ['clone', '--help']):
         return True
-    if not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args):
-        return False
-    repo, *directory = args
-    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
-        repo = f'https://github.com/{repo}'
-    return judge(['git', 'clone', repo, *directory]).decision == 'allow'
+    call = gh_clone_as_git(words)
+    return bool(call) and judge(call).decision == 'allow'
 
 
 # gh global flags that consume the next token as their argument

@@ -83,7 +83,7 @@ For each tool call the hook produces one of:
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
   check), or use the Write tool instead of `>` redirection - or a corrected one
   when the call would fail as written (a nonexistent flag, or a command bash can't parse),
-  or the same work in a place the hook approves (a new worktree under `.claude/worktrees/`).
+  or the same work in a place the hook approves (a new worktree under `.claude/worktrees/`, or a GitHub repo's clone at `~/Dev/<owner>/<repo>`).
   A block overrides your allow rules, so it is kept for those three cases.
 
 ## What it does
