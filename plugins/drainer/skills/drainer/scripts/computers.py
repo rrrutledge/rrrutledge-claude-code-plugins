@@ -35,6 +35,7 @@ OUT_OF_REACH = timedelta(minutes=30)
 # What ssh prints when the server closes the connection before the login, as OpenSSH's does to some of the
 # connections past the first ten logging in at once (its MaxStartups setting). Nothing has run there.
 TURNED_AWAY = "kex_exchange_identification"
+LACKS_FOR = timedelta(days=30)  # how long something a worker found missing on a computer counts
 
 
 def _version(plugin_root):
@@ -139,6 +140,13 @@ def age(record):
 
 def out_of_reach(record):
     return age(record) >= OUT_OF_REACH
+
+
+def lacks(record):
+    """What workers found missing on the computer within LACKS_FOR (the record's `lacks`, `{phrase: when}`)."""
+    now = datetime.now(timezone.utc)
+    return sorted(phrase for phrase, when in (record.get("lacks") or {}).items()
+                  if now - datetime.fromisoformat(when) < LACKS_FOR)
 
 
 # ---------------------------------------------------------------------------- this computer's plugins

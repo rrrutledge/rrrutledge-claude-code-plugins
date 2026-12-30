@@ -11,9 +11,9 @@ never sees half an entry. A missing or unreadable entry reads as absent: the nex
 item again in its source and writes it back, so a lost entry costs one cycle, never the item.
 
 An entry is the item dict exactly as the poller holds it (its `_id`, `_source`, `_bucket`, `_screen` and
-the other `_` fields included), plus two fields this module keeps from cycle to cycle: `_pendingSince`, the
-time it first entered the list, and `_verdicts`, the answer to each question asked of it (opening.py),
-kept while the item's listing is unchanged.
+the other `_` fields included), plus three fields this module keeps from cycle to cycle: `_pendingSince`, the
+time it first entered the list; `_sentBack`, on an item sent back from another computer; and `_verdicts`, the
+answer to each question asked of it (opening.py), kept while the item's listing is unchanged.
 """
 import hashlib
 import json
@@ -79,14 +79,15 @@ def verdicts(runtime_dir, item):
 
 
 def put(runtime_dir, item):
-    """Store or refresh one item's entry. Keeps an earlier entry's `_pendingSince`, and its `_verdicts`
-    while the listing is unchanged, and skips the write when nothing changed, so a feed cycle re-finding a
-    held item costs a read, not a write."""
+    """Store or refresh one item's entry. Keeps an earlier entry's `_pendingSince` and `_sentBack`, and its
+    `_verdicts` while the listing is unchanged, over any the item brings. Skips the write when nothing changed,
+    so a feed cycle re-finding a held item costs a read, not a write."""
     path = _path(runtime_dir, item["_source"], item["_id"])
     old = _read(path)
     entry = _stored_form(item)
     entry["_pendingSince"] = (old or {}).get("_pendingSince") or datetime.now(timezone.utc).isoformat()
-    entry.pop("_verdicts", None)
+    if old and "_sentBack" in old:
+        entry["_sentBack"] = old["_sentBack"]
     if kept := verdicts(runtime_dir, item):
         entry["_verdicts"] = kept
     if old == entry:

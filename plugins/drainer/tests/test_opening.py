@@ -262,6 +262,34 @@ real, opening.session_modes = opening.session_modes, None
 check("a session-mgr with no modes reads as none on", opening.modes_on(), [])
 opening.session_modes = real
 
+print("\nanother computer that lacks something: each item that could open there is asked about once")
+many = [item(f"i{n:02}") for n in range(25)]
+cfg = setup(*many)
+
+
+def ask_about(lacking):
+    asked.clear()
+    waiting = sorted(pending.load_all(cfg["runtime_dir"]), key=lambda e: e["_id"])
+    quiet(opening.judge_computers, {"SPARE": waiting}, {"SPARE": lacking}, prov, cfg, "R")
+    return sorted(iid for iid, _, _ in asked)
+
+
+check("nothing lacking: no call", ask_about([]), [])
+answers["i00"] = FITS
+check("the first 20", ask_about(["Outlook"]), [it["_id"] for it in many[:20]])
+check("told what the computer lacks", "- Outlook\n" in asked[0][2], True)
+check("the rest next cycle", ask_about(["Outlook"]), [it["_id"] for it in many[20:]])
+check("then none", ask_about(["Outlook"]), [])
+entries = {e["_id"]: e for e in pending.load_all(cfg["runtime_dir"])}
+check("a no keeps the item away, and a yes doesn't",
+      [opening.suits(entries[iid], "SPARE", ["Outlook"]) for iid in ("i00", "i01")], [True, False])
+check("the no holds while that is still lacking, whatever else is",
+      [opening.suits(entries["i01"], "SPARE", lacking) for lacking in (["Outlook", "Zoom"], ["Zoom"], [])],
+      [False, True, True])
+asked_again = ask_about(["Outlook", "Zoom"])
+check("a longer list is asked about again, but for a no that still holds", asked_again, ["i00"])
+cfg = setup(item("a"))
+
 print("\nmay_open: one session about to launch")
 check("no mode on: yes, with no call", (quiet(opening.may_open, "T", "w", cfg, "R")[0], asked), (True, []))
 on[:] = [mode()]

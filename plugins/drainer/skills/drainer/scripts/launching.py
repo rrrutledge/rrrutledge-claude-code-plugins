@@ -41,9 +41,26 @@ def stamp_item_fields(json_file, **fields):
         pass
 
 
+def item_record(runtime_dir, iid):
+    """An item's captured record, or {} when there is none to read."""
+    try:
+        with open(os.path.join(runtime_dir, "items", f"{iid}.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
 def capture_item(provider, it, runtime_dir):
-    """Capture an item, with the `account` its source gave it (collect_new) on the record. Returns its json's path."""
-    json_file = provider.capture(it, it["_id"], runtime_dir)
+    """Capture an item, with the `account` its source gave it (collect_new) on the record. Returns its json's path.
+    An item that was sent back gets `sentBack` on it, and keeps its first capture while its listing is unchanged,
+    since an archived message can't be read again."""
+    sent_back, first = it.get("_sentBack"), item_record(runtime_dir, it["_id"]).get("ackItem")
+    if sent_back and first and pending.same_listing(it, first):
+        json_file = os.path.join(runtime_dir, "items", f"{it['_id']}.json")
+    else:
+        json_file = provider.capture(it, it["_id"], runtime_dir)
+    if sent_back:
+        stamp_item_fields(json_file, sentBack=sent_back)
     if it.get("account"):
         stamp_item_fields(json_file, account=it["account"])
     return json_file

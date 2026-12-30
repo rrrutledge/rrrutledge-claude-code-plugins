@@ -558,10 +558,15 @@ def main():
     prov = {p.name: p for p in providers}  # name -> adapter
 
     def finish_feed(keep, drop):
-        """The end of a live feed cycle: update the pending list, have the modes that are on judge what it
-        now holds, and with --once dispatch it."""
+        """The end of a live feed cycle: update the pending list, judge what it now holds against the modes that
+        are on and the computers that lack something, and with --once dispatch it."""
         feed_pending(cfg["runtime_dir"], offered, enabled, keep, drop)
-        opening.judge_pending(dispatch.order_needs(pending.load_all(cfg["runtime_dir"])), prov, cfg, repo)
+        waiting = dispatch.order_needs(pending.load_all(cfg["runtime_dir"]))
+        opening.judge_pending(waiting, prov, cfg, repo)
+        lacking, records = remote_workers.lacking_there(cfg), computers.load_all(cfg["runtime_dir"])
+        opening.judge_computers(
+            {name: [it for it in waiting if remote_workers.open_to(it, cfg["computers"][name], records.get(name, {}))]
+             for name in lacking}, lacking, prov, cfg, repo)
         if args.once:
             dispatch.run_dispatch(cfg, prov, repo, config_repo)
 
@@ -830,17 +835,19 @@ def feed_pending(runtime_dir, offered, enabled, keep, drop):
     the ones this cycle judged as needing no worker.
 
     A source that listed cleanly (a key of `offered`) keeps an entry only while it still offers the item
-    as new, so an entry goes once its item is dispatched, archived, or handled by hand. A source missing
-    from `enabled` loses all its entries. A source still enabled that failed or skipped (ListingSkipped,
-    a self-throttle) its listing this cycle keeps its
-    entries as they were, verdicts and `_pendingSince` included, and they keep dispatching in rank order:
-    a failed listing stops only the discovery of new items."""
+    as new, or the item was sent back from another computer, since its first worker may have cleared it there.
+    So any other entry goes once its item is dispatched, archived, or handled by hand. A source missing from
+    `enabled` loses all its entries. A source still enabled that failed or skipped (ListingSkipped, a
+    self-throttle) its listing this cycle keeps its entries as they were, verdicts and `_pendingSince`
+    included, and they keep dispatching in rank order: a failed listing stops only the discovery of new items."""
     added = sum(pending.put(runtime_dir, it) for it in keep)
     removed = sum(pending.remove(runtime_dir, it["_source"], it["_id"]) for it in drop)
     entries = pending.load_all(runtime_dir)
+    sent_back = {e["_id"] for e in entries if e.get("_sentBack")}
     for source in {e["_source"] for e in entries}:
         if source in offered or source not in enabled:
-            removed += pending.prune(runtime_dir, source, offered.get(source, set()), entries)
+            still = offered[source] | sent_back if source in offered else set()
+            removed += pending.prune(runtime_dir, source, still, entries)
     print(f"pending list: {len(keep)} item(s) waiting for a worker ({added} new or changed), "
           f"{removed} entr(ies) removed.")
 

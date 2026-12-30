@@ -18,7 +18,8 @@ Both of those assume someone is watching this session live to answer.
 A drainer worker runs unattended, so nobody sees the prompt, the session parks on a question nobody will ever answer, and the item sits stuck with no signal Russell can find.
 That's the stall this file closes.
 
-Park the gate where Russell already looks, the worker's own open session and tab:
+On another computer (worker-core, "On the wrong computer"), send the work back per that section, since Russell would have to go to that computer to clear the gate.
+Anywhere else, park the gate where Russell already looks, the worker's own open session and tab:
 
 1. **Leave the browser tab open** on the gate page.
    Don't retry past it.

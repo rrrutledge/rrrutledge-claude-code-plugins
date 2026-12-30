@@ -38,6 +38,7 @@ What every mode that is on lets through goes ahead as usual, and anything else i
 ## Park the work
 
 A mode being on is Russell's say-so to park and close, so run these steps without asking him.
+A drainer worker whose work belongs on another computer, by worker-core's "On the wrong computer", follows that section in place of these steps.
 
 1. **Check the modes** with `modes.py status`, which names the definition file of each mode that is on.
    When every mode is off, handle the step as usual.

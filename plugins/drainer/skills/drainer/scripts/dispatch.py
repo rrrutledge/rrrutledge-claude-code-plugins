@@ -28,13 +28,15 @@ from provider_base import HANDED, band_rank, named_account, received_dt  # noqa:
 
 
 def _ack_item(it):
-    """The item as the ack sweep reads it, stamped onto a needs-you item's captured record at dispatch
+    """The item as the ack sweep reads it, stamped onto a worker's item's captured record at dispatch
     (`ackItem`): the item exactly as enumerated, with triage's `_bucket`, `_kind`, `_sender`, `_chaser`
     and the `_screen` flag. Dispatch deletes the pending entry that held those verdicts, so this copy is
     what lets the sweep still watch a conversation whose worker took the item but never replied
-    (ack_sweep.dispatched_items)."""
+    (ack_sweep.dispatched_items), and an item sent back from another computer return to the list
+    (remote_workers.save_status)."""
     return {"ackItem": json.loads(json.dumps(
-        {k: v for k, v in it.items() if k not in ("_correspondent", "_conversationHolder", "_handTo")}, default=str))}
+        {k: v for k, v in it.items() if k not in ("_correspondent", "_conversationHolder", "_handTo", "_sentBack")},
+        default=str))}
 
 
 def launched_peer(hold, earlier=False):
@@ -60,9 +62,10 @@ ORPHAN_RECENT = timedelta(days=7)
 
 
 def order_needs(needs_you_items, now=None):
-    """The needs-you dispatch order. Recent orphans (ended within ORPHAN_RECENT) come first, ahead of
-    any priority band. Then every other source by band_rank (priority, level, referral - the queue
-    policy defined once in provider_base) and `received`, descending. Older orphans come last. Each orphan
+    """The needs-you dispatch order. Recent orphans (ended within ORPHAN_RECENT) come first, then items sent
+    back from another computer, both ahead of any priority band. Then every other source by
+    band_rank (priority, level, referral - the queue policy defined once in provider_base) and `received`,
+    descending. Older orphans come last. Each orphan
     group runs most recently ended first. An orphan with no readable time counts as recent."""
     now = now or datetime.now(timezone.utc)
     orphans = sorted((it for it in needs_you_items if it["_source"] == "orphan-sessions"),
@@ -73,7 +76,8 @@ def order_needs(needs_you_items, now=None):
     def recent(it):
         ended = received_dt(it)
         return ended is None or now - ended < ORPHAN_RECENT
-    return ([it for it in orphans if recent(it)] + other + [it for it in orphans if not recent(it)])
+    return ([it for it in orphans if recent(it)] + sorted(other, key=lambda it: not it.get("_sentBack"))
+            + [it for it in orphans if not recent(it)])
 
 
 # ---------------------------------------------------------------------------- pending list and dispatch
@@ -108,9 +112,7 @@ def run_dispatch(cfg, prov, repo, config_repo, items=None, log=None, leave_runni
             if log:
                 log(skipped)
             return
-        dispatch_pass(cfg, prov, repo, config_repo,
-                      pending.load_all(cfg["runtime_dir"]) if items is None else items, log=log,
-                      leave_running=leave_running)
+        dispatch_pass(cfg, prov, repo, config_repo, items, log=log, leave_running=leave_running)
 
 
 # The most items one batch worker holds. A launch sweeps at most this many items sharing its conversation
@@ -174,6 +176,7 @@ class DispatchPass:
         self.launches = []   # the launches this pass decided on, run together once every item is decided
         self.swept = set()   # items an earlier launch this pass took into its batch
         self.stopped_here = {}  # each named account that can't take work on this computer, and why
+        self.returned = set()  # the conversations and correspondents of the items sent back that still wait
         # How many items each conversation's live workers hold, whom they are from, and which conversations a
         # batch worker holds, read on the pass's first forward (count_conversations).
         self.conv_loads, self.conv_corrs, self.conv_batches = None, {}, set()
@@ -231,18 +234,18 @@ class DispatchPass:
 
     def account_serves(self, it, at):
         """Whether the account an item runs on can take work on the computer `at`, "" for this one."""
-        account = named_account(it)
-        return not account or (account in (self.records[at].get("status") or {}).get("accounts", ()) if at
-                               else account not in self.stopped_here)
+        return (remote_workers.account_there(it, self.records[at]) if at
+                else named_account(it) not in self.stopped_here)
 
     def may_open(self, it, at):
         """Whether a new worker on `it` may open on the computer `at`, "" for this one, room aside. A session that
         crashed on another computer opens only there, and that computer lists it only while its account can take work."""
         if "_home" in it:
             return at == it["_home"]
-        return self.account_serves(it, at) and not (at and (
-            it.get("needsThisComputer") or self.launcher_id
-            or it["_source"] in self.cfg["computers"][at]["skip_sources"]))
+        if not at:
+            return self.account_serves(it, at)
+        return (not self.launcher_id and remote_workers.open_to(it, self.cfg["computers"][at], self.records[at])
+                and opening.suits(it, at, self.lacking[at]))
 
     def model_for(self, items):
         return self.cfg["worker_model_complex" if any(it["_complexity"] == "complex" for it in items) else "worker_model"]
@@ -255,7 +258,10 @@ class DispatchPass:
         self.reached = remote_workers.refresh_computers(
             self.cfg, merged=self.config_repo != self.repo,  # the same when git failed (ensure_main_worktree)
             log=self.log or print)
+        if self.items is None:  # read after the refresh, which puts the items sent back on the list
+            self.items = pending.load_all(self.runtime_dir)
         self.records = computers.load_all(self.runtime_dir)
+        self.lacking = remote_workers.lacking_there(self.cfg)
         computers.add_reading(self.runtime_dir)
         self.started = datetime.now(timezone.utc)
         if not self.channel and launching.load_wake_notes_owed(self.runtime_dir):
@@ -292,6 +298,9 @@ class DispatchPass:
             if self.prov[source].recorded(it, seen_by[source]):
                 pending.remove(self.runtime_dir, source, it["_id"])
                 continue
+            if it.get("_sentBack"):
+                provider = self.prov[source]
+                self.returned |= {provider.conversation_key(it), sessions.hold_identity(provider, it)} - {None}
             unseen.append(it)
         crashed = [] if self.channel or "max_launches" in self.cfg else remote_workers.crashed(self.cfg, self.reached)
         for it in [*unseen, *crashed]:
@@ -431,11 +440,15 @@ class DispatchPass:
         provider = self.prov.get(it["_source"]) or provider_base.ProviderBase()
         iid = it["_id"]
         key = provider.conversation_key(it)
+        corr = sessions.hold_identity(provider, it)
+        if not it.get("_sentBack") and self.returned & {key, corr}:
+            # Behind the item that was sent back, whatever that one waits for, so it can't open elsewhere first.
+            self.hold("held_conv", f"held {iid} - an earlier item sent back from another computer goes first")
+            return
         # Ahead of the correspondent hold and the wait for room: a worker already open on this conversation takes
         # the item, which costs no new session.
         if self.routed(it, provider, key):
             return
-        corr = sessions.hold_identity(provider, it)
         # A failed hand-over means the holder can't take the item, so it launches rather than waiting
         # behind that same holder's correspondent; its seed names the holder instead.
         if "_conversationHolder" not in it and sessions.held_for_correspondent(corr, self.active_correspondents):
@@ -486,10 +499,12 @@ class DispatchPass:
             return False
         holder = self.open_convs[key][0]
         home = self.home_of(holder)
-        if (home and (home not in self.reached or remote_workers.refused(self.records[home]) or self.launcher_id)
+        if (home and (home not in self.reached or remote_workers.refused(self.records[home]) or self.launcher_id
+                      or it.get("_sentBack"))
                 or not self.account_serves(it, home or "")):
-            # Its holder is on another computer that can't take it now, or its account can't take work where
-            # the holder is, or the launching session waits on a worker, which only this computer can start for it.
+            # Its holder is on another computer that can't take it now or that sent it back, or its account
+            # can't take work where the holder is, or the launching session waits on a worker, which only this
+            # computer can start for it.
             self.hold("held_away", f"held behind open worker {holder} on {self.channel}.")
             return True
         self.count_conversations()
@@ -547,15 +562,15 @@ class DispatchPass:
         at = next((at for at, n in self.room.items() if n > 0 and self.may_open(it, at)), None)
         return "" if at is None and must_open and self.may_open(it, "") else at
 
-    def choose_batch(self, it, pos, provider, key):
-        """The later items sharing `it`'s conversation that its worker takes too (poller-core, "One
-        conversation, one worker")."""
+    def choose_batch(self, it, pos, provider, key, at):
+        """The later items sharing `it`'s conversation that its worker, opening at `at`, takes too (poller-core,
+        "One conversation, one worker")."""
         batch = []
         for other in self.needs[pos + 1:]:
             if len(batch) + 1 >= BATCH_MAX:
                 break
             if (other["_source"] != it["_source"] or other.get("_screen")
-                    or provider.conversation_key(other) != key):
+                    or provider.conversation_key(other) != key or not self.may_open(other, at or "")):
                 continue
             if sessions.held_for_correspondent(sessions.hold_identity(provider, other), self.active_correspondents):
                 continue
@@ -591,6 +606,7 @@ class DispatchPass:
         provider = self.prov[it["_source"]]
         it["_correspondent"] = provider.correspondent(it)
         json_file = launching.capture_item(provider, it, self.runtime_dir)
+        launching.stamp_item_fields(json_file, **_ack_item(it))
         corr = sessions.hold_identity(provider, it)
         if corr:
             self.active_correspondents.add(corr)
@@ -621,7 +637,7 @@ class DispatchPass:
         launching.stamp_item_fields(json_file, **stamp)
         if it["_source"] == "orphan-sessions":
             return self.plan_resume(it, corr)
-        batch = self.choose_batch(it, pos, provider, key) if claims_conv else []
+        batch = self.choose_batch(it, pos, provider, key, at) if claims_conv else []
         self.plan_worker(it, batch, provider, key, corr, json_file, claims_conv, at)
         return True
 
@@ -714,7 +730,7 @@ class DispatchPass:
         if at:
             keys = {self.prov[it["_source"]].conversation_key(it) for it in items}
             request = remote_workers.save_request(self.runtime_dir, items, model, keys, self.mode_note,
-                                                  peers=self.peers_for(None, at), **spawn)
+                                                  lacking=self.lacking[at], peers=self.peers_for(None, at), **spawn)
             self.launches.append(self.launch_there(at, request, hold, finish))
             return
 
@@ -755,14 +771,14 @@ class DispatchPass:
                                      os.path.join(self.runtime_dir, "items", f"{it['_id']}.json"), True))
         return self.launch_there(hold.computer, request, hold, finish)
 
-    def left_pending(self, iid, away, tally):
+    def left_pending(self, it, away, tally):
         """Count a launch that opened nothing. True when its items all stay unrecorded and pending, so the
         next pass picks them up again; False when its lead item is recorded all the same, for reconcile to re-queue,
         while its batch stays pending."""
         tally["failed"] += 1
-        if not (self.channel or away):
+        if not (self.channel or away or it.get("_sentBack")):  # reconcile can't re-queue one its first worker archived
             return False
-        self.on_demand.append(f"drain failed - the worker for {iid} did not launch")
+        self.on_demand.append(f"drain failed - the worker for {it['_id']} did not launch")
         return True
 
     def finish_auto(self, it, corr, away):
@@ -774,7 +790,7 @@ class DispatchPass:
                 tally["auto_launched"] += 1
                 tally["away"] += away
                 self.on_demand.append(f"launched auto-handle worker for {iid}")
-            elif self.left_pending(iid, away, tally):
+            elif self.left_pending(it, away, tally):
                 return
             self.recorded(it, "auto-handle")
             self.claim(corr)
@@ -801,7 +817,7 @@ class DispatchPass:
                         tally["spawn_archived"] += 1
                     self.claim(sessions.hold_identity(provider, other))
                 tally["batched"] += len(batch)
-            elif self.left_pending(iid, away, tally):
+            elif self.left_pending(it, away, tally):
                 return
             self.recorded(it, "needs-you")
             # Archive the one-message source NOW that a worker is open on it and the item is recorded seen,

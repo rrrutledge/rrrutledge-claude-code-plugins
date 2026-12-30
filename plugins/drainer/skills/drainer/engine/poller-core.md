@@ -9,7 +9,7 @@ Every other drainer file that describes the poller points here.
 ## Where AI is used (and where it isn't)
 
 The script owns everything deterministic.
-AI is invoked for exactly four judgments, plus the judgment-free sessions in items 5 and 6 of this list and the usage check in "Which account an item runs on" below:
+AI is invoked for the judgments in items 1-4 of this list, plus the judgment-free sessions in items 5 and 6 and the usage check in "Which account an item runs on" below:
 
 1. **One triage call per new item, once** (a held item's verdict is cached, step 4c) - `judging.py` builds the general-rules brain once per cycle (`engine/triage.md`, the local `context.md`, each provider's AUTO-HANDLE rules - gated against the whole cycle's batch), then sends `claude -p` one call per item with that brain as the system prompt and the single item's payload as the whole user message.
    Full model attention lands on one item at a time instead of splitting across a whole cycle's items, and prompt caching keeps the repeated brain cheap (see `_brain_file` in `headless.py`).
@@ -19,7 +19,7 @@ AI is invoked for exactly four judgments, plus the judgment-free sessions in ite
    Same cache pattern (first alone, rest concurrent) on the background account.
    What it judges, why junk skips it, and what a flag does are in `engine/screen.md`; the fail-closed hold is step 4b below.
 3. **The worker session** - each needs-you (or auto-handle) item, or a batch of needs-you items sharing a conversation key ("One conversation, one worker"), opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule per `engine/auto-handle.md`).
-4. **One session-mode call per pending item, or per `opening.py ask`, while a mode that judges the work is on** - whether the work suits that mode ("While a session mode is on" below).
+4. **One yes-or-no call for each question that applies, per pending item or per `opening.py ask`** (`opening.py`) - whether the work suits a mode that judges the work, while one is on ("While a session mode is on" below), and, for a pending item, whether it can be done on another computer that lacks something ("Work on the wrong computer" below).
 5. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
    It makes no judgment: the routing decision is code, and code verifies the send (see "One conversation, one worker" below).
    A delivery call of the same kind carries the wake note to the orphan sessions that get one (`../providers/orphan-sessions-provider.md`, "The wake note").
@@ -147,8 +147,10 @@ It asks another computer over SSH to run the same drainer code at this computer'
   The poller saves the answer and adds it to its own scan, so every rule that reads the sessions covers all computers: one worker per conversation, the correspondent hold, reconcile, the duplicate check, and the acknowledgement sweep.
 - **Where a new worker opens**: here when this computer has room, else on another one that has.
   Another computer takes no item from its `skip_sources`, and none marked `needsThisComputer`: a crashed session, whose history is here.
+  "Work on the wrong computer" below places work that was sent back, and work that needs something a computer lacks.
   An item on a named account opens only where that account can take work ("Which account an item runs on" below).
 - **A follow-up finds its worker**, on whichever computer that is, and waits while that computer leaves the pass's status request unanswered or is within a `REFUSED_FOR` wait ("A launch on another computer" below); an item on a named account also waits as "Which account an item runs on" says.
+  An item that was sent back waits until no worker on another computer holds its conversation.
 - **A launch on another computer** carries the item's files and its acknowledgement ledger entries, and runs in that computer's signed-in desktop: a new worker through the same `spawn_worker`, a crashed session through the same `spawn_resume`.
   Its launch id makes it safe to send twice.
   When the answer is lost, the in-flight record keeps the item held, and later passes send the same request again.
@@ -159,7 +161,7 @@ It asks another computer over SSH to run the same drainer code at this computer'
   Each feed cycle has every computer bring its list of them up to date, and its status leaves out the ones a session mode or a stopped account holds there.
   A dispatch pass adds the listed ones to its own items, so they take the same turn as this computer's crashed sessions (`order_needs` in `dispatch.py`), and each resume is a launch on another computer, by the rules above.
 - **A finished worker over there** ("Close a parked worker whose item already finished") is found here and stopped there, by the same test.
-- **Digest entries queued over there** move to this computer's queue.
+- **Digest entries queued over there** move to this computer's queue, apart from work sent back ("Work on the wrong computer" below).
 - **Taking a computer out of the block** forgets it, and puts the items it held on the digest queue.
 
 ## Keeping every computer's plugins current
@@ -170,6 +172,20 @@ The poller's own computer checks whether one is due on each dispatch pass, and e
 
 A plugin or clone that failed to update is tried again the next time an update starts.
 Each start also reports the errors the update before it left, and this computer's drainer logs them for every computer.
+
+## Work on the wrong computer
+
+A worker on another computer that lacks something its work needs, or whose next step would bring Russell to that computer, sends the work back (worker-core, "On the wrong computer").
+`scripts/send-back.py` puts each unfinished item the session holds on that computer's digest queue with `sentBack`, which is what was lacking and the worker's notes, and closes the session.
+
+- **Taking the item back here**: the next status brings the entry here, and once that session has ended the item is pending again (`save_status`).
+  The item stays pending until a worker opens on it, whether or not its source still lists it.
+  That worker gets `sentBack` on the item's record, and the first capture while the item's listing is unchanged.
+- **Placing it on this computer**: the item opens on this computer alone, ahead of new work (`order_needs`).
+  While it waits, later items in its conversation wait behind it.
+- **Keeping similar work off that computer**: what a computer lacks is what its `skip_sources` read, and each thing a worker sent work back for, kept on that computer's record for `LACKS_FOR` (`lacking_there`).
+  The end of each feed cycle asks whether the work can be done without them, for up to `ASKED_A_CYCLE` unanswered items that could open there (`judge_computers` in `scripts/opening.py`).
+  No new worker opens there on an item answered no, while everything it was judged against is still lacking; one with no answer yet may open there.
 
 ## Which account an item runs on
 
@@ -186,7 +202,7 @@ The feed reads the name when it lists the item, and saves it on the item's recor
   Another computer's status lists the accounts registered there that can.
   Each launch there checks the account again, and fails if the account can't take work there ("A launch on another computer" above).
   A follow-up waits while its account can't take work on its worker's computer.
-- **Other calls ignore an item's account:** triage, the screen, and session-mode calls run on the background account, and the one digest and one acknowledgement review cover every account's items.
+- **Other calls ignore an item's account:** triage, the screen, and `opening.py`'s calls run on the background account, and the one digest and one acknowledgement review cover every account's items.
 
 ## While a session mode is on
 
@@ -302,7 +318,7 @@ The drainer's hold policy lives in `sessions.py` (`open_conversations`, `convers
 The hand-over itself is session-mgr's too: an item routed to a live worker launches with a note, which goes to that worker, and a note that can't be delivered launches the item's own worker (`bg_session.ensure_session` documents both), so the worst case is a duplicate.
 
 **A batch launches as one worker.**
-When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.
+When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key that may open on the worker's computer launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.
 Each item in the batch is captured, recorded seen, and given a receipt naming the worker, the way a handed-over item is, and the worker's seed lists every item.
 A screen-flagged item gets its own worker, and an item held by correspondent waits for the open worker on its identity, as either would alone.
 The worker runs a batch by `engine/batch.md`.
