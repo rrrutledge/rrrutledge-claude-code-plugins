@@ -66,10 +66,10 @@ it lets a plugin depend on, so list one only when you trust everyone who can
 change it or those sources.
 
 `trusted_ssh_hosts` names your own computers, each by the host or `user@host`
-your `ssh` calls use. A command sent to one gets the decision it would get here
-(ssh_hosts.py gives the rule and its exception), and `scp` may copy files
-between that computer and this one (program_forms._scp_ok). List a computer
-only when its ssh runs commands in bash (Git
+your `ssh` calls use. A command sent to one gets the decision a session there would
+get, under the config here (ssh_hosts.py says how), and `scp` may
+copy files between that computer and this one (program_forms._scp_ok). List a
+computer only when its ssh runs commands in bash (Git
 Bash on Windows, whose own default is cmd), since the hook reads them as bash,
 and when it keeps its repos at the same paths as this one.
 
