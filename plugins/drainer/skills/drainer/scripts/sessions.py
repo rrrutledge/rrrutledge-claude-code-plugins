@@ -24,7 +24,7 @@ def all_agents(runtime_dir):
 
     This is the one session signal the cycle reads, and a finished worker stays listed
     (parked) until it self-terminates its own close-up. None flows through to the callers' fail-safe
-    (skip the liveness fast-path / treat the cycle as at the concurrency cap). `runtime_dir` is the
+    (skip the liveness fast-path / open no needs-you worker). `runtime_dir` is the
     drainer's runtime folder.
 
     The sessions each other computer last reported are added, each with its `computer`, and with
@@ -184,34 +184,23 @@ def conversation_route(key, open_convs, claimed, flagged=False):
     return "forward" if holder[1] == "live" else holder[1]
 
 
-def worker_counts(agents):
-    """The two numbers the dynamic-concurrency dispatch rule reads, as `(waiting, total)`:
+def waiting_count(agents):
+    """How many live sessions wait for Russell: every one NOT actively busy (`claude agents --json` status
+    != "busy"), a background worker parked for review (blocked, or idle-but-alive) and equally an interactive
+    session he left sitting idle. Both show the same way in the Claude app and both already await his
+    attention, so a session's kind never changes the count.
 
-      - `waiting` - every live session NOT actively busy (`claude agents --json` status != "busy"): a
-        background worker parked for review (blocked, or idle-but-alive), and equally an interactive
-        session Russell left sitting idle. Both show the same way in the Claude app and both are something
-        already awaiting his attention, so they count the same here - the buffer is topped up to
-        target_reviewable so that whenever he turns his attention there is always something waiting, and
-        he is never idle on the AI, without piling more on when he already has idle sessions open.
-      - `total` - every live session on this computer: background drainer workers AND any
-        interactive session he started himself, all of which show together in the Claude app. The
-        max_concurrent cap bounds that whole attention load, so the drainer backs off dispatch when he
-        already has a lot open, regardless of how each session was started.
+    A session on another computer counts too, unless that computer is out of reach.
 
-    A session's kind (background vs interactive) never changes either count - the two are indistinguishable
-    to Russell in the app, so they are indistinguishable here.
-
-    A session on another computer counts in `waiting`, unless that computer is out of reach.
-
-    Both counts are restricted to entries carrying a `pid` - genuinely running processes. `claude agents
+    Only an entry carrying a `pid`, a genuinely running process, counts. `claude agents
     --json` also lists background sessions that already exited (stopped or self-closed): they keep their
     registry record with no `pid` and no `status` key, only a stale `state` from before they ended. Left
-    in, every one of those permanently inflates `waiting` (a missing `status` trivially satisfies `!=
+    in, every one of those permanently inflates the count (a missing `status` trivially satisfies `!=
     "busy"`) with a session that is not competing for Russell's attention at all - which starves dispatch
     for good once enough of them pile up, not just for one pass.
 
-    Returns None if the scan can't be run/parsed - the caller then treats this pass as AT the cap
-    (fail CLOSED: open no new needs-you workers rather than dispatch unbounded), since a scan failure is
+    Returns None if the scan can't be run/parsed - the caller then opens no new needs-you workers this pass
+    (fail CLOSED), since a scan failure is
     exactly the condition - a bogged-down machine - most likely to coincide with a large eligible
     backlog. A single blip retries silently next pass; SCAN_FAILURE_ALERT_THRESHOLD consecutive
     failures launches one diagnostic session.
@@ -219,22 +208,16 @@ def worker_counts(agents):
     `agents` is the caller's `all_agents` scan."""
     if agents is None:
         return None
-    live = [a for a in agents if a.get("pid")]
-    total = sum(1 for a in live if not a.get("computer"))
-    waiting = sum(1 for a in live if a.get("status") != "busy" and not a.get("outOfReach"))
-    return waiting, total
+    return sum(1 for a in agents if a.get("pid") and a.get("status") != "busy" and not a.get("outOfReach"))
 
 
-def worker_room(waiting, total, cfg):
-    """`(waiting budget, free slots)`, the two numbers the dynamic-concurrency rule opens needs-you workers
-    by: how many more may join the waiting pile before it reaches target_reviewable, and how many more
-    sessions fit under max_concurrent. A needs-you launch waits unless both are above 0
-    (dispatch_pass holds the exceptions), and takes one of each: it starts out working, will mature into a
-    waiting reviewable, and counts against the cap now. An auto-handle worker opens whatever they say, and takes
-    only a free slot, leaving the waiting budget as it is. `waiting`/`total` are None when the session scan failed - then both are 0, fail-closed: open no needs-you worker this pass."""
-    if waiting is None or total is None:
-        return 0, 0
-    return cfg["target_reviewable"] - waiting, cfg["max_concurrent"] - total
+def waiting_room(waiting, cfg):
+    """How many more needs-you workers may open before `waiting` sessions reach target_reviewable: each starts
+    out working and will mature into one that waits. 0 when the session scan failed (`waiting` None). A run
+    given --max-launches opens up to that many instead, since the poller that asked for it has counted."""
+    if waiting is None:
+        return 0
+    return cfg.get("max_launches", cfg["target_reviewable"] - waiting)
 
 
 def session_guid(runtime_dir, iid):

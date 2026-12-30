@@ -163,8 +163,8 @@ def compute_backlog(runtime_dir, cfg):
 
     "Not yet started" is the source's live listing minus the ids the poller has already recorded in
     seen.json - the items it dispatched a worker for (needs-you / auto-handle) or queued for the digest
-    (fyi / junk). The poller leaves an item it merely held (a correspondent still being worked, or the
-    open-worker budget full) UNrecorded, so exactly the items with no worker yet launched are what remains.
+    (fyi / junk). The poller leaves an item it merely held (a correspondent still being worked, or
+    poller-core step 5 held it) UNrecorded, so exactly the items with no worker yet launched are what remains.
     This is the poller's own `collect_new` measure read from persisted state, so it needs no live-process
     scan: an item Russell already has a worker on is recorded and drops out. Zero AI and no body capture -
     each provider's `pending_summary` reads its envelope-only listing. A provider that can't list this run

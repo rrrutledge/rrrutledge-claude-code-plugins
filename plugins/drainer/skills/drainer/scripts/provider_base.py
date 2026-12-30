@@ -931,7 +931,7 @@ def load_seen(runtime_dir, source):
 
     An id is recorded here the moment the poller acts on the item - dispatches a worker for a needs-you or
     auto-handle item, or queues an fyi/junk item for the digest. An item the poller held (a correspondent
-    still being worked, or the open-worker budget was full) is left UNrecorded and waits on the pending list for a later dispatch pass,
+    still being worked, or poller-core step 5 held it) is left UNrecorded and waits on the pending list for a later dispatch pass,
     so exactly the not-yet-started items are the ones absent from this map. `collect_new` in the poller
     reads it to drop already-seen items from a cycle; the digest reads it to count the not-yet-started
     backlog the same way, off persisted state rather than any live-process scan. Stdlib-only, so both the

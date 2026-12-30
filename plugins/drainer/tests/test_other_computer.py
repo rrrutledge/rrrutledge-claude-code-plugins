@@ -149,10 +149,11 @@ def seen_state(cmd, rt, *args):
 here.sessions.seen_state = seen_state
 provider_base.load_seen = lambda rt, source: dict(seen)
 
-load = {"cpu": 10, "free_physical_gb": 16, "free_commit_gb": 16}  # the other computer's
-laptop_cpu = [10]
-cpu_reads = []
-computers.cpu_percent = lambda: cpu_reads.append(1) or laptop_cpu[0]
+QUIET = {"cpu": 10, "free_physical_gb": 16, "free_commit_gb": 16}
+load, laptop_load = dict(QUIET), dict(QUIET)  # the other computer's, and this one's
+computers.load = lambda rt: dict(laptop_load)
+measured_afresh = []
+computers.measure_afresh = measured_afresh.append
 
 asked = []
 link = {"up": True, "lose": set(), "drop": set()}  # `lose`: the flag runs there and its answer is lost; `drop`: it never runs
@@ -173,7 +174,7 @@ def ask(computer, flags, request=None, timeout=90):
     answers = []
     with mu:
         there.computers = types.SimpleNamespace(**{
-            **vars(computers), "load": lambda: dict(load), "answer": answers.append,
+            **vars(computers), "load": lambda rt: dict(load), "answer": answers.append,
             "read_request": lambda path: json.loads(json.dumps(request or {}, default=str))})
         there.answer_request(types.SimpleNamespace(status=flags[0] == "--status", stop=flags[0] == "--stop",
                                                    open="-" if flags[0] == "--open" else None), "R")
@@ -184,26 +185,26 @@ real_ask, computers.ask = computers.ask, ask
 prov = {}
 
 
-def setup(entries=(), target=5, slots=40, sessions=4, skip=(), block=True):
+def setup(entries=(), target=5, full=False, skip=(), block=True):
+    """Both computers with nothing open and `entries` pending; `full`: this one has no room."""
     laptop.reset()
     other.reset()
     for table in (seen, queued):
         table.clear()
     asked.clear()
-    cpu_reads.clear()
-    load.update(cpu=10, free_physical_gb=16, free_commit_gb=16)
-    laptop_cpu[0] = 10
+    measured_afresh.clear()
+    load.update(QUIET)
+    laptop_load.update(QUIET, cpu=95 if full else 10)
     link.update(up=True, lose=set(), drop=set())
     here._IN_FLIGHT.clear()
     prov.clear()
     prov["sheet"] = Provider()
     for e in entries:
         pending.put(laptop.rt, e)
-    cfg = {"runtime_dir": laptop.rt, "target_reviewable": target, "max_concurrent": slots, "worker_model": "sonnet",
+    cfg = {"runtime_dir": laptop.rt, "target_reviewable": target, "worker_model": "sonnet",
            "worker_model_complex": "opus", "local_dir": laptop.rt, "providers": ["sheet"], "orphan_grace_minutes": 0}
     if block:
-        cfg["computers"] = {PC: {"host": "h", "python": "p", "repo": "R", "max_sessions": sessions,
-                                 "skip_sources": list(skip)}}
+        cfg["computers"] = {PC: {"host": "h", "python": "p", "repo": "R", "skip_sources": list(skip)}}
     return cfg
 
 
@@ -255,11 +256,12 @@ cfg = setup([item("a")])
 dispatch(cfg)
 check("this computer has room: here", where(), (["a"], []))
 
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], full=True)
 line = dispatch(cfg)
 check("this computer is full: there", where(), ([], ["a"]))
 check("recorded, and off the pending list", (seen, left(), holds()), ({"a": "needs-you"}, [], {}))
-check("the summary line names the computer", f"1 launched and 0 held for another computer: {PC} 1/4" in line, True)
+check("the summary line names the computer", ("1 launched and 0 held for another computer" in line, f"{PC} CPU 10%, 16.0 GB free" in line),
+      (True, True))
 check("this computer's receipt names the session there", here.sessions.session_guid(laptop.rt, "a")[0], "there-guid-1")
 with open(other.spawned[0].json_file, encoding="utf-8") as f:
     record = json.load(f)
@@ -272,83 +274,131 @@ check("its seed says which computer's sessions it can't search",
       (os.environ["COMPUTERNAME"] in other.spawned[0].note, "not searched" in other.spawned[0].note), (True, True))
 check("the saved request is gone", [n for n in os.listdir(os.path.join(laptop.rt, "opens"))], [])
 
-cfg = setup([item("a")])
-laptop_cpu[0] = 95
-dispatch(cfg)
-check("this computer is busy: there", where(), ([], ["a"]))
-
-for name, change in (("is busy too", {"cpu": 61}), ("is short of physical memory", {"free_physical_gb": 3.9}),
-                     ("is short of commit memory", {"free_commit_gb": 1.3})):
+for name, change, room in (
+        ("a session would take its CPU over the limit", {"cpu": 80.1}, False),
+        ("a session would take its CPU to the limit", {"cpu": 80}, True),
+        ("its CPU isn't measured yet", {"cpu": None}, False),
+        ("it is short of physical memory", {"free_physical_gb": 4.4}, False),
+        ("it is short of commit memory", {"free_commit_gb": 1.3}, False)):
     cfg = setup([item("a")])
-    laptop_cpu[0] = 95
-    load.update(change)
+    laptop_load.update(change)
     dispatch(cfg)
-    check(f"this computer is busy, and the other {name}: here", where(), (["a"], []))
-    cfg = setup([item("a")], slots=0)
+    check(f"{name}: {'here' if room else 'there'}", where(), (["a"], []) if room else ([], ["a"]))
+for name, change, room in (
+        ("too close to its own limit", {"cpu": 55.1}, False), ("just within its own limit", {"cpu": 55}, True),
+        ("not measured yet", {"cpu": None}, False), ("short of physical memory", {"free_physical_gb": 3.9}, False),
+        ("short of commit memory", {"free_commit_gb": 1.3}, False)):
+    cfg = setup([item("a"), item("b", _bucket="auto-handle")], full=True)
     load.update(change)
-    dispatch(cfg)
-    check("  and with this one full, it waits", (where(), left()), (([], []), ["a"]))
+    line = dispatch(cfg)
+    check(f"this computer has no room, and the other is {name}: {'one opens there' if room else 'nothing opens'}",
+          (where(), left()), (([], ["a"]), ["b"]) if room else (([], []), ["a", "b"]))
+check("the summary line says so", "2 no room" in line, True)
 
-cfg = setup([item("a")], slots=0, sessions=1)
-other.session("s1")
-dispatch(cfg)
-check("at max_sessions there: it waits", (where(), left()), (([], []), ["a"]))
-cfg = setup([item("a")], slots=0, sessions=0)
-dispatch(cfg)
-check("max_sessions 0 opens nothing new", (where(), left()), (([], []), ["a"]))
-cfg = setup([item("a")], slots=0, skip=["sheet"])
+cfg = setup([item("a")], full=True, skip=["sheet"])
 dispatch(cfg)
 check("a skipped source waits for this computer", (where(), left()), (([], []), ["a"]))
-cfg = setup([item("a", needsThisComputer=True)], slots=0)
+cfg = setup([item("a", needsThisComputer=True)], full=True)
 dispatch(cfg)
 check("so does an item that needs this computer", (where(), left()), (([], []), ["a"]))
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], full=True)
 link["up"] = False
 line = dispatch(cfg)
 check("and any item while the other can't be reached", (where(), left()), (([], []), ["a"]))
 check("which the summary line says", f"{PC} out of reach" in line, True)
-cfg = setup([item("a")], target=0, slots=0)
+cfg = setup([item("a")], target=0, full=True)
 dispatch(cfg)
 check("a full waiting pile holds it on both", (where(), left()), (([], []), ["a"]))
-cfg = setup([item("a"), item("b"), item("c")], slots=1)
+cfg = setup([item(i) for i in "abcdef"], target=9)
+laptop_load["cpu"], load["cpu"] = 70, 49
+line = dispatch(cfg)
+check("three fit here and two there, all in one pass, and the sixth waits",
+      (len(laptop.spawned), len(other.spawned), len(left())), (3, 2, 1))
+check("the summary line says how many fitted", f"room for 3 on {os.environ['COMPUTERNAME']}, 2 on {PC};" in line, True)
+check("each computer's load is measured afresh for its launch", set(measured_afresh), {laptop.rt, other.rt})
+cfg = setup([item(i) for i in "abc"], block=False)
+laptop_load["free_physical_gb"] = 5
 dispatch(cfg)
-check("one here, one there, and the third waits, since one opens there per pass",
-      (len(laptop.spawned), len(other.spawned), len(left())), (1, 1, 1))
+check("memory bounds a batch too", (len(laptop.spawned), len(left())), (2, 1))
+HUNG = '{"type":"custom-title"}\n{"type":"mode"}\n'
+transcript = os.path.join(tempfile.mkdtemp(prefix="transcript-"), "s1.jsonl")
+for name, minutes, written, room in (
+        ("with no transcript yet", 10, None, False), ("stuck starting", 10, HUNG, False),
+        ("begun", 10, HUNG + '{"type":"user","message":{}}\n', True),
+        ("connected and waiting for a first message", 10, HUNG + '{"type":"system","subtype":"bridge_status"}\n', True),
+        ("only just opened", 1, HUNG, True), ("dead for hours", 90, HUNG, True)):
+    with open(transcript, "w", encoding="utf-8") as f:
+        f.write(written or "")
+    for module, computer, there_too in ((here, laptop, False), (there, other, True)):
+        cfg = setup([item("a")], full=there_too, block=there_too)
+        computer.session("s1", startedAt=int((time.time() - 60 * minutes) * 1000))
+        real_file = module.bg_session.transcript_file
+        module.bg_session.transcript_file = lambda sid: transcript if written else None
+        dispatch(cfg)
+        module.bg_session.transcript_file = real_file
+        check(f"with a session {name} {'there' if there_too else 'here'}, {'one opens' if room else 'nothing opens'}",
+              len(computer.spawned), int(room))
+cfg = setup([item("a")])
+laptop.result = False
 dispatch(cfg)
-check("the third opens there on the next pass", (len(laptop.spawned), len(other.spawned), left()), (1, 2, []))
-cfg = setup([item("a")], slots=0)
+check("and when a launch fails, so a slow one is never overlapped", measured_afresh, [laptop.rt])
+cfg = setup([item("a")], full=True)
+other.result = False
+dispatch(cfg)
+check("a launch that failed on another computer goes behind the others",
+      list(here.load_launch_holds(laptop.rt, here.datetime.now(here.timezone.utc))["failed"]), ["a"])
+cfg = setup([item("a")], full=True)
 laptop.agents = None
 dispatch(cfg)
 check("a failed scan here opens nothing anywhere", (where(), left()), (([], []), ["a"]))
+cfg = setup([item("a", _bucket="auto-handle")], block=False)
+laptop.agents = None
+dispatch(cfg)
+check("not even an auto-handle item here", (where(), left()), (([], []), ["a"]))
 
 cfg = setup([item("a")], block=False)
 line = dispatch(cfg)
-check("no computers block: no request, no CPU reading, nothing new in the line",
-      (where(), asked, cpu_reads, "another computer" in line), ((["a"], []), [], [], False))
+check("no computers block: no request, and nothing about another in the line",
+      (where(), asked, "another computer" in line), ((["a"], []), [], False))
+cfg = setup([item("a")], full=True, block=False)
+dispatch(cfg)
+check("and with no room here, it waits", (where(), left()), (([], []), ["a"]))
 
 print("\nauto-handle items, on-demand runs and batches")
-cfg = setup([item("a", _bucket="auto-handle")])
-laptop_cpu[0] = 95
+cfg = setup([item("a", _bucket="auto-handle")], target=0, full=True)
 dispatch(cfg)
-check("an auto-handle item goes there when this computer is busy", (where(), seen), (([], ["a"]), {"a": "auto-handle"}))
-cfg = setup([item("a", _bucket="auto-handle")], slots=0, sessions=0)
+check("an auto-handle item goes there when this computer has no room, however many wait for Russell",
+      (where(), seen), (([], ["a"]), {"a": "auto-handle"}))
+cfg = setup([item("a", _bucket="auto-handle"), item("n")], block=False)
+laptop_load["cpu"] = 80
 dispatch(cfg)
-check("and opens here rather than wait", where(), (["a"], []))
-cfg = setup([item("a")], slots=0, sessions=0)
-dispatch(cfg, channel="C", now=True, on_demand=[])
-check("--now opens here rather than wait", where(), (["a"], []))
-cfg = setup([item("a")], slots=0)
+check("with nothing waiting for Russell, a needs-you item takes the one opening", (where(), left()), ((["n"], []), ["a"]))
+cfg = setup([item("a", None, "ann", _bucket="auto-handle"), item("n", None, "ann")], block=False)
+dispatch(cfg)
+check("and an auto-handle item from the same person waits behind it", (where(), left()), ((["n"], []), ["a"]))
+cfg = setup([item("a", _bucket="auto-handle"), item("n")], block=False)
+laptop.session("s1")
+laptop_load["cpu"] = 80
+dispatch(cfg)
+check("with something waiting, the auto-handle item does", (where(), left()), ((["a"], []), ["n"]))
+for bucket in ("needs-you", "auto-handle"):
+    cfg = setup([item("a", _bucket=bucket)], full=True)
+    load["cpu"] = 95
+    dispatch(cfg, channel="C", now=True, on_demand=[])
+    check(f"--now opens a {bucket} item here though no computer has room", where(), (["a"], []))
+cfg = setup([item("a")], full=True)
 dispatch(cfg, channel="C", now=True, launcher_id="x", on_demand=[])
 check("a run that resumes its launcher opens here", where(), (["a"], []))
 cfg = setup([item("k1", "sheet|k", received="2026-12-01T10:00Z"), item("k2", "sheet|k"),
-             item("k3")], slots=0)
+             item("k3")], full=True)
+load["cpu"] = 55
 dispatch(cfg)
-check("a batch goes along, and the next launch there waits",
+check("one conversation's items go along as one worker, and the next waits for room",
       (where(), other.spawned[0].batch, sorted(seen), left()), (([], ["k1"]), ["k2"], ["k1", "k2"], ["k3"]))
 
 print("\na launch that fails there")
 for name, result in (("returns nothing", False), ("raises", RuntimeError("no claude"))):
-    cfg = setup([item("a")], slots=0)
+    cfg = setup([item("a")], full=True)
     other.result = result
     dispatch(cfg)
     check(f"{name}: pending, unrecorded, not in flight", (left(), seen, holds()), (["a"], {}, {}))
@@ -360,7 +410,7 @@ for name, result in (("returns nothing", False), ("raises", RuntimeError("no cla
     check("  and then it does", (len(opens()), left()), (2, []))
 
 print("\na launch whose answer is lost")
-cfg = setup([item("a", "sheet|k", "ann", received="2026-12-01T10:00Z"), item("b", None, "ann")], slots=0)
+cfg = setup([item("a", "sheet|k", "ann", received="2026-12-01T10:00Z"), item("b", None, "ann")], full=True)
 link["lose"] = {"--open"}
 dispatch(cfg)
 check("it opened there, and stays in flight here", (other.ids(), list(holds()), left()), (["a"], ["a"], ["a", "b"]))
@@ -374,7 +424,7 @@ dispatch(cfg)
 check("asked again: the same launch, one worker", (len(opens()), other.ids()), (2, ["a"]))
 check("and settled as launched", (seen, left(), holds()), ({"a": "needs-you"}, [], {}))
 
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], full=True)
 link["drop"] = {"--open"}
 dispatch(cfg)
 check("a request that never arrived is in flight too", (other.ids(), list(holds())), ([], ["a"]))
@@ -387,7 +437,18 @@ backdate(6)
 dispatch(cfg)
 check("it opens when the computer is back", (other.ids(), left(), holds()), (["a"], [], {}))
 
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], target=1, full=True)
+link["drop"] = {"--open"}
+dispatch(cfg)
+laptop_load.update(QUIET)
+pending.put(laptop.rt, item("b"))
+dispatch(cfg)
+check("an unanswered launch counts as one that will wait for Russell", (laptop.ids(), left()), ([], ["a", "b"]))
+laptop.session("listed", status="busy", name=holds()["a"]["title"])
+dispatch(cfg)
+check("until the scan lists its session, which is busy", laptop.ids(), ["b"])
+
+cfg = setup([item("a")], full=True)
 link["lose"], other.result = {"--open"}, False
 dispatch(cfg)
 link["lose"] = set()
@@ -395,18 +456,18 @@ backdate(6)
 dispatch(cfg)
 check("a lost answer that was a failure leaves the item pending", (other.ids(), left(), holds()), (["a"], ["a"], {}))
 
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], full=True)
 link["lose"] = {"--open"}
 lines = []
 dispatch(cfg, channel="C", on_demand=lines)
 check("an on-demand run reports it as still launching", (lines, list(holds())),
       (["held a - its worker is still launching, retry shortly"], ["a"]))
 
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], full=True)
 other.delay = 1
 real_wait, here.LAUNCH_WAIT = here.LAUNCH_WAIT, 0
 dispatch(cfg, leave_running=True)
-check("a slow launch there takes no slot here",
+check("a slow launch there is in flight",
       (list(holds()), here.load_launch_holds(laptop.rt, datetime.now(timezone.utc))["inflight"]["a"]["computer"]),
       (["a"], PC))
 here.LAUNCH_WAIT = real_wait
@@ -415,7 +476,7 @@ other.delay = 0
 dispatch(cfg, leave_running=True)
 check("and a later pass finishes it", (other.ids(), len(opens()), left(), holds()), (["a"], 1, [], {}))
 
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], full=True)
 link["lose"] = {"--open"}
 dispatch(cfg)
 link["lose"] = set()
@@ -438,7 +499,7 @@ other.delay = 0.5
 answers = []
 threads = [threading.Thread(target=lambda: answers.append(there.open_here(
     request, {"runtime_dir": other.rt, "local_dir": other.rt}, "R", "R"))) for _ in range(2)]
-there.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda: dict(load)})
+there.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load)})
 for t in threads:
     t.start()
 for t in threads:
@@ -465,7 +526,7 @@ def through_desktop(launch, output, code):
     got, submitted = [], []
     there._desktop = lambda: types.SimpleNamespace(
         NOTHING_LAUNCHED=1, submit=lambda args, script: submitted.append(args) or (code, output))
-    there.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda: dict(load), "answer": got.append,
+    there.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load), "answer": got.append,
                                                "read_request": lambda path: {**request, "launch": launch}})
     with contextlib.redirect_stdout(io.StringIO()):
         there.answer_request(types.SimpleNamespace(status=False, stop=False, open="-"), "R")
@@ -485,20 +546,20 @@ check("paths move whatever their slashes, and only whole folder names",
       rb"D:/far\\items D:/far/x C:\Lap\rt2")
 
 print("\na worker there is in every view here")
-cfg = setup([item("a", "sheet|k", "ann")], slots=0)
+cfg = setup([item("a", "sheet|k", "ann")], full=True)
 dispatch(cfg)
 agents = here.sessions.all_agents(laptop.rt)
 check("its conversation, its correspondent and its session",
       (here.sessions.open_conversations(laptop.rt, agents), here.sessions.open_correspondents(laptop.rt, here.sessions.live_session_ids(agents))),
       ({"sheet|k": ("there-guid-1", "live")}, {"ann"}))
-check("this computer's total leaves it out", here.sessions.worker_counts(agents), (0, 0))
+check("while it works it doesn't count as waiting", here.sessions.waiting_count(agents), 0)
 other.agents[0]["status"] = "blocked"
 pending.put(laptop.rt, item("n1", None, "ann"))
 dispatch(cfg)
 check("another item from the same person waits", left(), ["n1"])
 pending.remove(laptop.rt, "sheet", "n1")
 agents = here.sessions.all_agents(laptop.rt)
-check("once it waits for Russell it counts as waiting", here.sessions.worker_counts(agents), (1, 0))
+check("once it waits for Russell it counts as waiting", here.sessions.waiting_count(agents), 1)
 seen["a"] = "needs-you"
 cfg_r = {**cfg, "orphan_grace_minutes": -1}
 with contextlib.redirect_stdout(io.StringIO()):
@@ -517,7 +578,8 @@ with contextlib.redirect_stdout(io.StringIO()):
 pending.put(laptop.rt, item("b", "sheet|k", "ann"))
 other.result = there.HANDED
 dispatch(cfg)
-check("a follow-up goes to it there, taking no slot", (where(), other.spawned[1].work, seen.get("b"), left()),
+check("a hand-over starts no new measurement", measured_afresh.count(other.rt), 1)
+check("a follow-up goes to it there", (where(), other.spawned[1].work, seen.get("b"), left()),
       (([], ["a", "b"]), "sheet|k", "needs-you", []))
 pending.put(laptop.rt, item("c", "sheet|k", "ann"))
 link["up"] = False
@@ -530,9 +592,9 @@ with open(other.spawned[1].json_file, encoding="utf-8") as f:
     check("the follow-up's record there names the conversation, so it counts against a batch's cap",
           json.load(f).get("conversationKey"), "sheet|k")
 
-cfg = setup([item("p", None, "pat"), item("q", None, "quin")], slots=1)
+cfg = setup([item("p", None, "pat"), item("q", None, "quin")])
+laptop_load["cpu"] = 80
 laptop.session("mine", status="busy", name="my session", state="working")
-cfg["max_concurrent"] = 2
 other.session("theirs", status="busy", name="their session", state="working")
 dispatch(cfg)
 mine = {p["name"]: p["state"] for p in laptop.spawned[0].peers}
@@ -543,16 +605,16 @@ check("and a seed there, which are here", (theirs["their session"], theirs["my s
       ("working", f"working, on {os.environ['COMPUTERNAME']}"))
 
 print("\na computer that goes silent")
-cfg = setup([item("a", "sheet|k")], slots=0)
+cfg = setup([item("a", "sheet|k")], full=True)
 dispatch(cfg)
 other.agents[0]["status"] = "blocked"
 dispatch(cfg)
 link["up"] = False
 silent_for(29)
-check("under 30 minutes its session still waits for Russell", here.sessions.worker_counts(here.sessions.all_agents(laptop.rt)), (1, 0))
+check("under 30 minutes its session still waits for Russell", here.sessions.waiting_count(here.sessions.all_agents(laptop.rt)), 1)
 silent_for(31)
 agents = here.sessions.all_agents(laptop.rt)
-check("past it, no longer", here.sessions.worker_counts(agents), (0, 0))
+check("past it, no longer", here.sessions.waiting_count(agents), 0)
 check("and it still holds its conversation", here.sessions.open_conversations(laptop.rt, agents), {"sheet|k": ("there-guid-1", "live")})
 spec = importlib.util.spec_from_file_location("run_digest", os.path.join(SCRIPTS, "run-digest.py"))
 digest = importlib.util.module_from_spec(spec)
@@ -564,7 +626,7 @@ silent_for(5)
 check("and says nothing of one in reach", digest.silent_computers(laptop.rt), "")
 
 print("\nits digest queue, and taking it out of the config")
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], full=True)
 dispatch(cfg)
 there.sessions.seen_state("queue-add", other.rt, "sheet", "a", os.path.join(other.rt, "items", "a.json"))
 dispatch(cfg)
@@ -601,14 +663,17 @@ def crashed(cfg):
 
 
 def limit(n):
-    return [["--once", "--source", "orphan-sessions", "--max-sessions", str(n)]]
+    return [["--once", "--source", "orphan-sessions", "--max-launches", str(n)]]
 
 
-cfg = setup(slots=0)
+cfg = setup(full=True)
 other.session("s1")
 dispatch(cfg)
 check("nothing pending still reads its status", asked, [["--status"]])
-check("with room, one more session than it has", crashed(cfg), limit(2))
+check("with room, one", crashed(cfg), limit(1))
+skipped, cfg["computers"][PC]["skip_sources"] = cfg["computers"][PC]["skip_sources"], ["orphan-sessions"]
+check("with orphan-sessions skipped there, none", crashed(cfg), limit(0))
+cfg["computers"][PC]["skip_sources"] = skipped
 real_modes, here.opening.modes_on = here.opening.modes_on, lambda: ["focus"]
 check("with a mode on, none, though it still runs", crashed(cfg), limit(0))
 here.opening.modes_on = real_modes
@@ -620,6 +685,9 @@ dispatch(cfg)
 check("with no room there, none", crashed(cfg), limit(0))
 load["cpu"] = 10
 dispatch(cfg)
+computers.save(laptop.rt, PC, failed=datetime.now(timezone.utc).isoformat())
+check("just after a launch failed there, none", crashed(cfg), limit(0))
+computers.save(laptop.rt, PC, failed=None)
 silent_for(6)
 check("on an old status, none", crashed(cfg), limit(0))
 dispatch(cfg)
@@ -628,7 +696,7 @@ pending.put(laptop.rt, item("a"))
 dispatch(cfg)
 check("with a launch unfinished there, none", crashed(cfg), limit(0))
 
-cfg = setup([item("a")], slots=0)
+cfg = setup([item("a")], full=True)
 del cfg["computers"]
 computers.save(laptop.rt, PC, asked="2026-12-01T00:00:00+00:00", status={"agents": [], "items": []})
 dispatch(cfg)
@@ -655,7 +723,6 @@ computers:
     host: other-pc          # an ssh host
     python: "C:/Py 3/python.exe"
     repo: C:/dev/pod
-    max_sessions: 4
     skip_sources: [outlook-graph, 'zoom']
 
   THIS-PC:
@@ -664,21 +731,19 @@ computers:
     repo: r
   HALF:
     host: half
-  TYPO:
+  THIRD:
     host: t
     python: p
     repo: r
-    max_sessions: four
-max_concurrent: 9
+target: 9
 """
 real_name, os.environ["COMPUTERNAME"] = os.environ["COMPUTERNAME"], "this-pc"
 parsed = drainer_config.parse_computers(BLOCK)
 os.environ["COMPUTERNAME"] = real_name
-check("read, without this computer", (sorted(parsed), parsed["OTHER-PC"]), (["HALF", "OTHER-PC", "TYPO"], {
-    "host": "other-pc", "python": "C:/Py 3/python.exe", "repo": "C:/dev/pod", "max_sessions": 4,
+check("read, without this computer", (sorted(parsed), parsed["OTHER-PC"]), (["HALF", "OTHER-PC", "THIRD"], {
+    "host": "other-pc", "python": "C:/Py 3/python.exe", "repo": "C:/dev/pod",
     "skip_sources": ["outlook-graph", "zoom"]}))
-check("an unusable limit reads as 0, and a missing field as empty, so neither looks removed",
-      (parsed["TYPO"]["max_sessions"], parsed["HALF"]["python"]), (0, ""))
+check("a missing field reads as empty, so it doesn't look removed", parsed["HALF"]["python"], "")
 with contextlib.redirect_stdout(io.StringIO()):
     check("a half-filled one can't be asked", real_ask(parsed["HALF"], ["--status"]), None)
 check("indented by four", sorted(drainer_config.parse_computers(BLOCK.replace("  ", "    "))),

@@ -690,13 +690,13 @@ class Provider(ProviderBase):
         # band+level+referral; a card with no derivable date sorts as `now`.
         items.sort(key=lambda it: (*band_rank(it), it["_sort_dt"] or now), reverse=True)
         # Return every eligible card, untruncated: get_board_cards() already fetched all of them
-        # regardless, and the poller's cross-source band_rank sort against the worker buffer
+        # regardless, and the poller's cross-source band_rank sort, with the room for new workers
         # (run-poller.py's `needs` list) is what decides how much actually gets
         # dispatched. Truncating
         # here instead would share one board-local budget across only Trello's own boards: once the OTHER
         # boards' neutral-band cards alone outnumbered it, every P2/P3 job-search card (ranked below
         # neutral - see _PRIORITY_BAND) would be cut before the poller's real throttle ever saw it,
-        # regardless of how many worker slots were actually free.
+        # regardless of how much room there actually was.
         return items
 
     def triage_text(self, item):
