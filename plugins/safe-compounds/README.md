@@ -28,9 +28,10 @@ A small, deletable side effect others might see (an empty workspace) doesn't cha
 What is *not* safe - irreversible or unknowable - is never auto-approved by the allowlist.
 It isn't forbidden; it just falls through to a manual prompt so you decide.
 The hook is deliberately **deny-by-default**: it approves from an allowlist of known-safe forms rather than trying to enumerate everything dangerous.
-Two exceptions approve outside the allowlist: what happens in a [trusted location](#trusted-locations), approved by where it sits, and a call you asked for in the current turn ([Calls you ask for](#calls-you-ask-for)).
+Two exceptions approve outside the allowlist: what is yours to change because of where it sits (a [trusted location](#trusted-locations), or the database of a local project's container, per the [`containers.py` docstring](safe_compounds/containers.py)), and a call you asked for in the current turn ([Calls you ask for](#calls-you-ask-for)).
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup named in the [`cloud.py` docstring](safe_compounds/cloud.py).
+A local project's container database is the exception named above.
 
 When no rule covers a command or a script, the command and script judges apply this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), which also says where the curl and workflow judges differ.
 `tools/judge_eval.py` measures a change to that text; its docstring says when and how to run it.
@@ -99,6 +100,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
+| `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
 | `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
 | A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
@@ -151,7 +153,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python, JavaScript, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
-| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, an `scp` copy back from your own computer, `curl`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, an `scp` to or from your own computer, `curl`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
@@ -175,7 +177,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_WORKTREES=<path>` - override the record of the worktrees each session made (`paths.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record no prompted call, and start no investigation or rule proposer (used by the test suite and `explain.py trace`).
 - `SAFE_COMPOUNDS_REMOTE=1` - judge the command as one that runs on another computer (set by `ssh_hosts.py`).
-- `SAFE_COMPOUNDS_OVER_SSH=1` - judge the command as one another computer will send here over ssh (set by `answer.py`).
+- `SAFE_COMPOUNDS_OVER_SSH=1` - judge the command as work another computer will do here over ssh (set by `answer.py`).
 - `SAFE_COMPOUNDS_NO_ASK=1` - ask no other computer about a command (set by `ssh_hosts.py` and used by the test suite).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
@@ -290,7 +292,7 @@ Two differences between the homes settle most cases:
 
 ```
 hook.py                  entrypoint / orchestrator (decision order)
-answer.py                judges a command for the hook on another computer, which will send it here over ssh
+answer.py                judges a command for the hook on another computer, which will do that work here over ssh
 safe_compounds/
   shell.py               tokenizing, segment splitting, command-name extraction
   paths.py               cross-platform "is this path inside an allowed area?"
@@ -310,6 +312,7 @@ safe_compounds/
   specs/                 one JSON spec per program the engine judges (git)
   checks.py              the live-state checks a spec entry names
   tofu_tests.py          reads the test files a `tofu test` would load
+  containers.py          `docker exec` of a database client in a local project's container
   commands.py            subcommand table (gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,

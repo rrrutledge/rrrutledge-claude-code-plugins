@@ -636,13 +636,23 @@ class DispatchPass:
         baseline = launching.wake_baseline(it["session_id"])
         # Every session with a process, of any kind, so this also sees an interactive resume.
         running = {a.get("sessionId") for a in self.agents or [] if a.get("pid") and a.get("sessionId")}
-        if {it["session_id"], baseline[0]} & running:
-            # Its session is running again, under its own id or a successor's (resumed by hand while
-            # the orphan listing was down, say), so it is no longer an orphan: resuming it would open
-            # a second process on the same transcript.
+        # One that paused to wait is no longer waiting once anything resumed it, running or not.
+        answered = it.get("noAnswerFrom") and (
+            baseline[0] != it["session_id"] or not launching.bg_session.paused_record(it["session_id"]))
+        if answered or {it["session_id"], baseline[0]} & running:
+            # Its session was resumed since it was listed, under its own id or a successor's (by hand while
+            # the orphan listing was down, say), so it is no longer an orphan: resuming a running one would
+            # open a second process on the same transcript.
             pending.remove(self.runtime_dir, it["_source"], iid)
-            print(f"{iid}: its session is running again; dropped from the pending list without a resume.")
+            print(f"{iid}: its session was resumed since it was listed; dropped from the pending list without a resume.")
             return False
+
+        def resume(job):
+            # Its note is written as it launches, once every launch of the pass is decided, so it lists them all.
+            note_file = launching.write_wake_note(
+                self.runtime_dir, it["session_id"].split("-", 1)[0], it, self.peers_for(None),
+                self.mode_note) if it.get("noAnswerFrom") else None
+            return launching.spawn_resume(it["session_id"], it["cwd"], self.repo, note_file)
 
         def finish(short_id, tally):
             if not short_id:
@@ -650,7 +660,8 @@ class DispatchPass:
                 return
             tally["launched"] += 1
             try:  # the note goes out from a later pass, once the session is reachable
-                launching.owe_wake_note(self.runtime_dir, short_id, it, self.peers_for(None), baseline, self.mode_note)
+                if not it.get("noAnswerFrom"):
+                    launching.owe_wake_note(self.runtime_dir, short_id, it, self.peers_for(None), baseline, self.mode_note)
             except Exception as e:  # the session is awake either way, so it is still recorded seen below
                 print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
             self.recorded(it, "needs-you")
@@ -659,7 +670,7 @@ class DispatchPass:
 
         self.launches.append(launch_holds.Launch(
             launch_holds.Hold([iid], [corr] if corr else [], slot="needs"),
-            lambda job: launching.spawn_resume(it["session_id"], it["cwd"], self.repo), finish))
+            resume, finish))
         return True
 
     def plan_worker(self, it, batch, provider, key, corr, json_file, claims_conv, at):

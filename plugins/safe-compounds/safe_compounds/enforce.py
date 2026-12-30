@@ -50,7 +50,7 @@ from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
                       extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
-                      split_chdir_option)
+                      node_inline_flag, split_chdir_option)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -299,7 +299,8 @@ def detect_inline_script(command):
     in a cluster, with the code attached or in the next word (`-c CODE`,
     `-cCODE`, `-IcCODE`). A `-c` after the script, or after `-m <module>`
     (pytest's config file), belongs to that script or module.
-    Node's inline code is `-e` or `-pe`.
+    Node's inline code is an inline option among node's own, in any spelling
+    (scripts.node_inline_flag).
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
     launches. When unwrap can't read what xargs runs, as with a second wrapper
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
@@ -326,8 +327,11 @@ def detect_inline_script(command):
                 if word != 'node':
                     if _python_runs_inline_code(args):
                         return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
-                elif '-e' in words or '-pe' in words:
-                    return 'node -e', 'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js'
+                elif flag := node_inline_flag(args):
+                    return f'node {flag}', (
+                        'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js '
+                        '(print a result with console.log; a relative require path starts from the '
+                        "script's folder)")
     return None, None
 
 
@@ -375,7 +379,7 @@ def detect_wrapper_picks_script(command):
             # A script the call certainly names is checked with the words ahead of it. A script file
             # right after the interpreter is certainly the script even when its name can't be read (a
             # wildcard). Otherwise the placeholder anywhere in the arguments counts: an option no table lists
-            # (`--env-file x`) or a word with no script suffix (`node inspect`) can hide the script.
+            # (`--cpu-prof-dir x`) or a word with no script suffix (`node inspect`) can hide the script.
             index = fixed_script_index(run.tokens)
             if index is not None:
                 chosen = run.tokens[1:index + 1]
@@ -1046,7 +1050,10 @@ def detect_loose_project_file_write(command):
     on Write/Edit. A destination that is an existing folder is judged by the
     file each source would become in it. mkdir and copied folders make folders,
     which this leaves alone, and a folder an earlier mkdir in the command makes,
-    its parents included, counts as existing."""
+    its parents included, counts as existing. What exists on another computer
+    can't be seen from here, so its own hook makes this block."""
+    if on_another_computer():
+        return False
     made = set()
     for word, dest, sources in _written_paths(command):
         if word == 'mkdir':

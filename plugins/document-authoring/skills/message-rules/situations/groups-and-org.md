@@ -53,6 +53,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   **Exception - a step you favor against their earlier advice** keeps its one-clause reason and follows **Name tension with their earlier advice** under **Asks**.
   A doubt about a choice they made in their own work, where you have no change to propose, follows **Raise a doubt as a question** in `declines-setbacks-feedback.md`.
   Hedge with "that I know of" when not fully certain.
+  **Where only they can make the fix for a problem you hit, hedge the ask in whatever wording suits, wherever it sits in the message, even when you're sure of the cause,** which holds over the one-form and end-on-the-remedy requirements above.
 - **When someone else owns a topic, loop them into the thread rather than answering on Russell's own authority — even when he's confident of the answer.**
   Bringing in the real owner means they field the follow-up questions from then on, not Russell — less work for him over time than staying the sole point of contact on something that isn't his to own.
   Figures and projections count: when a report or a person owns the numbers, confirm only what the asker needs and point to that owner's report, rather than building your own derivation or arguing a competing reading of the arithmetic.
