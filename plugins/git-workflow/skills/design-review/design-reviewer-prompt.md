@@ -40,7 +40,7 @@ The same symptom from any other cause is a separate problem: the sketch names it
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
 That refactor is part of the job.
 When the change needs the same edit in several places that each hold their own copy of one job, the sketch merges those copies into one function every place calls and makes the edit once, inside it; that merge is part of the job too.
-Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
+Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding, unless what it adds is functions that keep a module's insides from its callers, by the rule on modules below.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
 The design leaves the person as few steps as possible, even when that takes more code.
@@ -57,7 +57,7 @@ Each check, and the concept it is named and explained by, is that result, so eve
 Where more than one result is possible, the code gets each one from that source and decides on them all.
 A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
 Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
-Size is compared only between designs that decide from the result, meet the rules above on what the project already does for the person and on the extreme cases, and leave the person equally few steps.
+Size is compared only between designs that decide from the result, keep each module's insides to itself by the rule on modules below, meet the rules above on what the project already does for the person and on the extreme cases, and leave the person equally few steps.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
@@ -72,6 +72,10 @@ A value that could come out differently when worked out again is saved when it i
 Each module, meaning any script, function, skill, or other unit that something else calls, does one well-defined task on the inputs it is given, and those inputs tell it everything about what to do.
 The only thing it looks up for itself is the state of what it was told to work on, as far as its task needs; its caller reads anything else that bears on what it does from that information's one source, and passes it in.
 A module knows only its task: who calls it, why, and what they do with the result stay with the callers, so a new use, or a change in an old one, leaves the module as it is.
+Each other file, in turn, needs to know only the module's task and the functions that file calls.
+The format of the records a module keeps, the state it holds, and the order its steps go in are its insides, which it alone knows, so callers go through functions named for what they want done or want to know.
+A refactor makes the project simpler when, counted over every file, a reader or a caller has to know less to use or change each part than they do today.
+Code moves into a module of its own when the move hides something from the files that use it; code whose insides those files would still have to know stays in one file with the code that uses those insides.
 Deciding whether to act is a task of its own, done by the caller or by a module for that decision, and the module that acts does what it is told.
 Where the decision could stop being true before the action, the exact state it was made on is one of the inputs, and the acting module acts on that state or stops.
 These are the principles of information hiding, explicit dependencies, and separating policy from mechanism; settle a case this rule leaves open by them.
@@ -127,6 +131,12 @@ Read the note, then report each of these:
   For each such module, list what it reads beyond its inputs, and each value, name, mode, branch, or sentence in it that would change if one of its callers did.
   A flag that has the module work out what to do is one of these, however little code it adds.
   Name the module, what it reaches for or knows, and the caller or deciding module that takes it over.
+- **A module whose insides show.** The design adds a module, or moves code into or out of one, and another file has to know that module's insides, against Step 1's rule on modules.
+  For each such module, list what every other file uses from it: each function, constant, and shared variable, and each field of its records they read or change.
+  Put beside each one how many files know it today.
+  A name that has to become public for the move, a caller that reads or edits the module's record itself, and a format or shared state that more files know than today each show that the insides are exposed.
+  When the note states the gain only as a shorter file or function, name what each new module hides, or report that it hides nothing.
+  Name the module, what shows, the files that know it today and under the design, and either the function that would hide it or the file the code stays in.
 - **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
   Name the cases you foresee, the pattern they share, and where the next one is added.
 - **A step left to the person.** The design, or an instruction it writes, gives Russell, or whoever uses what the change makes, a step outside the ones Step 1 says are theirs, or more steps than your sketch does.
