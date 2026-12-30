@@ -18,7 +18,7 @@ FED = f'cat .tmp/job.py | {BOX}'
 @pytest.fixture
 def run(tmp_path, monkeypatch, trusted_json):
     home, work = tmp_path / 'home', tmp_path / 'work'
-    for folder in (home / 'Documents', work / '.tmp', work / '.git', tmp_path / 'plain'):
+    for folder in (home / 'Documents', home / '.claude-alt', work / '.tmp', work / '.git', tmp_path / 'plain'):
         folder.mkdir(parents=True)
     (work / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
     (work / '.tmp' / 'job.py').write_text('print(1)\n')
@@ -58,6 +58,7 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'# run the job\n{FED} "python -"',
     f'{BOX} "~/.local/bin/claude.exe agents --json"',
     f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
+    f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe auth status"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
@@ -192,14 +193,55 @@ def test_an_unlisted_host_prompts(run, command):
     assert run(command)[0] == 'PROMPT'
 
 
+@pytest.fixture
+def on_path(run, tmp_path, monkeypatch):
+    """`run`, with two folders in the home folder added to PATH."""
+    home = tmp_path / 'home'
+    added = [str(home / '.local' / 'bin'), str(home / 'py' / 'bin')]
+    monkeypatch.setenv('PATH', os.pathsep.join([*added, os.environ['PATH']]))
+    return run
+
+
+@pytest.mark.parametrize('command', [
+    f"{BOX} 'export PATH=\"$HOME/.local/bin:$HOME/py/bin:$PATH\"; python --version; command -v claude'",
+    f"{BOX} 'export PATH=\"$HOME/py/bin:$PATH\"; python {{WORK}}/.tmp/job.py'",
+    f'{BOX} "{{HOME}}/py/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "~/py/bin/python3 {{WORK}}/.tmp/job.py --count 3"',
+    f'{FED} "{{HOME}}/py/bin/python.exe - .claude-backup"',
+])
+def test_a_folder_on_path_here_counts_there(on_path, command):
+    assert on_path(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    f"{BOX} 'export PATH=\"$HOME/new/bin:$PATH\"; python --version'",
+    f'{BOX} "{{HOME}}/new/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "py/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "{{HOME}}/py/bin/other.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "{{HOME}}/py/bin/python.exe {{PLAIN}}/job.py"',
+    # A local call by full path prompts.
+    '{HOME}/py/bin/python.exe .tmp/job.py',
+])
+def test_a_folder_off_path_or_a_local_full_path_prompts(on_path, command):
+    assert on_path(command)[0] == 'PROMPT'
+
+
+def test_only_home_may_be_filled_into_an_exported_path(on_path, tmp_path, monkeypatch):
+    """A variable naming a folder on PATH still isn't approved, since the
+    value of a variable other than HOME can hold a `:` that bash splits."""
+    monkeypatch.setenv('TOOLS', str(tmp_path / 'home' / 'py' / 'bin'))
+    assert on_path('export PATH="$HOME/py/bin:$PATH"; ls')[0] == 'ALLOW'
+    assert on_path('export PATH="$TOOLS:$PATH"; ls')[0] != 'ALLOW'
+
+
 def test_a_full_python_path_passes_when_it_is_the_python_here(tmp_path, monkeypatch):
     from safe_compounds import enforce, ssh_hosts
     monkeypatch.setattr(ssh_hosts, '_judge', lambda command: ('allow', None) if command.startswith('py C:/w/job.py') else (None, None))
     monkeypatch.setattr(ssh_hosts, '_fed_files', {'C:/w/job.py'})
     monkeypatch.setattr(enforce, 'detect_full_path_program', lambda command: (command.split()[0], 'py'))
-    assert ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3')
+    assert ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3', ('box',))
     monkeypatch.setattr(enforce, 'detect_full_path_program', lambda command: None)
-    assert not ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3')
+    assert not ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3', ('box',))
 
 
 @pytest.mark.parametrize('command, files', [

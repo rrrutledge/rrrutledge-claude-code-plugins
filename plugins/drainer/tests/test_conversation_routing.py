@@ -129,14 +129,14 @@ check("a screen-flagged item is not held behind a same-pass launch",
       sessions.conversation_route(KEY, {}, {KEY}, True), None)
 
 print("\nforward_note: built from code values only, with a forward-slashed path")
-note = poller.forward_note("slack-x", "C:\\rt\\items\\slack-x.json", "needs-you")
+note = poller.launching.forward_note("slack-x", "C:\\rt\\items\\slack-x.json", "needs-you")
 check("names the item and its path", ("slack-x" in note, "C:/rt/items/slack-x.json" in note), (True, True))
 check("carries no backslash", "\\" in note, False)
 
 
 print("\nlaunched_peer: a worker launching this pass shows in the shared duplicate check")
 check("listed as launching this pass",
-      "- Slack: x (background, launching this pass, may not have started)" in poller.duplicate_check_section([poller.launched_peer("Slack: x", {})]),
+      "- Slack: x (background, launching this pass, may not have started)" in poller.provider_base.duplicate_check_section([poller.launched_peer("Slack: x", {})]),
       True)
 
 launch_calls = []
@@ -144,10 +144,10 @@ launch_calls = []
 
 def seed_for(item, result=("abc12345", "abc12345"), **kw):
     """The seed spawn_worker writes for `item`, with the launch stubbed out to return `result`."""
-    real_spawn, bg = poller.ensure_session, sys.modules["bg_session"]
+    real_spawn, bg = poller.provider_base.ensure_session, sys.modules["bg_session"]
     real_agents = bg.claude_agents
     seed_for.returned = None
-    poller.ensure_session = lambda **k: launch_calls.append(k) or result
+    poller.provider_base.ensure_session = lambda **k: launch_calls.append(k) or result
     bg.claude_agents = lambda: []
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,14 +156,14 @@ def seed_for(item, result=("abc12345", "abc12345"), **kw):
                 json.dump({"id": "x1", "source": "slack", "subject": "Thread reply", "triage": "needs-you"}, f)
             local = os.path.join(tmp, "config")
             os.makedirs(local)
-            seed_for.returned = poller.spawn_worker(
+            seed_for.returned = poller.launching.spawn_worker(
                 "item-x1", json_file, tmp, os.path.join(tmp, "rt"), "sonnet", local, tmp,
                 {"_bucket": "needs-you", **item},
                 peers=[{"name": "Newsletter", "pid": 1, "kind": "interactive", "status": "idle"}], **kw)
             with open(os.path.join(tmp, "rt", "seeds", "item-x1.prompt.txt"), encoding="utf-8") as f:
                 return f.read()
     finally:
-        poller.ensure_session, bg.claude_agents = real_spawn, real_agents
+        poller.provider_base.ensure_session, bg.claude_agents = real_spawn, real_agents
 
 
 print("\nspawn_worker seed: the live sessions to compare against, and a conversation holder it couldn't reach")

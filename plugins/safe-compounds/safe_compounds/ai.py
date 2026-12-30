@@ -29,6 +29,7 @@ _TIMEOUT = {'low': 15, 'medium': 25}
 
 
 _held = False
+_judged_unsafe = False
 
 
 def _ai_disabled():
@@ -156,8 +157,16 @@ def call_ai(prompt, effort='low', model=MODEL):
     closed; a SAFE reason saying "nothing dangerous" stays SAFE. Medium effort thinks
     first, so it gets a longer timeout."""
     # With AI off `ask` answers None, which must not become the saved answer.
+    global _judged_unsafe
     judge = _verdict.__wrapped__ if _ai_disabled() else _verdict
-    return judge(prompt, effort, model)
+    verdict, reason = judge(prompt, effort, model)
+    _judged_unsafe = _judged_unsafe or verdict is False
+    return verdict, reason
+
+
+def judged_unsafe():
+    """True when this run got a DANGEROUS verdict, on anything it judged."""
+    return _judged_unsafe
 
 
 @functools.cache
@@ -170,6 +179,8 @@ def _verdict(prompt, effort, model):
 
 
 def forget_verdicts():
+    global _judged_unsafe
+    _judged_unsafe = False
     _verdict.cache_clear()
 
 

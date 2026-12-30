@@ -21,7 +21,7 @@ through it (list-unread, show, mark, react, send, ...) self-heals, not just this
 What this adapter DOES do is tell "already tried and failed" apart from an ordinary transient auth blip,
 so only the former earns an immediate diagnostic session instead of waiting for the daily digest -
 see `_UNRECOVERABLE_MARKER` and the `kind="auth-unrecoverable"` it raises below, and
-run-poller.py's `AUTH_FAILURE_ALERT_THRESHOLD` / `AUTH_FAILURE_ALERT_COOLDOWN_SECONDS`.
+provider_health.py's `AUTH_FAILURE_ALERT_THRESHOLD` / `AUTH_FAILURE_ALERT_COOLDOWN_SECONDS`.
 """
 import json
 import os

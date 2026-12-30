@@ -12,6 +12,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import tempfile
 
 from .log import log_debug
@@ -231,6 +232,14 @@ def on_another_computer():
     return os.environ.get('SAFE_COMPOUNDS_REMOTE') == '1'
 
 
+def over_ssh():
+    """True when the command being judged arrives over ssh: it runs on another
+    computer, or another computer asked this one about it (answer.py). ssh's
+    shell can have a shorter PATH than a session's, so a program may have to be
+    named by its full path."""
+    return on_another_computer() or os.environ.get('SAFE_COMPOUNDS_OVER_SSH') == '1'
+
+
 def is_path_within_cwd(path, keep_last=False):
     """True if `path` is within (or equal to) CLAUDE_CWD. Nothing is when that
     folder is too broad to grant anything (is_broad_folder)."""
@@ -368,6 +377,27 @@ SAVED_FILE_PATTERN = re.compile(
 ALT_CONFIG_DIR_PREFIX = '.claude-'
 
 
+def is_claude_config_name(name):
+    """True for the folder name `.claude` or `.claude-<anything>`."""
+    return name == '.claude' or name.startswith(ALT_CONFIG_DIR_PREFIX)
+
+
+def is_home_config_dir(path):
+    """True if `path` is a full literal path to an existing Claude config folder
+    directly in home, both as written and where it ends up, so a folder in a repo
+    or a link that leads elsewhere fails. The name and place alone mark it as one
+    of the user's own accounts."""
+    folder = path.rstrip('/\\')
+    name = re.split(r'[\\/]', folder)[-1]
+    home = os.path.expanduser('~')
+    if not (is_claude_config_name(name) and is_full_local_path(folder)
+            and is_same_folder(folder, os.path.join(home, name)) and is_folder(folder)):
+        return False
+    homes, places = final_places(home), final_places(folder)
+    return bool(places) and all(
+        any(is_same_folder(place, os.path.join(base, name)) for base in homes) for place in places)
+
+
 def _in_jobs_folder(place):
     """True if a folder named `.claude` or `.claude-<anything>` (`.claude-backup`
     is the config folder this machine's sessions use) is followed by `jobs`
@@ -380,7 +410,7 @@ def _in_jobs_folder(place):
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
     segs = _canonical(place).split('/')
-    return any((segs[i] == '.claude' or segs[i].startswith(ALT_CONFIG_DIR_PREFIX)) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
+    return any(is_claude_config_name(segs[i]) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
 def is_within_claude_jobs_dir(path):
@@ -481,7 +511,7 @@ def is_path_within_trusted_destination(path, keep_last=False):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
     safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir,
-    `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
+    curl, `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
     the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
@@ -939,10 +969,11 @@ def assigned_vars():
 def unknown_variable(name):
     """True when this process's value of `name` may differ from the one the
     command reads: the command assigns it, only the hook holds it, or the
-    command runs on another computer (HOME and PWD there are taken to match,
-    as the folder rules take its disk to)."""
+    command arrives over ssh, whose shell holds its own values. HOME and PWD
+    are taken to match there, as the folder rules take another computer's disk
+    to."""
     return (name in _assigned_vars or name in HOOK_ONLY_VARS
-            or (on_another_computer() and name not in ('HOME', 'PWD')))
+            or (over_ssh() and name not in ('HOME', 'PWD')))
 
 
 def _expand_vars(path, from_config=False):
@@ -1095,6 +1126,18 @@ def is_on_inherited_path(folder):
     own = os.environ.get('PATH', '').split(os.pathsep)
     return local is not None and os.path.normcase(os.path.normpath(local)) in {
         os.path.normcase(os.path.normpath(entry)) for entry in own if os.path.isabs(entry)}
+
+
+def is_file_name_runs(name, local):
+    """True when the bare `name`, looked up on PATH, runs the file `local`. A file
+    found in the working directory, which Windows searches first and bash
+    doesn't, never counts."""
+    try:
+        found = shutil.which(name, path=os.environ.get('PATH', ''))
+        return (found is not None and is_on_inherited_path(os.path.dirname(found) or '.')
+                and os.path.samefile(found, local))
+    except OSError:
+        return False
 
 
 def is_admin_or_inherited_folder(folder):

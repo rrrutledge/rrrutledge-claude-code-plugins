@@ -92,7 +92,7 @@ def fake_spawn(iid, json_file, repo, rt_, model, local, config, it, peers=None, 
             raise result
         if result is True:
             with mu:
-                launched.append((iid, [b[0] for b in batch], title or poller._worker_title(iid, json_file),
+                launched.append((iid, [b[0] for b in batch], title or poller.launching.worker_title(iid, json_file),
                                  [p["name"] for p in peers or []]))
         return result
     finally:
@@ -100,7 +100,7 @@ def fake_spawn(iid, json_file, repo, rt_, model, local, config, it, peers=None, 
             running[0] -= 1
 
 
-poller.spawn_worker = fake_spawn
+poller.launching.spawn_worker = fake_spawn
 prov = {"sheet": Provider()}
 
 
@@ -266,7 +266,7 @@ check("the fast one is not held behind the slow one", order, [("fast", "fast"), 
 print("\ndispatch_pass in the keeper: a slow launch keeps running while the next pass goes ahead")
 real_wait, slow = poller.LAUNCH_WAIT, threading.Event()
 poller.LAUNCH_WAIT = 0.5
-real_spawn = poller.spawn_worker
+real_spawn = poller.launching.spawn_worker
 
 
 def gated_spawn(iid, *a, **k):
@@ -275,7 +275,7 @@ def gated_spawn(iid, *a, **k):
     return fake_spawn(iid, *a, **k)
 
 
-poller.spawn_worker = gated_spawn
+poller.launching.spawn_worker = gated_spawn
 try:
     rt, cfg = setup([item("slow", "sheet|s", "uma", received=LEAD), item("s2", "sheet|s", "uma2"),
                      item("quick", None, "val")], target=2)
@@ -357,11 +357,11 @@ try:
           ("launched 1 worker(s) (+1 batched" in line, "0 still launching" in line), (True, True))
     check("nothing left in flight", poller._IN_FLIGHT, [])
 finally:
-    poller.LAUNCH_WAIT, poller.spawn_worker = real_wait, real_spawn
+    poller.LAUNCH_WAIT, poller.launching.spawn_worker = real_wait, real_spawn
     slow.set()
 
 print("\nserve: a recycling keeper records the leftovers that returned, then exits past the one still running")
-poller.LAUNCH_WAIT, poller.spawn_worker = 0.2, gated_spawn
+poller.LAUNCH_WAIT, poller.launching.spawn_worker = 0.2, gated_spawn
 slow.clear()
 real = (poller.ensure_main_worktree, poller.read_config, poller.load_providers, poller._newer_version_check,
         poller.keeper.run, poller.os._exit)
@@ -374,7 +374,7 @@ try:
             time.sleep(0.5)
         return gated_spawn(iid, *a, **k)
 
-    poller.spawn_worker = late_spawn
+    poller.launching.spawn_worker = late_spawn
 
     def fake_run(runtime_dir, dispatch, feed_cmd, **k):
         dispatch()
@@ -399,7 +399,7 @@ try:
 finally:
     (poller.ensure_main_worktree, poller.read_config, poller.load_providers, poller._newer_version_check,
      poller.keeper.run, poller.os._exit) = real
-    poller.LAUNCH_WAIT, poller.spawn_worker = real_wait, real_spawn
+    poller.LAUNCH_WAIT, poller.launching.spawn_worker = real_wait, real_spawn
     slow.set()
     poller._IN_FLIGHT.clear()
 

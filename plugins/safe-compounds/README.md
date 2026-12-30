@@ -14,7 +14,7 @@ single-file hook.
 normal prompt.** Two things are "safe":
 
 1. **Read-only operations** - they can't change anything (`ls`, `grep`,
-   `git status`, `gh pr list`, a GET request).
+   `git status`, `gh pr list`, a GET request that writes no local file).
 2. **Operations that are surely reversible** - the effect can be undone, so the
    worst case is cheap. Opening a PR (you can close it), making a commit (you can
    revert it), creating a branch or label (you can delete it), an MCP "create"
@@ -96,7 +96,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | A program safe in some forms | Approves those forms | `tool_rules.json` or `CHECKERS` in `program_forms.py` ([Rule or code](#rule-or-code)) |
 | `git` | Approves reads and what Git can undo | `specs/git.json` and `checks.py` ([Programs with a spec](#programs-with-a-spec)) |
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
-| `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names | `commands.py`; `archives.py` for archives |
+| `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
@@ -139,7 +139,7 @@ blanket-approved, etc.).
 ```
 
 A script in a [trusted location](#trusted-locations), the Claude config folder, another account's plugin cache (`~/.claude-<name>/plugins/cache`), or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
-Any other script gets the check, or prompts when `ssh` would run it on one of your own computers (the `ssh_hosts.py` docstring).
+Any other script gets the check; for one that `ssh` would run on one of your own computers, the `ssh_hosts.py` docstring says where it is judged and when it prompts.
 
 A `trusted_script_dirs` entry adds one folder, named by its absolute path; a relative entry adds nothing, since a folder inside a repo is already trusted.
 
@@ -150,12 +150,12 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python, JavaScript, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
-| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `curl`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `trusted_marketplaces` | Plugin marketplaces, by name, whose installs and updates are approved (the `plugin_marketplace_call` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
-| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision it would get here (the `ssh_hosts.py` docstring gives the exception); the `config.py` docstring says when to list one |
+| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision a session there would get, and that computer's own copy of this plugin settles what this one can't (the `ssh_hosts.py` docstring says how); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
@@ -174,6 +174,8 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_WORKTREES=<path>` - override the record of the worktrees each session made (`paths.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record no prompted call, and start no investigation or rule proposer (used by the test suite and `explain.py trace`).
 - `SAFE_COMPOUNDS_REMOTE=1` - judge the command as one that runs on another computer (set by `ssh_hosts.py`).
+- `SAFE_COMPOUNDS_OVER_SSH=1` - judge the command as one another computer will send here over ssh (set by `answer.py`).
+- `SAFE_COMPOUNDS_NO_ASK=1` - ask no other computer about a command (set by `ssh_hosts.py` and used by the test suite).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
@@ -287,6 +289,7 @@ Two differences between the homes settle most cases:
 
 ```
 hook.py                  entrypoint / orchestrator (decision order)
+answer.py                judges a command for the hook on another computer, which will send it here over ssh
 safe_compounds/
   shell.py               tokenizing, segment splitting, command-name extraction
   paths.py               cross-platform "is this path inside an allowed area?"
@@ -317,7 +320,7 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
-  ssh_hosts.py           runs the hook again on a command `ssh` sends to one of your own computers
+  ssh_hosts.py           judges a command `ssh` sends to one of your own computers, here and then there
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
@@ -326,6 +329,7 @@ safe_compounds/
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling
   curl_judge.py          AI judgment of a write-flagged curl to an untrusted host
+  curl_files.py          which local files a curl writes
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand

@@ -24,7 +24,6 @@ import pathlib
 import pkgutil
 import re
 import shlex
-import shutil
 import string
 import subprocess
 import tempfile
@@ -40,8 +39,8 @@ from .log import log_debug
 from .paths import (
     _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
-    is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
-    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, path_under,
+    is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
+    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
     read_script_file, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
@@ -1729,11 +1728,11 @@ def detect_full_path_program(command):
     same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
-    as bash does. A command for another computer gives None, since this
-    computer's PATH says nothing about what a name runs there."""
-    if on_another_computer():
+    as bash does. A command that arrives over ssh
+    gives None, since the bare name may not be found there;
+    approve._is_path_program_over_ssh covers it."""
+    if over_ssh():
         return None
-    search = os.environ.get('PATH', '')
     for words in _program_words(command):
         token = words[0]
         if token == ASSIGNMENT_ONLY or not re.search(r'[/\\]', token):
@@ -1745,10 +1744,9 @@ def detect_full_path_program(command):
         local = local_script_path(token)
         if not local or not os.path.isfile(local):
             continue
+        if is_file_name_runs(name, local):
+            return token, name
         try:
-            found = shutil.which(name, path=search)
-            if found and os.path.samefile(found, local):
-                return token, name
             if name in ('python', 'python3') and _keeps_default_python(words, name):
                 default = _default_py()
                 if default and os.path.samefile(default, local):

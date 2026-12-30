@@ -886,7 +886,13 @@ def _discards_only_commits(job, value):
                                  or _is_ancestor(folder, ref, commit[1]))
 
 
-def _claude_ok(args):
+def is_claude_read(args):
+    """True when `claude args` only reads: `--version`, `--help`, or a
+    subcommand the tables above approve because it changes nothing."""
+    return _claude_ok(args, reads_only=True)
+
+
+def _claude_ok(args, reads_only=False):
     """Approve a Claude Code call that keeps its permission checks: `--version`
     and the like, or a subcommand the tables above approve. `plugins` is read
     as `plugin`. The skip flags, a granted tool list, a settings, MCP, or plugin
@@ -894,12 +900,13 @@ def _claude_ok(args):
     for a new session, and every other subcommand prompt. A `--debug-file`
     outside the write areas prompts, since the log could land in a shell startup
     or settings file. `enforce.py` blocks some session-starting forms before this
-    rule sees them."""
+    rule sees them. With `reads_only`, the forms that change something are
+    refused too."""
     trusted = get_config().get('trusted_marketplaces')
     call = plugin_marketplace_call(args)
-    if isinstance(trusted, list) and call and call[1] in trusted:
+    if not reads_only and isinstance(trusted, list) and call and call[1] in trusted:
         return True
-    if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
+    if not reads_only and len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
         # An earlier segment could put a file in the worktree after this check.
         return (_leads_command('claude', args, r'--discard-unpushed')
                 and _discards_only_commits(args[1], args[3]))
@@ -915,8 +922,11 @@ def _claude_ok(args):
             return False
         if name == '--permission-mode' and value not in ('default', 'plan'):
             return False
-    if not positionals or args in _CLAUDE_EXACT_HELP:
+    if args in _CLAUDE_EXACT_HELP:
         return True
+    if not positionals:
+        # With no flag that only prints, this opens a session.
+        return not reads_only or bool(names) and names <= {'--version', '-v', '--help', '-h'}
     words = tuple('plugin' if p == 'plugins' else p for p in positionals[:1]) + tuple(positionals[1:])
     if len(opts) == 1 and names <= {'--help', '-h'} and words in _CLAUDE_HELP_PAGES:
         return True
@@ -924,10 +934,13 @@ def _claude_ok(args):
         return True
     if words[0] in _CLAUDE_ONE_ID_COMMANDS:
         # A word after `--` lands in `words`, so `respawn -- --all` must not pass as an id.
-        return len(words) == 2 and not opts and not words[1].startswith('-')
+        return not reads_only and len(words) == 2 and not opts and not words[1].startswith('-')
     gated = next((_CLAUDE_FLAG_GATED[words[:n]] for n in (1, 2) if words[:n] in _CLAUDE_FLAG_GATED), None)
     if gated:
         required, allowed = gated
+        # Only a `--dry-run` preview reads; any other gated form still changes something.
+        if reads_only and required != '--dry-run':
+            return False
         return required in names and names <= allowed and all(value == '' for name, value in opts if name == required)
     if words[:2] in _CLAUDE_READ_UNLESS_FLAG:
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
@@ -1048,7 +1061,9 @@ def _ssh_ok(args):
         return False
     remote = ' '.join(operands[1:])
     if ssh_hosts.is_own(operands[0]):
-        return ssh_hosts.is_remote_command_ok(remote)
+        # -n would keep the question off ssh's stdin.
+        options = [word for name, value in opts if name != '-n' for word in (name, value) if word]
+        return ssh_hosts.is_remote_command_ok(remote, (*options, operands[0]))
     if not _leads_command('ssh', args, r'(?<![-.\w])ssh(?![-\w])', after_sleeps=True):
         return False
     if not re.fullmatch(r'[A-Za-z0-9 ;&|-]+', remote):
@@ -1093,6 +1108,37 @@ def _setx_ok(args):
     if len(args) != 2 or args[0] not in _SETX_TUNING_VARIABLES:
         return False
     return re.fullmatch(_SETX_TUNING_VARIABLES[args[0]], args[1]) is not None
+
+
+# ------------------------------------------------------------------ reg -------
+# Tuning settings that no plugin reads, which a computer may still have set.
+# Add a setting here when it leaves _SETX_TUNING_VARIABLES for good.
+_RETIRED_TUNING_VARIABLES = frozenset({'DRAINER_MAX_CONCURRENT', 'DRAINER_TARGET_OPEN_TABS'})
+
+
+def _reg_ok(args):
+    """Approve `reg query`, and `reg delete "HKCU\\Environment" //v <name> //f`
+    for a current or retired tuning setting. A current one goes back to its default,
+    which for some is empty, and `setx` puts a value back; as with a `setx`
+    overwrite, the old value has to be known. A retired one is read by nothing.
+
+    Every other delete prompts: another variable can hold a credential or `PATH`,
+    another key or `//va` removes more, and no other argument is reviewed.
+    The switches pass only doubled, since Git Bash rewrites `/v` into a path.
+    SUBCOMMAND_SPECS in commands.py approves `reg query` and `reg.exe query`
+    first; the `query` branch here covers the other spellings (`REG`, `reg.EXE`)."""
+    if args and args[0].lower() == 'query':
+        return True
+    if len(args) != 5 or args[0].lower() != 'delete':
+        return False
+    if args[1].lower() not in ('hkcu\\environment', 'hkey_current_user\\environment'):
+        return False
+    options = args[2:]
+    if options[0].lower() == '//f':
+        options = options[1:] + options[:1]
+    value_switch, name, force = options
+    return (value_switch.lower() == '//v' and force.lower() == '//f'
+            and (name in _SETX_TUNING_VARIABLES or name in _RETIRED_TUNING_VARIABLES))
 
 
 # ------------------------------------------------------------- notepad -------
@@ -1306,6 +1352,7 @@ CHECKERS = {
     'onedrive': _onedrive_ok,
     'rm': _rm_ok,
     'setx': _setx_ok,
+    'reg': _reg_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,
     'yt-dlp': _ytdlp_ok,

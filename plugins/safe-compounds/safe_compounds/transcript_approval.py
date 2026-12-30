@@ -119,7 +119,8 @@ A web request entry holds `program`, `tier`, and
                          aside (`/unsubscribe.php`)
 
 It matches a `curl` POST in the shape `curl_judge.parse_request` reads (one
-URL, literal bodies, harmless flags and headers), `-L` allowed: the server at
+URL, literal bodies, harmless flags and headers) that writes no file but
+/dev/null (curl_files.written_files), `-L` allowed: the server at
 that URL can redirect the request, POST and literal body, to any other host,
 and the checks see only the first URL. Its target is the URL's host; "How it
 decides" says how the conversation names it. The call reads nothing from the
@@ -174,7 +175,8 @@ that would really prompt pays for it. It approves only when every step passes:
    prompt. The command has exactly one refused segment, which leads the
    command (so no earlier segment pipes it input or changes a file it reads),
    matches no entry's words (`matches_segment`), holds only literal words
-   (`_words`), carries no input redirection and writes no file but /dev/null,
+   (`_words`), carries no input redirection and writes no file but /dev/null, by
+   redirection or by `curl`'s own options,
    and isn't run outside the sandbox. Every file it sends (`read_body_files`)
    is a `.tmp` text file of at most 4000 characters, read from the folder the
    call runs in, and its text goes to the AI. The call as the AI sees it fits
@@ -237,12 +239,13 @@ import functools
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 import urllib.parse
 from urllib.parse import unquote
 
-from . import ai, config, curl_judge
+from . import ai, config, curl_files, curl_judge
 from .log import log_debug
 from .paths import is_null_device, one_place, scratch_text
 from .shell import (find_redirections, literal_words, rewrite_for_judging, shell_tokenize,
@@ -503,10 +506,17 @@ def _api_body_files(flags):
                if name == '--field' and value.partition('=')[2].startswith('@')])
 
 
+def _curl_writes_a_file(words):
+    """True when the curl running `words` writes a file other than the null
+    device, or what it writes can't be told."""
+    files = curl_files.written_files(shlex.join(words))
+    return files is None or not all(is_null_device(path) for path in files)
+
+
 def _read_post(words, entry):
     """`_read_args`'s result for a web request entry's `curl` POST, or None."""
     request = curl_judge.parse_request(words, extra_short='L')
-    if request is None:
+    if request is None or _curl_writes_a_file(words):
         return None
     url = urllib.parse.urlsplit(request[0])
     if entry['post_url_path'] not in [part.split('.')[0] for part in url.path.lower().split('/')]:
@@ -994,6 +1004,8 @@ def read_bash(segment, words):
         return None, [], 'a redirection feeds it input or writes a file'
     if words[0] == 'curl':
         request = curl_judge.parse_request(words, methods=('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'))
+        if request and _curl_writes_a_file(words):
+            return None, [], 'the curl writes a file'
         return (request[0].split('?')[0].split('#')[0].rstrip('/'), [], None) if request else (None, [], 'a curl shape the hook does not read')
     if words[0] not in API_PROGRAMS or words[1:2] != ['api']:
         return None, [], f'{words[0]} is not gh api, glab api or curl, which only talk to a server and print'
