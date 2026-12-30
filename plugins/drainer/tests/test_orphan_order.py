@@ -1,4 +1,4 @@
-"""Test for run-poller's order_needs: recent orphans dispatch ahead of every other source, older
+"""Test for dispatch.py's order_needs: recent orphans dispatch ahead of every other source, older
 orphans wait behind every other needs-you item, and each group runs most recently ended first.
 
 Run directly:
@@ -45,11 +45,11 @@ items = [orphan("old-orphan", days_ago(20)), mail("mail-older", days_ago(3)),
 
 print("order_needs")
 check("recent orphans, then other sources, then older orphans",
-      [it["_id"] for it in poller.order_needs(items, now=NOW)],
+      [it["_id"] for it in poller.dispatch.order_needs(items, now=NOW)],
       ["newest-orphan", "recent-orphan", "undated-orphan", "mail-newer", "mail-older",
        "older-orphan", "old-orphan"])
 check("with no orphans, other sources keep their own order",
-      [it["_id"] for it in poller.order_needs([mail("a", days_ago(5)), mail("b", days_ago(1))], now=NOW)],
+      [it["_id"] for it in poller.dispatch.order_needs([mail("a", days_ago(5)), mail("b", days_ago(1))], now=NOW)],
       ["b", "a"])
 
 print()

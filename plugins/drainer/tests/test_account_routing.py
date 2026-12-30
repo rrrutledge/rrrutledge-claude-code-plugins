@@ -178,7 +178,7 @@ def dispatch(*items, fresh=True, room=True, **more):
     cfg = {"runtime_dir": rt, "target_reviewable": 20, "worker_model": "sonnet",
            "worker_model_complex": "opus", "local_dir": rt, "providers": list(prov), **({"max_launches": 40} if room else {}), **more}
     with contextlib.redirect_stdout(io.StringIO()) as out:
-        poller.dispatch_pass(cfg, prov, TMP, TMP, pending.load_all(rt))
+        poller.dispatch.dispatch_pass(cfg, prov, TMP, TMP, pending.load_all(rt))
     return out.getvalue()
 
 
@@ -209,14 +209,14 @@ register(acme=ACME)
 
 reachable = {"asked": datetime.now(timezone.utc).isoformat(), "status": {
     "agents": [], "cpu": 1, "free_physical_gb": 64, "free_commit_gb": 64, "stuck": 0}}
-real = poller.refresh_computers, poller.computers.load_all, poller.computers.ask
-poller.refresh_computers = lambda cfg, merged=True: {"PC"} if cfg.get("computers") else set()
+real = poller.dispatch.refresh_computers, poller.computers.load_all, poller.computers.ask
+poller.dispatch.refresh_computers = lambda cfg, merged=True, log=None: {"PC"} if cfg.get("computers") else set()
 poller.computers.load_all = lambda rt: {"PC": reachable}
 sent = []
 poller.computers.ask = lambda computer, flags, request=None, timeout=0: sent.append(request["items"][0]["_id"])
 dispatch(item("acme-1", "acme-mail"), item("own-1", "mail"), room=False,
          computers={"PC": {"host": "h", "python": "p", "repo": "r", "skip_sources": []}})
-poller.refresh_computers, poller.computers.load_all, poller.computers.ask = real
+poller.dispatch.refresh_computers, poller.computers.load_all, poller.computers.ask = real
 check("with this computer full, its items wait here while another item goes to the second computer",
       (sent, went(), "acme-1" in left()), (["own-1"], {}, True))
 

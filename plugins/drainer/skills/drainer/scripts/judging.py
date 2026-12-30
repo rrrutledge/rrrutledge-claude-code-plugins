@@ -480,7 +480,7 @@ def screen_items(items, repo, local_dir, model, providers_by_name, bg_config_dir
 def apply_triage(it, v):
     """Stamp one item's triage verdict onto it. Every `_` field rides onto the item's pending entry, where
     the ack sweep reads `_sender` and `_chaser` for a held item, and onto its captured record's `ackItem`
-    at dispatch (`_ack_item` in run-poller.py), where the sweep reads them once a worker has taken it."""
+    at dispatch (`_ack_item` in dispatch.py), where the sweep reads them once a worker has taken it."""
     it["_bucket"], it["_kind"] = v.get("bucket", "needs-you"), v.get("kind")
     it["_complexity"] = v.get("complexity", "simple")
     it["_triageReason"] = (v.get("reason") or "").strip() or None

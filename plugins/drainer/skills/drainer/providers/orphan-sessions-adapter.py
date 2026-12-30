@@ -100,7 +100,7 @@ class Provider(ProviderBase):
                 "needsThisComputer": True,  # its history is here; another computer resumes its own
                 # Orders orphans against each other (most recently ended first) and decides
                 # which ones are recent enough to lead the needs-you queue - see order_needs
-                # in run-poller.py.
+                # in dispatch.py.
                 "received": o.get("ended_at") or o.get("started_at") or "",
             })
         return items
