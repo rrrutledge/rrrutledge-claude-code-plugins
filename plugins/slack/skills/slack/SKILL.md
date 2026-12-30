@@ -185,7 +185,8 @@ Run the check below before authoring the new message.
     python ~/.claude/drainer/launch-drainer.py --mode poller --repo <drainer project> --channel=<C> --now --resume-me
 
 `--repo` is the project the scheduled DrainerKeeper task drains (on this machine, `C:/Users/russe/Dev/personal-ai-pod`).
-Act on its `on-demand:` line:
+Run it in the background, since it can wait several minutes for a running dispatch pass to finish.
+When it exits, act on its `on-demand:` line:
 
 - **The drain has nothing for Russell:** the line reads "nothing to drain" or files the item as fyi or junk, so check the history, below.
 - **A worker was launched:** the line reads "launched", and that worker resumes this session once its item is done.
