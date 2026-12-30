@@ -515,6 +515,7 @@ class TestGitEngine:
         "git --version", "git -C dir", "git -C dir 2>/dev/null", "git status 2>/dev/null",
         "git reset --hard origin/main", "git -c core.pager=cat log", "git config user.name 'A B'",
         "git config --get core.pager", "git stash show -p", "git worktree list",
+        "git tag -d v1", "git tag --delete v1 v2",
     ])
     def test_allowed(self, cmd):
         assert git_decision(cmd) == 'allow', cmd
@@ -522,7 +523,7 @@ class TestGitEngine:
     @pytest.mark.parametrize("cmd", [
         "git reset --hard HEAD~2","git reset --hard origin/main -- x", "git -C /etc/other checkout .",
         "git checkout -f main", "git push --mirror origin", "git push --prune origin",
-        "git tag -d v1", "git switch -f main",
+        "git switch -f main",
     ])
     def test_role_prompts(self, cmd):
         assert git_decision(cmd) in ('prompt', 'fallback'), cmd
@@ -2329,12 +2330,12 @@ class TestFinalPlaces:
 
 
 class TestThrowawayClone:
-    """Commands that discard work or delete refs pass in a clone that lives
+    """Commands that discard work pass in a clone that lives
     wholly in a temp folder (checks.throwaway_clone). Here only a `.tmp` folder
     counts as temp, since pytest's own folders all sit in system temp."""
 
     COMMANDS = ['reset -q --hard HEAD~1', 'checkout -f main', 'switch -f main',
-                'switch --discard-changes main', 'tag -d v1', 'clean -fdx',
+                'switch --discard-changes main', 'clean -fdx',
                 '-c core.longpaths=true reset -q --hard HEAD~1']
 
     @pytest.fixture(autouse=True)
@@ -2386,7 +2387,8 @@ class TestThrowawayClone:
 
 class TestResetHardForward:
     """`git reset --hard` outside a throwaway clone passes to a commit that
-    contains HEAD (checks.work_tree_discard)."""
+    contains HEAD, or to a local branch that wrote every commit it drops
+    (checks.work_tree_discard)."""
 
     @pytest.fixture(autouse=True)
     def _repo(self, tmp_path):
@@ -2394,7 +2396,7 @@ class TestResetHardForward:
         one before it, and `side` sharing only that one."""
         set_config()
         os.environ['CLAUDE_CWD'] = str(tmp_path)
-        repo = tmp_path / 'repo'
+        repo = self.repo = tmp_path / 'repo'
         _git('init', '-q', '-b', 'work', repo)
         for step in (['commit', '-qm', 'one'], ['branch', 'behind'], ['commit', '-qm', 'two'],
                      ['switch', '-qc', 'ahead'], ['commit', '-qm', 'three'],
@@ -2412,6 +2414,65 @@ class TestResetHardForward:
 
     def test_blocks_beside_another_command(self):
         assert git_decision('git -C repo reset --hard ahead', alone=False) == 'block'
+
+    def _squash_parent(self, *child_steps):
+        """`child` stacked on `parent`'s two commits, which `parent` then
+        squashes into one. Leaves `child` checked out."""
+        self._run(['switch', '-qc', 'parent'], ['commit', '-qm', 'first'], ['commit', '-qm', 'second'],
+                  ['switch', '-qc', 'child'], *child_steps,
+                  ['switch', '-q', 'parent'], ['reset', '-q', '--soft', 'work'], ['commit', '-qm', 'squashed'],
+                  ['switch', '-q', 'child'])
+
+    @pytest.mark.parametrize('target', ['parent', 'refs/heads/parent'])
+    def test_allowed_onto_the_squashed_parent(self, target):
+        self._squash_parent()
+        assert git_decision(f'git -C repo reset --hard {target}') == 'allow'
+
+    def test_prompts_when_the_child_has_its_own_commit(self):
+        self._squash_parent(['commit', '-qm', 'own'])
+        assert git_decision('git -C repo reset --hard parent') == 'prompt'
+
+    @pytest.mark.parametrize('target', ['parent~0', 'snapshot'])
+    def test_prompts_for_a_rewrite_named_other_than_by_its_branch(self, target):
+        self._squash_parent()
+        _git('-C', self.repo, 'tag', 'snapshot', 'parent')
+        assert git_decision(f'git -C repo reset --hard {target}') == 'prompt'
+
+    def test_prompts_when_a_tag_shares_the_branch_name(self):
+        self._squash_parent()
+        _git('-C', self.repo, 'tag', 'parent', 'work')
+        assert git_decision('git -C repo reset --hard parent') == 'prompt'
+
+    def _run(self, *steps):
+        for step in steps:
+            _git('-C', self.repo, *step, *(['--allow-empty'] if step[0] == 'commit' else []))
+
+    @pytest.mark.parametrize('wrote', [['cherry-pick', '--allow-empty', 'side'], ['revert', '--no-edit', 'HEAD']])
+    def test_allowed_for_a_commit_the_parent_wrote_another_way(self, wrote):
+        (self.repo / 'file').write_text('text')
+        self._run(['switch', '-qc', 'parent'], ['add', 'file'], ['commit', '-qm', 'file'], wrote,
+                  ['switch', '-qc', 'child'], ['switch', '-q', 'parent'], ['reset', '-q', '--hard', 'work'],
+                  ['switch', '-q', 'child'])
+        assert git_decision('git -C repo reset --hard parent') == 'allow'
+
+    def test_allowed_when_the_parent_rebased_before_the_child_branched(self):
+        self._run(['switch', '-qc', 'parent', 'side'], ['commit', '-qm', 'first'], ['commit', '-qm', 'second'],
+                  ['rebase', '-q', '--keep-empty', 'ahead'], ['switch', '-qc', 'child'],
+                  ['switch', '-q', 'parent'], ['reset', '-q', '--soft', 'ahead'], ['commit', '-qm', 'squashed'],
+                  ['switch', '-q', 'child'])
+        assert git_decision('git -C repo reset --hard parent') == 'allow'
+
+    @pytest.mark.parametrize('arrive', [['merge', '-q', 'feature'], ['rebase', '-q', 'feature'],
+                                        ['reset', '-q', '--hard', 'feature']])
+    def test_prompts_when_the_target_only_pointed_at_the_commits(self, arrive):
+        self._run(['switch', '-qc', 'feature'], ['commit', '-qm', 'mine'],
+                  ['switch', '-q', 'work'], arrive, ['reset', '-q', '--hard', 'HEAD~1'],
+                  ['switch', '-q', 'feature'])
+        assert git_decision('git -C repo reset --hard work') == 'prompt'
+
+    def test_prompts_for_a_branch_created_at_head_and_moved(self):
+        self._run(['branch', 'backup'], ['branch', '-f', 'backup', 'behind'])
+        assert git_decision('git -C repo reset --hard backup') == 'prompt'
 
 
 class TestGitWorkTreeIsTrusted:

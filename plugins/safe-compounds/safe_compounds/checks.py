@@ -259,7 +259,7 @@ def can_be_cloned_again(folder, target):
 
 
 def throwaway_clone(call):
-    """A command that discards work or deletes refs passes when git, run where
+    """A command that discards work passes when git, run where
     the call acts, uses a repository that lives wholly in a temp folder: the
     work tree is in a temp folder, and the git folder is that work tree's own
     `.git`. Everything the command can lose is then in a temp folder. Git
@@ -280,16 +280,52 @@ def throwaway_clone(call):
     return True, 'changes only a clone in a temp folder'
 
 
+# The reflog subjects under which a branch writes a commit itself, and the one
+# that ends a rebase, which names the commit the rebase started from.
+_WROTE_COMMIT = re.compile(r'(commit(?! \(merge\))|cherry-pick(?!: fast-forward)|revert|am)\b')
+_REBASE_FINISH = re.compile(r'(?:rebase|pull\b.*) \(finish\): .* onto ([0-9a-f]+)$')
+
+
+def _written_by(folder, ref):
+    """The commits the branch `ref` wrote itself, from its reflog: by commit
+    (merges aside), cherry-pick, revert, am, or rebase (everything a finished
+    one put on top of its starting commit). Merge commits, fast-forwards,
+    resets and branch creation don't count."""
+    written = set()
+    for line in (_git_read(folder, 'reflog', 'show', '--format=%H %gs', ref) or '').splitlines():
+        commit, _, subject = line.partition(' ')
+        rebased = _REBASE_FINISH.match(subject)
+        if rebased:
+            written.update((_git_read(folder, 'rev-list', f'{rebased[1]}..{commit}') or '').split())
+        elif _WROTE_COMMIT.match(subject):
+            written.add(commit)
+    return written
+
+
+def _rewrote_dropped(folder, target):
+    """True when `target` is a local branch, as git resolves the name (a tag of
+    the same name wins), and it wrote every commit a reset to it would take off
+    HEAD."""
+    ref = (_git_read(folder, 'rev-parse', '--symbolic-full-name', target) or '').strip()
+    if not ref.startswith('refs/heads/'):
+        return False
+    dropped = _git_read(folder, 'rev-list', f'{ref}..HEAD')
+    return dropped is not None and _written_by(folder, ref).issuperset(dropped.split())
+
+
 def work_tree_discard(call):
     """`git reset --hard` to any commit passes in a throwaway clone
     (throwaway_clone). Elsewhere, when the folder it acts in is the working
-    directory or a trusted location, it passes with no target, `HEAD`, or a
-    commit that contains HEAD: it discards uncommitted changes in a work tree
-    whose committed work is in Git (the README's "Trusted locations" says why
-    the rest is disposable, as it does for `rm`), and every commit stays on
-    the branch. A reset to a commit that doesn't contain HEAD can drop commits
-    from the branch and prompts, except to an `origin/` branch, which the
-    `--hard` entry in specs/git.json lets through."""
+    directory or a trusted location, it passes with no target, `HEAD`, a commit
+    that contains HEAD, or a local branch that itself wrote every commit the
+    reset drops (_written_by), so the reset follows that branch through its own
+    squash, amend, rebase or dropped commit; a commit the branch dropped on
+    purpose leaves the current branch too. It discards uncommitted changes in a
+    work tree whose committed work is in Git (the README's "Trusted locations"
+    says why the rest is disposable, as it does for `rm`), and any commit it
+    takes off the current branch stays in a reflog. Any other target can drop
+    commits and prompts, except an `origin/` branch, which the `--hard` entry in
+    specs/git.json lets through."""
     passed, reason = throwaway_clone(call)
     if passed:
         return passed, reason
@@ -301,9 +337,11 @@ def work_tree_discard(call):
         return False, f'{folder} is not a folder'
     if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
         return False, f'{folder} is outside the working directory and the trusted locations'
-    if words not in ([], ['HEAD']) and not _is_ancestor(folder, 'HEAD', words[0]):
-        return False, f'{words[0]} does not contain HEAD, so the reset could drop commits from the branch'
-    return True, 'discards uncommitted changes in a work tree and keeps every commit on the branch'
+    if words in ([], ['HEAD']) or _is_ancestor(folder, 'HEAD', words[0]):
+        return True, 'discards uncommitted changes in a work tree and keeps every commit on the branch'
+    if _rewrote_dropped(folder, words[0]):
+        return True, f'{words[0]} wrote every commit the reset drops, so the reset follows its rewrite'
+    return False, f'{words[0]} does not contain HEAD and did not write every commit the reset would drop'
 
 
 CHECKS = {'remote_branch_held': remote_branch_held, 'throwaway_clone': throwaway_clone,

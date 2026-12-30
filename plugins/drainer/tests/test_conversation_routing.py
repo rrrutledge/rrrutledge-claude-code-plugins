@@ -136,7 +136,7 @@ check("carries no backslash", "\\" in note, False)
 
 print("\nlaunched_peer: a worker launching this pass shows in the shared duplicate check")
 check("listed as launching this pass",
-      "- Slack: x (background, launching this pass, may not have started)" in poller.provider_base.duplicate_check_section([poller.launched_peer("Slack: x", {})]),
+      "- Slack: x (background, launching this pass, may not have started)" in poller.provider_base.duplicate_check_section([poller.dispatch.launched_peer("Slack: x", {})]),
       True)
 
 launch_calls = []
