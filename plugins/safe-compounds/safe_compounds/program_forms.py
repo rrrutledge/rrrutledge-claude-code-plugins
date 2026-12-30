@@ -1085,6 +1085,8 @@ def _ssh_ok(args):
 # ----------------------------------------------------------------- scp -------
 # `-O` copies through the scp program on the other computer, for one with no sftp server.
 _SCP_SWITCHES = frozenset({'-4', '-6', '-B', '-C', '-O', '-p', '-q', '-r', '-v'})
+# A file on this computer named with a drive letter, which scp reads as a host name.
+_DRIVE_PATH = re.compile(r'[A-Za-z]:[/\\]')
 
 
 def _scp_option_ok(name, value):
@@ -1142,7 +1144,7 @@ def _scp_ok(args):
     if (len(operands) < 2 or any(word.startswith('-') for word in operands)
             or not all(_scp_option_ok(name, value) for name, value in opts)):
         return False
-    drive = next((word for word in operands if re.match(r'[A-Za-z]:[/\\]', word)), None)
+    drive = next((word for word in operands if _DRIVE_PATH.match(word)), None)
     if drive:
         path = drive[2:].replace('\\', '/')
         record_block_reason(f'BLOCKED: scp reads the `{drive[:2]}` of `{drive}` as the name of another computer. '

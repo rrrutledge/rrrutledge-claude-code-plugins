@@ -30,8 +30,9 @@ CURL_WRITE_FLAGS = {
     '-X', '--request', '-d', '--data', '--data-raw', '--data-binary',
     '--data-urlencode', '--data-ascii', '--expand-data', '--expand-json', '-F', '--form', '--form-string', '-T', '--upload-file', '--json',
 }
-# Trusted on every machine, alongside the configured `curl_domains`.
-_CURL_BUILTIN_DOMAINS = ('localhost', '127.0.0.1')
+# This computer by name. curl trusts these on every machine, alongside the
+# configured `curl_domains`.
+LOOPBACK_HOSTS = ('localhost', '127.0.0.1')
 # A URL's scheme (optional, as curl allows) and host. A username or a glob in the
 # host fails the match.
 _CURL_TARGET = re.compile(r'(?:https?://)?([a-z0-9.-]+)(?::[0-9]+)?(?=[/?#]|$)', re.IGNORECASE)
@@ -79,7 +80,7 @@ def _is_trusted_host(url):
         return False
     host = match.group(1).lower()
     return any(host == domain.lower() or host.endswith('.' + domain.lower())
-               for domain in (*_CURL_BUILTIN_DOMAINS, *config.get_config().get('curl_domains', [])))
+               for domain in (*LOOPBACK_HOSTS, *config.get_config().get('curl_domains', [])))
 
 
 def _curl_reaches_only_trusted_hosts(segment):
@@ -1351,7 +1352,7 @@ HEADLESS_BROWSER_FLAGS = {
     '--no-first-run', '--no-default-browser-check',
 }
 HEADLESS_OUTPUT_FLAGS = {'--screenshot', '--print-to-pdf'}
-_LOCAL_URL = re.compile(r'^https?://(localhost|127\.0\.0\.1)(:\d+)?(/|$)', re.IGNORECASE)
+_LOCAL_URL = re.compile(rf'^https?://({"|".join(map(re.escape, LOOPBACK_HOSTS))})(:\d+)?(/|$)', re.IGNORECASE)
 
 
 def _file_url_to_path(url):
