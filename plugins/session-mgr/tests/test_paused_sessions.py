@@ -95,7 +95,7 @@ def test_launch_resumes_the_latest():
         short, receipt = bg_session.ensure_session(cwd=TMP, prompt_file=note, resume=A)
     finally:
         bg_session.run_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account = real
-    resumed = calls[0][calls[0].index("--resume") + 1] if calls else None
+    resumed = next((c[c.index("--resume") + 1] for c in calls if "--resume" in c), None)
     check("resumed the newest guid, not the old one", resumed == B, resumed)
     check("B is no longer paused", B not in bg_session.paused_sessions([]))
     check("the new continuation is followed", bg_session.latest_session(A) == C)
