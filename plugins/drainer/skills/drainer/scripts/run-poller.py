@@ -238,7 +238,7 @@ def _spawn_requested(request, cfg, repo, config_repo):
                                       for it in request["items"]]
     spawned = launching.spawn_worker(iid, json_file, repo, runtime_dir, request["model"], cfg["local_dir"], config_repo, item,
                            batch=batch, **request["spawn"])
-    if spawned == HANDED:  # as dispatch_pass's `handed` stamps the asking computer's copy
+    if spawned == HANDED:  # as DispatchPass.handed stamps the asking computer's copy
         launching.stamp_item_fields(json_file, conversationKey=request["spawn"]["work"])
     return spawned
 

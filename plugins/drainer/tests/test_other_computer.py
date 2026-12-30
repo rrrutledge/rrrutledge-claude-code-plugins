@@ -510,7 +510,7 @@ other.delay = 0
 answers.append(there.open_here(request, {"runtime_dir": other.rt, "local_dir": other.rt}, "R", "R"))
 check("two at once and one after", (other.ids(), {(a["result"], a["session"]) for a in answers}),
       (["z"], {("launched", "there-guid-1")}))
-check("the acknowledgement entry came along", there.dispatch.load_ack_ledger(other.rt), {"sheet|z": {"status": "sent"}})
+check("the acknowledgement entry came along", there.remote_workers.load_ack_ledger(other.rt), {"sheet|z": {"status": "sent"}})
 request["launch"] = "L2"
 with open(there.remote_workers.open_file(other.rt, "L2", "result"), "w", encoding="utf-8") as f:
     json.dump({"began": time.time() - 60}, f)

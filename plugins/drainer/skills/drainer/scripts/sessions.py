@@ -75,7 +75,7 @@ def open_correspondents(runtime_dir, live):
     """The correspondent identities that currently have a LIVE worker session on a captured item.
 
     For a source that holds by correspondent (hold_identity), a second item sharing one of these is held
-    out of dispatch (see the needs loop in dispatch_pass) while the earlier one is still being worked.
+    out of dispatch (see DispatchPass.decide_needs) while the earlier one is still being worked.
     Recomputed fresh every pass from
     the same live-session signal `reconcile_unhandled` trusts - never a persisted "waiting" flag - so a
     worker that dies without clearing releases the hold on the next pass, and reconcile re-queues its item

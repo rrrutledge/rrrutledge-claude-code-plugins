@@ -31,7 +31,7 @@ LAUNCH_WAIT = 60
 # How long an in-flight record holds its launch's items, correspondents, conversation and computer after it was
 # last stamped. Each keeper pass restamps its own launches and the leftovers it takes over, so this bounds
 # the records of a keeper that exited, died, or ran no pass for this long. A record of a launch on another
-# computer never lapses: that computer still has the answer (dispatch_pass asks again), so the record goes when
+# computer never lapses: that computer still has the answer (DispatchPass.ask_again), so the record goes when
 # the answer comes, or when the computer leaves the config.
 INFLIGHT_MAX = timedelta(minutes=30)
 # (job, future) for each launch a keeper pass stopped waiting for, until the next pass takes it over: the
@@ -111,7 +111,7 @@ def run_launches(jobs, runtime_dir, tally, leave_running=False):
 
     The pass first takes over every launch on the leftover list (IN_FLIGHT), and from then on finishes and
     counts them in `tally` exactly as it does its own. With `leave_running` (a keeper pass), each new
-    launch's in-flight record is stamped in launch-holds.json (what it holds: dispatch_pass, which restamps
+    launch's in-flight record is stamped in launch-holds.json (what it holds: DispatchPass, which restamps
     the leftovers at its start), and the pass waits
     until LAUNCH_WAIT after it started its own launches; the launches still running then go back on the
     leftover list for the next pass. A leftover's wait ended with the pass that started it, so a pass
