@@ -1,6 +1,6 @@
 #!/usr/bin/env python
-"""Merge a PR in any GitHub repo and sync that repo's main checkout; for the plugins repo, also roll the
-change out to this machine's Claude Code plugin cache.
+"""Merge a PR in any GitHub repo and sync that repo's main checkout; or, with `--sync-only`, update a
+computer's Claude Code plugins.
 
 This is the whole ship-plugin chain; its SKILL.md covers the two calls a script can't make for itself.
 Every step checks the PR's current state first, so rerunning after any stop resumes where it left off.
@@ -20,30 +20,28 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      never stops the ship), and delete the remote branch.
   5. From inside a worktree of the PR's repo, stop with exit code 3 and an `EXIT_WORKTREE` line: the
      sync writes to the main checkout, which a worktree-isolated session leaves to be rerun from there.
-     The line is always `keep`: the session leaves without deleting anything, and step 8 removes the
+     The line is always `keep`: the session leaves without deleting anything, and step 7 removes the
      worktree.
-  6. In the plugins repo, for a PR into `main`, wait for the version-bump run on the merge commit
-     (steps 6 and 9 run for a PR into `main` alone, since the bump and the marketplace follow `main`).
-  7. Fast-forward the base branch, fast-forward only, so uncommitted work stays in place: pull in the
+  6. Fast-forward the base branch, fast-forward only, so uncommitted work stays in place: pull in the
      checkout that has the base branch checked out (git refuses, and this stops, if the pull would
      touch a file with local changes), or move the branch ref alone when no checkout has it. A clean
      main checkout still on the merged branch switches to the base branch first.
-  8. Remove each clean worktree on the merged branch and the local branch itself, keeping a branch that
-     holds commits the merged PR lacks. Steps 4 and 8 delete
+  7. Remove each clean worktree on the merged branch and the local branch itself, keeping a branch that
+     holds commits the merged PR lacks. Steps 4 and 7 delete
      branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
      match an unrelated branch here.
-  9. In the plugins repo, for every Claude account on this machine (the main one and each
-     CLAUDE_CONFIG_DIR one session-mgr knows), refresh the marketplace and `claude plugin update` each
-     plugin that account has installed at a version other than the marketplace's, at its recorded scope and
-     from its project's folder, then run the plugin-specific post-steps (Node deps, browser-chauffeur shim,
-     drainer launcher) and install Node dependencies in the local clone, where the drainer hands
-     workers their skill paths. Print each touched plugin's new version and how the change goes live.
-     A main checkout on another branch is an `ERR` that skips the clone's Node install, since its files
-     predate the merge. One run of this step goes at a time on a computer; another waits for it.
+
+A merged plugin change goes live through `--sync-only`, which the drainer runs in the background on each of
+its computers. For every Claude account on the computer (the main one and each CLAUDE_CONFIG_DIR one
+session-mgr knows), it refreshes the marketplace and runs `claude plugin update` on each plugin that account
+has installed at a version other than the marketplace's, at its recorded scope and from its project's folder,
+then the plugin-specific post-steps (Node deps, browser-chauffeur shim, drainer launcher). It also pulls the
+computer's clone of the plugins repo, where the drainer hands workers their skill paths, and installs Node
+dependencies there; a clone on another branch is an `ERR`. One runs at a time on a computer; another waits.
 
 Usage:
   python ship.py [--pr <n>] [--repo <path>] [--admin]   the whole chain
-  python ship.py --sync-only                             step 9 alone, pulling this computer's clone too
+  python ship.py --sync-only                             update this computer's plugins and its clone
   python ship.py --sync-only --host <host>               the same on another computer, over ssh
 
 `--admin` passes through to `gh pr merge` to override branch protection, and skips the wait for a required
@@ -75,7 +73,6 @@ from pathlib import Path
 MARKETPLACE = 'rrrutledge-claude-code-plugins'
 PLUGINS_REPO = 'rrrutledge/rrrutledge-claude-code-plugins'
 GH_REPO = PLUGINS_REPO  # the PR's repo; ship() sets it from the checkout's origin
-BUMP_WORKFLOW = 'version-bump.yml'
 HOME = Path.home()
 PLUGINS_HOME = HOME / '.claude' / 'plugins'
 INSTALLED = PLUGINS_HOME / 'installed_plugins.json'
@@ -87,7 +84,6 @@ CHECKS_TIMEOUT = 30 * 60
 REMOTE_PYTHON = ('PATH="$HOME/AppData/Local/Python/bin:$PATH"; '
                  '"$(command -v python || command -v python3)" -')
 MERGE_TIMEOUT = 30 * 60
-BUMP_TIMEOUT = 10 * 60
 OUTCOME_TIMEOUT = 3 * 60
 SYNC_TIMEOUT = 15 * 60
 EXIT_WORKTREE = 3
@@ -391,18 +387,6 @@ def clean_up_local(repo, remote, branch, number, head, base):
             print(f'kept: local branch {branch} could not be deleted')
 
 
-def bump_run(sha):
-    """Probe: the version-bump run's conclusion for push `sha` once it has completed."""
-    r = run(['gh', 'run', 'list', '--repo', GH_REPO, '--workflow', BUMP_WORKFLOW, '--commit', sha,
-             '--json', 'status,conclusion'])
-    if r.returncode != 0:
-        return None
-    runs = json.loads(r.stdout or '[]')
-    if not runs or any(x.get('status') != 'completed' for x in runs):
-        return None
-    return runs[0].get('conclusion') or 'unknown'
-
-
 def sync_base(repo, base, remote, merged):
     """Fast-forward `base` without disturbing uncommitted work: pull in the checkout that has it checked
     out, or move the branch ref alone when none does. A clean main checkout still on the `merged` branch
@@ -419,14 +403,6 @@ def sync_base(repo, base, remote, merged):
         raise ShipError(f'syncing {base} in {holder or repo}: git {" ".join(cmd)}: {last_line(r)}')
     print(f'pulled: {base} in {holder or repo}' + ('' if holder else ' (no checkout is on it, so only the branch moved)'))
     return holder
-
-
-def plugin_version(repo, base, name):
-    try:
-        return json.loads(git('show', f'{base}:plugins/{name}/.claude-plugin/plugin.json', cwd=str(repo))
-                          or '').get('version')
-    except ValueError:
-        return None
 
 
 # --- the cache sync ---------------------------------------------------------------------------------
@@ -562,15 +538,6 @@ def ensure_checkout_node_deps(repo):
     return rows
 
 
-def clone_rows(repo, holder):
-    """Finish a pulled clone, given the checkout `holder` that is on main: its Node install, or an ERR row when
-    that isn't the main checkout, whose files the drainer hands workers."""
-    if not holder or not same_folder(holder, repo):
-        return [('clone', '-', f'ERR: {repo} is not on main, so workers read old files there - '
-                               'check out main there, then run --sync-only')]
-    return ensure_checkout_node_deps(repo)
-
-
 def load_cached_module(script):
     """Import a plugin script from the cache, with the modules beside it importable."""
     sys.path.insert(0, str(script.parent))
@@ -595,7 +562,13 @@ def sync_clone():
     """Pull this computer's clone and install its Node dependencies. Returns sync()'s kind of rows."""
     try:
         repo = find_clone()
-        return clone_rows(repo, sync_base(repo, 'main', 'origin', None)) if repo else []
+        if not repo:
+            return []
+        holder = sync_base(repo, 'main', 'origin', None)
+        if not holder or not same_folder(holder, repo):
+            return [('clone', '-', f'ERR: {repo} is not on main, so workers read old files there - '
+                                   'check out main there')]
+        return ensure_checkout_node_deps(repo)
     except (ShipError, ImportError, OSError) as e:
         return [('clone', '-', f'ERR: {e}')]
 
@@ -834,30 +807,14 @@ def ship(number, repo_arg, admin):
         return EXIT_WORKTREE
 
     base = pr['baseRefName']
-    rollout = is_plugins and base == 'main'
-    conclusion = 'success'
-    if rollout:
-        conclusion = wait_for(lambda: bump_run(pr['mergeCommit']['oid']), BUMP_TIMEOUT, 'the version-bump run')
-        if conclusion != 'success':
-            print(f'ERR: version-bump run concluded {conclusion} - the version may not have moved')
     with one_sync_at_a_time() if is_plugins else contextlib.nullcontext():
-        holder = sync_base(repo, base, remote, pr['headRefName'] if own_branch else None)
+        sync_base(repo, base, remote, pr['headRefName'] if own_branch else None)
     if own_branch:
         clean_up_local(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'], base)
-    if not rollout:
-        return 0
-    with one_sync_at_a_time():
-        rows = sync() + clone_rows(repo, holder)
-    print_sync(rows)
-    for name in touched:
-        print(f'version: {name} {plugin_version(repo, base, name) or "unknown"}')
-    print('live: after a restart of Claude Code or /reload-plugins')
-    updated = {(name, scope) for name, scope, status in rows if status == 'ok'}
-    for name in touched:
-        for where in sorted({''.join(scope.partition(' in ')[1:]) for _, scope in updated}):
-            if (name, 'user' + where) not in updated and updated & {(name, 'local' + where), (name, 'project' + where)}:
-                print(f'note: {name} updated only for individual projects{where}, so it takes effect only in those')
-    return 1 if conclusion != 'success' or any(s.startswith('ERR') for _, _, s in rows) else 0
+    if touched and base == 'main':
+        print("live: once the drainer next updates each computer's plugins, after a restart of Claude Code "
+              'or /reload-plugins')
+    return 0
 
 
 def utf8_output():

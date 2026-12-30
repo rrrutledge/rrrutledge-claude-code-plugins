@@ -299,12 +299,6 @@ class BeforeTheMerge(Base):
 
 
 class AfterTheMerge(Base):
-    def test_bump_run_waits_for_run_to_appear_and_complete(self):
-        self.fake([(['gh', 'run', 'list'], [done('[]'),
-                                             done(json.dumps([{'status': 'in_progress', 'conclusion': ''}])),
-                                             done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))])])
-        self.assertEqual(ship.wait_for(lambda: ship.bump_run('abc'), 60, 'bump'), 'success')
-
     def test_timeout(self):
         with self.assertRaises(ship.ShipError):
             ship.wait_for(lambda: None, 0, 'nothing')
@@ -418,7 +412,6 @@ class WholeChain(Base):
             (['gh', 'api', f'repos/{slug}/compare/main...headsha'], done('{"behind_by": 0}')),
             (['gh', 'pr', 'checks'], done('[]')),
             (['gh', 'run', 'list', '--commit'], done('[]')),
-            (['gh', 'run', 'list'],done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
         ])
 
     def run_ship(self, argv=('--pr', '7')):
@@ -442,22 +435,13 @@ class WholeChain(Base):
         self.assertFalse(fake.ran(['gh', 'api', '-X', 'DELETE']))
         self.assertFalse(fake.ran(['git', 'branch', '-D']))
 
-    def test_plugins_pr_into_another_base_skips_the_rollout(self):
+    def test_plugins_pr_into_another_base_promises_no_update(self):
         merged = dict(pr_data('MERGED', merge_sha='m1'), baseRefName='stack')
         fake = self.chain([done(json.dumps(merged))], in_worktree=False)
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
-        self.assertFalse(fake.ran(['gh', 'run', 'list']))
-        self.assertFalse(fake.ran(['claude']))
+        self.assertNotIn('live:', out)
         self.assertTrue(fake.ran(['git', 'fetch', 'origin', 'stack:stack']))
-
-    def test_plugins_main_checkout_off_main_is_an_error(self):
-        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
-        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
-        fake.script.insert(0, (['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/wip\n')))
-        code, out = self.run_ship()
-        self.assertEqual(code, 1, out)
-        self.assertIn('is not on main', out)
 
     def test_from_a_worktree_it_merges_then_stops_for_exit_worktree(self):
         fake = self.chain([done(json.dumps(pr_data())), done(json.dumps(pr_data('MERGED', merge_sha='m1')))],
@@ -468,14 +452,15 @@ class WholeChain(Base):
         self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7']))
         self.assertFalse(fake.ran(['git', 'pull']))
 
-    def test_rerun_from_main_checkout_skips_the_merge_and_rolls_out(self):
+    def test_rerun_from_main_checkout_skips_the_merge_and_leaves_the_plugins_to_the_drainer(self):
         ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
         fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertFalse(fake.ran(['gh', 'pr', 'merge']))
+        self.assertFalse(fake.ran(['claude']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
-        self.assertIn('live: after a restart', out)
+        self.assertIn('live: once the drainer', out)
 
     def cached_outcome_script(self):
         ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
@@ -500,7 +485,7 @@ class WholeChain(Base):
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertIn('note: outcome not recorded (ImportError: x)', out)
-        self.assertIn('live: after a restart', out)
+        self.assertIn('live: once the drainer', out)
 
     def test_a_hung_outcome_times_out_into_a_note(self):
         self.cached_outcome_script()
@@ -514,30 +499,15 @@ class WholeChain(Base):
         self.assertEqual(code, 0, out)
         self.assertIn('note: outcome not recorded (timed out', out)
 
-    def rollout_output(self, *scopes):
-        records = [{'scope': s} for s in scopes]
-        ship.INSTALLED.write_text(json.dumps({'plugins': {f'drainer@{ship.MARKETPLACE}': records}}), encoding='utf-8')
-        self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
-        code, out = self.run_ship()
-        self.assertEqual(code, 0, out)
-        return out
-
-    def test_plugin_updated_only_for_projects_gets_one_note(self):
-        self.assertEqual(self.rollout_output('local', 'project').count('note: drainer'), 1)
-
-    def test_plugin_with_a_user_install_gets_no_project_note(self):
-        self.assertNotIn('note: drainer', self.rollout_output('project', 'user'))
-
-    def test_other_repo_merges_and_syncs_main_without_the_plugin_rollout(self):
+    def test_other_repo_merges_and_syncs_main(self):
         fake = self.chain([done(json.dumps(pr_data())), done(json.dumps(pr_data('MERGED', merge_sha='m1')))],
                           in_worktree=False, origin='git@github.com:someone/app.git')
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7', '--repo', 'someone/app']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
-        self.assertFalse(fake.ran(['gh', 'run', 'list', '--repo']))
-        self.assertFalse(fake.ran(['claude']))
         self.assertNotIn('plugins:', out)
+        self.assertNotIn('live:', out)
 
     def test_worktree_rerun_line_names_the_repo(self):
         self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=True,

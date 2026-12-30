@@ -13,7 +13,7 @@ permissions:
 concurrency:
   group: version-bump-main
   cancel-in-progress: false
-  # Keeps every waiting run; by default a newer one cancels it, and ship.py reads that as a failed bump.
+  # Keeps every waiting run; by default a newer one cancels it.
   queue: max
 
 jobs:
