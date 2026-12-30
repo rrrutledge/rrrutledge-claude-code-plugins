@@ -207,6 +207,44 @@ def test_the_question_takes_the_calls_own_connection(box):
     assert connection == ['-o', 'BatchMode=yes', '-i', 'key', '-p', '22', '-o', 'ConnectTimeout=3', '-o', 'ConnectTimeout=10', 'me@box']
 
 
+def test_an_scp_is_asked_about_as_the_cp_there(box):
+    (box.home / 'proj' / '.git').mkdir(parents=True)
+    (box.home / 'proj' / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+    assert box('scp -q -P 22 -l 9 -i key .tmp/a.py box:proj/')[0] == 'allow'
+    *connection, _ = box.asked[0]
+    assert connection == ['-o', 'BatchMode=yes', '-p', '22', '-i', 'key', '-o', 'ConnectTimeout=10', 'box']
+    assert box('scp .tmp/a.py box:Documents/')[0] is None
+    assert len(box.asked) == 2
+
+
+def test_an_scp_back_is_asked_about_by_each_source_host(box):
+    box.reply = printed(json.dumps({'hookSpecificOutput': ANSWERS['allow']}))
+    assert box('scp -P 22 box:/no .tmp/')[0] is None
+    assert box.asked == []
+    assert box('scp -P 22 box:C:/sc-nowhere/a.py me@box:C:/sc-nowhere/b.py .tmp/')[0] == 'allow'
+    assert [argv[-2] for argv in box.asked] == ['box', 'me@box']
+
+
+def test_the_other_computer_says_which_project_folders_it_has(box):
+    (box.home / '.claude' / 'projects' / 'p' / 'memory').mkdir(parents=True)
+    assert box('scp .tmp/note.md box:.claude/projects/p/memory')[0] != 'deny'
+    assert box('scp .tmp/note.md box:.claude/projects/p/new.md')[0] == 'deny'
+    assert len(box.asked) == 2
+
+
+def test_a_block_of_the_cp_blocks_the_scp(box):
+    box.reply = printed(json.dumps({'hookSpecificOutput': ANSWERS['deny']}))
+    decision, reason = box('scp .tmp/a.py box:Documents/')
+    assert decision == 'deny'
+    assert 'is blocked there: use X.' in reason
+
+
+def test_a_file_an_scp_may_rewrite_is_no_known_feed():
+    ssh_hosts.note_feeds('scp box:a.py .tmp/a.py; cat .tmp/a.py | ssh box "python -"')
+    assert ssh_hosts._fed_files is None
+    assert not ssh_hosts._ssh_alone
+
+
 def test_python_is_found_there_as_the_ship_script_finds_it():
     ship = os.path.join(PLUGIN, '..', 'ship-plugin', 'skills', 'ship-plugin', 'scripts', 'ship.py')
     with open(ship, encoding='utf-8') as f:

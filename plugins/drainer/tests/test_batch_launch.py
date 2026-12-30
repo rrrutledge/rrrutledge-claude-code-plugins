@@ -146,7 +146,7 @@ check("nothing stays pending", pending.load_all(rt), [])
 check("each swept row carries the key, so later passes find its worker",
       [stamped(rt, i, "conversationKey") for i in batch[1]], [K, K])
 check("each swept row's correspondent is held",
-      sorted(poller.dispatch.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["corrs"]),
+      sorted(poller.launch_holds.Holds(rt, poller.datetime.now(poller.timezone.utc)).corrs),
       ["acme", "bolt", "cora", "dyna", "eon"])
 
 print("\ndispatch_pass: the batch title is the source label plus the provider's subject")

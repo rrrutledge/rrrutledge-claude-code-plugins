@@ -90,7 +90,7 @@ def parse_computers(text):
     """The other computers the poller may open workers on, from the top-level `computers:` block:
     `{Windows computer name: {"host", "python", "repo", "skip_sources"}}`. Every computer reads
     the same file, so the entry naming this one is left out. Any other entry stays, a half-filled one
-    included, since a computer missing from here counts as removed (dispatch.py refresh_computers): without
+    included, since a computer missing from here counts as removed (remote_workers.py refresh_computers): without
     `host`, `python` or `repo` it can't be reached."""
     here = os.environ.get("COMPUTERNAME", "").lower()
     block = re.search(r"^computers\s*:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*(?:#.*)?\n)*)", text, re.MULTILINE)

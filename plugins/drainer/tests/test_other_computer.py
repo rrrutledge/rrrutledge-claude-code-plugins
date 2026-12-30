@@ -26,7 +26,7 @@ sys.path.insert(0, SCRIPTS)
 
 from load_script import load_poller  # noqa: E402
 def load_quiet_poller(name):
-    module = load_poller(name, own=("sessions", "reconcile", "launching", "dispatch"))
+    module = load_poller(name, own=("sessions", "reconcile", "launching", "capacity", "launch_holds", "remote_workers", "dispatch"))
     module.opening.modes_on = lambda: []  # never this machine's own modes
     return module
 
@@ -184,7 +184,7 @@ def ask(computer, flags, request=None, timeout=90):
 real_ask, computers.ask = computers.ask, ask
 updates = []
 real_update, computers.update_plugins = computers.update_plugins, lambda rt: updates.append(rt) or "ERR: offline"
-there.dispatch.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load)})
+there.capacity.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load)})
 prov = {}
 
 
@@ -199,7 +199,7 @@ def setup(entries=(), target=5, full=False, skip=(), block=True):
     load.update(QUIET)
     laptop_load.update(QUIET, cpu=95 if full else 10)
     link.update(up=True, lose=set(), drop=set())
-    here.dispatch.IN_FLIGHT.clear()
+    here.launch_holds._IN_FLIGHT.clear()
     prov.clear()
     prov["sheet"] = Provider()
     for e in entries:
@@ -227,22 +227,15 @@ def where():
 
 
 def holds():
-    try:
-        with open(os.path.join(laptop.rt, here.dispatch.LAUNCH_HOLDS_FILE), encoding="utf-8") as f:
-            return json.load(f)["inflight"]
-    except FileNotFoundError:
-        return {}
+    return {h.items[0]: h for h in here.launch_holds.Holds(laptop.rt, datetime.now(timezone.utc)).running}
 
 
 def backdate(minutes):
     """Make the in-flight records and the saved answers this much older."""
-    path = os.path.join(laptop.rt, here.dispatch.LAUNCH_HOLDS_FILE)
-    with open(path, encoding="utf-8") as f:
-        saved = json.load(f)
-    for entry in saved["inflight"].values():
-        entry["since"] = (datetime.fromisoformat(entry["since"]) - timedelta(minutes=minutes)).isoformat()
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(saved, f)
+    def change(saved, now):
+        for entry in saved["inflight"].values():
+            entry["since"] = (datetime.fromisoformat(entry["since"]) - timedelta(minutes=minutes)).isoformat()
+    here.launch_holds._write(laptop.rt, change)
 
 
 def silent_for(minutes):
@@ -335,10 +328,10 @@ for name, minutes, written, room in (
     for module, computer, there_too in ((here, laptop, False), (there, other, True)):
         cfg = setup([item("a")], full=there_too, block=there_too)
         computer.session("s1", startedAt=int((time.time() - 60 * minutes) * 1000))
-        real_file = module.dispatch.bg_session.transcript_file
-        module.dispatch.bg_session.transcript_file = lambda sid: transcript if written else None
+        real_file = module.capacity.bg_session.transcript_file
+        module.capacity.bg_session.transcript_file = lambda sid: transcript if written else None
         dispatch(cfg)
-        module.dispatch.bg_session.transcript_file = real_file
+        module.capacity.bg_session.transcript_file = real_file
         check(f"with a session {name} {'there' if there_too else 'here'}, {'one opens' if room else 'nothing opens'}",
               len(computer.spawned), int(room))
 cfg = setup([item("a")])
@@ -349,7 +342,7 @@ cfg = setup([item("a")], full=True)
 other.result = False
 dispatch(cfg)
 check("a launch that failed on another computer goes behind the others",
-      list(here.dispatch.load_launch_holds(laptop.rt, here.datetime.now(here.timezone.utc))["failed"]), ["a"])
+      here.launch_holds.Holds(laptop.rt, here.datetime.now(here.timezone.utc)).failed, {"a"})
 cfg = setup([item("a")], full=True)
 laptop.agents = None
 dispatch(cfg)
@@ -422,7 +415,7 @@ dispatch(cfg)
 check("not asked again within five minutes, and its correspondent holds", (len(opens()), left()), (1, ["a", "b"]))
 backdate(6)
 pending.remove(laptop.rt, "sheet", "b")
-here.dispatch.IN_FLIGHT.clear()  # a new keeper has none of the old one's launches
+here.launch_holds._IN_FLIGHT.clear()  # a new keeper has none of the old one's launches
 dispatch(cfg)
 check("asked again: the same launch, one worker", (len(opens()), other.ids()), (2, ["a"]))
 check("and settled as launched", (seen, left(), holds()), ({"a": "needs-you"}, [], {}))
@@ -447,7 +440,7 @@ laptop_load.update(QUIET)
 pending.put(laptop.rt, item("b"))
 dispatch(cfg)
 check("an unanswered launch counts as one that will wait for Russell", (laptop.ids(), left()), ([], ["a", "b"]))
-laptop.session("listed", status="busy", name=holds()["a"]["title"])
+laptop.session("listed", status="busy", name=holds()["a"].title)
 dispatch(cfg)
 check("until the scan lists its session, which is busy", laptop.ids(), ["b"])
 
@@ -468,13 +461,12 @@ check("an on-demand run reports it as still launching", (lines, list(holds())),
 
 cfg = setup([item("a")], full=True)
 other.delay = 1
-real_wait, here.dispatch.LAUNCH_WAIT = here.dispatch.LAUNCH_WAIT, 0
+real_wait, here.launch_holds.LAUNCH_WAIT = here.launch_holds.LAUNCH_WAIT, 0
 dispatch(cfg, leave_running=True)
 check("a slow launch there is in flight",
-      (list(holds()), here.dispatch.load_launch_holds(laptop.rt, datetime.now(timezone.utc))["inflight"]["a"]["computer"]),
-      (["a"], PC))
-here.dispatch.LAUNCH_WAIT = real_wait
-wait([future for _, future in here.dispatch.IN_FLIGHT])
+      [(h.items, h.computer) for h in here.launch_holds.Holds(laptop.rt, datetime.now(timezone.utc)).running], [(["a"], PC)])
+here.launch_holds.LAUNCH_WAIT = real_wait
+wait([future for _, future in here.launch_holds._IN_FLIGHT])
 other.delay = 0
 dispatch(cfg, leave_running=True)
 check("and a later pass finishes it", (other.ids(), len(opens()), left(), holds()), (["a"], 1, [], {}))
@@ -510,13 +502,13 @@ other.delay = 0
 answers.append(there.open_here(request, {"runtime_dir": other.rt, "local_dir": other.rt}, "R", "R"))
 check("two at once and one after", (other.ids(), {(a["result"], a["session"]) for a in answers}),
       (["z"], {("launched", "there-guid-1")}))
-check("the acknowledgement entry came along", there.dispatch.load_ack_ledger(other.rt), {"sheet|z": {"status": "sent"}})
+check("the acknowledgement entry came along", there.remote_workers.load_ack_ledger(other.rt), {"sheet|z": {"status": "sent"}})
 request["launch"] = "L2"
-with open(there.dispatch.open_file(other.rt, "L2", "result"), "w", encoding="utf-8") as f:
+with open(there.remote_workers.open_file(other.rt, "L2", "result"), "w", encoding="utf-8") as f:
     json.dump({"began": time.time() - 60}, f)
 again = there.open_here(request, {"runtime_dir": other.rt, "local_dir": other.rt}, "R", "R")
 check("a try that died after its receipt counts as launched", (again["result"], other.ids()), ("launched", ["z"]))
-with open(there.dispatch.open_file(other.rt, "L3", "result"), "w", encoding="utf-8") as f:
+with open(there.remote_workers.open_file(other.rt, "L3", "result"), "w", encoding="utf-8") as f:
     json.dump({"began": time.time() - 60}, f)
 handover = {**request, "launch": "L3", "items": [{**request["items"][0], "_handTo": "there-guid-1"}]}
 again = there.open_here(handover, {"runtime_dir": other.rt, "local_dir": other.rt}, "R", "R")
@@ -539,12 +531,12 @@ def through_desktop(launch, output, code):
 NOTHING = "desktop_launch: the task did not start"
 check("a desktop that starts nothing is a failure", through_desktop("L4", NOTHING, 1), (["failed"], 1))
 check("any other silence is no answer", through_desktop("L4", "Traceback", 1), ([], 1))
-with open(there.dispatch.open_file(other.rt, "L5", "result"), "w", encoding="utf-8") as f:
+with open(there.remote_workers.open_file(other.rt, "L5", "result"), "w", encoding="utf-8") as f:
     json.dump({"began": time.time()}, f)
 check("nor is it a failure once an earlier try has begun", through_desktop("L5", NOTHING, 1), ([], 1))
 check("and a saved result is answered without the desktop", through_desktop("L2", NOTHING, 1), (["launched"], 0))
 check("paths move whatever their slashes, and only whole folder names",
-      there.dispatch.moved(rb"C:\\Lap\\rt\\items c:/lap/RT/x C:\Lap\rt2", "C:/Lap/rt", r"D:\far"),
+      there.remote_workers.moved(rb"C:\\Lap\\rt\\items c:/lap/RT/x C:\Lap\rt2", "C:/Lap/rt", r"D:\far"),
       rb"D:/far\\items D:/far/x C:\Lap\rt2")
 
 print("\na worker there is in every view here")

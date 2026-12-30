@@ -33,14 +33,17 @@ In each extreme the person gets the best experience the design can give: the pro
 Among those, what Russell's own words give up takes all the growth it can first.
 Each part of the design meets this on its own, so one part at its extreme leaves the others as they were: the limit goes on the part that grows, since a limit on anything larger also cuts what shares it.
 
-Then write the change that does what Russell's words ask, less whatever the rules at the end of this step trade away, the smallest of those that leave the person the fewest steps, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
+Then write the change that does what Russell's words ask, less whatever the rules at the end of this step trade away: of those that leave the person the fewest steps, the one the rule on ranking designs below puts first, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop.
 When the problem he names is a failure whose cause is known, the sketch removes that cause on every one of those paths and has the code confirm that the operation that was failing produced its result; otherwise the problem itself is gone from each one.
 The same symptom from any other cause is a separate problem: the sketch names it in one sentence and leaves it open, and a guard against it joins only when Russell's own words, told apart from a brief's by **A constraint Russell never stated** in Step 2, ask for one.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
 That refactor is part of the job.
 When the change needs the same edit in several places that each hold their own copy of one job, the sketch merges those copies into one function every place calls and makes the edit once, inside it; that merge is part of the job too.
-Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding, unless what it adds is functions that keep a module's insides from its callers, by the rule on modules below.
+The simplest design is the one that leaves the least to know, counted over the whole program in both directions: for each place in the program, how much that place has to know; and for each thing there is to know, how many places have to know it.
+What a place has to know is everything its code relies on, and everything a person has to learn to use or change it correctly.
+The rules below on things meant to behave alike, on sources, and on modules each apply this rule on the simplest design to one kind of knowledge, and this rule settles a case that all of them leave open.
+Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding, unless it makes the program simpler.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
 The design leaves the person as few steps as possible, even when that takes more code.
@@ -57,12 +60,17 @@ Each check, and the concept it is named and explained by, is that result, so eve
 Where more than one result is possible, the code gets each one from that source and decides on them all.
 A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
 Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
-Size is compared only between designs that decide from the result, keep each module's insides to itself by the rule on modules below, meet the rules above on what the project already does for the person and on the extreme cases, and leave the person equally few steps.
+Designs are ranked against each other when they decide from the result, meet the rules above on what the project already does for the person and on the extreme cases, and leave the person equally few steps: the simplest ranks first, and size decides between designs that are equally simple.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
-Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
+Things meant to behave alike share one implementation, and the code brings them onto one path at the earliest point in its flow that it can.
+Abstraction is what makes that possible: a difference the things themselves force goes behind an abstraction, any other difference is removed, and from there the one path handles every one of those things the same way.
+Where an operation has to be carried out differently for each kind of thing, every kind, the one the project has today included, sits behind one interface with the same operations, and the code calls the operation on the thing itself without knowing its kind.
+The code that lists, orders, chooses, and shows the things works from one collection of them all.
+A kind the person is meant to see is a value the thing carries, which the screen shows the way it shows any other value of the thing.
+The next kind is then one new implementation and one entry in the single place that adds kinds, and every caller stays as it is.
 Each piece of information has one source, and every use reads it from there, so the program itself guarantees that the information is the same at every point where it is used.
 When a system the code runs on or calls settles the information, so that its answer is what takes effect, and offers a call that gives that answer, that system is the source: the sketch asks it, uses the answer as given, and moves every use to it.
 For each other piece of information the change uses, the sketch finds where the project already produces it and reads it there; information the project lacks is produced once, where every use can read it.
@@ -74,12 +82,11 @@ The only thing it looks up for itself is the state of what it was told to work o
 A module knows only its task: who calls it, why, and what they do with the result stay with the callers, so a new use, or a change in an old one, leaves the module as it is.
 Each other file, in turn, needs to know only the module's task and the functions that file calls.
 The format of the records a module keeps, the state it holds, and the order its steps go in are its insides, which it alone knows, so callers go through functions named for what they want done or want to know.
-A refactor makes the project simpler when, counted over every file, a reader or a caller has to know less to use or change each part than they do today.
 Code moves into a module of its own when the move hides something from the files that use it; code whose insides those files would still have to know stays in one file with the code that uses those insides.
 Deciding whether to act is a task of its own, done by the caller or by a module for that decision, and the module that acts does what it is told.
 Where the decision could stop being true before the action, the exact state it was made on is one of the inputs, and the acting module acts on that state or stops.
 These are the principles of information hiding, explicit dependencies, and separating policy from mechanism; settle a case this rule leaves open by them.
-Between the two PRs of a refactor stack, the shared code may name its callers and decide by them, as the rule on stacked PRs in `../git-workflow/SKILL.md` describes; this rule and the one on deciding from the result judge the code the behavior PR leaves.
+Between the two PRs of a refactor stack, the shared code may name its callers and decide by them, as the rule on stacked PRs in `../git-workflow/SKILL.md` describes; this rule, the one on deciding from the result, and the one on things meant to behave alike judge the code the behavior PR leaves.
 Ask whether the case Russell names is one of a broader pattern: can other similar cases reasonably be foreseen?
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
@@ -98,7 +105,7 @@ A report, digest, or review list of what the automation did on its own, for Russ
 
 Read the note, then report each of these:
 
-- **A bigger design.** The note's design is several times your sketch's size, where Step 1's rule on which designs compare on size lets the two be compared, or adds stored state other than a value Step 1 says to save, refs, files, config, tracking, a report for Russell to read, a model call, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
+- **A bigger design.** The note's design is several times your sketch's size and no simpler than it, where Step 1's rule on ranking designs lets the two be ranked, or adds stored state other than a value Step 1 says to save, refs, files, config, tracking, a report for Russell to read, a model call, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
   Name your sketch and the lines it saves.
 - **A constraint Russell never stated.** A requirement that is the session's inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
   A requirement the note sources to a brief, handoff, plan, or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
@@ -114,9 +121,13 @@ Read the note, then report each of these:
   Name the status, the records you read, and the result each one shows; when you can't reach any, name the records the author has to read before the design settles.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
-- **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
+- **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way.
   Name the existing way and the files that use it.
   When new code does a job existing code already does, go through the existing code and name each kind of input, state, and failure it handles that the new code leaves out.
+- **Code that asks which kind.** The design carries a special case on its own code path, or has code choose what to do by a thing's kind, its origin, or where it lives, against Step 1's rule that things meant to behave alike share one implementation.
+  A condition at the top of an operation that sends one kind elsewhere is one of these, however short it is and whatever the note calls it; so are separate paths that join at a later point in the code's flow than they could.
+  Follow each operation the change touches from the person's screen down to where the things themselves force a difference, and list every place on the way that tells them apart.
+  Name those places and what takes them over: for a difference the things themselves force, the one interface and what sits behind it for each kind; for any other special case, the earliest point where it can join the one path.
 - **The same information from two sources.** The design has information produced in more than one place, by working it out, asking a model for it, or keeping a copy; or predicts an answer another system could be asked for; or works out again a value Step 1 says to save; or settles something another part of the project settles from a different set of inputs; or acts on a value that may have stopped being true, against Step 1's rule that each piece of information has one source.
   For each value the design saves, and each one it reads before a wait, name what can change it before it is used and what clears or rereads it then: a mark that holds for one run is a finding when a later run acts on it.
   Name the information, every place that produces it, and the one source every use should read.
@@ -137,6 +148,8 @@ Read the note, then report each of these:
   A name that has to become public for the move, a caller that reads or edits the module's record itself, and a format or shared state that more files know than today each show that the insides are exposed.
   When the note states the gain only as a shorter file or function, name what each new module hides, or report that it hides nothing.
   Name the module, what shows, the files that know it today and under the design, and either the function that would hide it or the file the code stays in.
+- **More to know than needed.** By Step 1's rule on the simplest design, a design that does the same job leaves less to know than the note's, in a way no other entry here covers.
+  Name what has to be known, the places that have to know it under each design, and the change that hides it from them or removes it.
 - **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
   Name the cases you foresee, the pattern they share, and where the next one is added.
 - **A step left to the person.** The design, or an instruction it writes, gives Russell, or whoever uses what the change makes, a step outside the ones Step 1 says are theirs, or more steps than your sketch does.
@@ -177,7 +190,7 @@ Read the note, then report each of these:
 
 Every change is held to one feature per need, one way per technical job, and one source per piece of information across the whole project, whether or not Russell says so.
 
-When your sketch turns out bigger than the note's design, by Step 1's rule on which designs compare on size, the note's design wins on size; say so, and report every other finding as usual.
+When Step 1's rule on ranking designs puts the note's design ahead of your sketch, say so, and report every other finding as usual.
 
 ## Output
 

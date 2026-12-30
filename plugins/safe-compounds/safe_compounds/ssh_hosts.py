@@ -1,6 +1,8 @@
 """`ssh` to the user's own computers, the ones `trusted_ssh_hosts` in the config
 names: the remote command gets the decision a session running there would get.
-It is judged in two steps, and an allow or a block from either one settles it:
+The end of an `scp` that sits on one is judged as a `cp` run there
+(program_forms._scp_ok). The remote command, or that `cp`, is judged in two
+steps, and an allow or a block from either one settles it:
 
 1. Here (_judge). The whole hook runs again on the remote command, as a child
    process with the home folder, where ssh starts, as its working folder.
@@ -12,7 +14,7 @@ A call that neither step settles prompts, and so does one whose computer can't
 answer: it can't be reached, or its plugin is missing or older than this one.
 Step 2 is skipped, so the call prompts, when:
 
-- the ssh call isn't the only part of the command that may change a file
+- the ssh or scp call isn't the only part of the command that may change a file
   (note_feeds), since step 2 sees that computer's disk as it is now
 - the AI judged the command, or a script or request in it, unsafe in step 1, since asking again
   could draw a different answer
@@ -78,13 +80,13 @@ _ANSWER_THERE = '.claude/plugins/marketplaces/rrrutledge-claude-code-plugins/plu
 
 # The files the command's ssh calls are fed, or None when a feed can't be named.
 _fed_files = None
-# True when the command's one ssh call is all in it that may change a file.
+# True when the command's one ssh or scp call is all in it that may change a file.
 _ssh_alone = False
 
 
-def _runs_ssh(words):
+def _runs(program, words):
     runs = wrappers.unwrap(words) if words[0] == 'timeout' else None
-    return _program(runs[0].tokens[0] if runs else words[0]) == 'ssh'
+    return _program(runs[0].tokens[0] if runs else words[0]) == program
 
 
 def note_feeds(command):
@@ -93,12 +95,13 @@ def note_feeds(command):
     alone is piped into ssh, or into `timeout` running it, and every other
     part of the command is a `sleep` or a read (approve._writes_no_file) in
     plain words: neither changes folder nor opens a compound construct, which
-    would hide a feed. The same reading tells whether an ssh call is the only
-    part that may change a file on any computer (_ssh_alone)."""
+    would hide a feed. An scp may rewrite a file fed after it, so no feed has a
+    name beside one. The same reading tells whether an ssh or scp call is the
+    only part that may change a file on any computer (_ssh_alone)."""
     from .approve import _writes_no_file
     global _fed_files, _ssh_alone
     _fed_files, _ssh_alone = None, False
-    boundaries, files, ssh_calls = [], set(), 0
+    boundaries, files, ssh_calls, scp_calls = [], set(), 0, 0
     split_segments(command, boundaries=boundaries)
     starts = [0] + [end for _, end, _ in boundaries]
     ends = [start for start, _, _ in boundaries] + [len(command)]
@@ -106,17 +109,19 @@ def note_feeds(command):
         if command[start:end].strip().startswith('#') or not command[start:end].strip():
             continue
         pipeline = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
-        if not all(words and (words[0] == 'sleep' or _writes_no_file(words) or _runs_ssh(words)) for words in pipeline):
+        if not all(words and (words[0] == 'sleep' or _writes_no_file(words) or _runs('ssh', words) or _runs('scp', words))
+                   for words in pipeline):
             return
-        ssh_calls += sum(map(_runs_ssh, pipeline))
+        ssh_calls += sum(_runs('ssh', words) for words in pipeline)
+        scp_calls += sum(_runs('scp', words) for words in pipeline)
         for position, words in enumerate(pipeline):
-            if position and _runs_ssh(words):
+            if position and _runs('ssh', words):
                 source = pipeline[0]
                 if position > 1 or len(source) != 2 or source[0] != 'cat' or source[1].startswith('-'):
                     return
                 files.add(local_script_path(source[1]))
-    _fed_files = None if None in files else files
-    _ssh_alone = ssh_calls == 1
+    _fed_files = None if scp_calls or None in files else files
+    _ssh_alone = ssh_calls + scp_calls == 1
 
 
 def is_own(destination):
@@ -125,10 +130,10 @@ def is_own(destination):
 
 
 def is_remote_command_ok(remote, connection):
-    """True when `remote`, the command an ssh call sends to one of the user's own
-    computers, is approved in either step the module docstring gives.
-    `connection` holds the call's ssh options and then its host. A block is
-    recorded for hook.py to deny with."""
+    """True when `remote`, a command run on one of the user's own computers, is
+    approved in either step the module docstring gives.
+    `connection` holds the ssh options that reach that computer and then its
+    host. A block is recorded for hook.py to deny with."""
     calls = _as_local_calls(remote)
     if calls is None:
         return False
@@ -138,8 +143,8 @@ def is_remote_command_ok(remote, connection):
             (decision, reason), where = _ask(connection, remote), 'there'
         if decision == 'deny':
             scripts.record_block_reason(
-                f'BLOCKED: ssh to your own computer is judged like the same command run {where}, and `{command[:200]}` '
-                f'is blocked {where}: {reason} To run code there, including a script the reason above asks you to write, '
+                f'BLOCKED: ssh to your own computer is judged like the same command run {where}, and scp like the same '
+                f'copy made with cp {where}, and `{command[:200]}` is blocked {where}: {reason} To run code there, including a script the reason above asks you to write, '
                 'put it in a .tmp/<name>.py file and pipe it in: '
                 '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own.')
         if decision != 'allow':
