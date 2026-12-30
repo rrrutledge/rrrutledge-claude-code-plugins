@@ -65,6 +65,7 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'{BOX} "~/.local/bin/claude.exe agents --json"',
     f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
     f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe auth status"',
+    f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe stop 1a2b3c4d"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
