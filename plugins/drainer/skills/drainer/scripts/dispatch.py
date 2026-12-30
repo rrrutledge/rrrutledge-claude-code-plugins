@@ -2,7 +2,8 @@
 
 Holds the lock a pass runs under, dispatch_pass, and the pass that resumes sessions that crashed on another computer.
 capacity.py works out the room a computer has, launch_holds.py runs a pass's launches and records what they hold, and
-remote_workers.py asks the other computers. The rules are in engine/poller-core.md. run-poller.py runs a pass.
+remote_workers.py keeps the other computers' status and prepares what a launch there needs. The rules are in
+engine/poller-core.md. run-poller.py runs a pass.
 """
 import contextlib
 import json
@@ -22,7 +23,7 @@ import opening  # noqa: E402  (the gate a session's work passes while a session 
 import pending  # noqa: E402  (the on-disk list of judged items waiting for a worker)
 import provider_base  # noqa: E402  (load_seen and live_agent, which several modules call)
 import provider_health  # noqa: E402  (the session scan's health record and its diagnostic session)
-import remote_workers  # noqa: E402  (what this computer asks of the other ones)
+import remote_workers  # noqa: E402  (the other computers' status, and what a launch there needs)
 import sessions  # noqa: E402  (what is open, what each session holds, and the seen records)
 from provider_base import (HANDED, band_rank, load_ack_ledger, named_account, received_dt,  # noqa: E402
                            write_json_atomic)

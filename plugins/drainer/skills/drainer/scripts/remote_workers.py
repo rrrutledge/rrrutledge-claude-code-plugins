@@ -1,7 +1,7 @@
-"""What this computer asks of the other ones: their status, and what they need to open a worker there.
+"""The other computers' status, and what a launch on one of them needs.
 
-computers.py carries a request and its answer; what they hold is here. run-poller.py answers the same requests when
-another computer asks this one (answer_request). The rules are in engine/poller-core.md, "Workers on another computer".
+computers.py carries each request and its answer. run-poller.py answers when another computer asks this one
+(answer_request). The rules are in engine/poller-core.md, "Workers on another computer".
 """
 import base64
 import glob

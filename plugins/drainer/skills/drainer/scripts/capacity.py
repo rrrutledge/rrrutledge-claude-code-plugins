@@ -1,7 +1,7 @@
 """How many more workers a computer has room for, from its measured load.
 
 computers.py measures the load; what it leaves room for is worked out here, the same way for every computer. The rules
-are in engine/poller-core.md, "Workers on another computer".
+are in engine/poller-core.md, "When a computer has room".
 """
 import time
 from datetime import timedelta
