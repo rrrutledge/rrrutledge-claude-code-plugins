@@ -1,10 +1,10 @@
-"""Emit the one command that resumes THIS session once another session's blocking work is done.
+"""Emit the one command that resumes THIS session once the awaited session answers or finishes.
 
-The resume-on-completion pattern: a session whose remaining work is blocked on
-another session finishing (a peer already doing that work, or a fresh session it
-spawns to do it) captures how to resume itself, hands the resume instruction to
-that other session, and closes now instead of idling. When the other session's
-work is genuinely done, it runs the command this script prints and the blocked
+The resume-on-completion pattern: a session whose next step is blocked on
+another session (a peer's answer or finished work, or that of a fresh session it
+spawns) captures how to resume itself, hands the resume instruction to
+that other session, and closes now instead of idling. When the other session
+has what was asked of it, it runs the command this script prints and the blocked
 session comes back in the background, with full history, to finish the rest. See
 resume-on-completion.md next to this file for the whole pattern.
 
@@ -24,8 +24,8 @@ Everything else defaults from the session's own environment:
     --cwd          working dir to resume it in   (default: the current directory)
     --title        a new name for the resumed session (default: keep its own)
     --note-file    a file handed to the resumed session as its follow-up prompt, so it wakes knowing
-                   why; add --done-title "<launched session's title>" to have this script write the
-                   standard "that work is done, your wait is over" note there
+                   why; add --done-title "<the awaited session's title>" to have this script write the
+                   standard "your wait is over" note there
 
 The command is emitted for a Git Bash / Bash-tool caller (the shell a peer or a
 spawned session runs it from). It carries only forward-slash paths, a guid and an
@@ -73,15 +73,15 @@ def fwd(path):
     return path.replace("\\", "/")
 
 
-WAKE_NOTE = """The session you launched to do "{done_title}" has run this because its work is done, so your wait is over.
+WAKE_NOTE = """The "{done_title}" session has run your resume command, so your wait is over.
 Pick up your own next step now, from where you paused.
-Read the report below, if it has one, for what that session did and where to find it.
+Read the report below, if it has one, for what that session answered or did, and where to find it.
 Then check the card or tracker you left a paper trail on, to see what state it is in.
 """
 
 
 def write_wake_note(path, done_title):
-    """Write the cue a resumed session reads on waking: the work it was blocked on is done. Passed
+    """Write the cue a resumed session reads on waking: its wait is over. Passed
     to the resume as its follow-up prompt file, so the session wakes with a real prompt instead of
     in place with nothing queued."""
     with open(path, "w", encoding="utf-8") as f:
@@ -111,8 +111,8 @@ def main(argv=None):
     parser.add_argument("--title")
     parser.add_argument("--note-file", help="file to hand the resumed session as its follow-up prompt; "
                         "with --done-title the script writes it, otherwise it must already exist")
-    parser.add_argument("--done-title", help="title of the session whose finished work this resume "
-                        "announces; writes the standard wake note to --note-file")
+    parser.add_argument("--done-title", help="title of the session whose answer or finished work "
+                        "this resume announces; writes the standard wake note to --note-file")
     # Accepted and ignored, so an older caller that still names a terminal window keeps working.
     parser.add_argument("--window", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
