@@ -199,7 +199,7 @@ rt, cfg = setup([item("a", who="raimund", received="2026-11-11T05:00Z"),
                  item("b", who="raimund", received="2026-11-11T04:00Z")])
 poller.dispatch.dispatch_pass(cfg, {"gmail": SenderProvider("gmail")}, rt, rt, pending.load_all(rt))
 check("both launch", launched, ["a", "b"])
-check("and claim no correspondent", poller.dispatch.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["corrs"], {})
+check("and claim no correspondent", poller.launch_holds.Holds(rt, poller.datetime.now(poller.timezone.utc)).corrs, set())
 
 print("\ndispatch_pass: auto-handle opens when no more may wait for Russell")
 rt, cfg = setup([item("x", bucket="auto-handle"), item("y")])
@@ -256,8 +256,8 @@ poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("the next pass opens the other item", (resumed, launched), (["guid-dead"], ["other"]))
 poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("then the crashed session is tried again", resumed, ["guid-dead"] * 2)
-check("the failure outlasts LAUNCH_HOLD", list(poller.dispatch.load_launch_holds(rt, now + 2 * poller.dispatch.LAUNCH_HOLD)["failed"]), ["o-dead"])
-check("and lapses after FAILED_BEHIND", poller.dispatch.load_launch_holds(rt, now + 2 * poller.dispatch.FAILED_BEHIND)["failed"], {})
+check("the failure outlasts LAUNCH_HOLD", poller.launch_holds.Holds(rt, now + 2 * poller.launch_holds.LAUNCH_HOLD).failed, {"o-dead"})
+check("and lapses after FAILED_BEHIND", poller.launch_holds.Holds(rt, now + 2 * poller.launch_holds.FAILED_BEHIND).failed, set())
 poller.launching.spawn_resume, poller.launching.wake_baseline = real_spawn_resume, real_wake_baseline
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
@@ -265,14 +265,14 @@ print("\ndispatch_pass: a launch keeps holding its correspondent on later passes
 rt, cfg = setup([item("a", who="addie")])
 poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("the first item opens", launched, ["a"])
-holds = poller.dispatch.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))
-check("its correspondent is in the shared record", sorted(holds["corrs"]), ["addie"])
+holds = poller.launch_holds.Holds(rt, poller.datetime.now(poller.timezone.utc))
+check("its correspondent is in the shared record", sorted(holds.corrs), ["addie"])
 # The session scan doesn't list the new worker yet, so only the recorded claim can hold the follow-up.
 pending.put(rt, item("b", who="addie"))
 poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("the follow-up waits on the next pass", (launched, ids(pending.load_all(rt))), (["a"], ["b"]))
-later = poller.datetime.now(poller.timezone.utc) + poller.dispatch.LAUNCH_HOLD
-check("the claim lapses after LAUNCH_HOLD", poller.dispatch.load_launch_holds(rt, later)["corrs"], {})
+later = poller.datetime.now(poller.timezone.utc) + poller.launch_holds.LAUNCH_HOLD
+check("the claim lapses after LAUNCH_HOLD", poller.launch_holds.Holds(rt, later).corrs, set())
 
 print("\nsave_feed_health keeps the scan fields a dispatch pass wrote meanwhile")
 rt = tempfile.mkdtemp(prefix="health-")
