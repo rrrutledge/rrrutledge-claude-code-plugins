@@ -37,6 +37,8 @@ Then write the change that does what Russell's words ask, less whatever the rule
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop.
 When the problem he names is a failure whose cause is known, the sketch removes that cause on every one of those paths and has the code confirm that the operation that was failing produced its result; otherwise the problem itself is gone from each one.
 The same symptom from any other cause is a separate problem: the sketch names it in one sentence and leaves it open, and a guard against it joins only when Russell's own words, told apart from a brief's by **A constraint Russell never stated** in Step 2, ask for one.
+When the problem is how a thing in some state is shown, counted, or handled, the sketch first settles whether the thing should be in that state at all.
+It searches the project and the installed skills for the rule or code meant to keep things out of that state or move them on from it, and where one exists, the change extends it to the case it misses.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
 That refactor is part of the job.
 When the change needs the same edit in several places that each hold their own copy of one job, the sketch merges those copies into one function every place calls and makes the edit once, inside it; that merge is part of the job too.
@@ -120,6 +122,7 @@ Read the note, then report each of these:
   Open several real records that carry the status, and read what each one holds and what the person did with it next.
   Name the status, the records you read, and the result each one shows; when you can't reach any, name the records the author has to read before the design settles.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
+  A design that changes only how a state is shown, counted, or handled, where Step 1's rule on whether a thing should be in its state finds a rule or code to extend, is one of these.
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way.
   Name the existing way and the files that use it.
@@ -166,9 +169,12 @@ Read the note, then report each of these:
   Name the path.
   Where his words cover every case, list the cases the project's data can produce, those at the edges and those where two conditions meet included, and check the design against each.
   A condition in the design that limits what he asked for to one state of a control is a finding when Step 1's walk reaches the control in another state.
-- **A claim that doesn't hold.** The note says something about the project as it stands, that an existing rule covers a case or that something is unaffected, and the code does otherwise.
-  Trace each such claim through the code with the inputs most likely to break it: nested, repeated, empty, combined with another feature, or arriving another way.
-  Quote the claim, and name the input and what the code does with it.
+- **A claim that doesn't hold.** The note says something about the project as it stands, that an existing rule covers a case, that something is unaffected, or that the problem happens in some kind of case, and the code or a real case shows otherwise.
+  Trace each claim about what the code does through the code with the inputs most likely to break it: nested, repeated, empty, combined with another feature, or arriving another way.
+  A claim that the problem happens today in some kind of case holds once a real case of that kind shows it: while one is happening, read what the person sees, or the live data their screen is drawn from, and bring one about when none is happening and that is safe to do.
+  Each kind the note names takes its own reading, and the note claims the change fixes a kind only when that kind's reading shows the problem.
+  When a fix already merged or under way covers every kind the note can still claim, report that the change isn't needed.
+  Quote the claim, and name the input and what the code does with it, or the kind of case and what its reading showed.
 - **A design that misses the goal.** The note names a different person, goal, task, or problem than Step 1 finds; or, in a case your sketch covers, its design eases the task and leaves the person no closer to the goal or further from it.
   Name the person, the goal, the task, the problem, the case, and what would serve the person there.
 - **A loss against today.** The design gets less done than the project does today, or gets it done later or less of it at once, against Step 1's rule on what the project already does for the person.

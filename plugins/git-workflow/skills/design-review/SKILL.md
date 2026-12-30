@@ -25,7 +25,7 @@ Read those members before asking, per the rule on statuses in Step 1 of `design-
    - **The goal, the task, and the problem.** Name the person who uses what the change makes, then these three, which every later item is settled in the context of:
      - **Goal.** What that person wants to see done in their life, or in the real world they work in.
      - **Task.** What they need to complete to move toward the goal, whatever gets built.
-     - **Problem.** What gets in their way as they do the task.
+     - **Problem.** What gets in their way as they do the task, and each kind of case it happens in today, with what a real case of that kind showed, settled by **A claim that doesn't hold** in Step 2 of `design-reviewer-prompt.md`.
 
      Mark each one as Russell's words or the session's inference.
      When his words leave one open and the design turns on it, ask him before going on.
