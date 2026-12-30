@@ -8,7 +8,7 @@ import re
 from typing import NamedTuple
 from urllib.parse import unquote, unquote_plus
 
-from . import ai, config, curl_judge, rules, transcript_approval
+from . import ai, config, curl_files, curl_judge, rules, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
 from . import journal
 from .log import log_debug
@@ -43,13 +43,6 @@ _CURL_BARE_OPTIONS = {
     '--silent', '--show-error', '--include', '--verbose', '--fail', '--fail-with-body', '--insecure',
     '--location', '--head', '--globoff', '--no-buffer', '--get', '--compressed',
 }
-_CURL_VALUE_OPTIONS = {
-    '-X', '-H', '-d', '-F', '-T', '-m', '-o', '-w', '-D', '-u', '-A', '-b', '-c', '-e',
-    '--request', '--header', '--data', '--data-raw', '--data-binary', '--data-urlencode',
-    '--data-ascii', '--json', '--form', '--form-string', '--upload-file', '--max-time',
-    '--connect-timeout', '--output', '--write-out', '--dump-header', '--user', '--user-agent',
-    '--cookie', '--cookie-jar', '--referer', '--retry', '--retry-delay', '--url',
-}
 
 
 def _curl_targets(args):
@@ -61,7 +54,7 @@ def _curl_targets(args):
         if arg.startswith('--'):
             if arg in _CURL_BARE_OPTIONS:
                 continue
-            if arg not in _CURL_VALUE_OPTIONS:
+            if arg not in curl_files.VALUE_OPTIONS:
                 return None
             value = next(args, None)
             if arg == '--url':
@@ -69,7 +62,7 @@ def _curl_targets(args):
         elif arg.startswith('-'):
             for i in range(1, len(arg)):
                 option = '-' + arg[i]
-                if option in _CURL_VALUE_OPTIONS:
+                if option in curl_files.VALUE_OPTIONS:
                     if not arg[i + 1:]:
                         next(args, None)
                     break
@@ -119,13 +112,18 @@ def is_curl_safe(segment):
     """Allow read-only (no write flag) requests, and any method when every target
     is a trusted domain (built in or configured) or a subdomain of one, with or
     without `http://`. Let the AI judge any other write-flagged request (see
-    curl_judge).
+    curl_judge). Whatever the request, every local file the call writes
+    (curl_files.written_files) must be where cp may write one
+    (_named_dest_allowed), and one whose files can't be told prompts.
 
-    Rationale: a GET is read-only, and trusted domains are treated as safe for
-    reversible work. A POST to an arbitrary public URL is approved
-    only when the AI reads it as a read-only query, since many search APIs take
-    their query as a POST body.
+    Rationale: a GET changes nothing on the server, and trusted domains are
+    treated as safe for reversible work. A POST to an arbitrary public URL is
+    approved only when the AI reads it as a read-only query, since many search
+    APIs take their query as a POST body.
     """
+    files = curl_files.written_files(segment)
+    if files is None or not all(_written_or_replaced(f, _named_dest_allowed) for f in files):
+        return False
     if not _curl_has_write_flag(segment) or _curl_reaches_only_trusted_hosts(segment):
         return True
     return curl_judge.judge_curl(segment)
@@ -1709,6 +1707,14 @@ def _dest_allowed(path):
     return is_null_device(path.strip().strip('"\'')) or _written_or_replaced(path, _place_allowed)
 
 
+def _named_dest_allowed(path, keep_last=False):
+    """Where cp, mv, ln, link, mkdir and curl may write a file. That is where _dest_allowed lets any command
+    write, and the trusted destination dirs
+    (paths.is_path_within_trusted_destination)."""
+    return (is_null_device(path) or _place_allowed(path, keep_last)
+            or is_path_within_trusted_destination(path, keep_last))
+
+
 def _source_allowed(path):
     if overlaps_sensitive_read_path(path):
         return False
@@ -1717,7 +1723,7 @@ def _source_allowed(path):
 
 def check_cwd_file_command(seg, command):
     """Approve cp/mv/touch/ln/link/chmod/mkdir only when every path it writes passes
-    _dest_allowed; cp/mv/ln/link/mkdir may also write to a trusted destination dir.
+    _dest_allowed, or _named_dest_allowed for cp/mv/ln/link/mkdir.
     cp writes through a link that already has a source's name in the destination
     folder, so that name is judged too. mv removes its sources, each judged as
     the link itself when it is one, and a later write through a link changes the
@@ -1764,8 +1770,9 @@ def check_cwd_file_command(seg, command):
     followed = [link for links in into for link in links] + changed + folders + ([] if replaced else dests)
 
     def allowed(path, keep_last=False):
-        return (is_null_device(path) or _place_allowed(path, keep_last)
-                or (copies or command == 'mkdir') and is_path_within_trusted_destination(path, keep_last))
+        if copies or command == 'mkdir':
+            return _named_dest_allowed(path, keep_last)
+        return is_null_device(path) or _place_allowed(path, keep_last)
 
     if not (all(allowed(path, keep_last=True) for path in removed + replaced)
             and all(_written_or_replaced(path, allowed) for path in followed)):
