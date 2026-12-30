@@ -12,9 +12,9 @@ prompts, except where a rule BLOCKs the call and asks for a form it can check.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
 "Three decisions" says which findings block instead.
 
-(Enforcement blocks some inline forms and code read from stdin, and asks for a
-.tmp/ file instead, which can be read and checked;
-`enforce.detect_inline_script` says which inline forms. The rest are judged.)
+(Enforcement blocks code given on the command line or read from stdin, and asks
+for a .tmp/ file instead, which can be read and checked;
+`enforce.detect_inline_script` says how inline code is found.)
 
 `ask_ai_about_workflow_script` is the odd one out: it judges a Workflow tool's
 inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
@@ -71,12 +71,11 @@ def get_unsafe_reason():
     return _last_unsafe_reason
 
 
-def _record_unsafe(filename, language, reason):
+def _record_unsafe(filename, reason):
     global _last_unsafe_reason
-    where = f'Script "{filename}"' if filename else f'This inline {language} script'
     detail = f': {reason}' if reason else ''
     _last_unsafe_reason = (
-        f'safe-compounds: {where} was judged unsafe to auto-run{detail}, so the normal '
+        f'safe-compounds: Script "{filename}" was judged unsafe to auto-run{detail}, so the normal '
         'permission flow decides it. If the user declines it, rewrite it so it only reads '
         'files, writes within the project directory or .tmp/, and shells out only to trusted '
         'commands.'
@@ -174,7 +173,7 @@ _INTERPRETER_OPTIONS = {
     },
     'node': {
         'no_code': {'--version', '-v', '--help', '-h', '--v8-options'},
-        'inline': {'-e', '--eval', '-p', '--print'},
+        'inline': {'-e', '--eval', '-p', '--print', '-pe'},
         'module': set(),
         'flag': {
             '--check', '-c', '--test', '--watch', '--no-warnings', '--no-deprecation',
@@ -220,14 +219,23 @@ _INTERPRETER_OPTIONS = {
 }
 
 
+# Node options left out of the tables above that read the next word as a value.
+# They only move where node's own options end, and approve nothing.
+_NODE_UNLISTED_VALUED = {
+    '--env-file', '--env-file-if-exists', '--loader', '--experimental-loader', '--conditions', '-C',
+    '--unhandled-rejections', '--inspect-port', '--openssl-config', '--report-dir',
+}
+
+
 def takes_next_word(word, language):
     """True when the interpreter option `word` reads the word after it as its
-    value: a 'valued' option, a node preload, python's
-    `--check-hash-based-pycs`, or a python bundle ending in `-W` or `-X`
-    (`-uX utf8`)."""
+    value: a 'valued' option, a node preload or _NODE_UNLISTED_VALUED option,
+    python's `--check-hash-based-pycs`, or a python bundle ending in `-W` or
+    `-X` (`-uX utf8`)."""
     if language == 'python' and (word == '--check-hash-based-pycs' or re.fullmatch(r'-[^-WX]*[WX]', word)):
         return True
-    return word in _INTERPRETER_OPTIONS[language]['valued'] or (language == 'node' and word in _NODE_PRELOADS)
+    return word in _INTERPRETER_OPTIONS[language]['valued'] or (
+        language == 'node' and word in _NODE_PRELOADS | _NODE_UNLISTED_VALUED)
 
 
 def first_operand_index(args, language):
@@ -235,6 +243,15 @@ def first_operand_index(args, language):
     word that is no option and no option's value, else len(args)."""
     return next((i for i, a in enumerate(args)
                  if not a.startswith('-') and not (i and takes_next_word(args[i - 1], language))), len(args))
+
+
+def node_inline_flag(args):
+    """The option that hands node code on the command line in `args`, the words
+    after `node`, else None. Only node's own options count: what follows the
+    script belongs to the script."""
+    own = args[:first_operand_index(args, 'node')]
+    names = (word.partition('=')[0] for word in own)
+    return next((name for name in names if name in _INTERPRETER_OPTIONS['node']['inline']), None)
 
 
 # pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1),
@@ -1132,11 +1149,6 @@ def _check_segment(seg, command, language):
             # A `$` prompts, as it does for unzip, tar, and zip.
             return '$' not in seg and _runs_installed_module(seg, args) and zipfile_args_ok(args)
         return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
-    if kind == 'inline':
-        verdict, reason = ask_ai_about_script(value, language)
-        if verdict is False:
-            _record_unsafe(None, language, reason)
-        return verdict is True
     if kind == 'file':
         return _check_script_file(value, seg, language)
     if is_unread_script_call(seg):
@@ -1212,5 +1224,5 @@ def _check_script_file(filename, seg, language):
         return False
     verdict, reason = ask_ai_about_script(content, language, command_line=seg)
     if verdict is False:
-        _record_unsafe(filename, language, reason)
+        _record_unsafe(filename, reason)
     return verdict is True

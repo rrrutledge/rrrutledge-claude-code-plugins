@@ -70,6 +70,8 @@ def test_resume_clears_and_follows():
     check("the chain is followed", bg_session.latest_session(A) == C)
     check("an unknown guid is itself", bg_session.latest_session("zzz") == "zzz")
     check("the resolver follows the same chain", bg_session.session_resolver()(A) == C)
+    bg_session.record_pause(A, "x", "C:/repo")
+    check("a close that loses the race to a resume records no pause", A not in bg_session.paused_sessions([]))
     bg_session.record_resume(C, continued_as=C)
     check("a wake in place records no successor", bg_session.latest_session(C) == C)
 
@@ -93,7 +95,7 @@ def test_launch_resumes_the_latest():
         short, receipt = bg_session.ensure_session(cwd=TMP, prompt_file=note, resume=A)
     finally:
         bg_session.run_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account = real
-    resumed = calls[0][calls[0].index("--resume") + 1] if calls else None
+    resumed = next((c[c.index("--resume") + 1] for c in calls if "--resume" in c), None)
     check("resumed the newest guid, not the old one", resumed == B, resumed)
     check("B is no longer paused", B not in bg_session.paused_sessions([]))
     check("the new continuation is followed", bg_session.latest_session(A) == C)

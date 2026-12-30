@@ -1,6 +1,8 @@
 """`ssh` to the user's own computers, the ones `trusted_ssh_hosts` in the config
 names: the remote command gets the decision a session running there would get.
-It is judged in two steps, and an allow or a block from either one settles it:
+The end of an `scp` that sits on one is judged as a `cp` run there
+(program_forms._scp_ok). The remote command, or that `cp`, is judged in two
+steps, and an allow or a block from either one settles it:
 
 1. Here (_judge). The whole hook runs again on the remote command, as a child
    process with the home folder, where ssh starts, as its working folder.
@@ -12,7 +14,7 @@ A call that neither step settles prompts, and so does one whose computer can't
 answer: it can't be reached, or its plugin is missing or older than this one.
 Step 2 is skipped, so the call prompts, when:
 
-- the ssh call isn't the only part of the command that may change a file
+- the ssh or scp call isn't the only part of the command that may change a file
   (note_feeds), since step 2 sees that computer's disk as it is now
 - the AI judged the command, or a script or request in it, unsafe in step 1, since asking again
   could draw a different answer
@@ -48,8 +50,9 @@ A `$` reaches the other computer only as this shell keeps it
 the file named by its full path here.
 
 In step 1 this computer's PATH also stands for the other computer's. So step 1
-passes one call that prompts when run on this computer: a python named by a full
-path in a folder on PATH is judged as `python` (approve._is_path_program_over_ssh).
+passes one call that prompts when run on this computer: a python in a folder on
+PATH, named by its full path or one from the home folder, is judged as `python`
+(approve._is_path_program_over_ssh).
 An exported PATH is checked against PATH here too (shell.is_checked_export), and
 an account's config folder is looked for in the home folder here
 (paths.is_home_config_dir).
@@ -57,6 +60,8 @@ an account's config folder is looked for in the home folder here
 import functools
 import json
 import os
+import posixpath
+import re
 import shlex
 import subprocess
 import sys
@@ -65,11 +70,16 @@ from . import ai, scripts, wrappers
 from .cloud import _program
 from .config import get_config
 from .log import log_debug
-from .paths import local_script_path
+from .paths import is_full_local_path, local_script_path
 from .session_mgr import PLUGIN_DIR
-from .shell import bash_words, split_segments, strip_redirections
+from .shell import bash_words, split_options, split_segments, strip_redirections
 
+_NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
+# `[user@]host`
+_DESTINATION = f'(?:{_NAME}@)?{_NAME}'
 _PYTHONS = ('python', 'python3', 'py')
+# The form that runs a script here on another computer, named by each block that asks for it.
+_PIPE_FORM = '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own'
 _CHILD_TIMEOUT = 50
 # How ship-plugin's ship.py finds python on another computer (its REMOTE_PYTHON).
 _PYTHON_THERE = 'PATH="$HOME/AppData/Local/Python/bin:$PATH"; "$(command -v python || command -v python3)"'
@@ -78,13 +88,55 @@ _ANSWER_THERE = '.claude/plugins/marketplaces/rrrutledge-claude-code-plugins/plu
 
 # The files the command's ssh calls are fed, or None when a feed can't be named.
 _fed_files = None
-# True when the command's one ssh call is all in it that may change a file.
+# True when the command's one ssh or scp call is all in it that may change a file.
 _ssh_alone = False
 
 
-def _runs_ssh(words):
+def _unwrapped(words):
+    """The words of the program a segment runs, a `timeout` around it dropped."""
     runs = wrappers.unwrap(words) if words[0] == 'timeout' else None
-    return _program(runs[0].tokens[0] if runs else words[0]) == 'ssh'
+    return runs[0].tokens if runs else words
+
+
+def _runs(program, words):
+    return _program(_unwrapped(words)[0]) == program
+
+
+def _pipelines(command):
+    """The pipelines of `command` in order, comments and blank parts left out,
+    each a list of the words of its segments, redirections dropped. A segment
+    bash_words can't read is None or empty."""
+    boundaries = []
+    split_segments(command, boundaries=boundaries)
+    starts = [0] + [end for _, end, _ in boundaries]
+    ends = [start for start, _, _ in boundaries] + [len(command)]
+    for start, end in zip(starts, ends):
+        part = command[start:end].strip()
+        if part and not part.startswith('#'):
+            yield [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
+
+
+def is_destination(word):
+    return re.fullmatch(_DESTINATION, word) is not None
+
+
+def split_ssh_args(args):
+    """([(option, value)], [destination, remote command words...]) of `ssh`'s arguments."""
+    return split_options(args, {'-i', '-o', '-p'}, options_first=True)
+
+
+def scp_remote_path(word):
+    """The path that `[user@]host:path` names on one of your own computers,
+    relative to the home folder there or absolute as `C:/...`, '' for the home
+    folder itself; None for any other word. A path with a leading `/` is None:
+    Git Bash reads `/c/x` as `C:/x` and a Windows scp server may not, so the
+    path judged could differ from the one written."""
+    host, colon, path = word.partition(':')
+    if not colon or not is_destination(host) or not is_own(host):
+        return None
+    path = path.removeprefix('~/')
+    ok = re.fullmatch(r'(?:[A-Za-z]:/)?(?!/)[A-Za-z0-9._/-]*', path) and not scripts.has_parent_part(path)
+    return path if ok else None
 
 
 def note_feeds(command):
@@ -93,30 +145,27 @@ def note_feeds(command):
     alone is piped into ssh, or into `timeout` running it, and every other
     part of the command is a `sleep` or a read (approve._writes_no_file) in
     plain words: neither changes folder nor opens a compound construct, which
-    would hide a feed. The same reading tells whether an ssh call is the only
-    part that may change a file on any computer (_ssh_alone)."""
+    would hide a feed. An scp may rewrite a file fed after it, so no feed has a
+    name beside one. The same reading tells whether an ssh or scp call is the
+    only part that may change a file on any computer (_ssh_alone)."""
     from .approve import _writes_no_file
     global _fed_files, _ssh_alone
     _fed_files, _ssh_alone = None, False
-    boundaries, files, ssh_calls = [], set(), 0
-    split_segments(command, boundaries=boundaries)
-    starts = [0] + [end for _, end, _ in boundaries]
-    ends = [start for start, _, _ in boundaries] + [len(command)]
-    for start, end in zip(starts, ends):
-        if command[start:end].strip().startswith('#') or not command[start:end].strip():
-            continue
-        pipeline = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
-        if not all(words and (words[0] == 'sleep' or _writes_no_file(words) or _runs_ssh(words)) for words in pipeline):
+    files, ssh_calls, scp_calls = set(), 0, 0
+    for pipeline in _pipelines(command):
+        if not all(words and (words[0] == 'sleep' or _writes_no_file(words) or _runs('ssh', words) or _runs('scp', words))
+                   for words in pipeline):
             return
-        ssh_calls += sum(map(_runs_ssh, pipeline))
+        ssh_calls += sum(_runs('ssh', words) for words in pipeline)
+        scp_calls += sum(_runs('scp', words) for words in pipeline)
         for position, words in enumerate(pipeline):
-            if position and _runs_ssh(words):
+            if position and _runs('ssh', words):
                 source = pipeline[0]
                 if position > 1 or len(source) != 2 or source[0] != 'cat' or source[1].startswith('-'):
                     return
                 files.add(local_script_path(source[1]))
-    _fed_files = None if None in files else files
-    _ssh_alone = ssh_calls == 1
+    _fed_files = None if scp_calls or None in files else files
+    _ssh_alone = ssh_calls + scp_calls == 1
 
 
 def is_own(destination):
@@ -125,10 +174,10 @@ def is_own(destination):
 
 
 def is_remote_command_ok(remote, connection):
-    """True when `remote`, the command an ssh call sends to one of the user's own
-    computers, is approved in either step the module docstring gives.
-    `connection` holds the call's ssh options and then its host. A block is
-    recorded for hook.py to deny with."""
+    """True when `remote`, a command run on one of the user's own computers, is
+    approved in either step the module docstring gives.
+    `connection` holds the ssh options that reach that computer and then its
+    host. A block is recorded for hook.py to deny with."""
     calls = _as_local_calls(remote)
     if calls is None:
         return False
@@ -138,13 +187,63 @@ def is_remote_command_ok(remote, connection):
             (decision, reason), where = _ask(connection, remote), 'there'
         if decision == 'deny':
             scripts.record_block_reason(
-                f'BLOCKED: ssh to your own computer is judged like the same command run {where}, and `{command[:200]}` '
-                f'is blocked {where}: {reason} To run code there, including a script the reason above asks you to write, '
-                'put it in a .tmp/<name>.py file and pipe it in: '
-                '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own.')
+                f'BLOCKED: ssh to your own computer is judged like the same command run {where}, and scp like the same '
+                f'copy made with cp {where}, and `{command[:200]}` is blocked {where}: {reason} To run code there, including a script the reason above asks you to write, '
+                f'put it in a .tmp/<name>.py file and pipe it in: {_PIPE_FORM}.')
         if decision != 'allow':
             return False
     return True
+
+
+def _home_path(path):
+    """`path` on another computer, relative to its home folder where it is
+    written under it, so two spellings of one file compare equal."""
+    path = path.replace('\\', '/')
+    home = os.path.expanduser('~').replace('\\', '/') + '/'
+    for prefix in ('~/', '$HOME/', '${HOME}/', home, './'):
+        path = path.removeprefix(prefix)
+    return path
+
+
+def find_copied_run_block(command, refused):
+    """A message naming the form to use when `command` writes a file on one of
+    your own computers, with `tee` or `scp`, and later runs that file there
+    with python in an ssh call the hook refuses, else None. `refused` gives the
+    segments the hook refuses, and is asked only when a copy is run. A copy and
+    a run in two calls aren't matched."""
+    from .program_forms import writer_outputs  # late: program_forms imports this module
+    copied = set()
+    for words in (words for pipeline in _pipelines(command) for words in pipeline if words):
+        words = _unwrapped(words)
+        if _program(words[0]) == 'scp':
+            host, path = words[-1].partition(':')[0], scp_remote_path(words[-1])
+            if path is not None:
+                # The destination is the file itself, or a folder that takes each source's name.
+                names = [os.path.basename(word.rpartition(':')[2].replace('\\', '/')) for word in words[1:-1]]
+                copied |= {(host.rpartition('@')[2], _home_path(written))
+                           for written in (path, *(posixpath.join(path, name) for name in names))}
+        elif _program(words[0]) == 'ssh':
+            operands = split_ssh_args(words[1:])[1]
+            if len(operands) < 2 or not is_own(operands[0]):
+                continue
+            host = operands[0].rpartition('@')[2]
+            for run in (run for pipeline in _pipelines(' '.join(operands[1:])) for run in pipeline if run):
+                run = _unwrapped(run)
+                program = _program(run[0])
+                if program == 'tee':
+                    copied |= {(host, _home_path(word)) for word in writer_outputs('tee', run[1:])[1]}
+                elif program in _PYTHONS:
+                    kind, script = scripts.classify_interpreter_call(shlex.join(run), program)
+                    if (kind == 'file' and (host, _home_path(script)) in copied
+                            and words in [_unwrapped(found) for segment in refused() or ()
+                                          for stages in _pipelines(segment) for found in stages if found]):
+                        return (
+                            f'BLOCKED: this command writes `{script}` on {host} and runs it there, in a call that was '
+                            f'about to prompt the user. Pipe the script in instead, which is judged from '
+                            f'the file here: {_PIPE_FORM}. If the script has to be a file there (it imports a file '
+                            'beside it, reads `__file__`, or stays installed), copy it in one call and run it in '
+                            'the next.')
+    return None
 
 
 def _as_local_calls(remote):
@@ -168,8 +267,11 @@ def _as_local_calls(remote):
 def _python_name(program):
     """The bare name that runs `program` here, when it is a full path to a
     python this computer has too; else `program`, which the hook judges as any
-    program given by a path."""
+    program given by a path. A relative path stays as written: it starts from
+    the home folder there, not from this session's folder."""
     from .enforce import detect_full_path_program
+    if not is_full_local_path(program):
+        return program
     found = detect_full_path_program(f'{shlex.quote(program)} --version')
     return found[1] if found else program
 

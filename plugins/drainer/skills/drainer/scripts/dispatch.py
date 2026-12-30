@@ -634,32 +634,28 @@ class DispatchPass:
         again, is tried again next pass."""
         iid = it["_id"]
         baseline = launching.wake_baseline(it["session_id"])
-        # Every session with a process, of any kind, so this also sees an interactive resume.
-        running = {a.get("sessionId") for a in self.agents or [] if a.get("pid") and a.get("sessionId")}
-        if {it["session_id"], baseline[0]} & running:
-            # Its session is running again, under its own id or a successor's (resumed by hand while
-            # the orphan listing was down, say), so it is no longer an orphan: resuming it would open
-            # a second process on the same transcript.
+        if launching.resumed_since(it, baseline, self.agents):  # by hand while the orphan listing was down, say
             pending.remove(self.runtime_dir, it["_source"], iid)
-            print(f"{iid}: its session is running again; dropped from the pending list without a resume.")
+            print(f"{iid}: its session was resumed since it was listed; dropped from the pending list without a resume.")
             return False
+
+        def resume(job):
+            # A note is written as its session launches, once every launch of the pass is decided, so it lists them all.
+            return launching.resume_orphan(self.runtime_dir, it, self.peers_for(None), self.mode_note, self.repo)
 
         def finish(short_id, tally):
             if not short_id:
                 tally["failed"] += 1
                 return
             tally["launched"] += 1
-            try:  # the note goes out from a later pass, once the session is reachable
-                launching.owe_wake_note(self.runtime_dir, short_id, it, self.peers_for(None), baseline, self.mode_note)
-            except Exception as e:  # the session is awake either way, so it is still recorded seen below
-                print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
-            self.recorded(it, "needs-you")
+            # The note goes out from a later pass, once the session is reachable.
+            launching.record_resumed(self.runtime_dir, short_id, it, self.peers_for(None), baseline, self.mode_note)
             self.claim(corr)
             tally["dispatched"] += 1
 
         self.launches.append(launch_holds.Launch(
             launch_holds.Hold([iid], [corr] if corr else [], slot="needs"),
-            lambda job: launching.spawn_resume(it["session_id"], it["cwd"], self.repo), finish))
+            resume, finish))
         return True
 
     def plan_worker(self, it, batch, provider, key, corr, json_file, claims_conv, at):

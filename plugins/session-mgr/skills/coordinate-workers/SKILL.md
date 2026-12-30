@@ -16,12 +16,12 @@ Anything meant for the other session goes in a result file.
 
 ## The loop
 
-1. **Make the job folder** in the main checkout, never inside a worktree (a worktree's `.tmp/` is deleted when its session is removed): `<main checkout>/.tmp/results/<job>/`.
+1. **Make the job folder** in the main checkout, never inside a worktree (closing a session can delete its worktree, `.tmp/` included; the `session-mgr:close` skill says when): `<main checkout>/.tmp/results/<job>/`.
    Write `job.json` in it:
    ```json
    {"job": "<job>", "card_id": "<Trello card id, or empty>", "resume_command": "<see step 2>", "sealed": false, "workers": []}
    ```
-2. **Capture your own resume command** with `schedule-resume.py` (see `resume-sessions/resume-on-completion.md`, step 1), and put the printed line in `resume_command`.
+2. **Capture your own resume command** with `schedule-resume.py --note-file "<job folder>/resume-note.md" --done-title "<the job's workers>" --workers` (`resume-sessions/resume-on-completion.md`, step 1, has its path), and put the printed line in `resume_command`.
 3. **Launch each worker**, one at a time, with its own brief:
    ```
    python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --title "<worker title>" --cwd "<repo dir>" --brief "<brief file>" --model <model> --worker-of "<job folder>"
@@ -69,8 +69,7 @@ Git carries code changes: a worker that changes a repo opens its PR as usual and
 
 ## When a worker hangs or dies
 
-A worker that never writes its result never resumes you.
-Pad the job card's Start date past the longest expected worker run (the `trello` skill's guard pattern), so the card surfaces through the drainer and catches the stall.
+When every worker has ended or gone silent and none resumed you, the drainer wakes you with a note saying so (`resume-on-completion.md`, "When the other session never runs the command").
 `job.json` lists the workers, and the ones without a result file are the ones that never reported.
 
 ## Why a worker, not a subagent
