@@ -486,6 +486,87 @@ dispatch(cfg)
 check("and dropped once its source leaves the config", (len(opens()), holds()), (1, {}))
 prov["sheet"] = loaded
 
+print("\nan item on a named account")
+real_named, real_states, real_serve = there.named_account, there.headless.account_states, there.headless.can_serve
+states = {"here": True, "there": True}  # whether the account can take work on each computer
+registered = {"there": True}
+
+
+def can_serve(account, rt):
+    return states["here" if rt == laptop.rt else "there"]
+
+
+for poller in (here, there):
+    poller.headless.can_serve = can_serve
+real_dir, here.launching.account_dir = here.launching.account_dir, lambda it: None
+here.dispatch.named_account = here.remote_workers.named_account = lambda it: it.get("account")
+there.named_account = lambda it: it.get("account") if registered["there"] else None
+there.headless.account_states = lambda rt: (["acme"], {}) if registered["there"] and states["there"] else (
+    [], {"acme": "auth"} if registered["there"] else {})
+
+
+def acme(iid, **fields):
+    return item(iid, account="acme", **fields)
+
+
+dispatch(setup([acme("a")], full=True))
+check("opens there when its account can take work there", (where(), left()), (([], ["a"]), []))
+states["there"] = False
+dispatch(setup([acme("a"), item("b")], full=True))
+check("waits when the account is stopped there, while other work goes", (where(), left()), (([], ["b"]), ["a"]))
+registered["there"] = False
+dispatch(setup([acme("a")], full=True))
+check("  or isn't registered there", (where(), left()), (([], []), ["a"]))
+registered["there"], states["there"], states["here"] = True, True, False
+dispatch(setup([acme("a")]))
+check("goes there when its account is stopped here, with room on both", (where(), left()), (([], ["a"]), []))
+dispatch(setup([acme("a")], skip=["sheet"]), now=True)
+check("and waits when no computer can take it, --now included", (where(), left()), (([], []), ["a"]))
+load_full = setup([acme("a")])
+load.update(cpu=95)
+dispatch(load_full, now=True)
+check("--now never opens it here while its account is stopped here", (where(), left()), (([], []), ["a"]))
+capped = setup([acme("a")])
+capped["max_launches"] = 1
+dispatch(capped)
+check("nor does a run capped by --max-launches", (where(), left()), (([], []), ["a"]))
+dispatch(setup([acme("a", needsThisComputer=True)]))
+check("a crashed session on it waits for this computer", (where(), left()), (([], []), ["a"]))
+states["here"] = True
+
+cfg = setup([acme("a", key="k")], full=True)
+dispatch(cfg)
+states["there"] = False
+pending.put(laptop.rt, acme("b", key="k"))
+dispatch(cfg)
+check("a follow-up waits while the account is stopped on its worker's computer", (where(), left()), (([], ["a"]), ["b"]))
+states["there"] = True
+dispatch(cfg)
+check("  and goes to that worker after", (other.ids(), left()), (["a", "b"], []))
+
+# The status listed the account, and by the launch it can't take work.
+states["there"] = False
+there.headless.account_states = lambda rt: (["acme"], {})
+cfg = setup([acme("a")], full=True)
+line = dispatch(cfg)
+check("a launch that finds it stopped starts nothing", (where(), left(), holds()), (([], []), ["a"], {}))
+check("  the log says why", "the acme account isn't registered here" in line, True)
+pending.put(laptop.rt, item("b"))
+there.headless.account_states = lambda rt: ([], {"acme": "auth"})
+dispatch(cfg)
+check("  and that computer still takes other work", (where(), left()), (([], ["b"]), ["a"]))
+states["there"], registered["there"] = True, False
+there.headless.account_states = lambda rt: (["acme"], {})
+dispatch(setup([acme("a")], full=True))
+check("nor does one for a name no longer registered there", (where(), left()), (([], []), ["a"]))
+here.dispatch.named_account = here.remote_workers.named_account = lambda it: None
+dispatch(setup([acme("a")], full=True))
+check("a name nobody registered goes there as general work", (where(), left()), (([], ["a"]), []))
+here.launching.account_dir = real_dir
+here.dispatch.named_account = here.remote_workers.named_account = there.named_account = real_named
+for poller in (here, there):
+    poller.headless.can_serve, poller.headless.account_states = real_serve, real_states
+
 print("\none launch id opens one worker")
 request = {"launch": "L1", "runtime_dir": laptop.rt, "items": [item("z")], "model": "sonnet", "files": {},
            "acks": {"sheet|z": {"status": "sent"}}, "spawn": {"peers": [], "title": "Z", "mode_note": ""}}

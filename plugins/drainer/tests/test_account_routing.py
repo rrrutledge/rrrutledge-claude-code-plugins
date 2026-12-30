@@ -207,19 +207,6 @@ dispatch(item("acme-1", "acme-mail"))
 check("with no account registered, everything is general and nothing is asked", (went(), asks), ({"acme-1": None}, []))
 register(acme=ACME)
 
-reachable = {"asked": datetime.now(timezone.utc).isoformat(), "status": {
-    "agents": [], "cpu": 1, "free_physical_gb": 64, "free_commit_gb": 64, "stuck": 0}}
-real = poller.remote_workers.refresh_computers, poller.computers.load_all, poller.computers.ask
-poller.remote_workers.refresh_computers = lambda cfg, merged=True, log=None: {"PC"} if cfg.get("computers") else set()
-poller.computers.load_all = lambda rt: {"PC": reachable}
-sent = []
-poller.computers.ask = lambda computer, flags, request=None, timeout=0: sent.append(request["items"][0]["_id"])
-dispatch(item("acme-1", "acme-mail"), item("own-1", "mail"), room=False,
-         computers={"PC": {"host": "h", "python": "p", "repo": "r", "skip_sources": []}})
-poller.remote_workers.refresh_computers, poller.computers.load_all, poller.computers.ask = real
-check("with this computer full, its items wait here while another item goes to the second computer",
-      (sent, went(), "acme-1" in left()), (["own-1"], {}, True))
-
 print("\nwhile the account is out of usage")
 until = datetime.now(timezone.utc) + timedelta(hours=2)
 answer[0] = headless.UsageLimitReached("limit hit, resets 5pm", usage_limit.USAGE_LIMIT, until)
@@ -229,6 +216,7 @@ check("the summary line counts them", "1 on a named account that can't serve" in
 line = dispatch(fresh=False)
 check("the next pass holds them without asking again", (went(), left(), asks), ({}, ["acme-1"], []))
 check("  and still says why nothing opened", "1 on a named account that can't serve" in line, True)
+check("what another computer is told", headless.account_states(rt)[0], [])
 check("the background account's calls go on", headless.UsageBreaker(rt).check(datetime.now(timezone.utc)), None)
 check("the digest names the account and the reason",
       [part in digest.stopped_accounts(rt) for part in ("acme: usage-limit", "limit hit, resets 5pm")], [True, True])
@@ -243,6 +231,12 @@ headless._checked.clear()
 dispatch(fresh=False)
 check("after the reset one check lets them go", (went(), left(), asks), ({"acme-1": "acme"}, [], [ACME]))
 check("  and the digest has nothing to say", digest.stopped_accounts(rt), "")
+check("  and another computer is told it can take work", headless.account_states(rt), (["acme"], {}))
+digest.computers.save(rt, "PC", asked=datetime.now(timezone.utc).isoformat(),
+                      status={"stopped_accounts": {"acme": "auth, sign in"}})
+check("the digest names an account stopped on another computer", digest.stopped_accounts(rt).strip(), "acme on PC: auth, sign in")
+digest.computers.save(rt, "PC", asked="2000-01-01T00:00:00+00:00")
+check("  and drops it once that computer is out of reach", digest.stopped_accounts(rt), "")
 answer[0] = headless.Unavailable("timed out")
 dispatch(item("acme-1", "acme-mail"))
 check("a check that fails any other way holds nothing", went(), {"acme-1": "acme"})

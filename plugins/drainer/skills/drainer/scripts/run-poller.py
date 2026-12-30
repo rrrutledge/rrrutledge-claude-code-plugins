@@ -75,7 +75,7 @@ SKILL_DIR = os.path.dirname(SCRIPT_DIR)
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (ProviderError, ListingSkipped, ProviderBase, HANDED,  # noqa: E402
-                           write_json_atomic, remove_older_than,
+                           named_account, write_json_atomic, remove_older_than,
                            load_providers as base_load_providers, _load_session_mgr, modes as session_modes)  # typed provider failure + self-addressed predicate + shared adapter loader + session-mgr's launcher and session modes
 import drainer_config  # noqa: E402  (the shipped providers folder)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
@@ -162,7 +162,9 @@ def own_status(runtime_dir):
     computers.add_reading(runtime_dir)
     if agents is None:
         return None
+    serving, stopped = headless.account_states(runtime_dir)
     return {"at": datetime.now(timezone.utc).isoformat(), "runtime_dir": runtime_dir, "agents": agents,
+            "accounts": serving, "stopped_accounts": stopped,
             "conversations": sessions.open_conversations(runtime_dir, agents),
             "items": list(sessions.worker_items(runtime_dir, sessions.live_session_ids(agents))),
             "queue": json.loads(sessions.seen_state("queue-list", runtime_dir).stdout), **load}
@@ -180,7 +182,8 @@ def _saved_result(runtime_dir, launch_id):
 def open_here(request, cfg, repo, config_repo):
     """Open the worker another computer's poller asked for, once per launch id, and return the answer:
     `result` ("launched", "handed" or "failed"), the `session`'s id, and a fresh `status`. A request sent again
-    waits for the first to finish and gets its answer."""
+    waits for the first to finish and gets its answer. A launch that failed because its account can't take work
+    here has `account_stopped`."""
     runtime_dir = cfg["runtime_dir"]
     result_file = remote_workers.open_file(runtime_dir, request["launch"], "result")
     remove_older_than(os.path.join(glob.escape(os.path.dirname(result_file)), "*.json"), 60 * 24 * 3600)
@@ -207,7 +210,10 @@ def open_here(request, cfg, repo, config_repo):
         if "result" not in done:
             # A receipt already there is from a try that ended before it saved its result.
             spawned, error = left_by(done["began"]), None
-            if not spawned:
+            if not spawned and (account := request.get("account")) and not _serves_here(account, runtime_dir):
+                error = f"the {account} account isn't registered here, is out of usage, or is signed out"
+                done["account_stopped"] = True
+            elif not spawned:
                 try:
                     spawned = _spawn_requested(request, cfg, repo, config_repo)
                 except Exception as e:
@@ -220,6 +226,15 @@ def open_here(request, cfg, repo, config_repo):
     finally:
         lock.release()
     return {**done, "status": own_status(runtime_dir)}
+
+
+def _serves_here(account, runtime_dir):
+    """Whether another computer's item on `account` can run here. A name nobody registered here can't: session-mgr
+    would run it on the general account."""
+    try:
+        return named_account({"account": account}) is not None and headless.can_serve(account, runtime_dir)
+    except ValueError:  # a mistake in the names file, which the status reports
+        return False
 
 
 def _spawn_requested(request, cfg, repo, config_repo):
