@@ -1,6 +1,6 @@
 """Tests for workers on another computer (engine/poller-core.md, "Workers on another computer"): where a new
 worker opens, a launch whose answer is lost, a connection the other computer's SSH server turns away, a follow-up to a worker there, the views that cover both computers,
-the crashed-session pass, a computer that goes silent or leaves the config, and each computer's plugin updates.
+the sessions that crashed there, a computer that goes silent or leaves the config, and each computer's plugin updates.
 
 The other computer is a second copy of the poller with its own runtime folder, asked through a stand-in for SSH.
 Run directly:
@@ -147,7 +147,8 @@ def seen_state(cmd, rt, *args):
 
 
 here.sessions.seen_state = seen_state
-provider_base.load_seen = lambda rt, source: dict(seen)
+real_load_seen = provider_base.load_seen
+provider_base.load_seen = lambda rt, source: dict(seen) if rt == laptop.rt else real_load_seen(rt, source)
 
 QUIET = {"cpu": 10, "free_physical_gb": 16, "free_commit_gb": 16}
 load, laptop_load = dict(QUIET), dict(QUIET)  # the other computer's, and this one's
@@ -155,7 +156,8 @@ computers.load = lambda rt: dict(laptop_load)
 measured_afresh = []
 computers.measure_afresh = measured_afresh.append
 
-asked = []
+asked, resumed = [], []  # each request's flags, and each session a resume was tried on there
+unresumable = set()  # crashed sessions there that a resume fails on
 link = {"up": True, "lose": set(), "drop": set()}  # `lose`: the flag runs there and its answer is lost; `drop`: it never runs
 there._desktop = lambda: None
 there.read_config = lambda repo, runtime_root=None: {"runtime_dir": other.rt, "local_dir": other.rt, "providers": []}
@@ -650,49 +652,231 @@ check("its unanswered launch is dropped, and the item waits here", (holds(), lef
 print("\ncrashed sessions there")
 
 
-def crashed(cfg):
-    asked.clear()
-    here.dispatch.resume_crashed_there(cfg, here.sessions.all_agents(laptop.rt))
-    return asked
+RECENT = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+OLD = (datetime.now(timezone.utc) - timedelta(days=9)).isoformat()
 
 
-def limit(n):
-    return [["--once", "--source", "orphan-sessions", "--max-launches", str(n)]]
+def crash(*ids, ended=RECENT, **fields):
+    """Put crashed sessions on the other computer's pending list."""
+    for iid in ids:
+        pending.put(other.rt, {"_id": iid, "_source": "orphan-sessions", "_bucket": "needs-you", "session_id": f"guid-{iid}",
+                               "cwd": HERE, "received": ended, "needsThisComputer": True, **fields})
+
+
+def crash_setup(entries=(), ids=("c1", "c2"), **kw):
+    cfg = setup(entries, **kw)
+    cfg["providers"].append("orphan-sessions")
+    unresumable.clear()
+    resumed.clear()
+    crash(*ids)
+    return cfg
+
+
+def resume_there(session_id, cwd, repo, note_file=None):
+    time.sleep(other.delay)
+    prompted[session_id[5:]] = note_file
+    resumed.append(session_id[5:])
+    if session_id[5:] in unresumable:
+        return None
+    other.session(session_id, status="busy")
+    return session_id[5:]
+
+
+prompted = {}
+there.launching.spawn_resume = resume_there
+there.launching.wake_baseline = lambda session_id: (session_id, 0)
+
+
+def still_crashed():
+    return sorted(e["_id"] for e in pending.load_all(other.rt))
 
 
 cfg = setup(full=True)
 other.session("s1")
 dispatch(cfg)
-check("nothing pending still reads its status", asked, [["--status"]])
+check("nothing pending or crashed: only its status is read", asked, [["--status"]])
 check("which has it update its plugins", updates[-1], other.rt)
 logged = []
 dispatch(cfg, log=logged.append)
 check("and its update errors are logged here", f"plugin update on {PC}: ERR: offline" in logged, True)
-check("with room, one", crashed(cfg), limit(1))
-skipped, cfg["computers"][PC]["skip_sources"] = cfg["computers"][PC]["skip_sources"], ["orphan-sessions"]
-check("with orphan-sessions skipped there, none", crashed(cfg), limit(0))
-cfg["computers"][PC]["skip_sources"] = skipped
-real_modes, here.opening.modes_on = here.opening.modes_on, lambda: ["focus"]
-check("with a mode on, none, though it still runs", crashed(cfg), limit(0))
-here.opening.modes_on = real_modes
-cfg["target_reviewable"] = 1
-check("with enough waiting for Russell, none", crashed(cfg), limit(0))
-cfg["target_reviewable"] = 5
+
+cfg = crash_setup()
+line = dispatch(cfg)
+check("with nothing pending here, both resume there", (sorted(resumed), still_crashed(), where()), (["c1", "c2"], [], ([], [])))
+check("which the summary line counts", ("launched 2 worker(s)" in line, "2 launched and 0 held for another" in line), (True, True))
+check("they are recorded there and not here, and nothing stays in flight",
+      (sorted(real_load_seen(other.rt, "orphan-sessions")), seen, holds()), (["c1", "c2"], {}, {}))
+owed = there.launching.load_wake_notes_owed(other.rt)
+with open(owed["c1"]["note_file"], encoding="utf-8") as f:
+    note = f.read()
+check("each is owed its wake note, which says where it runs",
+      (sorted(owed), f"does not run on {os.environ['COMPUTERNAME']}" in note), (["c1", "c2"], True))
+crash("c1")
+dispatch(cfg)
+check("one resumed already isn't asked for again, though an overlapping listing put it back", len(resumed), 2)
+
+cfg = crash_setup(ids=("c1",), )
+crash("waits", waiting=True)
+dispatch(cfg)
+check("one waiting on Russell resumes with no note", (sorted(resumed), sorted(there.launching.load_wake_notes_owed(other.rt))),
+      (["c1", "waits"], ["c1"]))
+
+real_paused, there.launching.bg_session.paused_record = there.launching.bg_session.paused_record, lambda sid: sid == "guid-c1"
+cfg = crash_setup(ids=())
+crash("c1", "c2", noAnswerFrom=["the peer"])
+dispatch(cfg)
+there.launching.bg_session.paused_record = real_paused
+check("one whose wait got no answer resumes with its note, and is owed none; one resumed since just leaves the list",
+      (resumed, os.path.basename(prompted["c1"] or ""), there.launching.load_wake_notes_owed(other.rt), still_crashed()),
+      (["c1"], "wake-guid.md", {}, []))
+
+cfg = crash_setup()
+other.session("guid-c1")
+dispatch(cfg)
+check("one that is running again is left as it is, and leaves the list", (resumed, still_crashed()), (["c2"], []))
+cfg = crash_setup()
+real_agents, there.sessions.all_agents = there.sessions.all_agents, lambda rt: None
+got = there.open_here({"launch": "scan", "items": [{"_id": "c1", "_source": "orphan-sessions", "session_id": "guid-c1"}], "spawn": {}},
+                      {"runtime_dir": other.rt}, "R", "R")
+there.sessions.all_agents = real_agents
+check("while its sessions can't be listed, nothing resumes there, for any of them", (got["result"], got["itemOnly"], resumed), ("failed", False, []))
+cfg = crash_setup(ids=())
+crash("c1", account="work")
+real_names, provider_base.account_names = provider_base.account_names, lambda: {"work": "D"}
+there.headless.account_names = provider_base.account_names
+real_serve, there.headless.can_serve = there.headless.can_serve, lambda account, rt: rt != other.rt
+measured_afresh.clear()
+dispatch(cfg)
+check("nor on an account that is stopped there", (resumed, still_crashed(), other.rt in measured_afresh), ([], ["c1"], False))
+pending.put(laptop.rt, item("a"))
+laptop_load["cpu"], load["cpu"] = 95, 55
+dispatch(cfg)
+check("which leaves that computer open to other work", where(), ([], ["a"]))
+real_stopped, there.headless.known_stopped = there.headless.known_stopped, lambda account, rt: True
+check("and once that is known, it isn't listed", there.own_status(other.rt)["crashed"], [])
+there.headless.known_stopped = real_stopped
+cfg = crash_setup(ids=())
+crash("c1", account="work")
+there.headless.can_serve = lambda account, rt: rt == other.rt
+dispatch(cfg)
+check("an account stopped here says nothing of one there", resumed, ["c1"])
+provider_base.account_names, there.headless.can_serve = real_names, real_serve
+there.headless.account_names = real_names
+
+cfg = crash_setup([item("a"), item("b")], full=True)
+load["cpu"] = 49
+dispatch(cfg)
+check("they take that computer's openings ahead of new work", (len(resumed), where(), left()), (2, ([], []), ["a", "b"]))
+cfg = crash_setup([item("a")], ids=("c1", "c2", "c3"), full=True)
+load["cpu"] = 49
+dispatch(cfg)
+check("as many as fit there", (len(resumed), len(still_crashed())), (2, 1))
+cfg = crash_setup([item("a")], target=2)
+dispatch(cfg)
+check("and as many as may wait for Russell, ahead of new work here", (len(resumed), left()), (2, ["a"]))
+cfg = crash_setup([item("a")], target=3)
+dispatch(cfg)
+check("new work takes what is left", (len(resumed), where()), (2, (["a"], [])))
+cfg = crash_setup([item("a")], ids=())
+crash("old", ended=OLD)
+load["cpu"] = 55
+laptop_load["cpu"] = 95
+dispatch(cfg)
+check("one that crashed over a week ago goes behind new work", (resumed, where()), ([], ([], ["a"])))
+cfg = crash_setup(ids=())
+crash("old", ended=OLD)
+dispatch(cfg)
+check("and resumes once there is none", (resumed, still_crashed()), (["old"], []))
+cfg = crash_setup([item("a")])
 load["cpu"] = 90
 dispatch(cfg)
-check("with no room there, none", crashed(cfg), limit(0))
-load["cpu"] = 10
+check("with no room there they wait, and new work still opens here", (resumed, laptop.ids(), len(still_crashed())), ([], ["a"], 2))
+
+for name, change in (
+        ("with orphan-sessions skipped there", lambda: cfg["computers"][PC].update(skip_sources=["orphan-sessions"])),
+        ("with orphan-sessions turned off here", lambda: cfg["providers"].remove("orphan-sessions")),
+        ("with enough waiting for Russell", lambda: cfg.update(target_reviewable=0)),
+        ("just after a launch failed there", lambda: computers.save(laptop.rt, PC, failed=datetime.now(timezone.utc).isoformat())),
+        ("while it can't be reached", lambda: link.update(up=False)),
+        ("on a --max-launches run", lambda: cfg.update(max_launches=5))):
+    cfg = crash_setup()
+    change()
+    dispatch(cfg)
+    check(f"{name}, none", (resumed, len(still_crashed())), ([], 2))
+cfg = crash_setup()
+dispatch(cfg, channel="C", on_demand=[])
+check("on an on-demand run, none", resumed, [])
+real_modes = here.opening.modes_on
+here.opening.modes_on = lambda: [types.SimpleNamespace(name="focus", title=lambda: "Focus", window=lambda now: None)]
 dispatch(cfg)
-computers.save(laptop.rt, PC, failed=datetime.now(timezone.utc).isoformat())
-check("just after a launch failed there, none", crashed(cfg), limit(0))
-computers.save(laptop.rt, PC, failed=None)
-silent_for(6)
-check("on an old status, none", crashed(cfg), limit(0))
+here.opening.modes_on = real_modes
+check("with a mode on that hasn't judged them, none", resumed, [])
+real_held, there.opening.held_by = there.opening.held_by, lambda it, modes: it["_id"] == "c1"
 dispatch(cfg)
-link["drop"] = {"--open"}
-pending.put(laptop.rt, item("a"))
+there.opening.held_by = real_held
+check("nor one that a mode on there holds", resumed, ["c2"])
+
+cfg = crash_setup([item("a")], full=True)
+unresumable.add("c1")
+load["cpu"] = 49
 dispatch(cfg)
-check("with a launch unfinished there, none", crashed(cfg), limit(0))
+check("one that doesn't come back stays on the list there, and no longer in flight", (still_crashed(), holds()), (["c1"], {}))
+load["cpu"] = 55
+dispatch(cfg)
+check("and that computer gets nothing more for a while", (len(resumed), where()), (2, ([], [])))
+computers.save(laptop.rt, PC, failed=(datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat())
+dispatch(cfg)
+check("and then new work goes ahead of it", (len(resumed), where()), (2, ([], ["a"])))
+cfg = crash_setup([item("a")], full=True, ids=())
+crash("c1", cwd=os.path.join(HERE, "gone"))
+load["cpu"] = 55
+dispatch(cfg)
+dispatch(cfg)
+check("one whose folder is gone isn't tried, and other work opens there", (resumed, where()), ([], ([], ["a"])))
+cfg = crash_setup(ids=("c1",))
+real_record = there.launching.record_resumed
+
+
+def broken_record(*args):
+    raise PermissionError("the list is open")
+
+
+there.launching.record_resumed = broken_record
+line = dispatch(cfg)
+there.launching.record_resumed = real_record
+check("one that resumed counts as resumed though recording it there failed",
+      (resumed, "launched 1 worker(s)" in line), (["c1"], True))
+
+cfg = crash_setup([item("a")], full=True, ids=("c1",))
+link["lose"], load["cpu"] = {"--open"}, 55
+dispatch(cfg)
+link["lose"] = set()
+crash("newer")
+dispatch(cfg)
+check("with its answer lost, it stays in flight and nothing more opens there", (resumed, sorted(holds()), left()), (["c1"], ["c1"], ["a"]))
+backdate(6)
+line = dispatch(cfg)
+check("the same request is answered later, without a second resume, though its source isn't loaded here",
+      (resumed, sorted(holds()), "launched 1 worker(s)" in line), (["c1"], [], True))
+dispatch(cfg)
+check("and one that crashed meanwhile resumes next", resumed, ["c1", "newer"])
+
+cfg = crash_setup([item("a")], target=3)
+other.delay = 1
+real_wait, here.launch_holds.LAUNCH_WAIT = here.launch_holds.LAUNCH_WAIT, 0
+dispatch(cfg, leave_running=True)
+here.launch_holds.LAUNCH_WAIT = real_wait
+check("while slow ones run, both are in flight", sorted(set(holds()) & {"c1", "c2"}), ["c1", "c2"])
+wait([future for _, future in here.launch_holds._IN_FLIGHT])
+other.delay = 0
+dispatch(cfg, leave_running=True)
+check("and a later pass finishes them", (sorted(resumed), still_crashed(), holds()), (["c1", "c2"], [], {}))
+
+cfg = crash_setup()
+asked.clear()
+here.remote_workers.list_crashed(cfg)
+check("a feed cycle has it list its crashed sessions, and resumes none",
+      (asked, resumed), ([["--once", "--source", "orphan-sessions", "--max-launches", "0", "--all-wake-notes"]], []))
 
 cfg = setup([item("a")], full=True)
 del cfg["computers"]

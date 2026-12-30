@@ -155,6 +155,21 @@ def sweep_lock_leftovers(home=None):
 # The rules are in engine/poller-core.md, "Workers on another computer". This computer answers with the functions
 # a local pass uses (answer_request).
 
+def _crashed_here(runtime_dir):
+    """The sessions that crashed here and may resume now: the ones on the pending list, less any a session mode on here
+    holds, any whose account is known to be stopped, and any already recorded seen, since a listing that overlaps a
+    resume can put its session back on the list."""
+    resumed, modes = provider_base.load_seen(runtime_dir, "orphan-sessions"), opening.modes_on()
+
+    def stopped(it):
+        try:
+            return (account := provider_base.named_account(it)) and headless.known_stopped(account, runtime_dir)
+        except ValueError:  # a mistake in the account names file, which holds every item that names an account
+            return True
+    return [it for it in pending.load_all(runtime_dir) if it["_source"] == "orphan-sessions"
+            and it["_id"] not in resumed and not opening.held_by(it, modes) and not stopped(it)]
+
+
 def own_status(runtime_dir):
     """What another computer's poller needs to know about this one, or None when the session scan failed."""
     agents = sessions.all_agents(runtime_dir)
@@ -165,7 +180,8 @@ def own_status(runtime_dir):
     return {"at": datetime.now(timezone.utc).isoformat(), "runtime_dir": runtime_dir, "agents": agents,
             "conversations": sessions.open_conversations(runtime_dir, agents),
             "items": list(sessions.worker_items(runtime_dir, sessions.live_session_ids(agents))),
-            "queue": json.loads(sessions.seen_state("queue-list", runtime_dir).stdout), **load}
+            "queue": json.loads(sessions.seen_state("queue-list", runtime_dir).stdout),
+            "crashed": _crashed_here(runtime_dir), **load}
 
 
 def _saved_result(runtime_dir, launch_id):
@@ -177,10 +193,15 @@ def _saved_result(runtime_dir, launch_id):
         return {}
 
 
+class CannotResume(Exception):
+    """Why one crashed session can't resume, on a computer that can still open others."""
+
+
 def open_here(request, cfg, repo, config_repo):
-    """Open the worker another computer's poller asked for, once per launch id, and return the answer:
-    `result` ("launched", "handed" or "failed"), the `session`'s id, and a fresh `status`. A request sent again
-    waits for the first to finish and gets its answer."""
+    """Open the worker, or resume the crashed session, that another computer's poller asked for, once per launch id,
+    and return the answer: `result` ("launched", "handed" or "failed"), the `session`'s id, a fresh `status`, and
+    `itemOnly` when what failed is that session alone (CannotResume). A request sent again waits for the first to
+    finish and gets its answer."""
     runtime_dir = cfg["runtime_dir"]
     result_file = remote_workers.open_file(runtime_dir, request["launch"], "result")
     remove_older_than(os.path.join(glob.escape(os.path.dirname(result_file)), "*.json"), 60 * 24 * 3600)
@@ -206,16 +227,17 @@ def open_here(request, cfg, repo, config_repo):
             write_json_atomic(result_file, done)
         if "result" not in done:
             # A receipt already there is from a try that ended before it saved its result.
-            spawned, error = left_by(done["began"]), None
+            spawned, error, item_only = left_by(done["began"]), None, False
             if not spawned:
                 try:
                     spawned = _spawn_requested(request, cfg, repo, config_repo)
                 except Exception as e:
                     spawned, error = left_by(done["began"]), f"{type(e).__name__}: {e}"
+                    item_only = isinstance(e, CannotResume)
             done.update(result="handed" if spawned == HANDED else "launched" if spawned else "failed",
-                        session=receipt(done["began"]), error=error)
+                        session=receipt(done["began"]), error=error, itemOnly=item_only)
             write_json_atomic(result_file, done)
-            if done["result"] != "handed":
+            if done["result"] != "handed" and not item_only:  # neither of those started anything
                 computers.measure_afresh(runtime_dir)
     finally:
         lock.release()
@@ -223,8 +245,11 @@ def open_here(request, cfg, repo, config_repo):
 
 
 def _spawn_requested(request, cfg, repo, config_repo):
-    """Write a request's item files and acknowledgement entries here, and run spawn_worker on them."""
+    """Write a request's item files and acknowledgement entries here, and run spawn_worker on them, or resume the
+    crashed session it names."""
     runtime_dir = cfg["runtime_dir"]
+    if request["items"][0]["_source"] == "orphan-sessions":
+        return _resume_requested(request["items"][0], request["spawn"], runtime_dir, repo)
     for name, data in request["files"].items():
         path = os.path.join(runtime_dir, "items", name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -241,6 +266,28 @@ def _spawn_requested(request, cfg, repo, config_repo):
     if spawned == HANDED:  # as DispatchPass.handed stamps the asking computer's copy
         launching.stamp_item_fields(json_file, conversationKey=request["spawn"]["work"])
     return spawned
+
+
+def _resume_requested(it, spawn, runtime_dir, repo):
+    """Resume a session that crashed here. True when it was resumed, by this request or since it was listed."""
+    agents = sessions.all_agents(runtime_dir)
+    if agents is None:
+        raise RuntimeError("the session scan failed, so whether it is running is unknown")
+    baseline = launching.wake_baseline(it["session_id"])
+    if launching.resumed_since(it, baseline, agents):
+        pending.remove(runtime_dir, it["_source"], it["_id"])
+        return True
+    if (account := provider_base.named_account(it)) and not headless.can_serve(account, runtime_dir):
+        raise CannotResume(f"the {account} account is out of usage or signed out")
+    if it["cwd"] and not os.path.isdir(it["cwd"]):
+        raise CannotResume(f"its folder {it['cwd']} is gone")
+    short_id = launching.resume_orphan(runtime_dir, it, spawn["peers"], spawn["mode_note"], repo)
+    if short_id:
+        try:
+            launching.record_resumed(runtime_dir, short_id, it, spawn["peers"], baseline, spawn["mode_note"])
+        except Exception as e:  # the session is awake either way
+            print(f"{it['_id']}: resumed, and recording it failed - {type(e).__name__}: {e}")
+    return bool(short_id)
 
 
 def _desktop():
@@ -317,14 +364,17 @@ def main():
     ap.add_argument("--source", help="with --once: run this source alone, on this computer alone")
     ap.add_argument("--max-launches", type=int, metavar="N",
                     help="with --once: open at most N workers, here, whether or not there is room")
+    ap.add_argument("--all-wake-notes", action="store_true",
+                    help="with --once: send every wake note owed here")
     ap.add_argument("--status", action="store_true", help="answer with this computer's sessions, held items and load")
-    ap.add_argument("--open", nargs="?", const="-", metavar="REQUEST", help="open the worker the request describes")
+    ap.add_argument("--open", nargs="?", const="-", metavar="REQUEST",
+                    help="open the worker, or resume the crashed session, that the request describes")
     ap.add_argument("--stop", action="store_true", help="stop the worker the request names, if its work is done")
     args = ap.parse_args()
     if (args.now or args.resume_me) and not args.channel:
         ap.error("--now and --resume-me apply to an on-demand --channel run")
-    if (args.source or args.max_launches is not None) and not args.once:
-        ap.error("--source and --max-launches apply to a --once run")
+    if (args.source or args.max_launches is not None or args.all_wake_notes) and not args.once:
+        ap.error("--source, --max-launches and --all-wake-notes apply to a --once run")
     asked = args.status or args.open or args.stop
     if asked or args.source:  # an SSH login's output is in the Windows code page, which can't hold every title
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -361,6 +411,8 @@ def main():
         cfg.pop("computers")  # the poller that asked for this run is the one that asks the others
     if args.max_launches is not None:
         cfg["max_launches"] = args.max_launches
+    if args.all_wake_notes:
+        cfg["wake_note_sends"] = float("inf")
 
     health = provider_health.load_health(cfg["runtime_dir"])
 
@@ -396,7 +448,7 @@ def main():
                   f"and stop {finished} finished worker(s).")
         elif cfg.get("computers"):
             # Beside the cycle, since it can take minutes; the process stays until it ends.
-            threading.Thread(target=dispatch.resume_crashed_there, args=(cfg, agents), name="drainer-crashed").start()
+            threading.Thread(target=remote_workers.list_crashed, args=(cfg,), name="drainer-crashed").start()
 
     # --- enumerate ALL providers first, accumulate into one global list ---
     # Each provider's enumerate is isolated: a failure (expired creds, network/API blip) is caught,

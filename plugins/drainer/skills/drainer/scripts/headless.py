@@ -218,6 +218,13 @@ def run_per_item(items, make_brain, call, label, on_unavailable, breaker=None, r
 _checked = {}  # an account's backoff file -> when can_serve last asked the account
 
 
+def known_stopped(account, runtime_dir):
+    """Whether the account registered under `account` refused a call lately and can't serve yet, by the saved refusal
+    alone, so it makes no call."""
+    breaker = UsageBreaker(runtime_dir, account=account, config_dir=account_names()[account])
+    return bool(breaker.check(datetime.now(timezone.utc)))
+
+
 def can_serve(account, runtime_dir):
     """Whether the account registered under `account` can take work now: False while it is out of usage or signed
     out. One tiny call finds that out, at most every ACCOUNT_CHECK_EVERY, and a refusal is saved until the account

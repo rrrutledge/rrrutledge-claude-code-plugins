@@ -134,7 +134,7 @@ Each launch starts its computer's CPU average over, so more open there only afte
 A computer with no CPU reading newer than `READINGS_KEPT`, as after a sleep or a restart, has no room until the average is back.
 A manual `--once`, or a `--channel` run without `--now`, therefore opens workers only when the poller has been running.
 
-These launches go ahead without the test: a `--max-launches` run, whose caller has already tested for room; a `--now` run, whose work someone asked for; a hand-over whose note can't be delivered ("One conversation, one worker" below); and the sessions the poller opens for itself ("Where AI is used", item 6).
+These launches go ahead without the test: a `--max-launches` run, which opens at most the number its caller names; a `--now` run, whose work someone asked for; a hand-over whose note can't be delivered ("One conversation, one worker" below); and the sessions the poller opens for itself ("Where AI is used", item 6).
 
 ## Workers on another computer
 
@@ -143,18 +143,20 @@ One poller decides everything: this one.
 It asks another computer over SSH to run the same drainer code at this computer's plugin versions or newer ones (`scripts/computers.py`, `launch-drainer.py --at-version`), and that computer keeps no schedule of its own.
 
 - **One view of every computer.**
-  Each dispatch pass first asks every computer for its status: its sessions, the conversations and items they hold, its digest queue, its CPU and its free memory.
+  Each dispatch pass first asks every computer for its status: its sessions, the conversations and items they hold, the ones that crashed, its digest queue, its CPU and its free memory.
   The poller saves the answer and adds it to its own scan, so every rule that reads the sessions covers all computers: one worker per conversation, the correspondent hold, reconcile, the duplicate check, and the acknowledgement sweep.
 - **Where a new worker opens**: here when this computer has room, else on another one that has.
-  Another computer takes no item from its `skip_sources`, and none marked `needsThisComputer`: a crashed session, whose history is here, or an item of a registered account ("Which account an item runs on" below).
+  Another computer takes no item from its `skip_sources`, and none marked `needsThisComputer`: a session that crashed here, or an item of a registered account ("Which account an item runs on" below).
 - **A follow-up finds its worker**, on whichever computer that is, and waits while that computer leaves the pass's status request unanswered or is within `REFUSED_FOR` of a failed launch.
-- **A launch on another computer** carries the item's files and its acknowledgement ledger entries, and runs in that computer's signed-in desktop through the same `spawn_worker`.
+- **A launch on another computer** carries the item's files and its acknowledgement ledger entries, and runs in that computer's signed-in desktop: a new worker through the same `spawn_worker`, a crashed session through the same `spawn_resume`.
   Its launch id makes it safe to send twice.
   When the answer is lost, the in-flight record keeps the item held, and later passes send the same request again.
-  A launch that failed there leaves its item pending, and that computer gets nothing more for `REFUSED_FOR`.
+  A launch that failed there leaves its item pending, and that computer gets nothing more for `REFUSED_FOR`, unless what failed was one crashed session alone: its account is stopped, or its folder is gone.
 - **A computer that stops answering** keeps the items it held, so nothing opens twice.
   After `computers.OUT_OF_REACH` its sessions stop counting as waiting, and the digest names it.
-- **Crashed sessions resume in place**: each feed cycle has every computer run its own orphan-sessions pass, which may resume one session (`--max-launches 1`) when a new worker could open there, and none otherwise.
+- **Crashed sessions resume in place**, on the computer that holds their history, once it has room.
+  Each feed cycle has every computer bring its list of them up to date, and its status leaves out the ones a session mode or a stopped account holds there.
+  A dispatch pass adds the listed ones to its own items, so they take the same turn as this computer's crashed sessions (`order_needs` in `dispatch.py`), and each resume is a launch on another computer, by the rules above.
 - **A finished worker over there** ("Close a parked worker whose item already finished") is found here and stopped there, by the same test.
 - **Digest entries queued over there** move to this computer's queue.
 - **Taking a computer out of the block** forgets it, and puts the items it held on the digest queue.
@@ -177,7 +179,8 @@ The feed reads the name when it lists the item, and saves it on the item's recor
 - **A stopped account's items wait**: while a registered account is out of usage or signed out, they stay on the pending list.
   A pass with such an item asks the account for one tiny call, at most every `ACCOUNT_CHECK_EVERY`, and a refusal is kept in `<account folder>-background-backoff.json` until the account can serve again (`can_serve` in `scripts/headless.py`).
   The digest names an account that is stopped.
-- **Named-account items open here**, on the computer where the account is registered.
+- **New named-account work opens here**, on the computer where the account is registered.
+  A crashed session resumes on the computer that holds its history ("Workers on another computer").
 - **Other calls ignore an item's account:** triage, the screen, and session-mode calls run on the background account, and the one digest and one acknowledgement review cover every account's items.
 
 ## While a session mode is on

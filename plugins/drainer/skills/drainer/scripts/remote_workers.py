@@ -98,6 +98,26 @@ def refresh_computers(cfg, merged=True, log=print):
     return reached
 
 
+def list_crashed(cfg):
+    """Have each other computer bring its list of crashed sessions up to date, for its next status. The run also
+    keeps idle sessions there alive and sends the wake notes owed there: all of them, since this is the only run that
+    sends them there, and it comes minutes apart."""
+    for computer in cfg["computers"].values():
+        computers.ask(computer, ["--once", "--source", "orphan-sessions", "--max-launches", 0, "--all-wake-notes"])
+
+
+def crashed(cfg, reached):
+    """The crashed sessions on the computers in `reached`, by their saved status, each marked with its `_home`, the
+    computer it crashed on and the only one that can resume it."""
+    others = cfg.get("computers")
+    if not others or "orphan-sessions" not in cfg["providers"]:
+        return []
+    records = computers.load_all(cfg["runtime_dir"])
+    return [{**it, "_home": name} for name, computer in others.items()
+            if name in reached and "orphan-sessions" not in computer["skip_sources"]
+            for it in records[name]["status"].get("crashed") or []]
+
+
 def _forget_computer(runtime_dir, name, status):
     """Drop a computer's in-flight records, whose items are still pending, and queue every item its last status
     held for the digest, since a mail item left the inbox when its worker opened."""
@@ -121,8 +141,9 @@ def openings_there(record):
 
 
 def save_request(runtime_dir, items, model, keys, mode_note, **spawn):
-    """Save the request for a worker on `items` (the lead first), so it can be sent again, and return it. `keys` are
-    their conversations, whose acknowledgements go along. `mode_note` and `spawn` go to spawn_worker there."""
+    """Save the request for a worker on `items` (the lead first), or for the resume of one crashed session, so it can
+    be sent again, and return it. `keys` are their conversations, whose acknowledgements go along. `mode_note` and
+    `spawn` go to spawn_worker there; a resume's wake note takes the first and the `peers` of the second."""
     ledger = load_ack_ledger(runtime_dir)
     away_note = (f"This session does not run on {os.environ['COMPUTERNAME']}, where most of Russell's sessions do, and "
                  "a search of recent sessions here can't see those: report them as not searched.\n")
@@ -141,8 +162,9 @@ def saved_request(runtime_dir, launch_id):
 
 
 def launch(cfg, at, request, hold, finish, note, unanswered):
-    """The Launch that has the computer `at` open the worker `request` describes. `finish` gets what spawn_worker
-    returned there. `note` takes a line for the log, and `unanswered` is called when no answer comes."""
+    """The Launch that has the computer `at` open the worker, or resume the crashed session, that `request`
+    describes. `finish` gets what spawn_worker returned there, or whether the session resumed. `note` takes a line for
+    the log, and `unanswered` is called when no answer comes."""
     lead, runtime_dir = request["items"][0]["_id"], cfg["runtime_dir"]
 
     def ask(job):
@@ -155,9 +177,11 @@ def launch(cfg, at, request, hold, finish, note, unanswered):
     def settle(got, tally):
         save_status(runtime_dir, at, got.get("status"))
         if got["result"] == "failed":
-            note(f"dispatch: {lead} did not launch on {at}, which gets nothing more for a while: "
+            refuse = not got.get("itemOnly")
+            note(f"dispatch: {lead} did not launch on {at}{', which gets nothing more for a while' if refuse else ''}: "
                  f"{got.get('error') or 'no session started there'}")
-            computers.save(runtime_dir, at, failed=datetime.now(timezone.utc).isoformat())
+            if refuse:
+                computers.save(runtime_dir, at, failed=datetime.now(timezone.utc).isoformat())
         else:
             os.makedirs(os.path.join(runtime_dir, "seeds"), exist_ok=True)
             for it in request["items"]:
