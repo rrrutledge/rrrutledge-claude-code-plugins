@@ -63,7 +63,8 @@ READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
 # One input list can stop every session at once, which is accepted for that reason.
 # Each is approved only bare, with no word of its own after it but the `xargs -I`
 # replace string. `respawn` and `rm` stay out: input could add `--all` or
-# `--discard-unpushed`.
+# `--discard-unpushed`. A `stop` or `kill` that names its session id may also run
+# under another of the user's account folders (is_harmless_setting).
 REVERSIBLE_FOR_UNSEEN_ARGS = (('claude', 'stop'), ('claude', 'kill'))
 
 
@@ -600,13 +601,16 @@ def is_harmless_setting(word, tokens):
     program may write: a name in HARMLESS_VARIABLES, an LC_ name, or an
     FFREPORT that passes _is_report_setting. The value must be a PLAIN_VALUE.
 
-    Also true for a CLAUDE_CONFIG_DIR given to a `claude` read
-    (program_forms.is_claude_read), `tokens` being that command. A config folder
+    Also true for a CLAUDE_CONFIG_DIR given to a `claude` call that reads
+    (program_forms.is_claude_read) or stops a session
+    (REVERSIBLE_FOR_UNSEEN_ARGS), `tokens` being that command. A config folder
     can name commands Claude runs, so it must be one of the user's own account
     folders (paths.is_home_config_dir)."""
     name, _, value = word.partition('=')
     if name == 'CLAUDE_CONFIG_DIR':
-        return (bool(tokens) and _program(tokens[0]) == 'claude' and program_forms.is_claude_read(tokens[1:])
+        return (bool(tokens) and _program(tokens[0]) == 'claude'
+                and (('claude', *tokens[1:2]) in REVERSIBLE_FOR_UNSEEN_ARGS
+                     or program_forms.is_claude_read(tokens[1:]))
                 and is_home_config_dir(value))
     if not PLAIN_VALUE.fullmatch(value):
         return False
