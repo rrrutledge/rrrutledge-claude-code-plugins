@@ -1046,7 +1046,10 @@ def detect_loose_project_file_write(command):
     on Write/Edit. A destination that is an existing folder is judged by the
     file each source would become in it. mkdir and copied folders make folders,
     which this leaves alone, and a folder an earlier mkdir in the command makes,
-    its parents included, counts as existing."""
+    its parents included, counts as existing. What exists on another computer
+    can't be seen from here, so its own hook makes this block."""
+    if on_another_computer():
+        return False
     made = set()
     for word, dest, sources in _written_paths(command):
         if word == 'mkdir':

@@ -1,5 +1,5 @@
 """Judge one command for a hook on another computer, which runs this file here
-over ssh (ssh_hosts.py says when) and will send the command the same way.
+over ssh to ask about work it will do here (ssh_hosts.py says when).
 
 stdin holds a JSON object: `version`, the asking plugin's version; `ai`, whether
 the AI may be asked; `config`, that computer's safe-compounds config; and
