@@ -1,6 +1,6 @@
 ---
 name: modes
-description: "Session modes. Use on \"phone mode on/off\", \"I'm on my phone\", \"I'm back\", when waiting on Russell while a mode is on, or at a drainer browser gate."
+description: "Session modes. Use on \"remote mode on/off\", \"phone mode\", \"I'm on my phone\", \"I'm back\", when waiting on Russell while a mode is on, or at a drainer browser gate."
 ---
 
 # Session modes
@@ -15,10 +15,11 @@ Below, `modes.py` stands for `python "${CLAUDE_PLUGIN_ROOT}/skills/modes/scripts
 
 Run the command that matches what Russell says.
 
-- **"Phone mode on" or "I'm on my phone":** run `modes.py on phone` with a 600000 ms timeout, then tell Russell what it printed.
+- **"Remote mode on", "phone mode on", or "I'm on my phone":** run `modes.py on remote` with a 600000 ms timeout, then tell Russell what it printed.
   When this session is itself waiting on a step the mode parks, park it next.
-- **"Phone mode off" or "I'm back at my computer":** run `modes.py off phone` and tell him.
-  A card parked for phone mode alone comes up within the hour it was given.
+- **"Remote mode off", "phone mode off", or "I'm back at my computer":** run `modes.py off remote` and tell him.
+  "I'm back at my computer" on a computer your instructions say he is never at means another one, so leave the mode as it is and say so.
+  A card parked for remote mode alone comes up within the hour it was given.
 
 A mode on the clock starts and ends by itself.
 
