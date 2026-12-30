@@ -26,7 +26,7 @@ sys.path.insert(0, SCRIPTS)
 
 from load_script import load_poller  # noqa: E402
 def load_quiet_poller(name):
-    module = load_poller(name, own=("sessions", "reconcile"))
+    module = load_poller(name, own=("sessions", "reconcile", "launching"))
     module.opening.modes_on = lambda: []  # never this machine's own modes
     return module
 
@@ -97,7 +97,7 @@ class Computer:
         poller.sessions.work_holders = lambda _, agents: {
             "drainer:" + key: (sid, "live") for key, sid in self.work.items()
             if any(a["sessionId"] == sid and a.get("pid") for a in agents)}
-        poller.spawn_worker = self.spawn
+        poller.launching.spawn_worker = self.spawn
         self.reset()
 
     def reset(self):

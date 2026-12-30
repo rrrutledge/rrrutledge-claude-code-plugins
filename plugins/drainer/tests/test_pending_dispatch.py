@@ -145,10 +145,10 @@ seen = {}
 launched = []
 sessions.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
 provider_base.load_seen = lambda rt_, source: dict(seen.get(source, {}))
-poller.spawn_worker = lambda iid, *a, **k: launched.append(iid) or True
-poller._stamp_item_fields = lambda *a, **k: None
+poller.launching.spawn_worker = lambda iid, *a, **k: launched.append(iid) or True
+poller.launching.stamp_item_fields = lambda *a, **k: None
 sessions.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
-poller._worker_title = lambda iid, jf: iid
+poller.launching.worker_title = lambda iid, jf: iid
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 sessions.all_agents = lambda rt: agents_scan
 
@@ -227,10 +227,10 @@ check("the entry stays", ids(pending.load_all(rt)), ["z"])
 
 print("\ndispatch_pass: an orphan whose session is running again leaves the list without a resume")
 resumed = []
-real_spawn_resume, real_wake_baseline = poller.spawn_resume, poller.wake_baseline
-poller.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or None
+real_spawn_resume, real_wake_baseline = poller.launching.spawn_resume, poller.launching.wake_baseline
+poller.launching.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or None
 successors = {"guid-old": "guid-successor"}
-poller.wake_baseline = lambda sid: (successors.get(sid, sid), 0, 0)
+poller.launching.wake_baseline = lambda sid: (successors.get(sid, sid), 0, 0)
 prov["orphan-sessions"] = Provider("orphan-sessions")
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"},
                {"pid": 2, "status": "busy", "kind": "interactive", "sessionId": "guid-live"},
@@ -258,7 +258,7 @@ poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("then the crashed session is tried again", resumed, ["guid-dead"] * 2)
 check("the failure outlasts LAUNCH_HOLD", list(poller.load_launch_holds(rt, now + 2 * poller.LAUNCH_HOLD)["failed"]), ["o-dead"])
 check("and lapses after FAILED_BEHIND", poller.load_launch_holds(rt, now + 2 * poller.FAILED_BEHIND)["failed"], {})
-poller.spawn_resume, poller.wake_baseline = real_spawn_resume, real_wake_baseline
+poller.launching.spawn_resume, poller.launching.wake_baseline = real_spawn_resume, real_wake_baseline
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_pass: a launch keeps holding its correspondent on later passes for LAUNCH_HOLD")
@@ -276,13 +276,13 @@ check("the claim lapses after LAUNCH_HOLD", poller.load_launch_holds(rt, later)[
 
 print("\nsave_feed_health keeps the scan fields a dispatch pass wrote meanwhile")
 rt = tempfile.mkdtemp(prefix="health-")
-poller.save_health(rt, {poller.POLLER_KEY: {"tab_scan_consecutive_failures": 2, "last_run_ts": "old"},
+poller.provider_health.save_health(rt, {poller.provider_health.POLLER_KEY: {"tab_scan_consecutive_failures": 2, "last_run_ts": "old"},
                         "gmail": {"consecutive_failures": 3}})
-poller.save_feed_health(rt, {poller.POLLER_KEY: {"last_run_ts": "new", "last_drained_ts": "new"},
+poller.provider_health.save_feed_health(rt, {poller.provider_health.POLLER_KEY: {"last_run_ts": "new", "last_drained_ts": "new"},
                              "gmail": {"consecutive_failures": 0}})
-h = poller.load_health(rt)
-check("the scan count survives", h[poller.POLLER_KEY].get("tab_scan_consecutive_failures"), 2)
-check("the heartbeat updates", h[poller.POLLER_KEY].get("last_run_ts"), "new")
+h = poller.provider_health.load_health(rt)
+check("the scan count survives", h[poller.provider_health.POLLER_KEY].get("tab_scan_consecutive_failures"), 2)
+check("the heartbeat updates", h[poller.provider_health.POLLER_KEY].get("last_run_ts"), "new")
 check("the provider outcome updates", h["gmail"]["consecutive_failures"], 0)
 
 print("\ndispatch_pass: a failed session scan opens nothing (fail-closed)")
@@ -292,7 +292,7 @@ poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("no worker opens", launched, [])
 check("both stay pending", ids(pending.load_all(rt)), ["a", "b"])
 check("the scan failure is counted",
-      poller.load_health(rt).get(poller.POLLER_KEY, {}).get("tab_scan_consecutive_failures"), 1)
+      poller.provider_health.load_health(rt).get(poller.provider_health.POLLER_KEY, {}).get("tab_scan_consecutive_failures"), 1)
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_lock: one pass at a time")

@@ -87,7 +87,7 @@ def fake_spawn(iid, json_file, repo, rt_, model, local, config, it, batch=(), ti
     return True
 
 
-poller.spawn_worker = fake_spawn
+poller.launching.spawn_worker = fake_spawn
 agents_scan = []
 sessions.all_agents = lambda rt: agents_scan
 # session-mgr's answer to who holds each conversation, as `hold` below sets it up.
@@ -158,7 +158,7 @@ prov["sheet"].subject = None
 rt, cfg = setup([item("r1", K, "acme"), item("r2", K, "bolt"), item("r3", K, "cora")])
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("no subject -> the lead's title plus (+N more)", launches[0][2].endswith(" (+2 more)"), True)
-long_title = poller._batch_title(None, 29, "a", os.path.join(rt, "items", "r1.json"))
+long_title = poller.launching.batch_title(None, 29, "a", os.path.join(rt, "items", "r1.json"))
 check("the fallback title keeps its (+N more) within 50 characters",
       (len(long_title) <= 50, long_title.endswith(" (+29 more)")), (True, True))
 
@@ -291,7 +291,7 @@ poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("held, not forwarded or launched", (forwarded, launches, ids(pending.load_all(rt))), ([], [], ["next"]))
 
 print("\nspawn_worker: a batch seed lists every item and each swept item gets the worker's receipt")
-real = load_poller("run_poller_real")
+real = load_poller("run_poller_real", own=("launching",))
 def fake_launch(prompt_file, **kw):
     with open(prompt_file + ".session", "w", encoding="utf-8") as f:
         f.write("abc12345")
@@ -303,11 +303,11 @@ def read(path):
         return f.read()
 
 
-real.ensure_session = fake_launch
+real.provider_base.ensure_session = fake_launch
 with tempfile.TemporaryDirectory() as tmp:
     rt = os.path.join(tmp, "rt")
     files = [Provider().capture(item(i), i, rt) for i in ("r1", "r2", "r3")]
-    real.spawn_worker("r1", files[0], tmp, rt, "sonnet", tmp, tmp, item("r1"), peers=[],
+    real.launching.spawn_worker("r1", files[0], tmp, rt, "sonnet", tmp, tmp, item("r1"), peers=[],
                       batch=[("r2", files[1], item("r2")), ("r3", files[2], item("r3"))], title="Sponsorship: batch")
     with open(os.path.join(rt, "seeds", "r1.prompt.txt"), encoding="utf-8") as f:
         seed = f.read()

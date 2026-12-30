@@ -61,7 +61,7 @@ print("\n_append_resume_launcher: the worker seed gets session-mgr's resume inst
 seed = os.path.join(rt, "seeds", "item-a.prompt.txt")
 with open(seed, "w", encoding="utf-8") as f:
     f.write("You are a drainer worker handling ONE item.\n")
-command = poller._append_resume_launcher(seed, "launcher-guid", "Slack DM from Addie")
+command = poller.launching._append_resume_launcher(seed, "launcher-guid", "Slack DM from Addie")
 with open(seed, encoding="utf-8") as f:
     body = f.read()
 check("a resume command comes back", bool(command), True)
@@ -73,24 +73,24 @@ check("the wake note sits beside the seed", os.path.exists(seed + ".resume-note.
 
 print("\nspawn_worker with --resume-me: a worker that can't carry the resume instruction never launches")
 launches, marks = [], []
-poller.ensure_session = lambda **k: launches.append(k) or ("bg-1", "bg-1")
-poller._append_resume_launcher = lambda *a: None
-poller._mark_launcher_resume = lambda *a: marks.append(a)
+poller.provider_base.ensure_session = lambda **k: launches.append(k) or ("bg-1", "bg-1")
+poller.launching._append_resume_launcher = lambda *a: None
+poller.launching._mark_launcher_resume = lambda *a: marks.append(a)
 item_json = os.path.join(rt, "items", "item-c.json")
 with open(item_json, "w", encoding="utf-8") as f:
     json.dump({"id": "c", "source": "slack", "subject": "DM from Addie"}, f)
 local_dir = os.path.join(rt, "config")
 os.makedirs(local_dir)
-got = poller.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, {"_source": "slack"},
+got = poller.launching.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, {"_source": "slack"},
                           resume_launcher="launcher-guid")
 check("spawn_worker reports no launch", got, False)
 check("nothing launched", launches, [])
-poller._append_resume_launcher = lambda *a: "python ensure-session.py --resume launcher-guid"
-got = poller.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, {"_source": "slack"},
+poller.launching._append_resume_launcher = lambda *a: "python ensure-session.py --resume launcher-guid"
+got = poller.launching.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, {"_source": "slack"},
                           resume_launcher="launcher-guid")
 check("with the instruction in place it launches", (got, len(launches)), (True, 1))
 check("and records the launcher's resume marker", [m[0] for m in marks], ["launcher-guid"])
-poller.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, {"_source": "slack"}, mode_note="Asked.\n")
+poller.launching.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, {"_source": "slack"}, mode_note="Asked.\n")
 with open(os.path.join(rt, "seeds", "item-c.prompt.txt"), encoding="utf-8") as f:
     check("the seed carries why no session mode holds the work", "\nAsked.\n" in f.read(), True)
 
