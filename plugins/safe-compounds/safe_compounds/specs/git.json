@@ -2188,7 +2188,7 @@
    },
    "positionals": [
     {"name": "repository"},
-    {"name": "directory", "role": "new_repo", "default": ".", "dev_checkout": true, "why": "a new repository becomes a trusted location, so it lands in the working directory, a trusted location, or ~/Dev/<owner>/<repo> for that GitHub repo"}
+    {"name": "directory", "role": "new_repo", "default": ".", "dev_checkout": true, "why": "a new repository becomes a trusted location, so it lands in the working directory, a trusted location, or ~/Dev/<owner>/<repo> for that GitHub repo", "message": "BLOCKED: this repo gets checked out at `{checkout}`. Clone it there, or use the checkout already under `~/Dev` when there is one. If it is a personal fork, clone the upstream repo to its own `~/Dev/<owner>/<repo>` and follow the git-workflow skill (\"Writing files to other repos\"). For a throwaway copy, clone to `.tmp/<name>`."}
    ]
   },
   "update-ref": {

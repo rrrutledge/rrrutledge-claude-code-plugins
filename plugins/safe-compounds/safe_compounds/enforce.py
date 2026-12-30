@@ -34,14 +34,14 @@ from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
                        SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
-                       is_launch_target_safe, sed_has_inplace_flag, start_positionals)
+                       gh_clone_as_git, is_launch_target_safe, sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
     is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
-    read_script_file, resolve_against_cwd, stray_root_entry, stray_root_reason,
+    read_script_file, record_assigned_vars, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
                             writer_outputs)
@@ -1258,10 +1258,12 @@ def detect_spec_block(command):
     """The block message the shape engine gives a call to a program with a
     spec (engine.py), or None. Each segment is read as the words bash hands
     over, and a wrapper's command (`timeout 5 git ...`) is read from those
-    same words. A call counts as alone only when it is the whole command,
-    unwrapped. A segment whose words turn on a substitution or variable is
+    same words. A `gh repo clone` is read as the git call it runs
+    (commands.gh_clone_as_git). A call counts as alone only when it is the
+    whole command, unwrapped. A segment whose words turn on a substitution or variable is
     split as written, for engine.spelling_block."""
     segments = command_segments(command)
+    record_assigned_vars(segments)   # gh_clone_as_git asks which server they name
     for seg in segments:
         text = (strip_redirections(split_leading_assignments(seg)[1]) or seg).strip()
         words = engine.segment_words(text)
@@ -1272,8 +1274,10 @@ def detect_spec_block(command):
         if _program(words[0]) in engine.PROGRAMS:
             runs, alone = [words], len(split_segments(command, process_substitution=True)) == 1
         else:
-            runs, alone = [run.tokens for run in unwrap(words) or []], False
+            runs, alone = [run.tokens for run in unwrap(words) or []] or [words], False
         for run in runs:
+            if run and _program(run[0]) == 'gh':
+                run = gh_clone_as_git(run)
             if run and _program(run[0]) in engine.PROGRAMS:
                 message = engine.spelling_block(run, alone, readable)
                 if message:
@@ -1893,8 +1897,8 @@ def enforce_bash(command, written=None):
         return ('BLOCKED: Command contains an unquoted Windows drive path (e.g. C:\\Users\\...). The '
                 'shell strips unquoted backslashes, so the program receives "C:Users..." -- a '
                 'drive-relative path that lands files in the wrong directory and prompts on later '
-                'cleanup. Rewrite the path either in double quotes ("C:\\Users\\...") or with forward '
-                'slashes (C:/Users/...), then re-run.')
+                'cleanup. Rewrite the path with forward slashes, in quotes if it holds spaces: C:/Users/..., '
+                'or /c/Users/... for a program that reads `C:` as a host name. Then re-run.')
 
     html_escape = detect_html_escape(command if written is None else written)
     if html_escape:

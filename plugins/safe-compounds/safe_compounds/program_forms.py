@@ -1126,6 +1126,10 @@ def _scp_ok(args):
     With `-r`, both are `cp -r`. A link inside a copied folder is followed, as
     `cp -rL` follows it, and neither check reads inside the folder.
 
+    A file on this computer named with a drive letter (`C:/x`) is BLOCKed,
+    naming the `/c/x` form: scp reads the letter as a host name, so the copy
+    would fail.
+
     The options that pass are `-i` and `-o`, judged as `_ssh_ok` judges them,
     `-P`, `-l` and `_SCP_SWITCHES`. The rest prompt: `-o ProxyCommand`, `-S` and `-D` run a
     program; `-F` loads a config; `-J`, `-R` and `-3` reach other hosts; `-A`
@@ -1137,6 +1141,12 @@ def _scp_ok(args):
     opts, operands = split_options(args, {'-i', '-o', '-P', '-l', '-c', '-D', '-F', '-J', '-S', '-X'}, options_first=True)
     if (len(operands) < 2 or any(word.startswith('-') for word in operands)
             or not all(_scp_option_ok(name, value) for name, value in opts)):
+        return False
+    drive = next((word for word in operands if re.match(r'[A-Za-z]:[/\\]', word)), None)
+    if drive:
+        path = drive[2:].replace('\\', '/')
+        record_block_reason(f'BLOCKED: scp reads the `{drive[:2]}` of `{drive}` as the name of another computer. '
+                            f'Write the path on this computer as `/{drive[0].lower()}{path}`.')
         return False
     *sources, dest = operands
     # ssh gives scp's other options another meaning, or doesn't need them to connect.

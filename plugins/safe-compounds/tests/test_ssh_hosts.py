@@ -65,6 +65,9 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'{BOX} "~/.local/bin/claude.exe agents --json"',
     f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
     f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe auth status"',
+    f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe stop 1a2b3c4d"',
+    # ssh starts in the home folder, so a relative path starts there.
+    f'{BOX} ".local/bin/claude.exe agents --json"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
@@ -119,6 +122,35 @@ def test_a_trailing_slash_keeps_the_name_of_the_folder(run, command, tmp_path):
     except OSError:
         pytest.skip('this account may not create links')
     assert run(command)[0] != 'ALLOW'
+
+
+@pytest.mark.parametrize('dest', ['box:{HOME}/.claude/safe-compounds-config.json', 'box:.claude/safe-compounds-config.json',
+                                  'box:.claude/'])
+def test_scp_of_the_hooks_config(run, dest, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    (tmp_path / 'work' / '.tmp' / 'safe-compounds-config.json').write_text('{}\n')
+    assert run(f'{SCP} .tmp/safe-compounds-config.json {dest}')[0] == 'ALLOW'
+
+
+def test_cp_into_the_folder_of_the_hooks_config(run, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    assert run('cp -p .tmp/safe-compounds-config.json ~/.claude/')[0] == 'ALLOW'
+
+
+def test_cp_onto_a_linked_config(run, tmp_path):
+    (tmp_path / 'home' / '.claude').mkdir()
+    real = tmp_path / 'plain' / 'synced.json'
+    real.write_text('{}\n')
+    try:
+        os.symlink(real, tmp_path / 'home' / '.claude' / 'safe-compounds-config.json')
+    except OSError:
+        pytest.skip('this account may not create links')
+    assert run('cp .tmp/note.md ~/.claude/safe-compounds-config.json')[0] == 'ALLOW'
+
+
+def test_an_scp_of_a_drive_letter_file_names_the_form_that_works(run):
+    decision, out = run(f"{SCP} 'C:\\work\\a.txt' box:.tmp/")
+    assert decision == 'BLOCK' and '/c/work/a.txt' in out
 
 
 def test_a_block_of_the_cp_here_gives_its_reason(run):
@@ -238,6 +270,10 @@ def test_a_copy_then_run_the_hook_approves_stays_approved(run):
     f'{BOX} "python -m platform"',
     f'{BOX} "python -m py_spy dump --pid 1"',
     f'{BOX} "tofu -chdir={{WORK}} test"',
+    # `-execdir` would run the name from another folder.
+    f'{BOX} "find . -execdir .local/bin/claude.exe agents --json \';\'"',
+    # A home-relative name passes only in the forms the full path passes in.
+    f'{BOX} ".local/bin/claude.exe purge --all --yes"',
     f'cat {{PLAIN}}/job.py | {BOX} "python -"',
     # The connection's own options stay limited.
     'ssh -A me@box "git status"',
@@ -388,6 +424,28 @@ def test_a_folder_off_path_or_a_local_full_path_prompts(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
 
 
+@pytest.mark.parametrize('command', [
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "AppData/Local/Python/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{FED} "{{HOME}}/AppData/Local/Python/bin/python.exe -"',
+    f'{FED} "AppData/Local/Python/bin/python.exe -"',
+])
+def test_the_per_user_python_counts_there_off_path(on_path, command):
+    assert on_path(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/pip.exe list"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/../bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "{{HOME}}/AppData/Local/Python/bin/python.exe {{PLAIN}}/job.py"',
+    # On this computer the folder has to be on PATH.
+    '{HOME}/AppData/Local/Python/bin/python.exe .tmp/job.py',
+])
+def test_only_the_per_user_python_itself_counts_off_path(on_path, command):
+    assert on_path(command)[0] == 'PROMPT'
+
+
 def test_a_relative_python_after_a_folder_change_is_refused(on_path):
     assert on_path(f'{BOX} "pushd Downloads && py/bin/python.exe {{WORK}}/.tmp/job.py"')[0] == 'BLOCK'
 
@@ -433,9 +491,37 @@ def test_a_full_python_path_passes_when_it_is_the_python_here(tmp_path, monkeypa
     ('cat b.py & ssh box "python -"', None),
     ('cat - | ssh box "python -"', None),
     ('cat *.py | ssh box "python -"', None),
+    ('time cat a.py | ssh box "python -"', {'a.py'}),
+    ('echo x | ssh box "python job.py"', None),
+    ('cat a.py | ssh box "python -" | tee out.txt', None),
+    ('cat a.py | ssh box "python -" | python .tmp/compare.py', {'a.py'}),
+    ('cat a.py | ssh box "python -" | rm a.py', None),
 ])
 def test_only_one_plain_cat_names_a_feed(tmp_path, monkeypatch, command, files):
     from safe_compounds import ssh_hosts
     monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
     ssh_hosts.note_feeds(command)
     assert ssh_hosts._fed_files == (files if files is None else {str(tmp_path / name) for name in files})
+
+
+@pytest.mark.parametrize('command, alone', [
+    ('time timeout 55 ssh box "git status" | tail -c 100', True),
+    ('time -p ssh box "git status"', True),
+    ("time echo '{}' | timeout 55 ssh box \"python job.py\"", True),
+    ('ssh box "python job.py" | python compare.py', True),
+    ("echo '{}' | jq -c . | ssh box \"python job.py\"", True),
+    ('ssh box "python job.py" | timeout 5 python compare.py | tee out.txt', True),
+    # Another part may change a file before the other computer reads it.
+    ('python write.py; ssh box "python job.py"', False),
+    ('python make.py | ssh box "python job.py"', False),
+    ('ssh box "git status" | xargs ssh box rm', False),
+    ('ssh box "git status" | timeout 5 ssh box "rm x"', False),
+    ('ssh box "git status" | find . -exec scp {} box:x ";"', False),
+    ('ssh box "git status" | tail; rm x', False),
+    ('ssh box "git status"; ssh box "git log"', False),
+])
+def test_only_what_may_change_a_file_there_stops_the_asking(tmp_path, monkeypatch, command, alone):
+    from safe_compounds import ssh_hosts
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    ssh_hosts.note_feeds(command)
+    assert ssh_hosts._ssh_alone is alone
