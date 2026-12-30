@@ -26,7 +26,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 
 "The owner" is defined by config (`owner_names`), else discovered from the authed account (`/users/me`) - so if the owner is Sam, a step like "Priya: share the script *with Sam*" is Priya's task and is skipped (the adapter matches an owner name in the "Name:" **prefix**, not anywhere in the line).
 
-## Config (in `.claude/drainer.local.md` → `providers.zoom`)
+## Config (in `drainer-local/config.md` → `providers.zoom`)
 - **`client_id`** (required) - the Zoom OAuth app's Client ID (not a secret).
   May instead be supplied as `ZOOM_CLIENT_ID` in the environment.
 - **`owner_names`** (optional) - a list of display-name tokens whose next steps are "the owner's", e.g. `[Sam, Samuel]`.

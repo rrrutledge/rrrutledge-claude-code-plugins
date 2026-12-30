@@ -41,3 +41,4 @@ The session handles the two calls a script can't make: leaving a worktree throug
 
 A PR Russell merged himself still gets its main checkout synced, and for a plugin PR its cache refreshed, by running step 1 on it.
 `python "<base directory>/scripts/ship.py" --sync-only` refreshes the plugin cache alone.
+Add `--host <host>` to refresh it on another of Russell's computers, named as `ssh` names it.

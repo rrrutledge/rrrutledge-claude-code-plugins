@@ -8,8 +8,10 @@ instructions: |-
   `docs/architecture.md` describes the model and why it is built this way; this file is the map to where each part lives.
 
   ### 1. Load per-machine settings FIRST
-  Read **`.claude/drainer.local.md`** in the current project (YAML frontmatter): which `providers` are active, per-provider config (e.g. Trello board ids), and `local_dir` (a folder holding `context.md`).
-  If it's missing, copy `templates/drainer.local.example.md` to `.claude/drainer.local.md` and help the user fill it in.
+  Read **`drainer-local/config.md`** in the current project (YAML frontmatter): which `providers` are active, per-provider config (e.g. Trello board ids), and `local_dir` (a folder holding `context.md`).
+  If the project has only `.claude/drainer.local.md`, read that, and tell the user that moving it to `drainer-local/config.md` stops Claude Code prompting on each edit.
+  Before moving it, check that every computer draining this project has drainer 1.101.0 or later and that the project's own scripts read the new path; a config kept out of git stays out of git at the new path.
+  If it has neither, copy `templates/config.example.md` to `drainer-local/config.md` and help the user fill it in.
 
   Then read `context.md` (from `local_dir`) and the active providers.
 

@@ -143,8 +143,8 @@ slack_adapter.run_node = lambda cmd, **kw: calls.append(cmd) or Result()
 
 def adapter(block):
     with tempfile.TemporaryDirectory() as repo:
-        os.makedirs(os.path.join(repo, ".claude"))
-        with open(os.path.join(repo, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
+        os.makedirs(os.path.join(repo, "drainer-local"))
+        with open(os.path.join(repo, "drainer-local", "config.md"), "w", encoding="utf-8") as f:
             f.write(f"providers:\n  slack:{block}\n  trello: {{}}\n")
         p = slack_adapter.Provider()
         p.configure({"repo": repo})

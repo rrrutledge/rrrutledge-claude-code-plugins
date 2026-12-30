@@ -1,7 +1,7 @@
 # drainer provider - the interface every provider implements
 
 The engine is source-agnostic: it operates on generic *items* and delegates every source-specific step to that item's **provider**.
-The providers a machine runs are listed in `.claude/drainer.local.md` → `providers`.
+The providers a machine runs are listed in `drainer-local/config.md` → `providers`.
 This file is the provider contract; `docs/writing-a-provider.md` walks through writing one against it.
 
 Classification is shared and lives in `engine/triage.md`; a provider implements how to enumerate, capture, and clear for its surface.
@@ -20,7 +20,7 @@ All providers share the one generic worker flow (`engine/worker-core.md`); there
 `<source>-adapter.py` defines `class Provider(ProviderBase)` (from `scripts/provider_base.py`).
 Every adapter defines these:
 
-- **`name`** - the source key as it appears in `drainer.local.md` → `providers`.
+- **`name`** - the source key as it appears in `drainer-local/config.md` → `providers`.
 - **`enumerate(limit)`** - return up to `limit` candidate item dicts (newest-first; Start-now-or-earlier for date-gated sources like Trello).
   Surface an auth failure clearly here (the poller skips the source on error).
 - **`stable_id(item)`** - a deterministic id, stable across cycles (the poller dedups on it via seen-state) and unique per object (key it on the source's own id with `tagged_id`).

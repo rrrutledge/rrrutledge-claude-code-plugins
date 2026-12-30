@@ -1,5 +1,5 @@
-"""`ssh` to a computer in `trusted_ssh_hosts` gets the decision the same command
-gets here. Each test runs hook.py as Claude Code does; none opens a connection."""
+"""`ssh` to a computer in `trusted_ssh_hosts`, by the rule in the `ssh_hosts.py`
+docstring. Each test runs hook.py as Claude Code does; none opens a connection."""
 import json
 import os
 import subprocess
@@ -26,7 +26,8 @@ def run(tmp_path, monkeypatch, trusted_json):
     (work / '.tmp' / 'note.md').write_text('Body\n')
     (tmp_path / 'plain' / 'job.py').write_text('print(1)\n')
     config = tmp_path / 'config.json'
-    config.write_text(json.dumps({'trusted_ssh_hosts': ['box']}))
+    config.write_text(json.dumps({'trusted_ssh_hosts': ['box'],
+                                  'trusted_marketplaces': ['rrrutledge-claude-code-plugins']}))
     for name, value in {'HOME': home, 'USERPROFILE': home, 'CLAUDE_CWD': work, 'SAFE_COMPOUNDS_CONFIG_JSON': config,
                         'SAFE_COMPOUNDS_TRUSTED_JSON': trusted_json}.items():
         monkeypatch.setenv(name, str(value))
@@ -80,6 +81,7 @@ def test_what_runs_unasked_here_runs_unasked_there(run, command):
     f'{BOX} "node --test"',
     f'{BOX} "rm -f {{WORK}}/.t*/old.txt"',
     f'{BOX} "python -m platform"',
+    f'{BOX} "python -m py_spy dump --pid 1"',
     f'{BOX} "tofu -chdir={{WORK}} test"',
     f'cat {{PLAIN}}/job.py | {BOX} "python -"',
     # The connection's own options stay limited.
@@ -112,6 +114,16 @@ def test_a_block_names_the_form_that_passes(run, command):
     decision, out = run(command)
     assert decision == 'BLOCK'
     assert 'python -' in out and '.tmp/' in out
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "claude plugin marketplace update rrrutledge-claude-code-plugins"',
+    f'{BOX} "claude plugin update mytool@rrrutledge-claude-code-plugins --scope user"',
+])
+def test_an_own_marketplace_update_is_sent_to_the_ship_script(run, command):
+    decision, out = run(command)
+    assert decision == 'BLOCK'
+    assert '--sync-only --host <host>' in out
 
 
 @pytest.mark.parametrize('command', [
