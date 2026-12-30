@@ -54,6 +54,7 @@ def decide(session, command, capsys):
     'cat "{f}"; rm "{f}"',
     'grep acme "{f}" | head; rm "{f}"; ls',
     'rm -f other.txt; rm "{f}"',
+    'timeout 5 cat "{f}"; timeout 5 rm "{f}"',
 ])
 def test_written_file_may_go(session, command, capsys):
     record(session['transcript'], session['target'])
@@ -73,6 +74,7 @@ def test_written_file_on_another_computer_prompts(session, monkeypatch, capsys):
     'cp other.txt "{f}"; rm "{f}"',
     'rm "{f}"; cp other.txt "{f}"; rm "{f}"',
     'rm "{f}"; cp other.txt "{f}"; timeout 5 rm "{f}"',
+    './timeout 5 cat "{f}"; rm "{f}"',
     'cat <(python .tmp/regen.py); rm "{f}"',
     'rm "{f}" | python .tmp/regen.py',
     'git commit -m x; rm "{f}"',

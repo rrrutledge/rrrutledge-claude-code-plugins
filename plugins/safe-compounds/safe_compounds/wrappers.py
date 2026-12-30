@@ -235,6 +235,19 @@ def wrapper_options(program, tokens):
     return i, env_set, replace
 
 
+def without_timeout(words):
+    """`words` with one leading `timeout`, its options and its duration dropped,
+    for a check of which call runs first or what a segment does: the time limit
+    changes neither. As written when `timeout`'s options can't be read, or when
+    it is named by a path, which can run any script. No other wrapper is
+    dropped, since one can set variables or add arguments."""
+    if words and words[0] == 'timeout':
+        options = wrapper_options('timeout', words)
+        if options:
+            return words[options[0]:]
+    return words
+
+
 def _unwrap_find(tokens, env_set):
     runs = []
     found = False

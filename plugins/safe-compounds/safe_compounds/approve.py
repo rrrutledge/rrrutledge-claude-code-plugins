@@ -212,29 +212,35 @@ def _program_word(seg):
 
 def _is_per_user_program(seg):
     """True when the program `seg` starts with (_program_word) is a
-    PER_USER_PROGRAMS file, named by its full path."""
+    PER_USER_PROGRAMS file, named by its full path. A command that arrives over
+    ssh starts in the home folder, so there it may also be named from that
+    folder. `find -execdir`, which would run such a name from another folder,
+    prompts for it anyway, since none of these programs may take unseen
+    arguments (is_run_trusted)."""
     word = _program_word(seg)
-    local = local_script_path(word) if word and is_full_local_path(word) else None
+    named = word and (is_full_local_path(word) or (over_ssh() and re.search(r'[/\\]', word)))
+    local = local_script_path(word) if named else None
     return local is not None and os.path.normcase(local) in {
         os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
 
-def _is_path_program_over_ssh(seg):
-    """True for a command that arrives over ssh (paths.over_ssh) whose program,
-    given by a path (_program_word), is judged by its name:
+def _is_path_program(seg):
+    """True for a command whose program, given by a path (_program_word), is
+    judged by its name:
 
-    - a python in a folder PATH names, or in the per-user Python folder whether
-      or not PATH names it, by its full path or one relative to the folder the
-      command runs in, the home folder ssh starts in. When the command is judged
-      for another computer, this computer's PATH and home folder stand for the
-      other's, just as the folder rules let this computer's disk stand for the
-      other's (ssh_hosts.py).
-    - on the computer that runs it, any program that is the file its bare name
-      runs there, by its full path. A relative one prompts: `find -execdir`
-      would run it from another folder, and it passes the reads that may run
-      there, while a python doesn't (is_run_trusted)."""
-    if not over_ssh():
-        return False
+    - a python in a folder PATH names, by its full path. The session can already
+      run what is there, as sets_path's accepted risk has it. Over ssh
+      (paths.over_ssh) one relative to the folder the command runs in, the home
+      folder ssh starts in, counts too, and so does one in the per-user Python
+      folder whether or not PATH names it. Elsewhere a relative one prompts,
+      since `find -execdir` would run it from another folder. When the command is
+      judged for another computer, this computer's PATH and home folder stand
+      for the other's, just as the folder rules let this computer's disk stand
+      for the other's (ssh_hosts.py).
+    - over ssh, on the computer that runs it, any program that is the file its
+      bare name runs there, by its full path. A relative one prompts: `find
+      -execdir` would run it from another folder, and it passes the reads that
+      may run there, while a python doesn't (is_run_trusted)."""
     word = _program_word(seg)
     if not word or not re.search(r'[/\\]', word):
         return False
@@ -243,16 +249,18 @@ def _is_path_program_over_ssh(seg):
         return False
     name = os.path.basename(local).removesuffix('.exe')
     folder = os.path.dirname(local)
-    if name in ('python', 'python3', 'py') and (is_on_inherited_path(folder) or is_per_user_python_folder(folder)):
-        return True
-    return is_full_local_path(word) and not on_another_computer() and is_file_name_runs(name, local)
+    if name in ('python', 'python3', 'py'):
+        if (over_ssh() or is_full_local_path(word)) and is_on_inherited_path(folder):
+            return True
+        if over_ssh() and is_per_user_python_folder(folder):
+            return True
+    return over_ssh() and is_full_local_path(word) and not on_another_computer() and is_file_name_runs(name, local)
 
 
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
     folders, trusted locations (is_trusted_location_program),
-    PER_USER_PROGRAMS and, for a command that arrives over ssh, the programs
-    _is_path_program_over_ssh names. The rest of the checks judge a program
+    PER_USER_PROGRAMS and the programs _is_path_program names. The rest of the checks judge a program
     by its file name, and a file elsewhere the user can write could carry any
     name.
 
@@ -266,7 +274,7 @@ def runs_unvetted_copy(seg):
     if token.endswith(CONTENT_CHECKED_SUFFIXES) or token.lower().endswith(BATCH_SUFFIXES):
         return False
     return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(seg)
-                or _is_path_program_over_ssh(seg))
+                or _is_path_program(seg))
 
 
 # Built-in command groups of `gh` and `glab`. The first word after the program

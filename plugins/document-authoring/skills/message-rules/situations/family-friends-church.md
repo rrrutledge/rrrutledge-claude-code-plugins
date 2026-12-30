@@ -26,8 +26,8 @@ A personal-friend reply that shares a life update of your own closes on a questi
 - Under **Sign off as "Russ" in email — no sign-off in any chat-style composer.**: **Exception — immediate family (parents, siblings):** sign off `Love, Russell`, not bare `Russ`.
   **Exception - a spouse:** sign off `Love, Russ`.
 - Under **Open with warmth**: **Exception - a message to someone in Russell's household, or anyone else he sees daily, takes its warmth from what's at hand, such as a thanks for what they've done on the matter.**
-  He knows how they are and can wish them the holiday face to face, so a how-are-you or a holiday wish reads as odd in writing.
-  This holds over every rule, in the core or in `situations/`, that calls for a check-in, a well-wish, a holiday wish, or an opener on the latest personal tie.
+  He knows how they are, so a how-are-you reads as odd in writing; **When the recipient is heading away** in the core covers their holiday wish.
+  This holds over every rule, in the core or in `situations/`, that calls for a check-in, a well-wish, or an opener on the latest personal tie.
 - **Writing to a departing ward member as membership clerk: personal, not institutional, even though the correspondence is official.**
   Add a genuine one-line well-wish about their new home before any ask ("I hope that things are wonderful in your new location").
   Frame an address request as a personal favor ("Do you have a current mailing address? I can make a note so future folks are aware"), not the institutional mechanism ("transferred to the right ward").
