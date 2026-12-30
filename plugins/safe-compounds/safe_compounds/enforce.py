@@ -40,7 +40,7 @@ from .paths import (
     _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
-    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
+    is_within_claude_jobs_dir, local_script_path, mode_switch_block, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
     read_script_file, record_assigned_vars, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
@@ -1037,6 +1037,20 @@ def detect_claude_jobs_write(command):
                for _, dest, _ in _written_paths(command))
 
 
+def _in_folder(folder, sources):
+    """The path each of `sources` takes when copied, moved or linked into `folder`."""
+    return [os.path.join(folder, os.path.basename(s.rstrip('/\\'))) for s in sources]
+
+
+def detect_mode_switch_write(command):
+    """paths.mode_switch_block's reason for the first session mode switch a segment writes (the paths
+    _written_paths lists, and what each source becomes in a folder destination), or None. A folder at a
+    switch's path turns the mode on too, so mkdir counts; chmod creates nothing."""
+    targets = (target for word, dest, sources in _written_paths(command) if word != 'chmod'
+               for target in [dest, *(_in_folder(dest, sources) if is_folder(dest) else [])])
+    return next(filter(None, map(mode_switch_block, targets)), None)
+
+
 def detect_stray_root_write(command):
     """The first new folder a `mkdir` would put directly in home or a drive
     root (paths.stray_root_entry), or None."""
@@ -1068,7 +1082,7 @@ def detect_loose_project_file_write(command):
             continue
         targets = [dest]
         if sources and (dest.rstrip('/\\') in made or is_folder(dest)):
-            targets = [os.path.join(dest, os.path.basename(s.rstrip('/\\'))) for s in files]
+            targets = _in_folder(dest, files)
         if any(is_new_loose_project_file(t) for t in targets):
             return True
     return False
@@ -2050,6 +2064,10 @@ def enforce_bash(command, written=None):
                 '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
                 'directory (or the session scratchpad dir) instead. The one exception is a background '
                 'job\'s jobs/<id>/tmp under a .claude-* config folder.')
+
+    mode_switch = detect_mode_switch_write(command)
+    if mode_switch:
+        return mode_switch
 
     stray = detect_stray_root_write(command)
     if stray:

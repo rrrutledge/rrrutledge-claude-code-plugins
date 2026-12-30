@@ -15,6 +15,7 @@ import re
 import shutil
 import tempfile
 
+from . import session_mgr
 from .log import log_debug
 
 
@@ -482,6 +483,32 @@ def is_new_loose_project_file(path):
     """
     segs = _canonical(_abs_against_cwd(path)).split('/')
     return len(segs) >= 4 and segs[-4:-2] == ['.claude', 'projects'] and not file_exists(path)
+
+
+def mode_switch_block(path):
+    """The reason to refuse a write of `path` when it is a session mode's switch file
+    (~/.claude/<name>-mode, session-mgr's modes.switch), else None. Setting one by hand tells no open
+    session the mode came on, and `modes.py on <name>` tells them all. None too where session-mgr isn't
+    installed, since there is no command to name. Removing a switch stays unblocked: `modes.py off`
+    rejects the name of a retired mode, so its file can only be removed by hand."""
+    config = os.path.expanduser('~/.claude')
+    folders = {_canonical(folder) for folder in (config, *final_places(config))}
+    places = (_canonical(place).rpartition('/') for place in (_abs_against_cwd(path), *final_places(path)))
+    found = next(filter(None, (re.fullmatch(r'([\w-]+)-mode', file_name)
+                               for folder, _, file_name in places if folder in folders)), None)
+    if not found:
+        return None
+    script = session_mgr.plugin_file('session-mgr', os.path.join('skills', 'modes', 'scripts', 'modes.py'))
+    if not script:
+        return None
+    name = found[1]
+    if on_another_computer():
+        run = f'Run `modes.py on {name}` from the session-mgr plugin installed on the computer this command runs on'
+    else:
+        run = f'Run `python "{os.path.normpath(script).replace(os.sep, "/")}" on {name}`'
+    return (f'BLOCKED: This sets the `{name}` session mode switch by hand, so open sessions are never told the '
+            f'mode came on. {run}, with a 600000 ms timeout. For a mode the installed session-mgr doesn\'t define yet, run '
+            f'`modes.py on {name}` from the checkout that adds it.')
 
 
 def is_null_device(path):

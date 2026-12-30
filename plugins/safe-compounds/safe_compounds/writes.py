@@ -31,7 +31,7 @@ from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
     file_exists, final_places, is_in_trusted_script_dir, is_new_loose_project_file, is_own_config, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
-    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, stray_root_entry, stray_root_reason,
+    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, mode_switch_block, stray_root_entry, stray_root_reason,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -180,6 +180,11 @@ def decide_write_edit(file_path):
 
     if is_new_loose_project_file(file_path):
         return 'block', _loose_project_file_reason(file_path)
+
+    # Same check as the Bash side (enforce.detect_mode_switch_write).
+    mode_switch = mode_switch_block(file_path)
+    if mode_switch:
+        return 'block', mode_switch
 
     # Ahead of the temp approval, since writing into a temp folder also creates any missing parent folders.
     stray = stray_root_entry(file_path)
