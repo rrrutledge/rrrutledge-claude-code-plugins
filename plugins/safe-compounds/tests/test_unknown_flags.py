@@ -257,10 +257,12 @@ def test_a_bsd_program_is_never_replayed(monkeypatch):
     ('ssh -Z host.example hostname', [['-Z']], True),
     ('ssh -p 22 -Z host.example hostname', [['-p'], ['-Z']], True),
     ('ssh host.example uname -Z', [], False),
+    ('scp -Z a.txt host.example:.tmp/', [['-Z']], True),
 ])
 def test_ssh_is_asked_one_flag_with_no_host(monkeypatch, command, asked, blocked):
     calls = []
-    answers = {'-p': 'ssh: option requires an argument -- p', '-Z': 'ssh: unknown option -- Z'}
+    answers = {'-p': 'ssh: option requires an argument -- p',
+               '-Z': f'{command.split()[0]}: unknown option -- Z'}
     monkeypatch.setattr(unknown_flags, '_ask', lambda program, args: calls.append(args) or answers[args[0]])
     assert (block(command) is not None) == blocked
     assert calls == asked
