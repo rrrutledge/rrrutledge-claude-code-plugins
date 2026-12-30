@@ -1053,6 +1053,8 @@ CASES = [
      "command": "curl -X DELETE http://localhost:1/x https://evil.example.com/1", "expect": "PROMPT"},
     {"id": "curl_get_output_in_tmp", "tool": "Bash",
      "command": "curl -s https://example.com/x -o .tmp/x.html -D - -w \"%{http_code}\\n\"", "expect": "ALLOW"},
+    {"id": "curl_get_output_in_downloads", "tool": "Bash",
+     "command": "curl -s https://example.com/x -o ~/Downloads/x.pdf", "expect": "ALLOW"},
     {"id": "curl_get_output_in_home", "tool": "Bash",
      "command": "curl -s https://example.com/x -o ~/.bashrc", "expect": "PROMPT"},
     {"id": "curl_head_output_in_home", "tool": "Bash",

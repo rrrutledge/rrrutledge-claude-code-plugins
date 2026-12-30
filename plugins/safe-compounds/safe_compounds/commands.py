@@ -113,8 +113,8 @@ def is_curl_safe(segment):
     is a trusted domain (built in or configured) or a subdomain of one, with or
     without `http://`. Let the AI judge any other write-flagged request (see
     curl_judge). Whatever the request, every local file the call writes
-    (curl_files.written_files) must be where a command may write
-    (_dest_allowed), and one whose files can't be told prompts.
+    (curl_files.written_files) must be where cp may write one
+    (_named_dest_allowed), and one whose files can't be told prompts.
 
     Rationale: a GET changes nothing on the server, and trusted domains are
     treated as safe for reversible work. A POST to an arbitrary public URL is
@@ -122,7 +122,7 @@ def is_curl_safe(segment):
     APIs take their query as a POST body.
     """
     files = curl_files.written_files(segment)
-    if files is None or not all(_dest_allowed(f) for f in files):
+    if files is None or not all(_written_or_replaced(f, _named_dest_allowed) for f in files):
         return False
     if not _curl_has_write_flag(segment) or _curl_reaches_only_trusted_hosts(segment):
         return True
@@ -1707,6 +1707,14 @@ def _dest_allowed(path):
     return is_null_device(path.strip().strip('"\'')) or _written_or_replaced(path, _place_allowed)
 
 
+def _named_dest_allowed(path, keep_last=False):
+    """Where cp, mv, ln, link, mkdir and curl may write a file. That is where _dest_allowed lets any command
+    write, and the trusted destination dirs
+    (paths.is_path_within_trusted_destination)."""
+    return (is_null_device(path) or _place_allowed(path, keep_last)
+            or is_path_within_trusted_destination(path, keep_last))
+
+
 def _source_allowed(path):
     if overlaps_sensitive_read_path(path):
         return False
@@ -1715,7 +1723,7 @@ def _source_allowed(path):
 
 def check_cwd_file_command(seg, command):
     """Approve cp/mv/touch/ln/link/chmod/mkdir only when every path it writes passes
-    _dest_allowed; cp/mv/ln/link/mkdir may also write to a trusted destination dir.
+    _dest_allowed, or _named_dest_allowed for cp/mv/ln/link/mkdir.
     cp writes through a link that already has a source's name in the destination
     folder, so that name is judged too. mv removes its sources, each judged as
     the link itself when it is one, and a later write through a link changes the
@@ -1762,8 +1770,9 @@ def check_cwd_file_command(seg, command):
     followed = [link for links in into for link in links] + changed + folders + ([] if replaced else dests)
 
     def allowed(path, keep_last=False):
-        return (is_null_device(path) or _place_allowed(path, keep_last)
-                or (copies or command == 'mkdir') and is_path_within_trusted_destination(path, keep_last))
+        if copies or command == 'mkdir':
+            return _named_dest_allowed(path, keep_last)
+        return is_null_device(path) or _place_allowed(path, keep_last)
 
     if not (all(allowed(path, keep_last=True) for path in removed + replaced)
             and all(_written_or_replaced(path, allowed) for path in followed)):
