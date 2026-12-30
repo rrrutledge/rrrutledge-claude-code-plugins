@@ -995,7 +995,7 @@ _SSH_SETTINGS = {
 # These accept whatever host key answers, so they pass only for a destination in
 # LOOPBACK_HOSTS, where no network lies between for an impostor to sit on.
 # A forwarded port on such a name (`ssh -L`, a VM or a container) does lead
-# elsewhere; that risk is accepted, since setting the forward up is its own call.
+# elsewhere; that risk is accepted, since the command that sets the forward up is judged on its own.
 # `off` is ssh's other word for `no`.
 _SSH_LOOPBACK_SETTINGS = {
     'stricthostkeychecking': r'yes|accept-new|no|off',
@@ -1041,8 +1041,9 @@ def _ssh_ok(args):
     The options that pass shape how the connection is made: the switches in
     `_SSH_SWITCHES`, `-i` naming a local file with no `$` in the path, `-p`, and the `-o` settings in
     `_SSH_SETTINGS`, plus those in `_SSH_LOOPBACK_SETTINGS` when the host is
-    this computer by a name in `LOOPBACK_HOSTS`. A new host's key lands in
-    known_hosts, a line that can be removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
+    this computer by a name in `LOOPBACK_HOSTS`. Unless `UserKnownHostsFile`
+    is `/dev/null`, a new host's key lands in known_hosts, a line that can be
+    removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
     remote machine your keys, display or credentials; `-L`, `-R`, `-D`, `-W`,
     `-w` and `-J` forward traffic or jump hosts; `-F` and `-I` load a config or
     library, and `-o` settings such as ProxyCommand run a local program; `-f`,
