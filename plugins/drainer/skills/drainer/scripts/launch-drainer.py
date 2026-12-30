@@ -28,6 +28,7 @@ import sys
 
 MARKETPLACE = "rrrutledge-claude-code-plugins"
 PLUGIN_KEY = "drainer@" + MARKETPLACE
+SESSION_MGR_KEY = "session-mgr@" + MARKETPLACE
 HOME = os.path.expanduser("~")
 REGISTRY = os.path.join(HOME, ".claude", "plugins", "installed_plugins.json")
 CACHE_DIR = os.path.join(
@@ -77,12 +78,13 @@ def resolve_install_path():
 
 
 def _plugin_command(*args, timeout):
+    """Run `claude plugin <args>` and return its exit code."""
     claude = os.path.join(
         HOME, "AppData", "Local", "Programs", "claude", "claude.exe"
     )
     if not os.path.isfile(claude):
         claude = shutil.which("claude") or claude
-    subprocess.run(
+    return subprocess.run(
         [claude, "plugin", *args],
         timeout=timeout,
         stdin=subprocess.DEVNULL,  # an --at-version run's stdin is the poller's request
@@ -91,18 +93,21 @@ def _plugin_command(*args, timeout):
         # claude.exe is a console app; under the windowless pythonw poller it would otherwise
         # pop a fresh "Claude" console window every cycle and steal focus. Suppress it.
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    ).returncode
 
 
 def _auto_update():
-    """Pull the latest published drainer version before resolving which one to run.
+    """Pull the latest published session-mgr, which the drainer loads modules from as it starts, then
+    the latest drainer, before resolving which one to run.
 
     Runs silently -- a failed update is not fatal; the launcher falls back to
     whatever is already installed.  Only updates the user scope (the one the
     scheduled tasks use); a local-scope pin is left alone.
     """
     try:
-        _plugin_command("update", PLUGIN_KEY, "--scope", "user", timeout=30)
+        for key in (SESSION_MGR_KEY, PLUGIN_KEY):
+            if _plugin_command("update", key, "--scope", "user", timeout=30):
+                return  # a drainer newer than its session-mgr may not start
     except Exception:
         pass  # never block the poller/digest over a failed update check
 
