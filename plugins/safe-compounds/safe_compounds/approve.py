@@ -63,7 +63,8 @@ READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
 # One input list can stop every session at once, which is accepted for that reason.
 # Each is approved only bare, with no word of its own after it but the `xargs -I`
 # replace string. `respawn` and `rm` stay out: input could add `--all` or
-# `--discard-unpushed`.
+# `--discard-unpushed`. A `stop` or `kill` that names its session id may also run
+# under another of the user's account folders (is_harmless_setting).
 REVERSIBLE_FOR_UNSEEN_ARGS = (('claude', 'stop'), ('claude', 'kill'))
 
 
@@ -211,9 +212,14 @@ def _program_word(seg):
 
 def _is_per_user_program(seg):
     """True when the program `seg` starts with (_program_word) is a
-    PER_USER_PROGRAMS file, named by its full path."""
+    PER_USER_PROGRAMS file, named by its full path. A command that arrives over
+    ssh starts in the home folder, so there it may also be named from that
+    folder. `find -execdir`, which would run such a name from another folder,
+    prompts for it anyway, since none of these programs may take unseen
+    arguments (is_run_trusted)."""
     word = _program_word(seg)
-    local = local_script_path(word) if word and is_full_local_path(word) else None
+    named = word and (is_full_local_path(word) or (over_ssh() and re.search(r'[/\\]', word)))
+    local = local_script_path(word) if named else None
     return local is not None and os.path.normcase(local) in {
         os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
@@ -595,13 +601,16 @@ def is_harmless_setting(word, tokens):
     program may write: a name in HARMLESS_VARIABLES, an LC_ name, or an
     FFREPORT that passes _is_report_setting. The value must be a PLAIN_VALUE.
 
-    Also true for a CLAUDE_CONFIG_DIR given to a `claude` read
-    (program_forms.is_claude_read), `tokens` being that command. A config folder
+    Also true for a CLAUDE_CONFIG_DIR given to a `claude` call that reads
+    (program_forms.is_claude_read) or stops a session
+    (REVERSIBLE_FOR_UNSEEN_ARGS), `tokens` being that command. A config folder
     can name commands Claude runs, so it must be one of the user's own account
     folders (paths.is_home_config_dir)."""
     name, _, value = word.partition('=')
     if name == 'CLAUDE_CONFIG_DIR':
-        return (bool(tokens) and _program(tokens[0]) == 'claude' and program_forms.is_claude_read(tokens[1:])
+        return (bool(tokens) and _program(tokens[0]) == 'claude'
+                and (('claude', *tokens[1:2]) in REVERSIBLE_FOR_UNSEEN_ARGS
+                     or program_forms.is_claude_read(tokens[1:]))
                 and is_home_config_dir(value))
     if not PLAIN_VALUE.fullmatch(value):
         return False
