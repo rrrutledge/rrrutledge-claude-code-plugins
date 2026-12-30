@@ -1,5 +1,5 @@
 """Tests for workers on another computer (engine/poller-core.md, "Workers on another computer"): where a new
-worker opens, a launch whose answer is lost, a follow-up to a worker there, the views that cover both computers,
+worker opens, a launch whose answer is lost, a connection the other computer's SSH server turns away, a follow-up to a worker there, the views that cover both computers,
 the crashed-session pass, and a computer that goes silent or leaves the config.
 
 The other computer is a second copy of the poller with its own runtime folder, asked through a stand-in for SSH.
@@ -752,6 +752,33 @@ check("no block", drainer_config.parse_computers("providers:\n  - sheet\n"), {})
 check("a commented-out block", drainer_config.parse_computers("# computers:\n#   A:\n#     host: h\n"), {})
 check("an answer is found among other output, and a cut-off one is none",
       (computers.read_answer('x\ndrainer-answer: {"a": 1}\nbye'), computers.read_answer('drainer-answer: {"a"')), ({"a": 1}, None))
+
+print("\nask: a connection turned away before the login is made again; no other failure is, since it may have run")
+clock = [0.0]
+computers.time = types.SimpleNamespace(monotonic=lambda: clock[0],
+                                       sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+turned_away = types.SimpleNamespace(stdout="", stderr="kex_exchange_identification: read: Unknown error")
+answered = types.SimpleNamespace(stdout=computers.ANSWER_MARK + '{"result": "launched"}', stderr="")
+
+
+def connections(*results, timeout=30):
+    """What ask returned, and the timeout each connection got, when they end as `results`; the last one repeats."""
+    clock[0], timeouts = 0.0, []
+
+    def run(args, timeout, **kw):
+        timeouts.append(timeout)
+        return results[min(len(timeouts), len(results)) - 1]
+    computers.run_subprocess_bounded = run
+    with contextlib.redirect_stdout(io.StringIO()):
+        return real_ask({"host": "h", "python": "p", "repo": "R"}, ["--open"], timeout=timeout), timeouts
+
+
+check("until it gets through, each within the time left",
+      connections(turned_away, turned_away, answered), ({"result": "launched"}, [30, 29, 28]))
+check("or until the timeout", connections(turned_away, timeout=3), (None, [3, 2, 1]))
+for name, stderr in (("one that dropped later", "client_loop: send disconnect: Connection reset"),
+                     ("a computer that can't be reached", "ssh: connect to host h port 22: Connection timed out")):
+    check(name, connections(types.SimpleNamespace(stdout="", stderr=stderr)), (None, [30]))
 
 if failures:
     print(f"\n{len(failures)} failure(s)")
