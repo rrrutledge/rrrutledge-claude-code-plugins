@@ -983,8 +983,6 @@ def _hostname_ok(args):
 
 # ----------------------------------------------------------------- ssh -------
 _SSH_SWITCHES = frozenset({'-4', '-6', '-a', '-C', '-k', '-n', '-q', '-T', '-v', '-x'})
-_SSH_NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
-_SSH_DESTINATION = f'(?:{_SSH_NAME}@)?{_SSH_NAME}'
 _SSH_SETTINGS = {
     'batchmode': r'yes|no',
     'identitiesonly': r'yes|no',
@@ -1056,12 +1054,12 @@ def _ssh_ok(args):
     ~/.ssh/config still applies, as your own setting."""
     if args == ['-V']:
         return True
-    opts, operands = split_options(args, {'-i', '-o', '-p'}, options_first=True)
+    opts, operands = ssh_hosts.split_ssh_args(args)
     if not all(_ssh_option_ok(name, value) for name, value in opts):
         return False
     if len(operands) < 2 or operands[1].startswith('-'):
         return False
-    if not re.fullmatch(_SSH_DESTINATION, operands[0]):
+    if not ssh_hosts.is_destination(operands[0]):
         return False
     remote = ' '.join(operands[1:])
     if ssh_hosts.is_own(operands[0]):
@@ -1092,19 +1090,6 @@ def _scp_option_ok(name, value):
     if name in ('-P', '-l'):
         return re.fullmatch(r'[0-9]+', value) is not None
     return name in ('-i', '-o') and _ssh_option_ok(name, value)
-
-
-def _scp_remote_path(word):
-    """The path that `[user@]host:path` names on one of your own computers,
-    relative to the home folder there or absolute as `C:/...`, '' for the home
-    folder itself; None for any other word. A path with a leading `/` is None:
-    Git Bash reads `/c/x` as `C:/x` and a Windows scp server may not, so the
-    path judged could differ from the one written."""
-    host, colon, path = word.partition(':')
-    if not colon or not re.fullmatch(_SSH_DESTINATION, host) or not ssh_hosts.is_own(host):
-        return None
-    path = path.removeprefix('~/')
-    return path if re.fullmatch(r'(?:[A-Za-z]:/)?(?!/)[A-Za-z0-9._/-]*', path) and not has_parent_part(path) else None
 
 
 def _is_scp_local_path(word):
@@ -1157,14 +1142,14 @@ def _scp_ok(args):
     names = [os.path.basename((source.partition(':')[2] or source).replace('\\', '/').rstrip('/')) for source in sources]
     cp = ['cp', '-r'] if any(name == '-r' for name, _ in opts) else ['cp']
     far_end = tempfile.gettempdir().replace('\\', '/') + '/.tmp/scp-far-end'
-    remote_dest = _scp_remote_path(dest)
+    remote_dest = ssh_hosts.scp_remote_path(dest)
     if remote_dest is not None:
         return (all(map(_is_scp_local_path, sources)) and _is_cp_ok(shlex.join([*cp, '--', *sources, f'{far_end}/']))
                 and ssh_hosts.is_remote_command_ok(shlex.join([*cp, '--', *(f'.tmp/{name}' for name in names), remote_dest or '.']),
                                                    (*connection, dest.partition(':')[0])))
     by_host = {}
     for source in sources:
-        by_host.setdefault(source.partition(':')[0], []).append(_scp_remote_path(source))
+        by_host.setdefault(source.partition(':')[0], []).append(ssh_hosts.scp_remote_path(source))
     return (all(map(all, by_host.values())) and _is_scp_local_path(dest)
             and _is_cp_ok(shlex.join([*cp, '--', *(f'{far_end}/{name}' for name in names), dest]))
             and all(ssh_hosts.is_remote_command_ok(shlex.join([*cp, '--', *paths, '.tmp/']), (*connection, host))
