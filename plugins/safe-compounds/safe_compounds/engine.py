@@ -125,7 +125,9 @@ Where a call lands, in this order:
   unlisted word where a subcommand with nested ones and no positionals
   expects its nested subcommand.
 - A role that refuses prompts.
-- A live check runs, and the call is approved if it passes.
+- A live check runs, and the call is approved if it passes. A check that finds
+  the call would fail as written records a block, which the hook gives in place
+  of the prompt.
 
 A value read from the next word that itself starts with `-` is also read as
 options in its place, and each listed option that reading finds is judged
