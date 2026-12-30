@@ -10,7 +10,7 @@ from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
     HOME_FOLDER_VARIABLES, is_admin_only_program, is_admin_or_inherited_folder, is_file_name_runs, is_full_local_path,
     is_home_config_dir, is_node_path_folder, is_null_device, is_on_inherited_path, is_one_trusted_folder,
-    is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
+    is_per_user_python_folder, is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
@@ -222,11 +222,12 @@ def _is_path_program_over_ssh(seg):
     """True for a command that arrives over ssh (paths.over_ssh) whose program,
     given by a path (_program_word), is judged by its name:
 
-    - a python in a folder PATH names, by its full path or one relative to the
-      folder the command runs in, the home folder ssh starts in. When the
-      command is judged for another computer, this computer's PATH stands for
-      the other's, just as the folder rules let this computer's disk stand for
-      the other's (ssh_hosts.py).
+    - a python in a folder PATH names, or in the per-user Python folder whether
+      or not PATH names it, by its full path or one relative to the folder the
+      command runs in, the home folder ssh starts in. When the command is judged
+      for another computer, this computer's PATH and home folder stand for the
+      other's, just as the folder rules let this computer's disk stand for the
+      other's (ssh_hosts.py).
     - on the computer that runs it, any program that is the file its bare name
       runs there, by its full path. A relative one prompts: `find -execdir`
       would run it from another folder, and it passes the reads that may run
@@ -240,7 +241,8 @@ def _is_path_program_over_ssh(seg):
     if local is None or not is_full_local_path(local):
         return False
     name = os.path.basename(local).removesuffix('.exe')
-    if name in ('python', 'python3', 'py') and is_on_inherited_path(os.path.dirname(local)):
+    folder = os.path.dirname(local)
+    if name in ('python', 'python3', 'py') and (is_on_inherited_path(folder) or is_per_user_python_folder(folder)):
         return True
     return is_full_local_path(word) and not on_another_computer() and is_file_name_runs(name, local)
 
@@ -248,8 +250,8 @@ def _is_path_program_over_ssh(seg):
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
     folders, trusted locations (is_trusted_location_program),
-    PER_USER_PROGRAMS and, for a command that arrives over ssh, a program on PATH
-    (_is_path_program_over_ssh). The rest of the checks judge a program
+    PER_USER_PROGRAMS and, for a command that arrives over ssh, the programs
+    _is_path_program_over_ssh names. The rest of the checks judge a program
     by its file name, and a file elsewhere the user can write could carry any
     name.
 
