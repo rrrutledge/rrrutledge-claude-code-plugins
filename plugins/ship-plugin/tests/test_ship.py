@@ -54,8 +54,10 @@ class FakeRun:
         self.script = script
         self.calls = []
         self.envs = []
+        self.stdins = []
 
-    def __call__(self, cmd, cwd=None, timeout=None, env=None):
+    def __call__(self, cmd, cwd=None, timeout=None, env=None, stdin=None):
+        self.stdins.append(stdin)
         self.calls.append((cmd, cwd))
         self.envs.append((cmd, env))
         for prefix, result in self.script:
@@ -653,6 +655,37 @@ class Sync(Base):
         self.fake([(['git'], done(returncode=1))])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ship.main(['--sync-only']), 1)
+
+    def sync_host(self, result):
+        fake, out = self.fake([(['ssh'], result)]), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ship.main(['--sync-only', '--host', 'box'])
+        return fake, code, out.getvalue()
+
+    def test_host_runs_this_script_there(self):
+        fake, code, out = self.sync_host(done('ok: gmail [user]\n'))
+        self.assertEqual((code, out), (0, 'ok: gmail [user]\n'))
+        self.assertEqual([c[0] for c, _ in fake.calls], ['ssh'])
+        self.assertEqual(fake.calls[0][0][-3:-1], ['--', 'box'])
+        self.assertTrue(fake.calls[0][0][-1].endswith(' - --sync-only'))
+        self.assertEqual(fake.stdins[0], Path(SHIP).read_text(encoding='utf-8'))
+
+    def test_host_passes_on_a_failed_sync(self):
+        _, code, out = self.sync_host(done('ERR: x: gmail [user]\n', returncode=1))
+        self.assertEqual((code, out), (1, 'ERR: x: gmail [user]\n'))
+
+    def test_host_that_gives_no_result_is_an_err(self):
+        for result in (done(returncode=255, stderr='timed out'), done(returncode=127, stderr='not found'),
+                       done(returncode=1, stderr='SyntaxError')):
+            _, code, out = self.sync_host(result)
+            self.assertEqual(code, 1)
+            self.assertTrue(out.startswith('ERR: no result from the sync on box, which may have run in part: '), out)
+
+    def test_host_goes_with_sync_only_alone(self):
+        for argv in (['--host', 'box'], ['--sync-only', '--host', ''],
+                     ['--sync-only', '--host', 'box', '--repo', '/r']):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                ship.main(argv)
 
     def test_missing_installed_file_is_an_error_row(self):
         self.assertTrue(ship.sync()[0][2].startswith('ERR'))
