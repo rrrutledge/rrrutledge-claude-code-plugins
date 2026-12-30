@@ -25,7 +25,6 @@ session list cover this computer alone.
 --cpu-list keeps every session, and all it starts, on those logical processors, which leaves the rest to whoever
 is using the computer. Give a computer with low-power cores a range of its fast ones: Windows moves programs that
 have no window onto the low-power cores, and sessions run very slowly there once those cores are full.
-hold_self_back() puts another program's background work on the same processors.
 
 The task's action names this file, so install from a path that survives plugin updates: the marketplace
 checkout under ~/.claude/plugins/marketplaces/.
@@ -34,7 +33,6 @@ import argparse
 import ctypes
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -158,8 +156,6 @@ def submit(args, script=None):
 
 def run(cpu_list=None):
     """Serve one submit: run its script, on the processors in `cpu_list` when given, and answer it."""
-    if cpu_list:
-        psutil.Process().cpu_affinity(cpu_list)  # everything the launch starts inherits it
     with Listener(PIPES + PIPE_PREFIX + uuid.uuid4().hex, family="AF_PIPE") as listener:
         give_up = threading.Timer(MEET_WAIT, os._exit, [0])  # accept() has no timeout of its own
         give_up.start()
@@ -172,7 +168,7 @@ def run(cpu_list=None):
         except (OSError, EOFError):  # submit ended before asking for anything
             return
         try:
-            answer = _launch(request)
+            answer = _launch(request, cpu_list)
         except (OSError, ValueError) as e:  # raised before the script starts
             answer = {"code": NOTHING_LAUNCHED, "output": f"desktop_launch: could not run the script: {e}"}
         try:
@@ -182,7 +178,9 @@ def run(cpu_list=None):
     hold_back()
 
 
-def _launch(request):
+def _launch(request, cpu_list):
+    if cpu_list:
+        psutil.Process().cpu_affinity(cpu_list)  # everything the launch starts inherits it
     res = subprocess.run([_python("python.exe"), request.get("script") or ENSURE_SESSION, *request["args"]], cwd=request["cwd"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
@@ -206,19 +204,6 @@ def hold_back():
                 member.cpu_affinity(me.cpu_affinity())
             except (psutil.Error, OSError):  # it ended, or isn't ours to change
                 continue
-
-
-def hold_self_back():
-    """Give this process, and all it starts from here on, below-normal CPU priority and the processors the
-    registered task keeps sessions on. With no task, or none named in it, every processor stays open."""
-    # Asked before the priority drops, since a below-normal query can wait many seconds on full low-power cores.
-    task = subprocess.run(["schtasks", "/query", "/tn", TASK, "/xml"], capture_output=True, text=True, errors="replace",
-                          stdin=subprocess.DEVNULL, creationflags=NO_WINDOW).stdout  # the caller's stdin may hold its input
-    me = psutil.Process()
-    cpu_list = re.search(r"--cpu-list ([\d-]+)", task)
-    if cpu_list:
-        me.cpu_affinity(_cpu_list(cpu_list[1]))
-    me.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
 
 
 def _cpu_list(text):
