@@ -40,7 +40,7 @@ coordinate-workers skill.
 new session's work: it appends the instruction to resume the launching session (the command
 schedule-resume.py prints, for $CLAUDE_CODE_SESSION_ID in the current directory) to the end of the
 brief, so the launcher's last step is to close paused. It also writes a wake note beside the brief
-(`<brief>.resume-note.md`) saying the launched session's work is done, and the command hands that
+(`<brief>.resume-note.md`) saying the launcher's wait is over, and the command hands that
 note to the resume as --prompt-file, after its --report-file adds the report the launched session
 wrote in its own working directory. A resume with a follow-up continues the launcher under a new
 session id (its old id leaves the live-session registry) and queues the note as its first prompt;
@@ -120,7 +120,7 @@ def _schedule_resume():
 def _append_resume_me(brief, session_id, cwd, done_title):
     """Write the wake note beside the brief and append the resume-the-launcher instruction to the
     brief, once. The resume command passes the note as the launcher's follow-up prompt, so the
-    launcher wakes knowing the work it waited on (done_title) is done. The launched session writes its
+    launcher wakes knowing its wait on done_title is over. The launched session writes its
     report in its own working directory, since its worktree guard refuses edits in the launcher's
     checkout, and the command's --report-file adds it to the note. Returns the command, or None when
     no launcher can be found to resume with."""
@@ -214,7 +214,7 @@ def _worker_seed_file(folder, slug, anchor, job, account):
 def _add_report(prompt_file, report_file):
     """End the wake note with the launched session's report under a `## Report` heading, replacing
     the one a failed earlier attempt added, so a retried resume carries the latest report once. A
-    missing report still lets the resume run, on a note that says the work is done."""
+    missing report still lets the resume run, on a note that says the wait is over."""
     try:
         with open(report_file, encoding="utf-8") as f:
             report = f.read().strip()

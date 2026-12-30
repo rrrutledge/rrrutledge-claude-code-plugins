@@ -59,6 +59,7 @@ an account's config folder is looked for in the home folder here
 import functools
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -69,8 +70,11 @@ from .config import get_config
 from .log import log_debug
 from .paths import local_script_path
 from .session_mgr import PLUGIN_DIR
-from .shell import bash_words, split_segments, strip_redirections
+from .shell import bash_words, split_options, split_segments, strip_redirections
 
+_NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
+# `[user@]host`
+_DESTINATION = f'(?:{_NAME}@)?{_NAME}'
 _PYTHONS = ('python', 'python3', 'py')
 _CHILD_TIMEOUT = 50
 # How ship-plugin's ship.py finds python on another computer (its REMOTE_PYTHON).
@@ -84,9 +88,51 @@ _fed_files = None
 _ssh_alone = False
 
 
-def _runs(program, words):
+def _unwrapped(words):
+    """The words of the program a segment runs, a `timeout` around it dropped."""
     runs = wrappers.unwrap(words) if words[0] == 'timeout' else None
-    return _program(runs[0].tokens[0] if runs else words[0]) == program
+    return runs[0].tokens if runs else words
+
+
+def _runs(program, words):
+    return _program(_unwrapped(words)[0]) == program
+
+
+def _pipelines(command):
+    """The pipelines of `command` in order, comments and blank parts left out,
+    each a list of the words of its segments, redirections dropped. A segment
+    bash_words can't read is None or empty."""
+    boundaries = []
+    split_segments(command, boundaries=boundaries)
+    starts = [0] + [end for _, end, _ in boundaries]
+    ends = [start for start, _, _ in boundaries] + [len(command)]
+    for start, end in zip(starts, ends):
+        part = command[start:end].strip()
+        if part and not part.startswith('#'):
+            yield [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
+
+
+def is_destination(word):
+    return re.fullmatch(_DESTINATION, word) is not None
+
+
+def split_ssh_args(args):
+    """([(option, value)], [destination, remote command words...]) of `ssh`'s arguments."""
+    return split_options(args, {'-i', '-o', '-p'}, options_first=True)
+
+
+def scp_remote_path(word):
+    """The path that `[user@]host:path` names on one of your own computers,
+    relative to the home folder there or absolute as `C:/...`, '' for the home
+    folder itself; None for any other word. A path with a leading `/` is None:
+    Git Bash reads `/c/x` as `C:/x` and a Windows scp server may not, so the
+    path judged could differ from the one written."""
+    host, colon, path = word.partition(':')
+    if not colon or not is_destination(host) or not is_own(host):
+        return None
+    path = path.removeprefix('~/')
+    ok = re.fullmatch(r'(?:[A-Za-z]:/)?(?!/)[A-Za-z0-9._/-]*', path) and not scripts.has_parent_part(path)
+    return path if ok else None
 
 
 def note_feeds(command):
@@ -101,14 +147,8 @@ def note_feeds(command):
     from .approve import _writes_no_file
     global _fed_files, _ssh_alone
     _fed_files, _ssh_alone = None, False
-    boundaries, files, ssh_calls, scp_calls = [], set(), 0, 0
-    split_segments(command, boundaries=boundaries)
-    starts = [0] + [end for _, end, _ in boundaries]
-    ends = [start for start, _, _ in boundaries] + [len(command)]
-    for start, end in zip(starts, ends):
-        if command[start:end].strip().startswith('#') or not command[start:end].strip():
-            continue
-        pipeline = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
+    files, ssh_calls, scp_calls = set(), 0, 0
+    for pipeline in _pipelines(command):
         if not all(words and (words[0] == 'sleep' or _writes_no_file(words) or _runs('ssh', words) or _runs('scp', words))
                    for words in pipeline):
             return
