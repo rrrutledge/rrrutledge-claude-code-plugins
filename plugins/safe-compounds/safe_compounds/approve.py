@@ -200,44 +200,49 @@ def per_user_paths():
     return [os.path.join(os.path.expanduser('~'), program) for program in PER_USER_PROGRAMS]
 
 
-def _expanded_program(seg):
-    """The local path of the program `seg` starts with, when it is a full path
-    once bash expands it, so `~` and `$HOME` count where bash would read them
-    as the home folder; else None."""
+def _program_word(seg):
+    """The word `seg` runs as its program, as bash hands it over, so `~` and
+    `$HOME` count where bash would read them as the home folder; else None."""
     body = split_leading_assignments(strip_redirections(seg) or '')[1]
     start, end = next(raw_words(body), (0, 0))
     program = bash_words(body[start:end])
-    if not program or not is_full_local_path(program[0]):
-        return None
-    return local_script_path(program[0])
+    return program[0] if program else None
 
 
 def _is_per_user_program(seg):
-    """True when the program `seg` starts with (_expanded_program) is a
-    PER_USER_PROGRAMS file."""
-    local = _expanded_program(seg)
+    """True when the program `seg` starts with (_program_word) is a
+    PER_USER_PROGRAMS file, named by its full path."""
+    word = _program_word(seg)
+    local = local_script_path(word) if word and is_full_local_path(word) else None
     return local is not None and os.path.normcase(local) in {
         os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
 
 def _is_path_program_over_ssh(seg):
     """True for a command that arrives over ssh (paths.over_ssh) whose program,
-    given by its full path (_expanded_program), is judged by its name:
+    given by a path (_program_word), is judged by its name:
 
-    - a python in a folder PATH names. When the command is judged for another
-      computer, this computer's PATH stands for the other's, just as the folder
-      rules let this computer's disk stand for the other's (ssh_hosts.py).
+    - a python in a folder PATH names, by its full path or one relative to the
+      folder the command runs in, the home folder ssh starts in. When the
+      command is judged for another computer, this computer's PATH stands for
+      the other's, just as the folder rules let this computer's disk stand for
+      the other's (ssh_hosts.py).
     - on the computer that runs it, any program that is the file its bare name
-      runs there"""
+      runs there, by its full path. A relative one prompts: `find -execdir`
+      would run it from another folder, and it passes the reads that may run
+      there, while a python doesn't (is_run_trusted)."""
     if not over_ssh():
         return False
-    local = _expanded_program(seg)
-    if local is None:
+    word = _program_word(seg)
+    if not word or not re.search(r'[/\\]', word):
+        return False
+    local = local_script_path(word)
+    if local is None or not is_full_local_path(local):
         return False
     name = os.path.basename(local).removesuffix('.exe')
     if name in ('python', 'python3', 'py') and is_on_inherited_path(os.path.dirname(local)):
         return True
-    return not on_another_computer() and is_file_name_runs(name, local)
+    return is_full_local_path(word) and not on_another_computer() and is_file_name_runs(name, local)
 
 
 def runs_unvetted_copy(seg):

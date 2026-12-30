@@ -376,7 +376,7 @@ The specifics that most often separate a message that reads as Russell's from on
     **For the first few days after a holiday, the closing line is about that holiday, even when the next one is close.**
     **Wish a holiday the recipient observes:** Christmas and the end of the year are marked in much of the world, while a national holiday, a US one included, is wished only to someone in that country.
     **An ask that already leaves the next step until after the holiday takes no holiday wish,** since the words putting it after the holiday already acknowledge their time off and close the message.
-    **A thread takes each well-wish once:** when an earlier message of yours on it already carried the wish, whatever day that was, leave it out and let the message end without a replacement warm line, which holds over **Warm sandwich**.
+    **Each person takes each well-wish once:** when an earlier message of yours to them, on any thread or channel, already carried the wish for this trip, leave, or holiday, whatever day that was, leave it out and let the message end without a replacement warm line, which holds over **Warm sandwich**.
     A group post or threaded channel reply that asks for or proposes something closes as **Close on the ask** in `groups-and-org.md` sets.
   - **A closing compliment lands as real appreciation of what they're already doing** - most of all to someone Russell leads or a member of his community, not a generic welcome or a forward-looking invitation to do more.
   - **React to being asked before diving into the answer** - when someone is specifically asking for his own expertise or experience, "I'm honored that you'd want to hear from me" reads warmer than a transactional "glad to help."
