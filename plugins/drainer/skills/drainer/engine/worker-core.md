@@ -360,11 +360,11 @@ A Trello card whose Start has arrived follows the trello provider's DUE-CARD sec
 The rule lives in `session-mgr`'s `skills/resume-sessions/third-party-wait.md`.
 
 **Blocked on another in-flight session's work → resume-on-completion, don't sit open.**
-The test: **if my next step cannot start until a session I launched or a named peer finishes, I hand that session the resume command and close paused now.**
-The block is a **specific, identifiable session** doing work this item depends on - a peer session Russell redirected you to let finish first (find it with `ListAgents`), or a fresh session you spawn for that work; a third party's work takes the tracker card above.
+The test, and the cases where the session stays open, are in `resume-on-completion.md`'s "When this pattern applies".
+The block is a **specific, identifiable session** holding an answer or doing work this item depends on - a peer session Russell redirected you to let finish first (find it with `ListAgents`), or a fresh session you spawn for that work; a third party's work takes the tracker card above.
 A Russell-only step that happens *inside* that session belongs to that session's wait: this session still closes paused, and the resume brings it back for the reply reporting the work done.
 Follow the **resume-on-completion** pattern in `session-mgr` (`skills/resume-sessions/resume-on-completion.md`), then close via `close-session.py --pause`, which stops the session instead of removing it so the resume finds its worktree.
-Only `--resume-me` on the launch plus `close-session.py --pause` makes the other session wake this one.
+The other session wakes this one when it was handed the resume command (`--resume-me` on a launch, or by hand to a running peer) and this one closed with `close-session.py --pause`.
 **Leave the card un-cleared**, its Start untouched or moved to the check-back date per `resume-on-completion.md` step 3 (`providers/trello-provider.md`, CAPTURE and DUE-CARD outcome 4): the resumed session CLEARs it once the work finishes.
 **The resumed session is still this item's worker:** §3's routing and its context-reset rule still apply to it.
 

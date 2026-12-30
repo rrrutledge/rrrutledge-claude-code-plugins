@@ -112,6 +112,8 @@ def test_spawn_worker_registers_and_appends_contract():
                 os.environ["CLAUDE_CODE_SESSION_ID"] = saved
         check("a fan-out worker carries its coordinator's work",
               ("receipt", 1) in bg_session.holder_resolver()(COORDINATOR), bg_session.holder_resolver()(COORDINATOR))
+        check("its coordinator waits on it", [w["title"] for w in bg_session._load_waits()[COORDINATOR]] == ["Invite members"],
+              bg_session._load_waits())
         job = worker_job.read_job(folder)
         check("exit 0", rc == 0 and rc2 == 0, f"{rc} {rc2}")
         check("registered both workers with distinct slugs",
@@ -173,8 +175,10 @@ def test_last_worker_resumes_once():
         check("first worker: closes", calls[-1][-1].endswith("end-session.py"), calls)
         check("first worker: commented", comments == [("card1", f"Worker a done - results at {worker_job.result_path(folder, 'a')}")], comments)
         write_result(folder, "b")
+        wait_on_workers(folder)
         rc, comments, calls = run_done(folder, ["--slug", "b"])
         check("last worker: resumed the coordinator", "echo resume" in calls, calls)
+        check("last worker: ended its waits on them", waited_on() == ["other"], waited_on())
         rc, comments, calls = run_done(folder, ["--slug", "b"])
         check("a second finisher does not resume again", "echo resume" not in calls, calls)
 
@@ -200,6 +204,18 @@ def test_trello_failure_not_fatal():
         check("resumed and closed anyway", "echo resume" in calls and calls[-1][-1].endswith("end-session.py"), calls)
 
 
+def wait_on_workers(folder):
+    bg_session.drop_waits(COORDINATOR)
+    for ident in [w["short_id"] for w in worker_job.read_job(folder)["workers"]] + ["other"]:
+        bg_session.record_wait(COORDINATOR, ident, ident)
+        bg_session.record_wait("a-peer", ident, ident)
+    worker_job.update_job(folder, lambda job: job.__setitem__("coordinator", COORDINATOR))
+
+
+def waited_on():
+    return [w["on"] for w in bg_session._load_waits().get(COORDINATOR, [])]
+
+
 def test_seal():
     print("test: --seal marks the job and reports whether anyone is still running")
     with tempfile.TemporaryDirectory() as tmp:
@@ -210,6 +226,17 @@ def test_seal():
         check("missing lists b", worker_job.missing_results(worker_job.read_job(folder)) == ["b"])
         write_result(folder, "b")
         check("none missing once b reports", worker_job.missing_results(worker_job.read_job(folder)) == [])
+        wait_on_workers(folder)
+        saved = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = COORDINATOR
+        try:
+            run_done(folder, ["--seal"])
+        finally:
+            os.environ.pop("CLAUDE_CODE_SESSION_ID")
+            if saved is not None:
+                os.environ["CLAUDE_CODE_SESSION_ID"] = saved
+        check("a peer waiting on the same workers still does", len(bg_session._load_waits()["a-peer"]) == 3)
+        check("sealing with every result in ends the waits on them", waited_on() == ["other"], waited_on())
 
 
 def test_lock_is_exclusive():

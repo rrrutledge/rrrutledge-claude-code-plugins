@@ -33,13 +33,15 @@ def run(tmp_path, monkeypatch, trusted_json):
                         'SAFE_COMPOUNDS_TRUSTED_JSON': trusted_json}.items():
         monkeypatch.setenv(name, str(value))
 
-    def decide(command):
+    def decide(command, event=None):
         command = command.replace('{PLAIN}', (tmp_path / 'plain').as_posix()).replace('{WORK}', work.as_posix())
         command = command.replace('{HOME}', home.as_posix())
         command = command.replace('{NATIVE_HOME}', str(home))
         # Git Bash's spelling of a drive path, which holds no `:`.
         command = command.replace('{SLASH_HOME}', re.sub(r'^([A-Za-z]):', r'/\1', home.as_posix()))
         data = {'tool_name': 'Bash', 'tool_input': {'command': command}}
+        if event:
+            data['hook_event_name'] = event
         out = subprocess.run([sys.executable, HOOK], input=json.dumps(data), cwd=str(work),
                              capture_output=True, text=True).stdout
         return canonical(out), out
@@ -85,6 +87,9 @@ SCP = 'scp -q -o BatchMode=yes'
     f'{SCP} .tmp/job.py box:Downloads/',
     f'{SCP} box:work/.tmp/log.txt .tmp/log.txt',
     f"{SCP} 'box:~/work/.tmp/a.txt' box:work/.tmp/b.txt .tmp/",
+    f'{SCP} -r .tmp box:.tmp/',
+    f'{SCP} -O -r .tmp/ box:Downloads/trial',
+    f'{SCP} -r box:work/.tmp/out/ .tmp/',
 ])
 def test_scp_with_your_own_computer(run, command, tmp_path):
     # A remote source is judged as that path under this computer's home.
@@ -99,6 +104,21 @@ def test_scp_with_your_own_computer(run, command, tmp_path):
 def test_scp_gets_the_decision_cp_gets(run, path):
     assert run(f'scp box:.tmp/x.md {path}')[0] == run(f'cp .tmp/x.md {path}')[0]
     assert run(f'scp {path} box:.tmp/x.md')[0] == run(f'cp {path} .tmp/x.md')[0]
+    assert run(f'scp -r box:.tmp/x.md {path}')[0] == run(f'cp -rL .tmp/x.md {path}')[0]
+    assert run(f'scp -r {path} box:.tmp/x.md')[0] == run(f'cp -rL {path} .tmp/x.md')[0]
+
+
+@pytest.mark.parametrize('command', ['scp -r box:work/.tmp/out/ .tmp/dest/', 'scp -r .tmp/out/ box:{WORK}/.tmp/dest/',
+                                     "scp -r '.tmp\\out\\' box:{WORK}/.tmp/dest/"])
+def test_a_trailing_slash_keeps_the_name_of_the_folder(run, command, tmp_path):
+    # A link of that name in the destination leads outside every allowed place.
+    dest = tmp_path / 'work' / '.tmp' / 'dest'
+    dest.mkdir()
+    try:
+        os.symlink('/sc-nowhere', dest / 'out', target_is_directory=True)
+    except OSError:
+        pytest.skip('this account may not create links')
+    assert run(command)[0] != 'ALLOW'
 
 
 def test_a_block_of_the_cp_here_gives_its_reason(run):
@@ -128,7 +148,12 @@ def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
     f'{SCP} {{SLASH_HOME}}/.ssh/id_rsa box:.tmp/key',
     f'{SCP} ~/.ssh/id_rsa box:.tmp/key',
     f'{SCP} {{SLASH_HOME}}/.ssh/.tmp/key box:.tmp/key',
-    f'{SCP} -r .tmp box:.tmp/',
+    # A folder that is, or holds, a credential store.
+    f'{SCP} -r {{SLASH_HOME}}/.ssh box:.tmp/',
+    f'{SCP} -r ~ box:.tmp/',
+    f'{SCP} -r box:.ssh .tmp/',
+    f'{SCP} -r box:. .tmp/',
+    f'{SCP} -r box: .tmp/',
     'scp -o ProxyCommand=calc .tmp/job.py box:.tmp/job.py',
     'scp -S calc .tmp/job.py box:.tmp/job.py',
     'scp -F my.conf .tmp/job.py box:.tmp/job.py',
@@ -150,6 +175,47 @@ def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
 def test_scp_that_prompts(run, command, tmp_path):
     (tmp_path / 'home' / 'work' / '.tmp').mkdir(parents=True)
     assert run(command)[0] != 'ALLOW'
+
+
+# Neither copy lands where the hook can settle the run.
+TEE = f"cat .tmp/job.py | {BOX} 'tee work/job.py'"
+RUN = f"{BOX} 'python work/job.py'"
+
+
+@pytest.mark.parametrize('command', [
+    f'{TEE}; {RUN}',
+    f'{TEE} | wc -c && timeout 60 {SSH} box "AppData/Local/Python/bin/python.exe work/job.py; cat notes*"',
+    f"cat .tmp/job.py | timeout 20 {BOX} 'tee ~/work/job.py'; {BOX} 'python -u ./work/job.py --count 3'",
+    f"cat .tmp/job.py | {BOX} 'tee $HOME/work/job.py >/dev/null; python work/job.py'",
+    f'{SCP} .tmp/job.py me@box:work/a.py; {BOX} "python work/a.py"',
+    f'{SCP} .tmp/job.py box:work; {BOX} "python work/job.py"',
+    f'{SCP} .tmp/job.py box:work/; {BOX} "py work/job.py"',
+    f'{SCP} .tmp/job.py box:~/; {BOX} "python job.py"',
+])
+def test_a_copy_then_run_that_would_prompt_is_blocked(run, command):
+    # An allow rule may still run it before any prompt.
+    assert run(command)[0] not in ('ALLOW', 'BLOCK')
+    decision = json.loads(run(command, 'PermissionRequest')[1])['hookSpecificOutput']['decision']
+    assert decision['behavior'] == 'deny'
+    assert 'python -' in decision['message'] and 'run it in the next' in decision['message']
+
+
+@pytest.mark.parametrize('command', [
+    TEE,
+    RUN,
+    f"{TEE}; {BOX} 'python work/other.py'",
+    f"{TEE}; {SSH} other 'python work/job.py'",
+    f"{RUN}; {TEE}",
+])
+def test_no_copy_then_run_block(run, command):
+    assert 'runs it there' not in run(command, 'PermissionRequest')[1]
+
+
+def test_a_copy_then_run_the_hook_approves_stays_approved(run):
+    command = f"cat .tmp/job.py | {BOX} 'tee {{WORK}}/.tmp/job.py'; {BOX} 'python {{WORK}}/.tmp/job.py'"
+    assert run(command)[0] == 'ALLOW'
+    # An unrelated part that prompts leaves the approved copy and run unblocked.
+    assert 'runs it there' not in run(f'{command}; {BOX} "shutdown -r now"', 'PermissionRequest')[1]
 
 
 @pytest.mark.parametrize('command', [

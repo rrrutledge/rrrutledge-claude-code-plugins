@@ -252,11 +252,14 @@ def _append_resume_launcher(prompt_file, launcher_id, done_title):
 
 
 def _mark_launcher_resume(launcher_id, title, short_id):
-    """Record the launch for the launcher's Stop hook, as ensure-session.py --resume-me does, so the hook
+    """Record the launch as ensure-session.py --resume-me does: the wait, which wakes the launcher if this
+    worker never resumes it, and the mark for the launcher's Stop hook, so the hook
     holds the launching session to closing paused this turn. The marker rewrites session-mgr's session
     registry under session-mgr's own records lock, so a pass's other launches can run beside it."""
     module = ensure_session_cli()
     marked = module and module.launch_marker.write(launcher_id, "resume", title, short_id)
+    if module and hasattr(module, "record_wait"):  # an older session-mgr records no waits
+        module.record_wait(launcher_id, short_id, title)
     if not marked:
         print(f"on-demand: warning - no launch marker for session {launcher_id}, so its Stop hook "
               "cannot hold it to closing paused; close it paused by hand.")
@@ -408,20 +411,25 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     return False
 
 
-def spawn_resume(session_id, cwd, repo):
+def spawn_resume(session_id, cwd, repo, note_file=None):
     """Dispatch an orphan-sessions item: reopen an existing session in the background (spawn_bg),
     in ITS OWN original `cwd` (not the drainer's repo) - unlike every other
-    source, there's no prompt seed to write; the session already has its full history. The resumed session
+    source, there's no prompt seed to write; the session already has its full history. The exception is a
+    session that paused to wait and was never resumed: `note_file` (write_wake_note) is its prompt, as a wake
+    note is for every paused session's resume. The resumed session
     keeps the orphan's own name (so a later re-crash still reads it back); a session with no recorded name
     is titled `Resume: <cwd basename>`. A background session the service retired can be woken in place
     under its own id and name instead (spawn_bg says when). Returns the session's short id, or None."""
     base = os.path.basename((cwd or "").rstrip("/\\")) or session_id[:8]
     own = provider_base.orphan_session_name(session_id)
     title = session_title(own or f"Resume: {base}", f"resume:{session_id[:8]}")
-    short_id = provider_base.spawn_bg(None, None, cwd or repo, title, resume=session_id)
+    seed = prompt_seed(note_file.replace("\\", "/")) if note_file else None
+    short_id = provider_base.spawn_bg(seed, None, cwd or repo, title, resume=session_id)
     if not short_id:
         print(f"spawn_resume {session_id}: headless `claude --bg --resume` launch returned no id; "
               "left unrecorded and pending for the next pass.")
+    elif note_file:  # told now that no answer came, before it can arrange a new wait
+        bg_session.drop_waits(bg_session.latest_session(session_id))
     return short_id
 
 
@@ -465,6 +473,17 @@ def _notes_in_transcript(session_guid):
         return 0
 
 
+def write_wake_note(runtime_dir, short_id, it, agents, mode_note=""):
+    """Write the wake note for item `it` to `seeds/wake-<short_id>.md`, with the duplicate check built from `agents`
+    (this pass's `claude agents` scan), and return its path."""
+    waited = {"no_answer_from": it["noAnswerFrom"], "reader": it["session_id"]} if it.get("noAnswerFrom") else {}
+    note_file = os.path.join(runtime_dir, "seeds", f"wake-{short_id}.md")
+    os.makedirs(os.path.dirname(note_file), exist_ok=True)
+    with open(note_file, "w", encoding="utf-8") as f:
+        f.write(wake_note(agents, **waited, **launch_on(it)) + (f"\n{mode_note}" if mode_note else ""))
+    return note_file
+
+
 def wake_baseline(session_id):
     """`(guid, pointers)` for the session a wake of `session_id` resumes, read before the wake: an orphan
     continued earlier under a new id resumes the newest (latest_session), and the count is what its
@@ -474,16 +493,12 @@ def wake_baseline(session_id):
 
 
 def owe_wake_note(runtime_dir, short_id, it, agents, baseline, mode_note=""):
-    """Write the wake note for the session just woken as `short_id` for item `it`, with the duplicate check
-    built from `agents` (this pass's `claude agents` scan), and record that it is owed, with `baseline`
-    (wake_baseline). Does nothing for a session waiting on Russell, or on a session-mgr that
+    """Write the wake note (write_wake_note) for the session just woken as `short_id` for item `it`, and record
+    that it is owed, with `baseline` (wake_baseline). Does nothing for a session waiting on Russell, or on a session-mgr that
     predates wake notes."""
     if wake_note is None or it.get("waiting"):
         return
-    note_file = os.path.join(runtime_dir, "seeds", f"wake-{short_id}.md")
-    os.makedirs(os.path.dirname(note_file), exist_ok=True)
-    with open(note_file, "w", encoding="utf-8") as f:
-        f.write(wake_note(agents, **launch_on(it)) + (f"\n{mode_note}" if mode_note else ""))
+    note_file = write_wake_note(runtime_dir, short_id, it, agents, mode_note)
     owed = load_wake_notes_owed(runtime_dir)
     resumed, notes = baseline
     owed[short_id] = {"session_id": resumed, "item": it["_id"], "note_file": note_file,
