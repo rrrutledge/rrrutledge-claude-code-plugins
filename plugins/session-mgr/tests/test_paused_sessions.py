@@ -70,6 +70,8 @@ def test_resume_clears_and_follows():
     check("the chain is followed", bg_session.latest_session(A) == C)
     check("an unknown guid is itself", bg_session.latest_session("zzz") == "zzz")
     check("the resolver follows the same chain", bg_session.session_resolver()(A) == C)
+    bg_session.record_pause(A, "x", "C:/repo")
+    check("a close that loses the race to a resume records no pause", A not in bg_session.paused_sessions([]))
     bg_session.record_resume(C, continued_as=C)
     check("a wake in place records no successor", bg_session.latest_session(C) == C)
 
