@@ -1855,10 +1855,7 @@ _OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
 
 def detect_own_marketplace_update(command):
     """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
-    it by hand, else None. None too where ship-plugin isn't installed, and for a command that runs on
-    another computer, since the sync would update this one."""
-    if on_another_computer():
-        return None
+    it by hand, else None. None too where ship-plugin isn't installed."""
     updates = (('marketplace update', _OWN_MARKETPLACE), ('update', _OWN_MARKETPLACE))
     if not any(_program(words[0]) == 'claude' and plugin_marketplace_call(words[1:]) in updates
                for words in _launched_runs(command)):
@@ -1940,9 +1937,12 @@ def enforce_bash(command, written=None):
 
     sync_script = detect_own_marketplace_update(command)
     if sync_script:
-        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run exactly '
-                f'`python "{sync_script}" --sync-only` as its own command: it '
-                'updates every Claude account on this machine and runs each plugin\'s post-update steps.')
+        host, where = ((' --host <host>', 'here, with the host your ssh call names (a key or port it '
+                        'needs goes in `~/.ssh/config`),') if on_another_computer()
+                       else ('', 'exactly'))
+        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run {where} '
+                f'`python "{sync_script}" --sync-only{host}` as its own command: it '
+                'updates every Claude account on the machine and runs each plugin\'s post-update steps.')
 
     started = detect_start_direct_only(command)
     if started:

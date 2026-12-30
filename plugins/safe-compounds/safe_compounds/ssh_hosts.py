@@ -1,7 +1,7 @@
 """`ssh` to the user's own computers, the ones `trusted_ssh_hosts` in the config
 names: the remote command gets the decision this hook gives the same command
 here, except that a rule may skip a block that rests on what this computer has
-installed or whose fix would act on this computer.
+installed.
 
 The whole hook runs again on the remote command, as a child process with the
 home folder, where ssh starts, as its working folder. An allow approves the ssh
@@ -101,8 +101,9 @@ def is_remote_command_ok(remote):
         if decision == 'deny':
             scripts.record_block_reason(
                 f'BLOCKED: ssh to your own computer is judged like the same command run here, and `{command[:200]}` '
-                'is blocked here. To run code there, write it to a .tmp/<name>.py script and pipe it in: '
-                f'`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own. The reason it is blocked here: {reason}')
+                f'is blocked here: {reason} To run code there, including a script the reason above asks you to write, '
+                'put it in a .tmp/<name>.py file and pipe it in: '
+                '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own.')
         if decision != 'allow':
             return False
     return True

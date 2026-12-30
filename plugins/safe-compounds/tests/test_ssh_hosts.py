@@ -1,5 +1,5 @@
-"""`ssh` to a computer in `trusted_ssh_hosts` gets the decision the same command
-gets here. Each test runs hook.py as Claude Code does; none opens a connection."""
+"""`ssh` to a computer in `trusted_ssh_hosts`, by the rule in the `ssh_hosts.py`
+docstring. Each test runs hook.py as Claude Code does; none opens a connection."""
 import json
 import os
 import subprocess
@@ -58,9 +58,6 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'# run the job\n{FED} "python -"',
     f'{BOX} "~/.local/bin/claude.exe agents --json"',
     f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
-    # Blocked here, where ship-plugin's sync would update this computer.
-    f'{BOX} "claude plugin marketplace update rrrutledge-claude-code-plugins"',
-    f'{BOX} "claude plugin update mytool@rrrutledge-claude-code-plugins --scope user"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
@@ -117,6 +114,16 @@ def test_a_block_names_the_form_that_passes(run, command):
     decision, out = run(command)
     assert decision == 'BLOCK'
     assert 'python -' in out and '.tmp/' in out
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "claude plugin marketplace update rrrutledge-claude-code-plugins"',
+    f'{BOX} "claude plugin update mytool@rrrutledge-claude-code-plugins --scope user"',
+])
+def test_an_own_marketplace_update_is_sent_to_the_ship_script(run, command):
+    decision, out = run(command)
+    assert decision == 'BLOCK'
+    assert '--sync-only --host <host>' in out
 
 
 @pytest.mark.parametrize('command', [
