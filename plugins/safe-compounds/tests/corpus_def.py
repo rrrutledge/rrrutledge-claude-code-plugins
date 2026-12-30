@@ -3451,6 +3451,7 @@ CASES = [
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},
     {"id": "ssh_reports", "tool": "Bash", "command": 'ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=12 -o StrictHostKeyChecking=accept-new user@192.0.2.10 "hostname; whoami; uname -s; date"', "expect": "ALLOW"},
     {"id": "ssh_version", "tool": "Bash", "command": 'ssh -V', "expect": "ALLOW"},
+    {"id": "scp_unlisted_host", "tool": "Bash", "command": 'scp -o BatchMode=yes .tmp/a.py host.example:.tmp/a.py', "expect": "PROMPT"},
     {"id": "ssh_unquoted_report", "tool": "Bash", "command": 'ssh -p 2222 user@host.example uname -a', "expect": "ALLOW"},
     {"id": "ssh_no_remote_command", "tool": "Bash", "command": 'ssh user@host.example', "expect": "PROMPT"},
     {"id": "ssh_other_remote_command", "tool": "Bash", "command": 'ssh host.example "hostname; rm -r x"', "expect": "PROMPT"},
