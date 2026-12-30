@@ -33,13 +33,15 @@ def run(tmp_path, monkeypatch, trusted_json):
                         'SAFE_COMPOUNDS_TRUSTED_JSON': trusted_json}.items():
         monkeypatch.setenv(name, str(value))
 
-    def decide(command):
+    def decide(command, event=None):
         command = command.replace('{PLAIN}', (tmp_path / 'plain').as_posix()).replace('{WORK}', work.as_posix())
         command = command.replace('{HOME}', home.as_posix())
         command = command.replace('{NATIVE_HOME}', str(home))
         # Git Bash's spelling of a drive path, which holds no `:`.
         command = command.replace('{SLASH_HOME}', re.sub(r'^([A-Za-z]):', r'/\1', home.as_posix()))
         data = {'tool_name': 'Bash', 'tool_input': {'command': command}}
+        if event:
+            data['hook_event_name'] = event
         out = subprocess.run([sys.executable, HOOK], input=json.dumps(data), cwd=str(work),
                              capture_output=True, text=True).stdout
         return canonical(out), out
@@ -173,6 +175,47 @@ def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
 def test_scp_that_prompts(run, command, tmp_path):
     (tmp_path / 'home' / 'work' / '.tmp').mkdir(parents=True)
     assert run(command)[0] != 'ALLOW'
+
+
+# Neither copy lands where the hook can settle the run.
+TEE = f"cat .tmp/job.py | {BOX} 'tee work/job.py'"
+RUN = f"{BOX} 'python work/job.py'"
+
+
+@pytest.mark.parametrize('command', [
+    f'{TEE}; {RUN}',
+    f'{TEE} | wc -c && timeout 60 {SSH} box "AppData/Local/Python/bin/python.exe work/job.py; cat notes*"',
+    f"cat .tmp/job.py | timeout 20 {BOX} 'tee ~/work/job.py'; {BOX} 'python -u ./work/job.py --count 3'",
+    f"cat .tmp/job.py | {BOX} 'tee $HOME/work/job.py >/dev/null; python work/job.py'",
+    f'{SCP} .tmp/job.py me@box:work/a.py; {BOX} "python work/a.py"',
+    f'{SCP} .tmp/job.py box:work; {BOX} "python work/job.py"',
+    f'{SCP} .tmp/job.py box:work/; {BOX} "py work/job.py"',
+    f'{SCP} .tmp/job.py box:~/; {BOX} "python job.py"',
+])
+def test_a_copy_then_run_that_would_prompt_is_blocked(run, command):
+    # An allow rule may still run it before any prompt.
+    assert run(command)[0] not in ('ALLOW', 'BLOCK')
+    decision = json.loads(run(command, 'PermissionRequest')[1])['hookSpecificOutput']['decision']
+    assert decision['behavior'] == 'deny'
+    assert 'python -' in decision['message'] and 'run it in the next' in decision['message']
+
+
+@pytest.mark.parametrize('command', [
+    TEE,
+    RUN,
+    f"{TEE}; {BOX} 'python work/other.py'",
+    f"{TEE}; {SSH} other 'python work/job.py'",
+    f"{RUN}; {TEE}",
+])
+def test_no_copy_then_run_block(run, command):
+    assert 'runs it there' not in run(command, 'PermissionRequest')[1]
+
+
+def test_a_copy_then_run_the_hook_approves_stays_approved(run):
+    command = f"cat .tmp/job.py | {BOX} 'tee {{WORK}}/.tmp/job.py'; {BOX} 'python {{WORK}}/.tmp/job.py'"
+    assert run(command)[0] == 'ALLOW'
+    # An unrelated part that prompts leaves the approved copy and run unblocked.
+    assert 'runs it there' not in run(f'{command}; {BOX} "shutdown -r now"', 'PermissionRequest')[1]
 
 
 @pytest.mark.parametrize('command', [
@@ -319,6 +362,10 @@ def on_path(run, tmp_path, monkeypatch):
     f'{BOX} "{{HOME}}/py/bin/python.exe {{WORK}}/.tmp/job.py"',
     f'{BOX} "~/py/bin/python3 {{WORK}}/.tmp/job.py --count 3"',
     f'{FED} "{{HOME}}/py/bin/python.exe - .claude-backup"',
+    # ssh starts in the home folder, so a relative path starts there.
+    f'{BOX} "py/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "./py/bin/python3 {{WORK}}/.tmp/job.py"',
+    f'{FED} "py/bin/python.exe - .claude-backup"',
 ])
 def test_a_folder_on_path_here_counts_there(on_path, command):
     assert on_path(command)[0] == 'ALLOW'
@@ -327,7 +374,11 @@ def test_a_folder_on_path_here_counts_there(on_path, command):
 @pytest.mark.parametrize('command', [
     f"{BOX} 'export PATH=\"$HOME/new/bin:$PATH\"; python --version'",
     f'{BOX} "{{HOME}}/new/bin/python.exe {{WORK}}/.tmp/job.py"',
-    f'{BOX} "py/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "new/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "py/bin/../bin/python.exe {{WORK}}/.tmp/job.py"',
+    # Another folder than home would hold another file.
+    f'{BOX} "env -C Downloads py/bin/python.exe {{WORK}}/.tmp/job.py"',
+    f'{BOX} "find . -execdir py/bin/python.exe {{WORK}}/.tmp/job.py \';\'"',
     f'{BOX} "{{HOME}}/py/bin/other.exe {{WORK}}/.tmp/job.py"',
     f'{BOX} "{{HOME}}/py/bin/python.exe {{PLAIN}}/job.py"',
     # A local call by full path prompts.
@@ -335,6 +386,21 @@ def test_a_folder_on_path_here_counts_there(on_path, command):
 ])
 def test_a_folder_off_path_or_a_local_full_path_prompts(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
+
+
+def test_a_relative_python_after_a_folder_change_is_refused(on_path):
+    assert on_path(f'{BOX} "pushd Downloads && py/bin/python.exe {{WORK}}/.tmp/job.py"')[0] == 'BLOCK'
+
+
+def test_a_fed_relative_python_is_judged_from_the_home_folder(on_path, tmp_path, monkeypatch):
+    """A file at the same relative path in this session's folder, on PATH here,
+    says nothing about the one in the home folder there."""
+    python = tmp_path / 'work' / 'venv' / 'python.exe'
+    python.parent.mkdir(parents=True)
+    python.write_text('', encoding='utf-8')
+    python.chmod(0o755)
+    monkeypatch.setenv('PATH', os.pathsep.join([str(python.parent), os.environ['PATH']]))
+    assert on_path(f'{FED} "venv/python.exe -"')[0] == 'PROMPT'
 
 
 def test_only_home_may_be_filled_into_an_exported_path(on_path, tmp_path, monkeypatch):

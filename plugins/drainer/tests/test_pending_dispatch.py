@@ -228,7 +228,7 @@ check("the entry stays", ids(pending.load_all(rt)), ["z"])
 print("\ndispatch_pass: an orphan whose session is running again leaves the list without a resume")
 resumed = []
 real_spawn_resume, real_wake_baseline = poller.launching.spawn_resume, poller.launching.wake_baseline
-poller.launching.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or None
+poller.launching.spawn_resume = lambda sid, cwd, repo, note_file=None: resumed.append(sid) or None
 successors = {"guid-old": "guid-successor"}
 poller.launching.wake_baseline = lambda sid: (successors.get(sid, sid), 0, 0)
 prov["orphan-sessions"] = Provider("orphan-sessions")
@@ -243,6 +243,23 @@ poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("only the session with no process is resumed", resumed, ["guid-dead"])
 check("the running ones' entries are gone, a successor's included; the failed resume stays",
       ids(pending.load_all(rt)), ["o-dead"])
+
+print("\ndispatch_pass: a session that waited in vain is resumed with its note as the prompt, while its pause stands")
+bg = poller.launching.bg_session
+real_spawn, real_paused, bg.PAUSED_PATH = poller.launching.spawn_resume, bg.PAUSED_PATH, os.path.join(tempfile.mkdtemp(), "paused.json")
+notes = {}
+poller.launching.spawn_resume = lambda sid, cwd, repo, note_file=None: notes.update({sid: note_file}) or "short"
+bg.record_pause("guid-waits", "Waits", ".")
+rt, cfg = setup([item("o-waits", source="orphan-sessions", session_id="guid-waits", cwd=".", noAnswerFrom=["The peer"]),
+                 item("o-answered", source="orphan-sessions", session_id="guid-answered", cwd=".", noAnswerFrom=["The peer"])])
+cfg["max_launches"] = 5
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("only the one still paused is resumed", list(notes), ["guid-waits"])
+with open(notes["guid-waits"], encoding="utf-8") as f:
+    check("its note says no answer came, and from whom", "waiting on `The peer`" in f.read(), True)
+check("no second note is owed", poller.launching.load_wake_notes_owed(rt), {})
+check("neither stays on the list", ids(pending.load_all(rt)), [])
+poller.launching.spawn_resume, bg.PAUSED_PATH = real_spawn, real_paused
 
 print("\ndispatch_pass: an item whose launch failed lets the others go first")
 now = poller.datetime.now(poller.timezone.utc)
