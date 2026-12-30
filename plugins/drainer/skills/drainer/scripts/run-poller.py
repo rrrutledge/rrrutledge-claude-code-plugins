@@ -10,7 +10,7 @@ the diagnostic sessions), and when this script clears a source item, are in engi
 contract this script implements.
 
 The orchestration below is **provider-agnostic**: it reads which providers are enabled from
-`.claude/drainer.local.md` and drives each through a small adapter (provider_base.ProviderBase).
+`drainer-local/config.md` and drives each through a small adapter (provider_base.ProviderBase).
 All source-specific mechanics - mail.js, the Outlook id scheme, the Graph message body - live inside an
 adapter class, never in the loop. A new source plugs in by adding an adapter.
 

@@ -169,8 +169,8 @@ import drainer_config  # noqa: E402
 
 def cfg_with(frontmatter):
     d = tempfile.mkdtemp()
-    os.makedirs(os.path.join(d, ".claude"))
-    with open(os.path.join(d, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.join(d, "drainer-local"))
+    with open(os.path.join(d, "drainer-local", "config.md"), "w", encoding="utf-8") as f:
         f.write(f"---\n{frontmatter}---\n")
     return drainer_config.read_config(d)
 
