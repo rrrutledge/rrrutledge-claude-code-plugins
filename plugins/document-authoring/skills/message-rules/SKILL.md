@@ -87,7 +87,10 @@ Anchor by format:
 The body says what it is and what you want, adds at most a short gist, and otherwise states only what the link or file leaves out.
 A link or screenshot cited as proof, or anchored on a name to say who or what is meant, is not handed over to be read, so the claim or name it supports stays in the body.
 
-**A threaded reply drops a link, file, date, or detail already visible to its reader** — the auto-quoted original sitting below an email reply, or, in the same Slack/Teams thread, to a named third party who has already said, earlier in the thread, that they're watching for this. A bare acknowledgment to the original poster is the whole reply even when it also lets that third party know the content is there, since they see the thread themselves - but this covers restatement only, not a genuine ask actually directed at the third party. The same drop-the-restatement logic also covers a first reply on a new sub-topic that isn't itself a nudge (e.g. answering a delay explanation elsewhere in the thread), and a brand-new question whose answer is a person or thing already introduced earlier in the thread — give just the identifying fact the reader is missing (a name) and let that reference carry whatever role, org, or backstory is already established, rather than re-explaining it. See "Don't re-paste" in `follow-ups.md` for the repeat-ask case this generalizes.
+**In a threaded reply, what's already visible to its reader is something they have** (**Give the reader only the information they lack** in `authoring-rules`) - the auto-quoted original sitting below an email reply, or, in the same Slack/Teams thread, to a named third party who has already said, earlier in the thread, that they're watching for this.
+A bare acknowledgment to the original poster is the whole reply even when it also lets that third party know the content is there, since they see the thread themselves - but this covers restatement only, not a genuine ask actually directed at the third party.
+The same drop-the-restatement logic also covers a first reply on a new sub-topic that isn't itself a nudge (e.g. answering a delay explanation elsewhere in the thread), and a brand-new question whose answer is a person or thing already introduced earlier in the thread - give just the identifying fact the reader is missing (a name) and let that reference carry whatever role, org, or backstory is already established, rather than re-explaining it.
+See "Don't re-paste" in `follow-ups.md` for the repeat-ask case this generalizes.
 Something long past takes its reminder, per **Remind them of long-past context first** in **Core voice**.
 
 ---
@@ -175,7 +178,7 @@ Good news can brighten a close, but it modulates warmth *within* the relationshi
 ### Brevity (overrides everything but a bad-news response)
 
 Messages are **short**. Default to the fewest sentences that carry the point.
-Before finalizing, delete any sentence that restates something already clear from context, offers unrequested help or a next step, or softens an already-polite message further (a first favor ask keeps the extra out set under **Close nearly any ask**).
+Before finalizing, delete any sentence that fails **Give the reader only the information they lack** in `authoring-rules`, offers unrequested help or a next step, or softens an already-polite message further (a first favor ask keeps the extra out set under **Close nearly any ask**).
 A single clear sentence ending in a question is usually the whole message — resist padding it.
 
 - **A clause split out of a run-on, or a sign-off line that echoes something either of you already said on the thread, still counts as restatement.**
@@ -188,7 +191,7 @@ A single clear sentence ending in a question is usually the whole message — re
 - **Open a reply on the reaction itself, not a clause re-describing what arrived or what happened.** The thread, the attachment, or the completed action already established the situation, so naming it again before reacting is the same restatement this section already bars: lead straight with the reaction ("Thank you!") and drop the scene-setting clause in front of it.
 - **Keep a reply on the subject of the exchange.**
   Other business the two of you have pending, an upcoming meeting included, waits for an exchange that concerns it, unless another rule in this file brings it in.
-- **Never repeat back what they just told you** (the exceptions are the named trouble in the hedged-offer rule in `outreach-and-introductions.md` and the short delivery under **Reporting a gap in what someone else provided**).
+- **Never repeat back what they just told you**, the plainest case of **Give the reader only the information they lack** in `authoring-rules` (the exceptions are the named trouble in the hedged-offer rule in `outreach-and-introductions.md` and the short delivery under **Reporting a gap in what someone else provided**).
   This holds even when it's dressed up as your own reaction: "Glad the repair went so fast" just hands back the fact they already gave you - that it went fast.
   The same holds for something they shared or described: the author already knows what it is, so a reply that names its mechanism or features as praise hands their own description back.
   A plan they proposed is theirs the same way, so a line looking forward to it calls it "it" ("Looking forward to it!").

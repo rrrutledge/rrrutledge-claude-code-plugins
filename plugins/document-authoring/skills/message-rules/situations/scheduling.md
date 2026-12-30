@@ -47,7 +47,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Not an email.**
   No greeting, no closing, no intro paragraph, no conclusion — attendees scan for the "why" in seconds.
 - Two sentences of context max — why this topic is on the table now.
-  Skip anything attendees already know.
+  Skip anything attendees already know, per **Give the reader only the information they lack** in `authoring-rules`.
 - No section headers, no "Please take a look before the meeting", no "I'd love to get us all aligned."
 - End with **`Let's discuss:`** followed by the bare URL.
   That's the whole body.
