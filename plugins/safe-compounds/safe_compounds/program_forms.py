@@ -32,6 +32,7 @@ from .rules import names_protocol, value_paths_ok
 from .scripts import has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
+from .wrappers import without_timeout
 
 
 def _writable(path):
@@ -159,13 +160,14 @@ def _is_own_worktree_tmp(target, leads):
 def _only_reads_and_rms():
     """True when every segment of the command only reads
     (approve._writes_no_file) or is a plain rm, so each file an rm names holds
-    what the hook read until that rm deletes it. Git counts as writing, since
+    what the hook read until that rm deletes it. A `timeout` around a segment
+    is read past (wrappers.without_timeout). Git counts as writing, since
     a repo hook can rewrite any file. Position doesn't count:
     segments aren't listed in the order they run (a `<(...)` body comes last),
     and a pipeline runs its sides at once."""
     from .approve import _writes_no_file  # late: approve imports this module
     return all(words and words[0] != 'git' and (words[0] == 'rm' or _writes_no_file(words))
-               for words in (literal_words(strip_redirections(s) or '') for s in _segments))
+               for words in (without_timeout(literal_words(strip_redirections(s) or '')) for s in _segments))
 
 
 def _rm_ok(args):
@@ -834,11 +836,12 @@ def _leads_command(program, args, once, after_sleeps=False):
     the same words and would run on files the hook never read. Case is ignored,
     as it is for the program name, and a segment whose words can't be read is
     searched as written. With `after_sleeps`, `sleep` segments of plain times
-    may come first, since they print nothing and change nothing."""
-    words, later = _lead_words, _segments[1:]
+    may come first, since they print nothing and change nothing. A `timeout`
+    around the call is read past (wrappers.without_timeout)."""
+    words, later = without_timeout(_lead_words), _segments[1:]
     while (after_sleeps and later and words[:1] == ['sleep']
            and all(re.fullmatch(r'[0-9]+[smhd]?', time) for time in words[1:])):
-        words, later = bash_words((strip_redirections(later[0]) or '').strip()) or [], later[1:]
+        words, later = without_timeout(bash_words((strip_redirections(later[0]) or '').strip()) or []), later[1:]
     if not (words and checked_program(os.path.basename(words[0])) == program and words[1:] == args):
         return False
     for segment in later:
