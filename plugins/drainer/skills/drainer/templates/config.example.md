@@ -43,8 +43,7 @@ runtime_dir: .tmp/drainer
 # How many sessions wait for review at once is set by the DRAINER_TARGET_REVIEWABLE environment variable,
 # not here (engine/poller-core.md step 5; its default is in scripts/drainer_config.py).
 
-# Other computers the poller may open workers on when this one has no room (engine/poller-core.md,
-# "Workers on another computer"). Each key is a computer's Windows name; a computer skips its own entry, so all
+# Other computers the poller may open workers on (engine/poller-core.md, "Workers on another computer"). Each key is a computer's Windows name; a computer skips its own entry, so all
 # of them can read this file. Each needs the drainer and session-mgr plugins installed, this project checked out, and session-mgr's
 # `desktop_launch.py install` run once. Leave the block out to open everything here.
 # computers:

@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 
 import drainer_config  # noqa: E402  (the shipped providers folder)
 import judging  # noqa: E402  (the context.md slice a worker reads)
+import keeper  # noqa: E402  (the lock on the wake-note record)
+import pending  # noqa: E402  (the on-disk list of judged items waiting for a worker)
 import provider_base  # noqa: E402  (ensure_session, spawn_bg and the other calls that reach a session)
 import sessions  # noqa: E402  (the prefix a worker's launch names its conversation under)
 from provider_base import (HANDED, WORK_KEYS, account_names, bg_session, duplicate_check_section,  # noqa: E402
@@ -433,6 +435,35 @@ def spawn_resume(session_id, cwd, repo, note_file=None):
     return short_id
 
 
+def resumed_since(it, baseline, agents):
+    """Whether an orphan's session was resumed since it was listed, under its own id or a successor's (`baseline` is
+    its wake_baseline), so it is no longer an orphan: resuming a running one would open a second process on the same
+    transcript. `agents` is a session scan; every kind of session counts, so an interactive resume does too. One that
+    paused to wait is no longer waiting once anything resumed it, running or not."""
+    if it.get("noAnswerFrom") and (baseline[0] != it["session_id"] or not bg_session.paused_record(it["session_id"])):
+        return True
+    return bool({it["session_id"], baseline[0]} & {a.get("sessionId") for a in agents or [] if a.get("pid")})
+
+
+def resume_orphan(runtime_dir, it, agents, mode_note, repo):
+    """Resume an orphan's session (spawn_resume), with its wake note as the prompt when its wait got no answer."""
+    note_file = write_wake_note(runtime_dir, it["session_id"].split("-", 1)[0], it, agents,
+                                mode_note) if it.get("noAnswerFrom") else None
+    return spawn_resume(it["session_id"], it["cwd"], repo, note_file)
+
+
+def record_resumed(runtime_dir, short_id, it, agents, baseline, mode_note):
+    """Owe the session just resumed as `short_id` its wake note (owe_wake_note), unless it resumed with one, and
+    record its item seen."""
+    try:
+        if not it.get("noAnswerFrom"):
+            owe_wake_note(runtime_dir, short_id, it, agents, baseline, mode_note)
+    except Exception as e:  # the session is awake either way, so it is still recorded seen below
+        print(f"wake note: {it['_id']} - could not write it ({e}); the session was woken without one.")
+    sessions.seen_record(runtime_dir, it["_source"], it["_id"], "needs-you")
+    pending.remove(runtime_dir, it["_source"], it["_id"])
+
+
 # ---------------------------------------------------------------------------- the orphan wake note
 #
 # An orphan the drainer wakes gets a wake note once it is reachable, unless it is waiting on
@@ -451,8 +482,20 @@ wake_note = getattr(bg_session, "orphan_wake_note", None)  # None on a session-m
 # A wake returns before the session is reachable, so the pointer goes out from a later dispatch pass.
 WAKE_NOTES_OWED_FILE = "orphan-wake-notes-owed.json"
 WAKE_NOTE_TTL = timedelta(minutes=30)
-# One send (up to 90s) per pass keeps the dispatch lock under dispatch.py's DISPATCH_LOCK_WAIT for an on-demand run.
-WAKE_NOTE_SENDS_PER_PASS = 1
+
+
+def _change_wake_notes_owed(runtime_dir, change):
+    """Apply `change(owed)` to the record of owed notes, one process at a time, since sessions can be resumed beside
+    each other while notes go out."""
+    lock = keeper.InstanceLock(os.path.join(runtime_dir, "wake-notes.lock"))
+    if not lock.acquire(timeout=30):
+        raise RuntimeError("the wake-note record is held by another process")
+    try:
+        owed = load_wake_notes_owed(runtime_dir)
+        change(owed)
+        write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), owed)
+    finally:
+        lock.release()
 
 
 def load_wake_notes_owed(runtime_dir):
@@ -499,23 +542,22 @@ def owe_wake_note(runtime_dir, short_id, it, agents, baseline, mode_note=""):
     if wake_note is None or it.get("waiting"):
         return
     note_file = write_wake_note(runtime_dir, short_id, it, agents, mode_note)
-    owed = load_wake_notes_owed(runtime_dir)
     resumed, notes = baseline
-    owed[short_id] = {"session_id": resumed, "item": it["_id"], "note_file": note_file,
-                      "woken_at": datetime.now(timezone.utc).isoformat(), "notes": notes}
-    write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), owed)
+    entry = {"session_id": resumed, "item": it["_id"], "note_file": note_file,
+             "woken_at": datetime.now(timezone.utc).isoformat(), "notes": notes}
+    _change_wake_notes_owed(runtime_dir, lambda owed: owed.update({short_id: entry}))
 
 
-def deliver_wake_notes(runtime_dir, repo, agents, now):
-    """Send the wake-note pointer to the woken sessions still owed their wake note that are reachable now, at most
-    WAKE_NOTE_SENDS_PER_PASS per pass, since each send is a `claude -p` call made under the dispatch lock.
+def deliver_wake_notes(runtime_dir, repo, agents, now, most):
+    """Send the wake-note pointer to at most `most` of the woken sessions still owed their wake note that are
+    reachable now, since each send is a `claude -p` call made under the dispatch lock.
     An entry is settled once the note shows up in the session's transcript, so a send whose confirmation
     was lost is never repeated. A note that hasn't landed within WAKE_NOTE_TTL is given up on. An entry
     that isn't a complete record is dropped."""
     owed = load_wake_notes_owed(runtime_dir)
     if not owed:
         return
-    kept, retry_last, sends = {}, {}, 0
+    kept, retry_last, given_up, sends = {}, {}, {}, 0
     for short_id, entry in owed.items():
         if not (isinstance(entry, dict) and {"session_id", "item", "note_file"} <= entry.keys()):
             continue
@@ -531,12 +573,11 @@ def deliver_wake_notes(runtime_dir, repo, agents, now):
             continue  # its file stays, since the session may not have opened it yet
         if expired:
             print(f"wake note: {entry['item']} - woken session {short_id} never took the note; given up.")
-            with contextlib.suppress(OSError):
-                os.remove(entry["note_file"])
+            given_up[short_id] = entry["note_file"]
             continue
         # A confirmed send waits for the transcript check until the TTL; only an unconfirmed send is retried.
         address = (provider_base.session_address(short_id, agents)
-                   if agents and not entry.get("sent") and sends < WAKE_NOTE_SENDS_PER_PASS else None)
+                   if agents and not entry.get("sent") and sends < most else None)
         if address:
             sends += 1
             pointer = prompt_seed(entry["note_file"].replace("\\", "/"), lead=WAKE_MARK)
@@ -546,7 +587,19 @@ def deliver_wake_notes(runtime_dir, repo, agents, now):
                 continue
         kept[short_id] = entry
     kept.update(retry_last)
-    write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), kept)
+
+    def woken_at(entry):
+        return entry.get("woken_at") if isinstance(entry, dict) else None
+
+    def settle(latest):  # one owed while these were being sent stays, a session's second wake included
+        same = [short_id for short_id in owed if woken_at(latest.get(short_id)) == woken_at(owed[short_id])]
+        for short_id in same:
+            latest.pop(short_id, None)
+            if short_id in given_up:
+                with contextlib.suppress(OSError):
+                    os.remove(given_up[short_id])
+        latest.update((short_id, entry) for short_id, entry in kept.items() if short_id in same)
+    _change_wake_notes_owed(runtime_dir, settle)
 
 
 def forward_note(iid, json_file, bucket, mode_note=""):

@@ -1,7 +1,6 @@
 """The dispatch pass: which judged items on the pending list get a worker now, and on which computer.
 
-Holds the lock a pass runs under, the pass (DispatchPass), and the one that resumes sessions that crashed on another
-computer.
+Holds the lock a pass runs under, and the pass (DispatchPass).
 capacity.py works out the room a computer has, launch_holds.py runs a pass's launches and records what they hold, and
 remote_workers.py keeps the other computers' status and launches workers there. The rules are in
 engine/poller-core.md. run-poller.py runs a pass.
@@ -77,29 +76,13 @@ def order_needs(needs_you_items, now=None):
     return ([it for it in orphans if recent(it)] + other + [it for it in orphans if not recent(it)])
 
 
-STATUS_FRESH = timedelta(minutes=2)   # how old a status the crashed-session pass still goes by
-
-
-def resume_crashed_there(cfg, agents):
-    """Have each other computer list the sessions that crashed on it, and resume at most one when it has room and
-    Russell has room for another session waiting. The listing also keeps idle sessions there alive and
-    delivers the wake notes owed there, so it runs either way."""
-    runtime_dir = cfg["runtime_dir"]
-    records = computers.load_all(runtime_dir)
-    busy_computers = launch_holds.Holds(runtime_dir, datetime.now(timezone.utc)).opening_on
-    wanted = sessions.waiting_room(sessions.waiting_count(agents), cfg) > 0 and not opening.modes_on()
-    for name, computer in cfg["computers"].items():
-        record = records.get(name) or {}
-        room = (wanted and name not in busy_computers and computers.age(record) < STATUS_FRESH
-                and "orphan-sessions" not in computer["skip_sources"] and remote_workers.openings_there(record) > 0)
-        # A run longer than the wait goes on there, and the next status shows what it opened.
-        computers.ask(computer, ["--once", "--source", "orphan-sessions", "--max-launches", int(room)])
-
-
 # ---------------------------------------------------------------------------- pending list and dispatch
 
 DISPATCH_LOCK_FILE = "dispatch.lock"
 DISPATCH_LOCK_WAIT = 120  # seconds an on-demand run or a pass waits for another pass to finish
+# How many wake notes a pass sends, at up to 90s each, so an on-demand run waiting for its lock still gets it in time.
+# A run with --all-wake-notes sends every one it can.
+WAKE_NOTE_SENDS_PER_PASS = 1
 
 
 @contextlib.contextmanager
@@ -173,7 +156,8 @@ class DispatchPass:
 
     A pass asks each other computer for its status first, and `place` picks where each new worker opens. A
     launch on another computer sends it a saved request; one left without an answer is asked again, by the
-    same request, so it opens one worker however often it is sent."""
+    same request, so it opens one worker however often it is sent. The sessions that crashed on another computer
+    join the pass's items, and that computer resumes the ones picked."""
 
     def __init__(self, cfg, prov, repo, config_repo, items, channel=None, now=False, launcher_id=None,
                  on_demand=None, log=None, leave_running=False):
@@ -189,6 +173,7 @@ class DispatchPass:
         self.tally = Counter()
         self.launches = []   # the launches this pass decided on, run together once every item is decided
         self.swept = set()   # items an earlier launch this pass took into its batch
+        self.stopped_here = {}  # each named account that can't take work on this computer, and why
         # How many items each conversation's live workers hold, whom they are from, and which conversations a
         # batch worker holds, read on the pass's first forward (count_conversations).
         self.conv_loads, self.conv_corrs, self.conv_batches = None, {}, set()
@@ -244,6 +229,21 @@ class DispatchPass:
         sessions.seen_record(self.runtime_dir, it["_source"], it["_id"], triage_label)
         pending.remove(self.runtime_dir, it["_source"], it["_id"])  # its worker is open either way
 
+    def account_serves(self, it, at):
+        """Whether the account an item runs on can take work on the computer `at`, "" for this one."""
+        account = named_account(it)
+        return not account or (account in (self.records[at].get("status") or {}).get("accounts", ()) if at
+                               else account not in self.stopped_here)
+
+    def may_open(self, it, at):
+        """Whether a new worker on `it` may open on the computer `at`, "" for this one, room aside. A session that
+        crashed on another computer opens only there, and that computer lists it only while its account can take work."""
+        if "_home" in it:
+            return at == it["_home"]
+        return self.account_serves(it, at) and not (at and (
+            it.get("needsThisComputer") or self.launcher_id
+            or it["_source"] in self.cfg["computers"][at]["skip_sources"]))
+
     def model_for(self, items):
         return self.cfg["worker_model_complex" if any(it["_complexity"] == "complex" for it in items) else "worker_model"]
 
@@ -260,7 +260,8 @@ class DispatchPass:
         self.started = datetime.now(timezone.utc)
         if not self.channel and launching.load_wake_notes_owed(self.runtime_dir):
             try:
-                launching.deliver_wake_notes(self.runtime_dir, self.repo, sessions.all_agents(self.runtime_dir), self.started)
+                launching.deliver_wake_notes(self.runtime_dir, self.repo, sessions.all_agents(self.runtime_dir), self.started,
+                                             most=self.cfg.get("wake_note_sends", WAKE_NOTE_SENDS_PER_PASS))
             except Exception as e:  # a bad owed entry never stops dispatch
                 print(f"wake note: delivery failed - {e}. Dispatch continues.")
 
@@ -275,12 +276,13 @@ class DispatchPass:
             else "".join(f"{mode.title} mode's check already let this work through.\n" for mode in self.work_modes))
 
     def set_aside(self):
-        """The items this pass may open a worker on. Drops any already recorded seen from the pending list, and
-        holds the ones whose launch is still running, a session mode holds (opening.py; an on-demand --channel run
-        is work someone asked for, so no mode holds its items), or whose account can't serve."""
+        """The items this pass may open a worker on, with the sessions that crashed on another computer. Drops any
+        already recorded seen from the pending list, and holds the ones whose launch is still running, a session mode
+        holds (opening.py; an on-demand --channel run is work someone asked for, so no mode holds its items), or whose
+        account can't serve. A crashed session's own computer keeps its seen record and checks its account."""
         # The dispatch lock makes this pass the only writer of needs-you and auto-handle seen records while it
         # runs, so one read of the seen record up front is the still-pending check for the whole pass.
-        seen_by, fresh = {}, []
+        seen_by, unseen, fresh = {}, [], []
         for it in self.items:
             source = it["_source"]
             if source not in self.prov:
@@ -290,6 +292,9 @@ class DispatchPass:
             if self.prov[source].recorded(it, seen_by[source]):
                 pending.remove(self.runtime_dir, source, it["_id"])
                 continue
+            unseen.append(it)
+        crashed = [] if self.channel or "max_launches" in self.cfg else remote_workers.crashed(self.cfg, self.reached)
+        for it in [*unseen, *crashed]:
             if it["_id"] in self.holds.items:  # its launch is still running; it stays pending until that finishes
                 self.hold("held_launching", f"held {it['_id']} - its worker is still launching, retry shortly")
                 continue
@@ -297,15 +302,15 @@ class DispatchPass:
                 self.hold("held_mode")
                 continue
             try:
-                stopped = (account := named_account(it)) and not headless.can_serve(account, self.runtime_dir) and (
-                    f"the {account} account is out of usage or signed out")
+                account = None if "_home" in it else named_account(it)
+                if account and not headless.can_serve(account, self.runtime_dir):
+                    self.stopped_here[account] = f"the {account} account is out of usage or signed out"
+                stopped = not any(self.may_open(it, at) for at in ("", *self.reached)) and self.stopped_here[account]
             except ValueError as e:  # a mistake in the account names file, which the digest reports too
                 stopped = str(e)
             if stopped:  # it stays pending until the account can serve again
                 self.hold("held_account", f"held {it['_id']} - {stopped}")
                 continue
-            if account:
-                it["needsThisComputer"] = True  # its account is registered, and its usage checked, on this one
             fresh.append(it)
         return fresh
 
@@ -422,7 +427,8 @@ class DispatchPass:
 
     def decide_needs(self, it, pos):
         """Decide one needs-you item, at `pos` in `self.needs`."""
-        provider = self.prov[it["_source"]]
+        # A session that crashed on another computer comes along even while its source's adapter isn't loaded here.
+        provider = self.prov.get(it["_source"]) or provider_base.ProviderBase()
         iid = it["_id"]
         key = provider.conversation_key(it)
         # Ahead of the correspondent hold and the wait for room: a worker already open on this conversation takes
@@ -480,9 +486,10 @@ class DispatchPass:
             return False
         holder = self.open_convs[key][0]
         home = self.home_of(holder)
-        if home and (home not in self.reached or remote_workers.refused(self.records[home]) or self.launcher_id):
-            # Its holder is on another computer that can't take it now, or the launching session waits on
-            # a worker, which only this computer can start for it.
+        if (home and (home not in self.reached or remote_workers.refused(self.records[home]) or self.launcher_id)
+                or not self.account_serves(it, home or "")):
+            # Its holder is on another computer that can't take it now, or its account can't take work where
+            # the holder is, or the launching session waits on a worker, which only this computer can start for it.
             self.hold("held_away", f"held behind open worker {holder} on {self.channel}.")
             return True
         self.count_conversations()
@@ -533,13 +540,12 @@ class DispatchPass:
 
     def place(self, it, must_open):
         """Where a new worker on `it` opens: "" for this computer, another computer's name, or None to wait. An
-        item that `must_open` opens here rather than wait."""
+        item that `must_open` opens here rather than wait, when its account can take work here."""
         if "max_launches" in self.cfg:
-            return "" if sum(bool(job.hold.slot) for job in self.launches) < self.cfg["max_launches"] else None
-        only_here = it.get("needsThisComputer") or self.launcher_id
-        at = next((at for at, n in self.room.items() if n > 0 and not (
-            at and (only_here or it["_source"] in self.cfg["computers"][at]["skip_sources"]))), None)
-        return "" if at is None and must_open else at
+            fits = sum(bool(job.hold.slot) for job in self.launches) < self.cfg["max_launches"]
+            return "" if fits and self.may_open(it, "") else None
+        at = next((at for at, n in self.room.items() if n > 0 and self.may_open(it, at)), None)
+        return "" if at is None and must_open and self.may_open(it, "") else at
 
     def choose_batch(self, it, pos, provider, key):
         """The later items sharing `it`'s conversation that its worker takes too (poller-core, "One
@@ -595,6 +601,9 @@ class DispatchPass:
 
     def plan_needs(self, it, pos, provider, key, corr, at):
         """Capture a needs-you item and decide its launch at `at`. False when it needs none after all."""
+        if "_home" in it:  # there is nothing to capture here: its history and its record are there
+            self.plan_resume_there(it, at)
+            return True
         it["_correspondent"] = provider.correspondent(it)
         json_file = launching.capture_item(provider, it, self.runtime_dir)
         stamp = _ack_item(it)
@@ -619,40 +628,25 @@ class DispatchPass:
     def plan_resume(self, it, corr):
         """Decide the resume of an orphaned session, or drop the item and return False when its session is running
         again. A failed resume stays unrecorded and pending, so the same orphan, whose id changes only when it ends
-        again, is tried again next pass."""
+        again, is tried again on a later pass."""
         iid = it["_id"]
         baseline = launching.wake_baseline(it["session_id"])
-        # Every session with a process, of any kind, so this also sees an interactive resume.
-        running = {a.get("sessionId") for a in self.agents or [] if a.get("pid") and a.get("sessionId")}
-        # One that paused to wait is no longer waiting once anything resumed it, running or not.
-        answered = it.get("noAnswerFrom") and (
-            baseline[0] != it["session_id"] or not launching.bg_session.paused_record(it["session_id"]))
-        if answered or {it["session_id"], baseline[0]} & running:
-            # Its session was resumed since it was listed, under its own id or a successor's (by hand while
-            # the orphan listing was down, say), so it is no longer an orphan: resuming a running one would
-            # open a second process on the same transcript.
+        if launching.resumed_since(it, baseline, self.agents):  # by hand while the orphan listing was down, say
             pending.remove(self.runtime_dir, it["_source"], iid)
             print(f"{iid}: its session was resumed since it was listed; dropped from the pending list without a resume.")
             return False
 
         def resume(job):
-            # Its note is written as it launches, once every launch of the pass is decided, so it lists them all.
-            note_file = launching.write_wake_note(
-                self.runtime_dir, it["session_id"].split("-", 1)[0], it, self.peers_for(None),
-                self.mode_note) if it.get("noAnswerFrom") else None
-            return launching.spawn_resume(it["session_id"], it["cwd"], self.repo, note_file)
+            # A note is written as its session launches, once every launch of the pass is decided, so it lists them all.
+            return launching.resume_orphan(self.runtime_dir, it, self.peers_for(None), self.mode_note, self.repo)
 
         def finish(short_id, tally):
             if not short_id:
                 tally["failed"] += 1
                 return
             tally["launched"] += 1
-            try:  # the note goes out from a later pass, once the session is reachable
-                if not it.get("noAnswerFrom"):
-                    launching.owe_wake_note(self.runtime_dir, short_id, it, self.peers_for(None), baseline, self.mode_note)
-            except Exception as e:  # the session is awake either way, so it is still recorded seen below
-                print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
-            self.recorded(it, "needs-you")
+            # The note goes out from a later pass, once the session is reachable.
+            launching.record_resumed(self.runtime_dir, short_id, it, self.peers_for(None), baseline, self.mode_note)
             self.claim(corr)
             tally["dispatched"] += 1
 
@@ -660,6 +654,19 @@ class DispatchPass:
             launch_holds.Hold([iid], [corr] if corr else [], slot="needs"),
             resume, finish))
         return True
+
+    def plan_resume_there(self, it, at):
+        """Decide the resume, on the computer `at`, of a session that crashed there."""
+        request = remote_workers.save_request(self.runtime_dir, [it], None, (), self.mode_note,
+                                              peers=self.peers_for(None, at))
+        self.launches.append(self.launch_there(at, request, launch_holds.Hold([it["_id"]], slot="needs"),
+                                               self.finish_resume_there))
+
+    @staticmethod
+    def finish_resume_there(resumed, tally):
+        """The Launch `finish` of a resume on another computer, which keeps the item's record itself."""
+        tally["launched" if resumed else "failed"] += 1
+        tally["away"] += bool(resumed)
 
     def plan_worker(self, it, batch, provider, key, corr, json_file, claims_conv, at):
         """Decide one worker launch at `at` on `it` and its `batch`: capture and stamp the batch, and take its
@@ -735,6 +742,8 @@ class DispatchPass:
             launch_holds.drop(self.runtime_dir, hold.items[0])
             return None
         it, *batch = request["items"]
+        if "_home" in it:
+            return self.launch_there(hold.computer, request, hold, self.finish_resume_there)
         provider = self.prov.get(it["_source"])
         if not provider:  # its adapter didn't load, so the answer couldn't be recorded: held until it does
             if it["_source"] not in self.cfg["providers"]:
