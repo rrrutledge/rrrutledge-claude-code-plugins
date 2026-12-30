@@ -27,6 +27,11 @@ The three choose among ways of doing what he asked; his words and the broader-pa
 Where his words agree to something a session proposed before any design review, they ask for the result the proposal was meant to bring; the way the proposal gets there is the session's inference, and the sketch picks its own.
 The sketch keeps what the project already does for the person at least as good as it is today, in how much gets done, how soon, and how much of it at once, except where Russell's own words ask to give some of that up, or agree to a proposal that told him it would.
 To hold the use of a resource under a limit, it lets through together as many units as fit, by an estimate of what each one takes.
+The sketch plans for the extreme cases as well as the usual one.
+For each thing the change shows, takes in, or works on, it asks what happens when that thing is far bigger, longer, slower, or more numerous than usual, when it is empty or missing, and when it goes past any bound the design expects, and what the person then sees and has to do.
+In each extreme the person gets the best experience the design can give: the problem the change is for stays solved there, everything they need stays within reach, and what gives way is what matters least to them among what the rule above on what the project already does for the person lets go.
+Among those, what Russell's own words give up takes all the growth it can first.
+Each part of the design meets this on its own, so one part at its extreme leaves the others as they were: the limit goes on the part that grows, since a limit on anything larger also cuts what shares it.
 
 Then write the change that does what Russell's words ask, less whatever the rules at the end of this step trade away, the smallest of those that leave the person the fewest steps, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop.
@@ -52,7 +57,7 @@ Each check, and the concept it is named and explained by, is that result, so eve
 Where more than one result is possible, the code gets each one from that source and decides on them all.
 A status or category that a system assigns says what that system tracks; it stands for the result a decision is about once the contents of real records carrying it show that result.
 Where those records differ on the result, the sketch decides from what tells them apart, or treats the whole status as an open case.
-Size is compared only between designs that decide from the result, meet the rule above on what the project already does for the person, and leave the person equally few steps.
+Size is compared only between designs that decide from the result, meet the rules above on what the project already does for the person and on the extreme cases, and leave the person equally few steps.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
@@ -147,6 +152,9 @@ Read the note, then report each of these:
   For each thing the change limits, orders, or makes wait, read in the code how many go through at once and how soon the next follows, today and under the design, and work out how long the largest backlog the project's records show takes each way.
   A loss the note itself names is still a finding; Step 1's rule settles which losses Russell's words or a proposal he agreed to allow.
   Name the loss, both figures, and the design that avoids it.
+- **An extreme case served too poorly.** In some extreme, the design gives the person a worse experience than your sketch does, or the note doesn't say what they get, against Step 1's rule on the extreme cases.
+  Check each line of the extremes list the Output section asks for; a design that gains on today is still a finding when the problem comes back at an extreme.
+  Name the part, the extreme, what the person sees and has to do there under the design and under your sketch, and the change to that part that gets them your sketch's result.
 - **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
   Name the operation and the smallest thing that covers it.
 - **Proof that departs from the rule.** The design departs from what **The proof** in the same step asks, or plans a test the tool can't run.
@@ -165,4 +173,5 @@ When your sketch turns out bigger than the note's design, by Step 1's rule on wh
 
 Your sketch, in a few sentences with its net line count.
 Then, when a person uses what the change makes, Step 1's walk through the task as the note's design would have it: a numbered list of every act, read from the code that draws the screen and takes the input, each marked as the person's step or as one the code should take; and after it, each control in each state the walk goes back over, with what the design does there.
+Then the extremes list, one line for each part of the note's design at each extreme it can meet under Step 1's rule on the extreme cases: what happens there, worked out from the sizes, counts, limits, and waits the design sets, what gives way, and what gives way in your sketch.
 Then one entry per finding, or `CLEAN` when Step 2 gives none.
