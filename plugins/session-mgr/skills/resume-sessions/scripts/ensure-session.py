@@ -56,6 +56,10 @@ instruction or worker contract): check where the work stands, then compare it ag
 duplicate-sessions.md says it lists, minus the launching session (named as the parent), and settle any overlap by
 duplicate-sessions.md.
 
+--home COMPUTER (a resume only) names the computer the session is on. Run on any other computer, the command leaves
+the resume for that one, report included, and its next find-orphans.py scan runs it there (resume_requests.py).
+--answers ID ends the wait the session recorded under ID.
+
 --work KEY with --note FILE (fresh launches only) names the work the session is for, such as one
 investigation per command shape: when a running session already holds that work, it gets the note and
 nothing starts. The receipt then names that session, and the exit code is 3. Otherwise the launch goes
@@ -88,6 +92,7 @@ import bg_session  # noqa: E402
 from bg_session import (add_duplicate_check, ensure_session, outside_worktree, paused_record,  # noqa: E402
                         drop_waits, record_handoff, record_wait, session_name)
 import launch_marker  # noqa: E402
+import resume_requests  # noqa: E402
 import worker_job  # noqa: E402
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -255,6 +260,9 @@ def main(argv=None):
     ap.add_argument("--resume", help="full guid of an existing session to continue in the background")
     ap.add_argument("--report-file", help="with --resume and --prompt-file: a report to append to the "
                     "prompt file first, deleted once the launch succeeds (the command --resume-me builds names it)")
+    ap.add_argument("--home", metavar="COMPUTER", help="with --resume: the computer the session is on, which runs "
+                    "the resume when this is another one")
+    ap.add_argument("--answers", metavar="ID", help="with --resume: the recorded wait this resume ends")
     ap.add_argument("--model", help="model alias (opus/sonnet), per the handoffs skill's model-choice rule")
     ap.add_argument("--account", metavar="NAME",
                     help="run a fresh launch on the Claude account registered under NAME, or on the `general` one "
@@ -275,6 +283,8 @@ def main(argv=None):
                          "same key finds it (with --note, a running holder gets the note instead, exit 3)")
     ap.add_argument("--note", help="with --work: file holding the note a running holder of the work gets")
     a = ap.parse_args(argv)
+    if a.resume and resume_requests.is_elsewhere(a.home):
+        return _leave_for(a)
     a.cwd = a.cwd or (a.resume and (paused_record(a.resume) or {}).get("cwd")) or os.getcwd()
     if a.keep_open and a.resume_me:
         print("ensure-session: --keep-open and --resume-me contradict each other: one stays open, "
@@ -366,6 +376,8 @@ def main(argv=None):
                                work=a.work, note=note, account=account)
     if short_id and a.report_file and a.resume and prompt_file and os.path.isfile(a.report_file):
         os.remove(a.report_file)  # consumed, so a later run of a brief with the same name never picks it up
+    if short_id and a.resume and a.answers:
+        bg_session.end_waits_on(a.resume, {a.answers})
     if short_id == bg_session.HANDED:
         if a.resume:
             print(f"That session is already running again as {receipt}, so it was handed the follow-up; "
@@ -387,6 +399,27 @@ def main(argv=None):
               "When a Trello card tracks the work, record the pause on it per resume-on-completion.md step 3. Then close this "
               "session paused this turn: session-mgr:close with --pause (a drainer worker: close-session.py --pause).")
     _record_launch(a, short_id, receipt, name or summary, bool(resume_me), bool(slug))
+    return 0
+
+
+def _leave_for(a):
+    """Leave this resume for the computer the session is on."""
+    args = [part for flag, value in vars(a).items() if value and flag not in ("home", "report_file")
+            for part in ["--" + flag.replace("_", "-"), value][:1 if value is True else 2]]
+    if a.report_file and not os.path.isfile(a.report_file):
+        print(f"ensure-session: no report at {os.path.abspath(a.report_file)}, so nothing was sent. Run this again from "
+              "the folder that holds it, or without --report-file.")
+        return 1
+    try:
+        resume_requests.leave(a.home, a.resume, args, a.report_file)
+    except OSError as e:
+        print(f"ensure-session: that session is on {a.home}, and the request to resume it there could not be left ({e}). "
+              "Tell Russell, with your report, since no message reaches a paused session.")
+        return 1
+    if a.report_file:
+        os.remove(a.report_file)
+    print(f"That session is on {a.home}, which resumes it once OneDrive has synced, usually within "
+          "about 10 minutes. Nothing more to do here.")
     return 0
 
 

@@ -56,19 +56,19 @@ RECORDS_LOCK_WAIT = 5
 _records_lock_depth = 0
 
 
-def _lock_records_file():
-    """The lock file's handle once its first byte is locked, or None when it can't be (off Windows, an
-    unopenable file, or a wait past RECORDS_LOCK_WAIT)."""
+def lock_file(path, wait=0):
+    """The handle of the lock file at `path` once its first byte is locked, or None when it can't be (off Windows,
+    an unopenable file, or held for more than `wait` seconds). unlock_file, or the process ending, releases it."""
     try:
         import msvcrt
     except ImportError:
         return None
     try:
-        os.makedirs(os.path.dirname(RECORDS_LOCK_PATH), exist_ok=True)
-        fh = open(RECORDS_LOCK_PATH, "a+")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fh = open(path, "a+")
     except OSError:
         return None
-    deadline = time.monotonic() + RECORDS_LOCK_WAIT
+    deadline = time.monotonic() + wait
     while True:
         try:
             fh.seek(0)
@@ -77,13 +77,11 @@ def _lock_records_file():
         except OSError:
             if time.monotonic() >= deadline:
                 fh.close()
-                print(f"session-mgr: waited {RECORDS_LOCK_WAIT}s for {RECORDS_LOCK_PATH}; writing without it, "
-                      "so a write made beside it may be lost.", file=sys.stderr)
                 return None
             time.sleep(0.01)
 
 
-def _unlock_records_file(fh):
+def unlock_file(fh):
     import msvcrt
     try:
         fh.seek(0)
@@ -98,14 +96,19 @@ def records_lock():
     """Hold the records lock across processes. Re-entrant within a thread."""
     global _records_lock_depth
     with _RECORDS_LOCK:
-        fh = _lock_records_file() if _records_lock_depth == 0 else None
+        fh = None
+        if _records_lock_depth == 0:
+            fh = lock_file(RECORDS_LOCK_PATH, RECORDS_LOCK_WAIT)
+            if not fh and os.name == "nt":
+                print(f"session-mgr: could not lock {RECORDS_LOCK_PATH} within {RECORDS_LOCK_WAIT}s; writing without it, "
+                      "so a write made beside it may be lost.", file=sys.stderr)
         _records_lock_depth += 1
         try:
             yield
         finally:
             _records_lock_depth -= 1
             if fh:
-                _unlock_records_file(fh)
+                unlock_file(fh)
 
 
 def _load_record(path):
@@ -1131,10 +1134,14 @@ def end_waits_on(session_guid, short_ids):
                   lambda waits: [e for e in waits if e["on"].split("-", 1)[0] not in short_ids])
 
 
-def record_wait(session_guid, awaited, title):
+def record_wait(session_guid, awaited, title, elsewhere=False):
     """Record that `session_guid` arranged to be resumed by the session `awaited` (full guid or short id),
-    known to people as `title`. It counts once the session pauses."""
+    known to people as `title`. It counts once the session pauses. `elsewhere` marks a session on another
+    computer, whose id isn't known here: `awaited` is then an id made from its title, which the resume command
+    names with --answers."""
     entry = {"on": awaited, "title": title or "", "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if elsewhere:
+        entry["elsewhere"] = True
     _update_waits(session_guid, lambda waits: [e for e in waits if e["on"] != awaited] + [entry])
 
 
@@ -1353,7 +1360,7 @@ Do the checks below before anything else."""
 NO_ANSWER_INTRO = """# You were woken without an answer
 
 You closed paused, waiting on {titles}.
-Nothing you wait on has resumed you: each session has ended, has done nothing for {days} days, or is itself waiting on you.
+Nothing you wait on has resumed you: each session has ended, has done nothing for {days} days, is itself waiting on you, or is on another computer and hasn't answered in {days} days.
 No answer or report came with this note, so find out for yourself whether the work you waited on was done.
 Do the checks below before anything else, and read any card you or that session commented on."""
 ORPHAN_WAKE_OUTCOMES = """

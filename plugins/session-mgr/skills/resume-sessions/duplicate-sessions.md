@@ -40,7 +40,7 @@ Russell talks to exactly one session per topic, the keeper, so the session that 
    Anything Russell must see or do on the overlap goes through the keeper.
 5. Sort every step you still own on the overlap, your item's source bookkeeping included, by one test: does it wait on the keeper's work?
    When none does, finish them now and close.
-   When any does, hand the keeper your resume command and close paused, per `resume-on-completion.md`'s "When this pattern applies" (which covers a keeper on another computer), so the keeper resumes you once its work is done and you finish those steps as the one session left on the topic.
+   When any does, hand the keeper your resume command and close paused, per `resume-on-completion.md` (whose step 1 covers a keeper on another computer), so the keeper resumes you once its work is done and you finish those steps as the one session left on the topic.
    Those steps stay yours because you hold who asked and why, and the skills your source needs, which the keeper may not have loaded; a keeper that is Russell's interactive session runs one command instead of taking on your bookkeeping.
    A step inside the keeper's own conversation, such as Russell's send of a draft the keeper staged, is the keeper's; confirm the keeper takes it before standing down.
 6. Your source bookkeeping tells the item's source the work is carried:

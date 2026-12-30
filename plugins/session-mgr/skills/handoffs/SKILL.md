@@ -40,7 +40,7 @@ Two rules make the choice concrete:
 ## Blocked on another in-flight session -> spawn the blocker now, resume when it's done
 
 When a session's next step is blocked on a **specific other session's answer or finished work**, `resume-on-completion.md`'s "When this pattern applies" (linked below) says when to close paused and when to stay open.
-Launch a session to do the blocking work right now with `--resume-me`, so the launcher writes this session's resume command into its brief; when that work is genuinely done (Russell has confirmed/submitted/merged it), that session runs the resume command and the blocked session comes back with full history to finish the rest.
+Launch a session to do the blocking work right now and hand it this session's resume command, per that doc's steps; when that work is genuinely done (Russell has confirmed/submitted/merged it), that session runs the resume command and the blocked session comes back with full history to finish the rest.
 The session doing the blocking work is usually one this session spawns for it; it can also be one already running, with the answer or that work, per the variants in `resume-on-completion.md`.
 An idle session clutters Russell's session list and, for a drainer worker, counts toward the sessions waiting for Russell for nothing - which is exactly what this avoids.
 Full pattern, both delivery cases, and the safety reasoning: `${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/resume-on-completion.md`.
