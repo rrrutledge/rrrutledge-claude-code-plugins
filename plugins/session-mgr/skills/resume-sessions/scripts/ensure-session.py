@@ -45,7 +45,10 @@ note to the resume as --prompt-file, after its --report-file adds the report the
 wrote in its own working directory. A resume with a follow-up continues the launcher under a new
 session id (its old id leaves the live-session registry) and queues the note as its first prompt;
 a bare resume would wake it in place with nothing queued, so it would never learn why it woke.
-See resume-on-completion.md.
+When an earlier resume already has the launcher running under a new id, and that session has not paused, the
+note goes to it as a message; once the delivery is verified, nothing is launched.
+A --resume-me launch also records the wait (bg_session.record_wait), as does a --worker-of launch for its coordinator, so
+find-orphans.py wakes the launcher if the new session never runs that command. See resume-on-completion.md.
 
 Every fresh launch, whichever flag carries its instructions, gets the before-you-start section in its
 brief or prompt file (bg_session.add_duplicate_check, which says where it sits relative to a resume
@@ -83,7 +86,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bg_session  # noqa: E402
 from bg_session import (add_duplicate_check, ensure_session, outside_worktree, paused_record,  # noqa: E402
-                        record_handoff, session_name)
+                        drop_waits, record_handoff, record_wait, session_name)
 import launch_marker  # noqa: E402
 import worker_job  # noqa: E402
 
@@ -361,14 +364,18 @@ def main(argv=None):
     short_id, receipt = ensure_session(cwd=a.cwd, model=a.model, name=name, brief=brief,
                                prompt_file=prompt_file, lead=summary, resume=a.resume,
                                work=a.work, note=note, account=account)
+    if short_id and a.report_file and a.resume and prompt_file and os.path.isfile(a.report_file):
+        os.remove(a.report_file)  # consumed, so a later run of a brief with the same name never picks it up
     if short_id == bg_session.HANDED:
+        if a.resume:
+            print(f"That session is already running again as {receipt}, so it was handed the follow-up; "
+                  "nothing was launched.")
+            return 0
         print(f"Handed to the running session {receipt}, which already holds this work; nothing was launched.")
         return 3
     if not short_id:
         print("ensure-session: `claude --bg` launch failed or returned no session id; nothing was launched.")
         return 1
-    if a.report_file and a.resume and prompt_file and os.path.isfile(a.report_file):
-        os.remove(a.report_file)  # consumed, so a later run of a brief with the same name never picks it up
     if slug:
         worker_job.register_worker(folder, slug, short_id)
         print(f"Registered worker {slug} ({short_id}); its result goes to {worker_job.result_path(folder, slug)}.")
@@ -377,8 +384,7 @@ def main(argv=None):
           f"(id {short_id}, {receipt}; name the session to Russell by its title).")
     if resume_me:
         print("The brief now ends with the command that resumes this session when that work is done. "
-              "Leave the paper trail (a drainer worker: a dated comment on its card, with the card in an "
-              "active list and its Start set to when to check back), then close this "
+              "When a Trello card tracks the work, record the pause on it per resume-on-completion.md step 3. Then close this "
               "session paused this turn: session-mgr:close with --pause (a drainer worker: close-session.py --pause).")
     _record_launch(a, short_id, receipt, name or summary, bool(resume_me), bool(slug))
     return 0
@@ -391,13 +397,17 @@ def _record_launch(a, short_id, receipt, title, resume_me, is_worker):
 
     A fresh launch that carries this session's work (any but a keep-open side quest, a coordinator's
     worker included) is also recorded as a handoff link, so the drainer reads the new session as
-    holding this session's item while it runs."""
+    holding this session's item while it runs. One this session waits on is recorded as a wait too."""
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if a.resume or not session_id:
         return
     if not a.keep_open:
         try:
             record_handoff(session_id, receipt)
+            if resume_me or is_worker:
+                record_wait(session_id, receipt, title)
+            else:
+                drop_waits(session_id)  # the new session holds the work now, an earlier wait included
         except Exception:  # best-effort, like the duplicate check: a bad record never fails a done launch
             pass
     if is_worker:

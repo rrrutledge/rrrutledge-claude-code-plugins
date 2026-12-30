@@ -35,7 +35,7 @@ instructions: |-
      terminal session the user parked and wants back). A deliberate end -
      `/exit`, `/clear`, logout, or the plugin's own `self_close` primitive - deregisters the
      session, and a reason-`"other"` end with no `host_pid` (a background or scheduled `claude`
-     run) deregisters too, so neither is ever resurrected.
+     run) deregisters too, so neither reads as interrupted.
   3. Adds the background sessions the background service retired without anyone closing them,
      read from the service's own job records (the rules are in find-orphans.py's docstring).
 
@@ -54,9 +54,9 @@ instructions: |-
   don't need to re-check this by hand.
 
   When it exits 1, the running sessions couldn't be read: tell Russell the reason from stderr and stop.
-  Otherwise it prints a JSON array to stdout: `[{"session_id", "cwd", "started_at"}, ...]`, with `ended_at`
-  added for a session found through its job record.
-  Everything in this list is confirmed - go straight to the launch list (Step 3) for these; do
+  Otherwise it prints a JSON array to stdout: `[{"session_id", "cwd", "started_at"}, ...]`.
+  Leave an entry with `no_answer_from` to the drainer, which wakes it with a note saying why.
+  Everything else in this list is confirmed - go straight to the launch list (Step 3) for these; do
   not apply Step 2's `last_user_text` exclusion rules to them (those are for the fallback scan
   only, next section) - the registry or the job record already proved they were still open.
 

@@ -97,11 +97,13 @@ class Provider(ProviderBase):
                 "started_at": o.get("started_at"),
                 "ended_at": o.get("ended_at"),
                 "waiting": o.get("waiting"),
+                "noAnswerFrom": o.get("no_answer_from"),
                 "needsThisComputer": True,  # its history is here; another computer resumes its own
                 # Orders orphans against each other (most recently ended first) and decides
                 # which ones are recent enough to lead the needs-you queue - see order_needs
-                # in dispatch.py.
-                "received": o.get("ended_at") or o.get("started_at") or "",
+                # in dispatch.py. One whose wait got no answer carries no time, which reads as recent: it
+                # is newly an orphan, however long ago it paused.
+                "received": "" if o.get("no_answer_from") else o.get("ended_at") or o.get("started_at") or "",
             })
         return items
 
