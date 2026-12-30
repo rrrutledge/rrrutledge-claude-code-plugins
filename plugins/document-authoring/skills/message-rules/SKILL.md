@@ -136,6 +136,7 @@ Don't present a menu of options or stack a numbered list of questions.
   State what you need and trust them to fill it; cut every hint about how to do it or what to watch for, whatever its form (a supplied script, a suggested approach, step-by-step notes, a list of candidate answers) — hints quietly narrow and lead the reply you get back.
   When the read you want is an insider's view of a person, ask whether they have worked with the person; they volunteer the rest.
   When what you want to learn is whether they're connected to someone at all, ask whether they know the person, which leaves open how.
+  **When you ask for access, or a change you need, in a system the reader runs, the steps, the settings to edit, and their side effects are hints too, even when the drafting ask lists them:** name what you want and give the facts the reader lacks.
   **Ask for their read on a choice in work still open as what they think of it,** which leaves the verdict to them; a plan or fix of your own put up for their OK closes as `groups-and-org.md` sets.
   Logistics the ask never settled follow **When unsure**.
 - **Tell them what's happening, or check they knew it was coming.**
