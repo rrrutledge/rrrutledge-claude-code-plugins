@@ -1,6 +1,6 @@
 """Test for providers/trello-adapter.py's band ranking (_referral_band, _level_band, and provider_base's
 band_rank - the (priority_band, level_band, referral_band) queue-order policy that both
-trello-adapter._enumerate and run-poller.py's cross-source needs-you sort read). No network/Trello
+trello-adapter._enumerate and dispatch.py's cross-source needs-you sort read). No network/Trello
 credentials required - _priority_band/_referral_band/_level_band and band_rank are pure functions of a
 card dict.
 Run directly:

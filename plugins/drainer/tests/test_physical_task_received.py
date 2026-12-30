@@ -51,7 +51,7 @@ def make_provider(due, gap=120):
 
 
 def poller_order(items):
-    """The poller's cross-source needs-you sort (run-poller.py's `other_needs`)."""
+    """The poller's cross-source needs-you sort (dispatch.py's `order_needs`)."""
     return sorted(items, key=lambda it: (*band_rank(it), it.get("received") or ""), reverse=True)
 
 

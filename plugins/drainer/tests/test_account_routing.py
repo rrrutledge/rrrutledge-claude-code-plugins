@@ -178,7 +178,7 @@ def dispatch(*items, fresh=True, room=True, **more):
     cfg = {"runtime_dir": rt, "target_reviewable": 20, "worker_model": "sonnet",
            "worker_model_complex": "opus", "local_dir": rt, "providers": list(prov), **({"max_launches": 40} if room else {}), **more}
     with contextlib.redirect_stdout(io.StringIO()) as out:
-        poller.dispatch_pass(cfg, prov, TMP, TMP, pending.load_all(rt))
+        poller.dispatch.dispatch_pass(cfg, prov, TMP, TMP, pending.load_all(rt))
     return out.getvalue()
 
 

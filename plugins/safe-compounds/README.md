@@ -139,7 +139,7 @@ blanket-approved, etc.).
 ```
 
 A script in a [trusted location](#trusted-locations), the Claude config folder, another account's plugin cache (`~/.claude-<name>/plugins/cache`), or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
-Any other script gets the check, or prompts when `ssh` would run it on one of your own computers (the `ssh_hosts.py` docstring).
+Any other script gets the check; for one that `ssh` would run on one of your own computers, the `ssh_hosts.py` docstring says where it is judged and when it prompts.
 
 A `trusted_script_dirs` entry adds one folder, named by its absolute path; a relative entry adds nothing, since a folder inside a repo is already trusted.
 
@@ -155,7 +155,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `trusted_marketplaces` | Plugin marketplaces, by name, whose installs and updates are approved (the `plugin_marketplace_call` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
-| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision it would get here (the `ssh_hosts.py` docstring gives the exception); the `config.py` docstring says when to list one |
+| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision a session there would get, and that computer's own copy of this plugin settles what this one can't (the `ssh_hosts.py` docstring says how); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
@@ -174,6 +174,8 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_WORKTREES=<path>` - override the record of the worktrees each session made (`paths.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record no prompted call, and start no investigation or rule proposer (used by the test suite and `explain.py trace`).
 - `SAFE_COMPOUNDS_REMOTE=1` - judge the command as one that runs on another computer (set by `ssh_hosts.py`).
+- `SAFE_COMPOUNDS_OVER_SSH=1` - judge the command as one another computer will send here over ssh (set by `answer.py`).
+- `SAFE_COMPOUNDS_NO_ASK=1` - ask no other computer about a command (set by `ssh_hosts.py` and used by the test suite).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
@@ -287,6 +289,7 @@ Two differences between the homes settle most cases:
 
 ```
 hook.py                  entrypoint / orchestrator (decision order)
+answer.py                judges a command for the hook on another computer, which will send it here over ssh
 safe_compounds/
   shell.py               tokenizing, segment splitting, command-name extraction
   paths.py               cross-platform "is this path inside an allowed area?"
@@ -317,7 +320,7 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
-  ssh_hosts.py           runs the hook again on a command `ssh` sends to one of your own computers
+  ssh_hosts.py           judges a command `ssh` sends to one of your own computers, here and then there
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
