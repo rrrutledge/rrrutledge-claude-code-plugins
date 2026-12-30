@@ -442,15 +442,17 @@ INERT_PYTHON_SETTINGS = {
     'PYTHONUTF8': r'[01]',
     'PYTHONUNBUFFERED': r'[01]',
     'PYTHONDONTWRITEBYTECODE': r'[01]',
+    'PYTHONHASHSEED': r'random|[0-9]{1,10}',
 }
 
 
 def is_inert_python_setting(name, value):
     """True for an `export` of a PYTHON* variable that only sets how the
-    interpreter prints or caches (stream encoding, UTF-8 mode, unbuffered
-    output, no .pyc files) and cannot make it load code. PYTHONIOENCODING
-    passes only as a plain `encoding[:errorhandler]`, so no path or dotted
-    name reaches the codec lookup. Every other PYTHON* name, PYTHONWARNINGS
+    interpreter prints, caches or hashes (stream encoding, UTF-8 mode,
+    unbuffered output, no .pyc files, the string hash seed) and cannot make it
+    load code. PYTHONIOENCODING passes only as a plain
+    `encoding[:errorhandler]`, so no path or dotted name reaches the codec
+    lookup. Every other PYTHON* name, PYTHONWARNINGS
     (a category can import a module) among them, stays in the code-loading set."""
     pattern = INERT_PYTHON_SETTINGS.get(name.upper())
     return bool(pattern and re.fullmatch(pattern, value))

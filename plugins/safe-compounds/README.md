@@ -82,8 +82,9 @@ For each tool call the hook produces one of:
   can validate when the command's safety can't be statically determined -
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
   check), or use the Write tool instead of `>` redirection - or a corrected one
-  when the call would fail as written (a nonexistent flag, or a command bash can't parse).
-  A block overrides your allow rules, so it is kept for those two cases.
+  when the call would fail as written (a nonexistent flag, or a command bash can't parse),
+  or the same work in a place the hook approves (a new worktree under `.claude/worktrees/`).
+  A block overrides your allow rules, so it is kept for those three cases.
 
 ## What it does
 

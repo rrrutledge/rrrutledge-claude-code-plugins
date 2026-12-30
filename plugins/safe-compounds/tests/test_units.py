@@ -583,7 +583,7 @@ class TestGitEngine:
             assert reason and "finish the merge" in reason, cmd
         assert "`--force` in full" in enforce_bash("git worktree remove --forc /w")
         assert enforce_bash("git worktree remove /w") is None
-        assert enforce_bash("git worktree add -f /w branch") is None
+        assert enforce_bash("git worktree add -f .claude/worktrees/w branch") is None
         assert enforce_bash("git worktree list") is None
 
     def test_git_gh_blocks(self):
