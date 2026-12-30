@@ -162,14 +162,14 @@ It asks another computer over SSH to run the same drainer code at this computer'
 ## Keeping every computer's plugins current
 
 A merged plugin change reaches the workers on every computer, whichever computer shipped it.
-Each computer updates itself in the background with `ship.py --sync-only` (ship-plugin), started by `computers.update_plugins`:
+Each computer updates its plugins and its clone of the plugins repo in the background with `ship.py --sync-only` (ship-plugin), started by `computers.update_plugins`:
 
 - **On the poller's own computer**, every `computers.UPDATE_EVERY`.
 - **On each other listed computer**, when it answers a status request: at once when the plugin versions the request carries have changed, else every `computers.UPDATE_EVERY`.
   A computer that was off catches up on the first request it answers.
 
-Each start after a failed update tries it again.
-The keeper logs the errors this computer's last update left; another computer keeps its own in `~/.claude/plugin-update-errors.log`.
+A plugin or clone that failed to update is tried again the next time an update starts.
+Each start also reports the errors the update before it left, and this computer's drainer logs them for every computer.
 
 ## Which account an item runs on
 

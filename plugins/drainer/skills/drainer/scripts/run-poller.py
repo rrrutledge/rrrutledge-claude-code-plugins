@@ -286,7 +286,7 @@ def _queue_here(runtime_dir, entry, their_dir):
     return not getattr(sessions.seen_state("queue-add", runtime_dir, entry["source"], entry["id"], path), "returncode", 0)
 
 
-def refresh_computers(cfg, merged=True):
+def refresh_computers(cfg, merged=True, log=print):
     """Ask each of the config's computers for its status and keep the answers. Returns the names that answered.
     Called under the dispatch lock. A computer no longer in the config is forgotten, when the config is the
     `merged` one: a checkout on some branch may lack a block that main has."""
@@ -298,9 +298,15 @@ def refresh_computers(cfg, merged=True):
     if merged and cfg.get("providers"):  # none at all means the config couldn't be read, so nothing was removed from it
         for name in records.keys() - wanted.keys():
             _forget_computer(runtime_dir, name, records[name].get("status") or {})
-    return {name for name, computer in wanted.items() if save_status(runtime_dir, name, (computers.ask(
-        computer, ["--status"], {"taken": records.get(name, {}).get("taken") or [], "plugins": plugins},
-        timeout=STATUS_TIMEOUT) or {}).get("status"))}
+    reached = set()
+    for name, computer in wanted.items():
+        got = computers.ask(computer, ["--status"], {"taken": records.get(name, {}).get("taken") or [], "plugins": plugins},
+                            timeout=STATUS_TIMEOUT) or {}
+        if got.get("update_errors"):
+            log(f"plugin update on {name}: {got['update_errors']}")
+        if save_status(runtime_dir, name, got.get("status")):
+            reached.add(name)
+    return reached
 
 
 def _forget_computer(runtime_dir, name, status):
@@ -478,8 +484,8 @@ def answer_request(args, repo):
     if args.status:
         for iid in request.get("taken") or []:
             sessions.seen_state("queue-clear", runtime_dir, iid)
-        computers.update_plugins(runtime_dir, request.get("plugins"))
-        computers.answer({"status": own_status(runtime_dir)})
+        errors = computers.update_plugins(runtime_dir, request.get("plugins"))
+        computers.answer({"status": own_status(runtime_dir), "update_errors": errors})
     elif args.stop:
         agent = provider_base.live_agent(request["session"], sessions.all_agents(runtime_dir))
         computers.answer({"stopped": bool(agent) and reconcile.stop_finished_worker(
@@ -1234,7 +1240,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     if _IN_FLIGHT:  # restamped first, so a leftover's record is fresh when this pass reads the holds
         _mark_in_flight(runtime_dir, [job for job, _ in _IN_FLIGHT])
-    reached = refresh_computers(cfg, merged=config_repo != repo)  # the same when git failed (ensure_main_worktree)
+    reached = refresh_computers(cfg, merged=config_repo != repo, log=log or print)  # the same when git failed (ensure_main_worktree)
     records = computers.load_all(runtime_dir)
     computers.add_reading(runtime_dir)
     started = datetime.now(timezone.utc)
@@ -1927,11 +1933,8 @@ def serve(source_repo):
     telling = []
 
     def dispatch():
-        try:
-            if errors := computers.update_plugins(runtime_dir):
-                log(f"the last plugin update left errors: {errors}")
-        except Exception as e:
-            log(f"plugin update failed to start: {type(e).__name__}: {e}")
+        if errors := computers.update_plugins(runtime_dir):
+            log(f"plugin update: {errors}")
         # On its own thread, since telling a machine full of sessions can take minutes.
         if not any(t.is_alive() for t in telling):
             telling[:] = [threading.Thread(target=announce_modes, args=(log,), name="drainer-modes", daemon=True)]

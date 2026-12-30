@@ -596,12 +596,10 @@ class Sync(Base):
         self.assertEqual(rows, [('b', 'user', 'ok')])
         self.assertFalse(fake.ran(['claude', 'plugin', 'update', f'a@{m}']))
 
-    def test_sync_skips_an_install_record_for_another_directory(self):
+    def test_the_drainer_updates_last(self):
         m = ship.MARKETPLACE
-        self.write_installed({f'a@{m}': [{'scope': 'project'}]})
-        self.fake([(['claude', 'plugin', 'update', f'a@{m}'],
-                    done(returncode=1, stderr='Plugin "a" is not installed at scope project (C:\\x)'))])
-        self.assertEqual(ship.sync(), [('a', 'project', 'skipped (no install record for this directory)')])
+        data = {'plugins': {f'{name}@{m}': [{}] for name in ('drainer', 'a', 'z')}}
+        self.assertEqual([name for _, name, _, _ in ship.outdated(data, ship.PLUGINS_HOME)], ['a', 'z', 'drainer'])
 
     def test_sync_runs_post_step_only_for_updated_plugin(self):
         m = ship.MARKETPLACE
@@ -781,6 +779,28 @@ class Sync(Base):
                 self.assertIn('is not on main', out)
                 self.assertIn('is not on main', (ship.HOME / '.claude' / 'plugin-update-errors.log').read_text())
                 self.assertFalse(fake.ran(['git', 'checkout']))
+
+    def test_sync_only_leaves_an_unexpected_failure_in_the_errors_file(self):
+        self.fake([])
+        ship.account_dirs = lambda: 1 / 0
+        code, _ = self.sync_only()
+        self.assertEqual(code, 1)
+        self.assertIn('ZeroDivisionError', (ship.HOME / '.claude' / 'plugin-update-errors.log').read_text())
+
+    def test_a_hung_update_ends_with_everything_it_started(self):
+        (self.tmp / '.claude').mkdir(exist_ok=True)
+        hung = ('import importlib.util, pathlib, sys\n'
+                f'spec = importlib.util.spec_from_file_location("ship", {SHIP!r})\n'
+                'ship = importlib.util.module_from_spec(spec)\n'
+                'spec.loader.exec_module(ship)\n'
+                f'ship.HOME, ship.SYNC_TIMEOUT = pathlib.Path({str(self.tmp)!r}), 2\n'
+                'sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]\n'
+                'ship.sync = lambda: ship.subprocess.run(sleeper)\n'
+                'ship.main(["--sync-only"])\n')
+        # The sleeper inherits these pipes, so this returns early only once the sleeper is gone as well.
+        r = subprocess.run([sys.executable, '-c', hung], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('stopped after', (self.tmp / '.claude' / 'plugin-update-errors.log').read_text())
 
     def test_a_second_sync_waits_for_the_first(self):
         ship.SYNC_TIMEOUT = 0

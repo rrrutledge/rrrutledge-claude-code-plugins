@@ -68,6 +68,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -445,25 +446,29 @@ def marketplace_version(name, plugins_home):
         return None
 
 
+def same_folder(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
 def is_project(folder):
     """Whether Claude keeps a project's installs under `folder`: it exists and isn't inside another checkout, as a
     worktree is, since there Claude reads and updates the main checkout's install."""
     if not Path(folder).is_dir():
         return False
     main = worktree_entries(git('worktree', 'list', '--porcelain', cwd=folder) or '')
-    return not main or os.path.normcase(os.path.realpath(main[0]['path'])) == os.path.normcase(os.path.realpath(folder))
+    return not main or same_folder(main[0]['path'], folder)
 
 
 def outdated(data, plugins_home):
-    """Sorted (qualified key, plugin name, scope, project folder or '') for each install whose version differs
-    from the marketplace's, or whose versions can't be read. Claude updates a project's install only from that
-    project's folder."""
+    """(qualified key, plugin name, scope, project folder or '') for each install whose version differs from the
+    marketplace's, or whose versions can't be read. Claude updates a project's install only from that project's
+    folder. The drainer comes last: it restarts once its own update lands, and updates plugins as it starts."""
     out = set()
     for key, name, rec in install_records(data):
         wanted, folder = marketplace_version(name, plugins_home), rec.get('projectPath') or ''
         if not (wanted and rec.get('version') == wanted) and (not folder or is_project(folder)):
             out.add((key, name, rec.get('scope', 'user'), folder))
-    return sorted(out)
+    return sorted(out, key=lambda target: (target[1] == 'drainer', target))
 
 
 def pkg_dirs_with_deps(root):
@@ -560,7 +565,7 @@ def ensure_checkout_node_deps(repo):
 def clone_rows(repo, holder):
     """Finish a pulled clone, given the checkout `holder` that is on main: its Node install, or an ERR row when
     that isn't the main checkout, whose files the drainer hands workers."""
-    if not holder or Path(holder) != repo:
+    if not holder or not same_folder(holder, repo):
         return [('clone', '-', f'ERR: {repo} is not on main, so workers read old files there - '
                                'check out main there, then run --sync-only')]
     return ensure_checkout_node_deps(repo)
@@ -675,9 +680,6 @@ def sync_account(config_dir):
         if r.returncode != 0 and 'not found' in note.lower():
             rows.append((name, scope + where, 'skipped (not in marketplace)'))
             continue
-        if r.returncode != 0 and 'is not installed at scope' in note.lower():
-            rows.append((name, scope + where, 'skipped (no install record for this directory)'))
-            continue
         if r.returncode == 0:
             updated.add(name)
         rows.append((name, scope + where, 'ok' if r.returncode == 0 else f'ERR: {note}'))
@@ -711,6 +713,37 @@ def one_sync_at_a_time():
     with open(path, 'a+') as fh:
         wait_for(lambda: lock_file(fh), SYNC_TIMEOUT, 'another plugin update on this computer')
         yield
+
+
+def give_up():
+    """End this process and everything it started, which frees the lock a hung command would hold for good."""
+    write_errors([f'ERR: stopped after {SYNC_TIMEOUT // 60} min'])
+    if os.name == 'nt':
+        run(['taskkill', '/F', '/T', '/PID', str(os.getpid())])
+    os._exit(1)
+
+
+def write_errors(errors):
+    (HOME / '.claude' / 'plugin-update-errors.log').write_text('\n'.join(errors), encoding='utf-8')
+
+
+def sync_only():
+    """Update this computer's plugins and clone, within SYNC_TIMEOUT, and leave the errors in the log."""
+    # Nobody is there to answer a sign-in prompt in the background.
+    os.environ.update(GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
+    limit = threading.Timer(SYNC_TIMEOUT, give_up)
+    limit.daemon = True
+    try:
+        with one_sync_at_a_time():
+            limit.start()
+            rows = sync() + sync_clone()
+    except Exception as e:  # a background run's traceback goes nowhere
+        rows = [('-', '-', f'ERR: {type(e).__name__}: {e}')]
+    limit.cancel()
+    print_sync(rows)
+    errors = [f'{s}: {name} [{scope}]' for name, scope, s in rows if s.startswith('ERR')]
+    write_errors(errors)
+    return 1 if errors else 0
 
 
 def sync():
@@ -852,17 +885,7 @@ def main(argv=None):
         if args.host:
             return sync_host(args.host)
         if args.sync_only:
-            # Nobody is there to answer a sign-in prompt in the background.
-            os.environ.update(GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
-            try:
-                with one_sync_at_a_time():
-                    rows = sync() + sync_clone()
-            except ShipError as e:
-                rows = [('-', '-', f'ERR: {e}')]
-            print_sync(rows)
-            errors = [f'{s}: {name} [{scope}]' for name, scope, s in rows if s.startswith('ERR')]
-            (HOME / '.claude' / 'plugin-update-errors.log').write_text('\n'.join(errors), encoding='utf-8')
-            return 1 if errors else 0
+            return sync_only()
         return ship(args.pr, args.repo, args.admin)
     except ShipError as e:
         print(f'ERR: {e}')

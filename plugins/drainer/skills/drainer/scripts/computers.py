@@ -133,7 +133,7 @@ def out_of_reach(record):
 # ---------------------------------------------------------------------------- this computer's plugins
 
 def plugin_versions():
-    """`{plugin: version}` for every plugin installed here for all projects."""
+    """`{plugin: version}` for every plugin from this marketplace installed here for all projects."""
     try:
         with open(os.path.join(PLUGINS_HOME, "installed_plugins.json"), encoding="utf-8") as f:
             plugins = json.load(f)["plugins"]
@@ -145,27 +145,30 @@ def plugin_versions():
 
 def update_plugins(runtime_dir, versions=None):
     """Start this computer's plugin update in the background when UPDATE_EVERY has passed since the last start, or
-    at once when `versions`, those another computer has, changed since. Returns the errors the last update left, or
-    None when it starts none."""
+    at once when `versions`, those another computer has, changed since. Returns what went wrong, starting this one
+    or in the last one, or None when it starts none."""
     path = os.path.join(runtime_dir, UPDATE_FILE)
     now = datetime.now(timezone.utc)
     try:
         with open(path, encoding="utf-8") as f:
             last = json.load(f)
+        versions = last["versions"] if versions is None else versions
         if last["versions"] == versions and now - datetime.fromisoformat(last["at"]) < UPDATE_EVERY:
             return None
     except (OSError, ValueError, KeyError, TypeError):
         pass  # none has started yet
     try:
+        write_json_atomic(path, {"at": now.isoformat(), "versions": versions})
+        # python.exe, since each console program a pythonw process starts opens a window of its own.
+        python = os.path.join(os.path.dirname(sys.executable), "python.exe")
+        _load_session_mgr("background_process").spawn_background([python, SHIP, "--sync-only"])
+    except Exception as e:  # the caller has a request to answer or a pass to run
+        return f"it failed to start: {type(e).__name__}: {e}"
+    try:
         with open(UPDATE_ERRORS, encoding="utf-8") as f:
-            errors = f.read().strip()
+            return f.read().strip()
     except OSError:
-        errors = ""
-    write_json_atomic(path, {"at": now.isoformat(), "versions": versions})
-    # python.exe, since each console program a pythonw process starts opens a window of its own.
-    python = os.path.join(os.path.dirname(sys.executable), "python.exe")
-    _load_session_mgr("background_process").spawn_background([python, SHIP, "--sync-only"])
-    return errors
+        return ""
 
 
 # ---------------------------------------------------------------------------- this computer's load

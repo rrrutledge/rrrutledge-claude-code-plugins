@@ -10,7 +10,7 @@ Invoking this skill **is** Russell's authorization to merge the PR, mark it read
 ## The goal
 
 The PR is merged and the repo's main checkout on this machine holds the merged result.
-For a PR in the plugins repo, a new Claude session on any of Russell's computers also loads the change: on this one when the script ends, and on the others once the drainer reaches them.
+For a PR in the plugins repo, a new Claude session on each computer the drainer runs on also loads the change: on this one when the script ends, and on the others once the drainer has them update their plugins.
 Two things stand between a merged plugin PR and that outcome.
 The plugin cache is version-pinned, so a session keeps loading the cached version until the version number moves and the cache is refreshed.
 The version number moves in an auto-bump commit that the repo's workflow pushes to `main` after the merge.
