@@ -30,6 +30,7 @@ Read those members before asking, per the rule on statuses in Step 1 of `design-
      Mark each one as Russell's words or the session's inference.
      When his words leave one open and the design turns on it, ask him before going on.
    - **The design.** What the change builds to overcome the problem, how completing the task that way moves the person toward the goal, and anywhere it could move them away from it, in a few sentences; two sentences carry a small change.
+     Name anything it gets done later than today, or less of, in total or at once, with both figures, settled by the rule on what the project already does for the person in Step 1 of `design-reviewer-prompt.md`.
    - **The person's steps.** The fewest steps the design can leave the person: each step the change leaves for Russell or whoever uses what it makes, once or on every run, each act in the walk through the task included, with why only that person can do it, settled by the rule on steps in Step 1 of `design-reviewer-prompt.md`; or that it leaves none.
    - **Rough size.** Net lines of code the change adds, lines added minus lines removed.
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
@@ -58,6 +59,7 @@ Read those members before asking, per the rule on statuses in Step 1 of `design-
    When the settled design, with every fix below in it, would behave differently from a proposal step 1 quotes, it goes to Russell as a question, both behaviors side by side; the design waits on his answer.
    A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
    A **design that misses the goal** gets its fix in the design too; when the fix turns on a goal, task, or problem his words leave open, step 1's question goes to him first.
+   A **loss against today** gets its fix in the design; when every way of doing what he asked carries a loss, it goes to him as a question that puts today's behavior beside the new one.
    When every way of doing what he asked misses the goal, that goes to him as a question too, with what would serve the goal.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, in the PR `git-workflow`'s rule on stacked PRs puts them in.
    Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself, unless it revises an existing rule the request goes against, which takes step 1's question.
