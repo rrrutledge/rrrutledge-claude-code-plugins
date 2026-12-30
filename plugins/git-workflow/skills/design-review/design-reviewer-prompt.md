@@ -62,7 +62,8 @@ A plain signal that is right nearly every time beats a model call that also cove
 When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
-Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
+Things meant to behave alike share one implementation, and the code brings them onto one path at the earliest point in its flow that it can.
+Abstraction is what makes that possible: a difference the things themselves force goes behind an abstraction, any other difference is removed, and from there the one path handles every one of those things the same way.
 Where an operation has to be carried out differently for each kind of thing, every kind, the one the project has today included, sits behind one interface with the same operations, and the code calls the operation on the thing itself without knowing its kind.
 The code that lists, orders, chooses, and shows the things works from one collection of them all.
 A kind the person is meant to see is a value the thing carries, which the screen shows the way it shows any other value of the thing.
@@ -118,9 +119,9 @@ Read the note, then report each of these:
   Name the existing way and the files that use it.
   When new code does a job existing code already does, go through the existing code and name each kind of input, state, and failure it handles that the new code leaves out.
 - **Code that asks which kind.** The design carries a special case on its own code path, or has code choose what to do by a thing's kind, its origin, or where it lives, against Step 1's rule that things meant to behave alike share one implementation.
-  A condition at the top of an operation that sends one kind elsewhere is one of these, however short it is and whatever the note calls it.
-  Follow each operation the change touches from the person's screen down to where the kinds truly differ, and list every place on the way that tells them apart.
-  Name those places and what takes them over: for kinds that truly differ, the one interface and what sits behind it for each kind; for any other special case, the point where it joins the main path.
+  A condition at the top of an operation that sends one kind elsewhere is one of these, however short it is and whatever the note calls it; so are separate paths that join at a later point in the code's flow than they could.
+  Follow each operation the change touches from the person's screen down to where the things themselves force a difference, and list every place on the way that tells them apart.
+  Name those places and what takes them over: for a difference the things themselves force, the one interface and what sits behind it for each kind; for any other special case, the earliest point where it can join the one path.
 - **The same information from two sources.** The design has information produced in more than one place, by working it out, asking a model for it, or keeping a copy; or predicts an answer another system could be asked for; or works out again a value Step 1 says to save; or settles something another part of the project settles from a different set of inputs; or acts on a value that may have stopped being true, against Step 1's rule that each piece of information has one source.
   For each value the design saves, and each one it reads before a wait, name what can change it before it is used and what clears or rereads it then: a mark that holds for one run is a finding when a later run acts on it.
   Name the information, every place that produces it, and the one source every use should read.
