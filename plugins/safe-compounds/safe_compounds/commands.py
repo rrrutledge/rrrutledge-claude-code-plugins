@@ -14,7 +14,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_temp_location,
+    HOME_FOLDER_VARIABLES, UNKNOWN_OWNER, assigned_vars,final_places, from_folder, is_admin_only_program, is_in_temp_location,
     is_in_trusted_location, is_link, is_network_path, is_null_device, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, links_named, local_script_path, names_scratch_file,
@@ -704,6 +704,41 @@ GH_SPECIALS = {
 }
 
 
+def _gh_repo_url(repo):
+    """The URL of a repo gh takes as `owner/name`; anything else as written."""
+    return f'https://github.com/{repo}' if re.fullmatch(r'[\w.-]+/[\w.-]+', repo) else repo
+
+
+def gh_clone_git_words(words):
+    """The `git clone` words a `gh repo clone` call runs, for the engine's
+    block messages, or None when it isn't one or carries a gh flag this doesn't
+    read. gh takes the first word after `--` as the folder when it is no flag,
+    and a repo named without an owner gets UNKNOWN_OWNER."""
+    if words[1:3] != ['repo', 'clone']:
+        return None
+    rest = words[3:]
+    cut = rest.index('--') if '--' in rest else len(rest)
+    before, after = iter(rest[:cut]), rest[cut + 1:]
+    positionals = []
+    for word in before:
+        if word in ('-u', '--upstream-remote-name'):
+            next(before, None)
+        elif word == '--no-upstream' or word.startswith(('-u', '--upstream-remote-name=')):
+            continue
+        elif word.startswith('-'):
+            return None
+        else:
+            positionals.append(word)
+    if after and not after[0].startswith('-'):
+        positionals.append(after.pop(0))
+    if not 1 <= len(positionals) <= 2:
+        return None
+    repo, *directory = positionals
+    if re.fullmatch(r'[\w.-]+', repo):
+        repo = f'{UNKNOWN_OWNER}/{repo}'
+    return ['git', 'clone', *after, _gh_repo_url(repo), *directory]
+
+
 def _gh_repo_clone_ok(seg):
     """`gh repo clone <repo> [<directory>]` runs git clone, so it is judged as
     that git call, by git's spec. Any flag other than a bare help flag prompts,
@@ -720,9 +755,7 @@ def _gh_repo_clone_ok(seg):
     if not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args):
         return False
     repo, *directory = args
-    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
-        repo = f'https://github.com/{repo}'
-    return judge(['git', 'clone', repo, *directory]).decision == 'allow'
+    return judge(['git', 'clone', _gh_repo_url(repo), *directory]).decision == 'allow'
 
 
 # gh global flags that consume the next token as their argument

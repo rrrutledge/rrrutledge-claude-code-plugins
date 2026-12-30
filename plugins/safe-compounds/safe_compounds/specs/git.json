@@ -2188,7 +2188,7 @@
    },
    "positionals": [
     {"name": "repository"},
-    {"name": "directory", "role": "new_repo", "default": ".", "dev_checkout": true, "why": "a new repository becomes a trusted location, so it lands in the working directory, a trusted location, or ~/Dev/<owner>/<repo> for that GitHub repo"}
+    {"name": "directory", "role": "new_repo", "default": ".", "dev_checkout": true, "why": "a new repository becomes a trusted location, so it lands in the working directory, a trusted location, or ~/Dev/<owner>/<repo> for that GitHub repo", "message": "BLOCKED: under ~/Dev, a checkout of this repo goes at `{right}`. Use the checkout there if there is one, else run `git clone {url} {right}`, keeping your git flags; for a throwaway copy, clone into `.tmp/`.{note}"}
    ]
   },
   "update-ref": {

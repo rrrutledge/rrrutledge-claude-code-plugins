@@ -34,7 +34,7 @@ from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
                        SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
-                       is_launch_target_safe, sed_has_inplace_flag, start_positionals)
+                       gh_clone_git_words, is_launch_target_safe, sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     _expand_vars,
@@ -1260,7 +1260,8 @@ def detect_spec_block(command):
     over, and a wrapper's command (`timeout 5 git ...`) is read from those
     same words. A call counts as alone only when it is the whole command,
     unwrapped. A segment whose words turn on a substitution or variable is
-    split as written, for engine.spelling_block."""
+    split as written, for engine.spelling_block. A `gh repo clone` is read as
+    the `git clone` it runs (commands.gh_clone_git_words)."""
     segments = command_segments(command)
     for seg in segments:
         text = (strip_redirections(split_leading_assignments(seg)[1]) or seg).strip()
@@ -1269,11 +1270,13 @@ def detect_spec_block(command):
         words = strip_command_prefixes(words if readable else shell_tokenize(text))
         if not words:
             continue
-        if _program(words[0]) in engine.PROGRAMS:
+        if _program(words[0]) in engine.PROGRAMS or _program(words[0]) == 'gh':
             runs, alone = [words], len(split_segments(command, process_substitution=True)) == 1
         else:
             runs, alone = [run.tokens for run in unwrap(words) or []], False
         for run in runs:
+            if run and _program(run[0]) == 'gh':
+                run = gh_clone_git_words(run)
             if run and _program(run[0]) in engine.PROGRAMS:
                 message = engine.spelling_block(run, alone, readable)
                 if message:

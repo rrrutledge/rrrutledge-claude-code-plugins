@@ -633,12 +633,55 @@ class TestGitEngine:
         "git clone https://github.com/octo-example/widgets ~/Dev/other/widgets",
         "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/other",
         "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets/deeper",
+        "git clone -c core.hooksPath=h https://github.com/octo-example/widgets ~/Dev/widgets",
+        "git -C ~/Dev clone git@github.com:octo-example/widgets.git",
+        "git -C ~/Dev/octo-example/widgets clone https://github.com/octo-example/widgets",
+    ])
+    def test_wrong_place_under_dev_blocks(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        verdict = engine.judge(engine.segment_words(command))
+        assert verdict.decision == 'block' and '`~/Dev/octo-example/widgets`' in verdict.reason
+
+    @pytest.mark.parametrize('command', [
+        "gh repo clone octo-example/widgets ~/Dev/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/widgets -- --depth 1",
+        "gh repo clone octo-example/widgets -- ~/Dev/widgets",
+        "gh repo clone -u origin octo-example/widgets ~/Dev/widgets",
+        "timeout 5 gh repo clone https://github.com/octo-example/widgets ~/Dev/widgets",
+        "gh repo clone widgets ~/Dev/widgets",
+    ])
+    def test_gh_clone_in_the_wrong_place_blocks(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert 'under ~/Dev' in enforce_bash(command)
+
+    @pytest.mark.parametrize('command', [
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets",
+        "gh repo clone widgets ~/Dev/octo-example/widgets",
+        "gh repo clone octo-example/widgets ~/Documents/widgets",
+        "git clone https://github.com/octo-example/widgets .tmp/w",
+        "git clone https://example.com/octo-example/widgets ~/Dev/widgets",
+    ])
+    def test_other_clones_are_not_blocked(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert enforce_bash(command) is None
+
+    def test_the_block_names_a_checkout_already_at_the_flat_folder(self, tmp_path, monkeypatch):
+        home = tmp_path / 'home'
+        (home / 'Dev' / 'widgets' / '.git').mkdir(parents=True)
+        (home / 'Dev' / 'widgets' / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+        monkeypatch.setenv('HOME', str(home))
+        monkeypatch.setenv('USERPROFILE', str(home))
+        monkeypatch.setattr(paths, 'system_temp_roots', lambda: [])
+        url = 'https://github.com/octo-example/widgets'
+        assert paths.misplaced_dev_checkout(str(home / 'Dev' / 'w2'), url) == (
+            '~/Dev/octo-example/widgets', '~/Dev/widgets')
+
+    @pytest.mark.parametrize('command', [
         "git clone https://example.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git clone https://github.com/octo-example/.. ~/Dev/octo-example/..",
         "git clone -c core.hooksPath=h https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git clone -u x https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git init ~/Dev/octo-example/widgets",
-        "git -C ~/Dev/octo-example/widgets clone https://github.com/octo-example/widgets",
         "git -C ~/Documents clone",
     ])
     def test_other_clones_into_dev_prompt(self, tmp_path, monkeypatch, command):

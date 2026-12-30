@@ -81,7 +81,9 @@ The roles:
                        in the working directory or a trusted location; with
                        `dev_checkout`, it may also be the checkout folder of
                        the repo the first positional names
-                       (paths.is_dev_checkout); with `new_worktree`, it is
+                       (paths.is_dev_checkout), and a wrong place under
+                       ~/Dev for that repo blocks with `message`, ahead of every
+                       other role (_wrong_dev_place); with `new_worktree`, it is
                        noted as a worktree the session made
                        (paths.note_new_worktree), and a refused one blocks
                        with `message`, which sends it to `.claude/worktrees`,
@@ -140,8 +142,9 @@ from . import checks
 from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
-from .paths import (convert_msys_path_to_windows, from_folder, is_dev_checkout, is_in_trusted_location,
-                    is_path_within_cwd, is_under_claude_worktrees, note_new_worktree, on_another_computer)
+from .paths import (UNKNOWN_OWNER, convert_msys_path_to_windows, from_folder, is_dev_checkout,
+                    is_in_trusted_location, is_path_within_cwd, is_under_claude_worktrees, misplaced_dev_checkout,
+                    note_new_worktree, on_another_computer)
 from .shell import BRACE_LIST, EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -547,6 +550,37 @@ def read_form(words, subcommand, option):
     return call
 
 
+def _wrong_dev_place(spec, words):
+    """The block message for a call whose `dev_checkout` folder is the wrong
+    place under ~/Dev (paths.misplaced_dev_checkout), or None. A call on another
+    computer is left to that computer's hook."""
+    if on_another_computer():
+        return None
+    try:
+        call = _parse(spec, words, lenient=True)
+    except _Stop:
+        return None
+    positionals = call.positional_words()
+    named = call.entries[-1].get('positionals', []) if call.entries else []
+    for k, slot in enumerate(named):
+        if not slot.get('dev_checkout') or not positionals:
+            continue
+        source = positionals[0]
+        # With the folder left out, the program names it after the repo.
+        given = (positionals[k] if k < len(positionals)
+                 else re.sub(r'\.git$', '', re.split(r'[/:\\]', source.rstrip('/'))[-1]))
+        if re.search(r'[$`*?\[{]', given):
+            continue
+        given = convert_msys_path_to_windows(os.path.expanduser(given))
+        found = misplaced_dev_checkout(from_folder(given, call.folder()), source)
+        if found:
+            right, existing = found
+            url = source.replace(f'/{UNKNOWN_OWNER}/', '/<owner>/')
+            note = f' A checkout already sits at `{existing}`: if it is this repo, work there.' if existing else ''
+            return slot['message'].format(url=url, right=right, note=note)
+    return None
+
+
 def judge(words, alone=True, run_checks=True):
     """The Verdict for one call, `words` as segment_words gives them:
     'allow', 'prompt', 'block' (its reason the message), or 'fallback'."""
@@ -557,6 +591,9 @@ def judge(words, alone=True, run_checks=True):
         return Verdict('allow' if spec.get('bare') == 'allow' else 'fallback', 'no subcommand')
     if asks_usage(spec, words):
         return Verdict('allow', 'only prints usage')
+    message = _wrong_dev_place(spec, words)
+    if message:
+        return Verdict('block', message)
     try:
         call = _parse(spec, words)
         if not call.entries and spec.get('bare') != 'allow':

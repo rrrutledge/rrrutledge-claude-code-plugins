@@ -898,8 +898,12 @@ def is_broad_folder(folder):
     return path_under(home, folder) or bool(re.fullmatch(r'([a-z]:)?/?', _canonical(folder)))
 
 
+# Stands for the owner of a repo named without one (`gh repo clone <name>`).
+# GitHub allows no `_` in an owner, so it can't be a real one.
+UNKNOWN_OWNER = '_'
+
 _GITHUB_REPO = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
-                          r'([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?')
+                          r'([A-Za-z0-9][A-Za-z0-9-]*|_)/([A-Za-z0-9._-]+?)(?:\.git)?/?')
 
 
 def is_dev_checkout(path, source):
@@ -916,6 +920,29 @@ def is_dev_checkout(path, source):
     home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
     return (os.path.normcase(dev) == os.path.normcase(home_dev)
             and [owner.lower(), repo.lower()] == [match[1].lower(), match[2].lower()])
+
+
+def misplaced_dev_checkout(path, source):
+    """For a clone of the GitHub repo at URL `source` into `path`, when that is
+    the wrong place under ~/Dev: (`~/Dev/<owner>/<repo>`, where it belongs;
+    `~/Dev/<repo>` when a checkout already sits there, else None). None when the
+    place is fine: outside ~/Dev, the repo's own checkout folder, or a trusted
+    location (a temp folder, `.tmp/`, or inside a work tree). A repo of unknown
+    owner belongs under any owner folder."""
+    match = _GITHUB_REPO.fullmatch(source)
+    real = one_place(path)
+    home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
+    if (not match or match[2].endswith('.') or not real or not _inside(real, home_dev)
+            or is_dev_checkout(path, source) or is_in_trusted_location(real)):
+        return None
+    owner, repo = match[1], match[2]
+    if owner == UNKNOWN_OWNER:
+        parts = os.path.relpath(real, home_dev).split(os.sep)
+        if len(parts) == 2 and parts[1].lower() == repo.lower():
+            return None
+        owner = '<owner>'
+    flat = os.path.join(home_dev, repo)
+    return f'~/Dev/{owner}/{repo}', f'~/Dev/{repo}' if _holds_repo_marker(flat) else None
 
 
 def is_in_git_work_tree(path, keep_last=False):
