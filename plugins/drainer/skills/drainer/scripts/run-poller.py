@@ -79,17 +79,20 @@ from provider_base import (ProviderError, ListingSkipped, ProviderBase, HANDED, 
                            load_providers as base_load_providers, _load_session_mgr, modes as session_modes)  # typed provider failure + self-addressed predicate + shared adapter loader + session-mgr's launcher and session modes
 import drainer_config  # noqa: E402  (the shipped providers folder)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
+import capacity  # noqa: E402  (how many workers a computer has room for)
 import computers  # noqa: E402  (asking another computer to run this script, and what each last answered)
-import dispatch  # noqa: E402  (the dispatch pass, and choosing and tracking another computer)
+import dispatch  # noqa: E402  (the dispatch pass)
 import headless  # noqa: E402  (the per-item headless AI calls and the background account's usage breaker)
 import judging  # noqa: E402  (triage, the security screen, and the verdict cache)
 import opening  # noqa: E402  (the gate a session's work passes while a session mode is on)
 import pending  # noqa: E402  (the on-disk list of judged items waiting for a worker)
 import keeper  # noqa: E402  (the long-running dispatch loop and feed thread the scheduled task starts)
+import launch_holds  # noqa: E402  (the launches a pass left running)
 import launching  # noqa: E402  (opening a worker, resuming a session, and the wake note)
 import provider_base  # noqa: E402  (load_seen and live_agent, which several modules call)
 import provider_health  # noqa: E402  (provider health records and the diagnostic sessions they open)
 import reconcile  # noqa: E402  (re-queueing unfinished items and closing finished workers)
+import remote_workers  # noqa: E402  (the other computers' status, and what a launch there needs)
 import sessions  # noqa: E402  (what is open, what each session holds, and the seen records)
 # A page-size ceiling for each provider's own API list call - not a per-cycle work throttle. There is
 # no such throttle: every cycle enumerates everything currently eligible from every source, and the
@@ -149,13 +152,13 @@ def sweep_lock_leftovers(home=None):
 
 # ---------------------------------------------------------------------------- answering another computer
 #
-# The rules are in engine/poller-core.md, "Workers on another computer". What this computer asks of another is
-# in dispatch.py, and it answers with the functions a local pass uses (answer_request).
+# The rules are in engine/poller-core.md, "Workers on another computer". This computer answers with the functions
+# a local pass uses (answer_request).
 
 def own_status(runtime_dir):
     """What another computer's poller needs to know about this one, or None when the session scan failed."""
     agents = sessions.all_agents(runtime_dir)
-    load = dispatch.own_load(runtime_dir, agents)
+    load = capacity.own_load(runtime_dir, agents)
     computers.add_reading(runtime_dir)
     if agents is None:
         return None
@@ -168,7 +171,7 @@ def own_status(runtime_dir):
 def _saved_result(runtime_dir, launch_id):
     """What open_here saved for a launch: when it `began`, and its `result` once it ended. {} when it never began."""
     try:
-        with open(dispatch.open_file(runtime_dir, launch_id, "result"), encoding="utf-8") as f:
+        with open(remote_workers.open_file(runtime_dir, launch_id, "result"), encoding="utf-8") as f:
             return json.load(f)
     except FileNotFoundError:
         return {}
@@ -179,11 +182,11 @@ def open_here(request, cfg, repo, config_repo):
     `result` ("launched", "handed" or "failed"), the `session`'s id, and a fresh `status`. A request sent again
     waits for the first to finish and gets its answer."""
     runtime_dir = cfg["runtime_dir"]
-    result_file = dispatch.open_file(runtime_dir, request["launch"], "result")
+    result_file = remote_workers.open_file(runtime_dir, request["launch"], "result")
     remove_older_than(os.path.join(glob.escape(os.path.dirname(result_file)), "*.json"), 60 * 24 * 3600)
     lead = request["items"][0]["_id"]
-    lock = keeper.InstanceLock(dispatch.open_file(runtime_dir, request["launch"], "lock"))
-    if not lock.acquire(timeout=dispatch.OPEN_TIMEOUT):
+    lock = keeper.InstanceLock(remote_workers.open_file(runtime_dir, request["launch"], "lock"))
+    if not lock.acquire(timeout=remote_workers.OPEN_TIMEOUT):
         raise RuntimeError("an earlier try at this launch is still running")
 
     def receipt(since):
@@ -226,9 +229,9 @@ def _spawn_requested(request, cfg, repo, config_repo):
         path = os.path.join(runtime_dir, "items", name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
-            f.write(dispatch.moved(base64.b64decode(data), request["runtime_dir"], runtime_dir))
+            f.write(remote_workers.moved(base64.b64decode(data), request["runtime_dir"], runtime_dir))
     for key, entry in request["acks"].items():
-        entry_file = dispatch.open_file(runtime_dir, request["launch"], "ack")
+        entry_file = remote_workers.open_file(runtime_dir, request["launch"], "ack")
         write_json_atomic(entry_file, entry)
         sessions.seen_state("ack-set", runtime_dir, key, entry_file)
     (iid, json_file, item), *batch = [(it["_id"], os.path.join(runtime_dir, "items", f"{it['_id']}.json"), it)
@@ -264,7 +267,7 @@ def answer_request(args, repo):
         computers.answer({"stopped": bool(agent) and reconcile.stop_finished_worker(
             agent, datetime.fromisoformat(request["finished_at"]))})
     elif "result" not in _saved_result(runtime_dir, request["launch"]) and (desktop := _desktop()):
-        path = dispatch.open_file(runtime_dir, request["launch"])
+        path = remote_workers.open_file(runtime_dir, request["launch"])
         write_json_atomic(path, request)
         code, output = desktop.submit(["--repo", repo, "--open", path], os.path.abspath(__file__))
         print(output)
@@ -275,7 +278,7 @@ def answer_request(args, repo):
             computers.answer({"result": "failed", "error": output})
     else:
         lock = keeper.InstanceLock(os.path.join(runtime_dir, "config.lock"))
-        lock.acquire(timeout=dispatch.OPEN_TIMEOUT)  # launches come several at once, and each updates the one main worktree
+        lock.acquire(timeout=remote_workers.OPEN_TIMEOUT)  # launches come several at once, and each updates the one main worktree
         try:
             config_repo = ensure_main_worktree(repo)
             cfg = read_config(config_repo, runtime_root=repo)
@@ -582,8 +585,8 @@ def main():
 
     if args.dry_run:
         waiting = sessions.waiting_count(agents)
-        load = dispatch.own_load(cfg["runtime_dir"], agents)
-        room = dispatch.openings(load, dispatch.CPU_LIMIT_HERE)
+        load = capacity.own_load(cfg["runtime_dir"], agents)
+        room = capacity.openings(load, capacity.CPU_LIMIT_HERE)
         active_correspondents = sessions.open_correspondents(cfg["runtime_dir"], live)
         open_convs = sessions.open_conversations(cfg["runtime_dir"], agents)
         claimed_convs = set()
@@ -608,7 +611,7 @@ def main():
         print(f"DRY-RUN - {len(all_new)} new of {total_all} across {len(providers)} source(s) | "
               f"{counts['needs-you']} needs-you, {counts['auto-handle']} auto-handle, "
               f"{counts['fyi']} fyi, {counts['junk']} junk ({len(correctly_junked)} correctly-filed junk) | "
-              f"{buf}; this computer: {dispatch.load_text(load)}")
+              f"{buf}; this computer: {capacity.load_text(load)}")
         work_modes, held_by_mode = opening.modes_on(), {}
         for it in auto + needs:
             it["_modeVerdicts"] = pending.mode_verdicts(cfg["runtime_dir"], it)
@@ -853,16 +856,16 @@ def serve(source_repo):
         A launch on another computer is held until that computer answers the next keeper. Any other launch's
         items dispatch again once its record lapses; a new worker's duplicate check finds the first one's session under
         its title in the scan, but a launch with no title (a resume, a flagged item) can get a second one."""
-        if dispatch.IN_FLIGHT:
-            log(f"keeper: exiting with {len(dispatch.IN_FLIGHT)} launch(es) still running, left to their in-flight "
-                f"records: {', '.join(job.iid for job, _ in dispatch.IN_FLIGHT)}")
+        if launch_holds.IN_FLIGHT:
+            log(f"keeper: exiting with {len(launch_holds.IN_FLIGHT)} launch(es) still running, left to their in-flight "
+                f"records: {', '.join(job.iid for job, _ in launch_holds.IN_FLIGHT)}")
             sys.stdout.flush()
             os._exit(code)
 
     try:
         reason = keeper.run(runtime_dir, dispatch_round, feed_cmd, should_recycle=_newer_version_check(), log=log)
         print(f"keeper: {reason}")
-        if dispatch.IN_FLIGHT:  # one more pass over no new items finishes the leftovers that have returned since
+        if launch_holds.IN_FLIGHT:  # one more pass over no new items finishes the leftovers that have returned since
             dispatch.run_dispatch(cfg, prov, source_repo, config_repo, [], log=log, leave_running=True)
     except BaseException as e:
         log(f"keeper: stopped by {type(e).__name__}: {e}")

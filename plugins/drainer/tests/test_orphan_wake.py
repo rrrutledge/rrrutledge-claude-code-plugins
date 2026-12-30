@@ -54,7 +54,7 @@ try:
     check("a session waiting on Russell is owed none", sorted(owed), ["a"])
     with open(owed["a"]["note_file"], encoding="utf-8") as f:
         check("owing writes session-mgr's orphan wake note to a file", f.read(),
-              poller.dispatch.bg_session.orphan_wake_note(agents))
+              poller.capacity.bg_session.orphan_wake_note(agents))
     check("with the baseline read before the wake", owed["a"]["notes"], 0)
     owed.update({short: {"session_id": "guid-" + short, "item": "orphan-" + short, "note_file": "n.md",
                          "woken_at": now.isoformat(), "notes": 0}
