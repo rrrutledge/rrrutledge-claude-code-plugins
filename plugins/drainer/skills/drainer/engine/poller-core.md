@@ -48,7 +48,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
   An item that opens a worker, or is handed to a live one, is recorded seen and leaves the list; a held item stays on it for the next pass.
   Every pass holds the dispatch lock (`<runtime_dir>/dispatch.lock`), so two passes never open workers from two views of the same sessions.
   A keeper pass leaves a slow launch running and goes on; the next keeper pass takes it over and, once it returns, records and counts it as one of its own.
-  Until it returns, its in-flight record holds what it claims (`run_launches` in `launch_holds.py` and `dispatch_pass` in `dispatch.py`).
+  Until it returns, its in-flight record holds what it claims (`run_launches` in `launch_holds.py` and `DispatchPass` in `dispatch.py`).
 - **Recycling.**
   The poller exits on age, on memory, or once a newer drainer version is installed, and the task starts a fresh one; it logs what it does to `<runtime_dir>/keeper.log` (the thresholds and the exit steps live in `scripts/keeper.py`, the version check in `run-poller.py`).
   A launch still running then is cut off, so the new keeper starts on time; its in-flight record holds its items for as long as "Hold by correspondent" says (`serve` in `run-poller.py`).
@@ -104,7 +104,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
      Auto-handle items take a pass's openings ahead of needs-you items, except while nothing waits for Russell: then needs-you items go first, so he always has something to work on.
      It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch.
      The digest reports it under "Auto-handled."
-   - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `dispatch_pass` in `dispatch.py` and `run_launches` in `launch_holds.py` hold the order, what each launch claims, and what a failed launch leaves pending.
+   - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `DispatchPass` in `dispatch.py` and `run_launches` in `launch_holds.py` hold the order, what each launch claims, and what a failed launch leaves pending.
    - **fyi / junk** → capture, add to the digest queue (`seen-state.js queue-add`), record seen, **then archive the source** (the provider's `clear`) so mail that Russell has effectively already dispositioned leaves his inbox at triage instead of sitting there as noise through to the digest.
      The archive runs **last**, after the item is safely queued and recorded, so a failed or absent archive never loses it: an item whose archive fails just stays in the inbox until the digest, which still clears it on review.
      A provider with a reversible-archive CLEAR overrides `clear` in its adapter (gmail, outlook-graph, and Slack via its read-cursor advance); a provider whose CLEAR isn't a plain archive (e.g. outlook-graph-junk, which never queues an item: the poller un-junks misfiled mail into the inbox and the inbox provider takes it from there) or that has no inbox returns `None` and stays in the inbox for the digest to clear.

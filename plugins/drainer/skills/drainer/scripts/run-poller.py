@@ -92,7 +92,7 @@ import launching  # noqa: E402  (opening a worker, resuming a session, and the w
 import provider_base  # noqa: E402  (load_seen and live_agent, which several modules call)
 import provider_health  # noqa: E402  (provider health records and the diagnostic sessions they open)
 import reconcile  # noqa: E402  (re-queueing unfinished items and closing finished workers)
-import remote_workers  # noqa: E402  (the other computers' status, and what a launch there needs)
+import remote_workers  # noqa: E402  (the other computers' status, and launching there)
 import sessions  # noqa: E402  (what is open, what each session holds, and the seen records)
 # A page-size ceiling for each provider's own API list call - not a per-cycle work throttle. There is
 # no such throttle: every cycle enumerates everything currently eligible from every source, and the
@@ -238,7 +238,7 @@ def _spawn_requested(request, cfg, repo, config_repo):
                                       for it in request["items"]]
     spawned = launching.spawn_worker(iid, json_file, repo, runtime_dir, request["model"], cfg["local_dir"], config_repo, item,
                            batch=batch, **request["spawn"])
-    if spawned == HANDED:  # as dispatch_pass's `handed` stamps the asking computer's copy
+    if spawned == HANDED:  # as DispatchPass.handed stamps the asking computer's copy
         launching.stamp_item_fields(json_file, conversationKey=request["spawn"]["work"])
     return spawned
 
@@ -586,7 +586,7 @@ def main():
     if args.dry_run:
         waiting = sessions.waiting_count(agents)
         load = capacity.own_load(cfg["runtime_dir"], agents)
-        room = capacity.openings(load, capacity.CPU_LIMIT_HERE)
+        room = capacity.openings(load)
         active_correspondents = sessions.open_correspondents(cfg["runtime_dir"], live)
         open_convs = sessions.open_conversations(cfg["runtime_dir"], agents)
         claimed_convs = set()
@@ -856,16 +856,16 @@ def serve(source_repo):
         A launch on another computer is held until that computer answers the next keeper. Any other launch's
         items dispatch again once its record lapses; a new worker's duplicate check finds the first one's session under
         its title in the scan, but a launch with no title (a resume, a flagged item) can get a second one."""
-        if launch_holds.IN_FLIGHT:
-            log(f"keeper: exiting with {len(launch_holds.IN_FLIGHT)} launch(es) still running, left to their in-flight "
-                f"records: {', '.join(job.iid for job, _ in launch_holds.IN_FLIGHT)}")
+        if left := launch_holds.leftovers():
+            log(f"keeper: exiting with {len(left)} launch(es) still running, left to their in-flight "
+                f"records: {', '.join(left)}")
             sys.stdout.flush()
             os._exit(code)
 
     try:
         reason = keeper.run(runtime_dir, dispatch_round, feed_cmd, should_recycle=_newer_version_check(), log=log)
         print(f"keeper: {reason}")
-        if launch_holds.IN_FLIGHT:  # one more pass over no new items finishes the leftovers that have returned since
+        if launch_holds.leftovers():  # one more pass over no new items finishes the leftovers that have returned since
             dispatch.run_dispatch(cfg, prov, source_repo, config_repo, [], log=log, leave_running=True)
     except BaseException as e:
         log(f"keeper: stopped by {type(e).__name__}: {e}")

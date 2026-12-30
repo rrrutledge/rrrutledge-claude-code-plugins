@@ -1,20 +1,22 @@
-"""The other computers' status, and what a launch on one of them needs.
+"""The other computers' status, and launching a worker on one of them.
 
 computers.py carries each request and its answer. run-poller.py answers when another computer asks this one
 (answer_request). The rules are in engine/poller-core.md, "Workers on another computer".
 """
 import base64
+import contextlib
 import glob
 import json
 import os
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import capacity  # noqa: E402  (how many workers a computer has room for)
 import computers  # noqa: E402  (asking another computer to run run-poller.py, and what each last answered)
 import launch_holds  # noqa: E402  (what each launch still running holds)
 import sessions  # noqa: E402  (the seen records)
-from provider_base import write_json_atomic  # noqa: E402
+from provider_base import HANDED, load_ack_ledger, write_json_atomic  # noqa: E402
 
 
 RESEND_AFTER = timedelta(minutes=5)   # how long an unanswered launch waits before the same request goes again
@@ -103,11 +105,7 @@ def _forget_computer(runtime_dir, name, status):
         if not _queue_here(runtime_dir, {"id": rec["id"], "source": rec.get("source") or "unknown",
                                          "item": {**rec, "leftOn": name}}, status["runtime_dir"]):
             return  # tried again next pass
-
-    def drop(holds, now):
-        for iid in [i for i, entry in holds["inflight"].items() if entry.get("computer") == name]:
-            del holds["inflight"][iid]
-    launch_holds.write_holds(runtime_dir, drop)
+    launch_holds.drop_computer(runtime_dir, name)
     computers.forget(runtime_dir, name)
     print(f"{name} is no longer in the config: forgotten, and the items it held are on the digest queue.")
 
@@ -119,4 +117,55 @@ def refused(record):
 
 def openings_there(record):
     """How many sessions may open at once on another computer, by its saved record."""
-    return 0 if refused(record) else capacity.openings(record["status"], capacity.CPU_LIMIT_THERE)
+    return 0 if refused(record) else capacity.openings(record["status"], elsewhere=True)
+
+
+def save_request(runtime_dir, items, model, keys, mode_note, **spawn):
+    """Save the request for a worker on `items` (the lead first), so it can be sent again, and return it. `keys` are
+    their conversations, whose acknowledgements go along. `mode_note` and `spawn` go to spawn_worker there."""
+    ledger = load_ack_ledger(runtime_dir)
+    away_note = (f"This session does not run on {os.environ['COMPUTERNAME']}, where most of Russell's sessions do, and "
+                 "a search of recent sessions here can't see those: report them as not searched.\n")
+    request = {"launch": uuid.uuid4().hex, "runtime_dir": runtime_dir, "items": items, "model": model,
+               "files": {name: data for it in items for name, data in item_files(runtime_dir, it["_id"]).items()},
+               "acks": {key: ledger[key] for key in keys if key in ledger},
+               "spawn": {**spawn, "mode_note": away_note + mode_note}}
+    request = json.loads(json.dumps(request, default=str))
+    write_json_atomic(open_file(runtime_dir, request["launch"]), request)
+    return request
+
+
+def saved_request(runtime_dir, launch_id):
+    with open(open_file(runtime_dir, launch_id), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def launch(cfg, at, request, hold, finish, note, unanswered):
+    """The Launch that has the computer `at` open the worker `request` describes. `finish` gets what spawn_worker
+    returned there. `note` takes a line for the log, and `unanswered` is called when no answer comes."""
+    lead, runtime_dir = request["items"][0]["_id"], cfg["runtime_dir"]
+
+    def ask(job):
+        got = computers.ask(cfg["computers"][at], ["--open"], request, timeout=OPEN_TIMEOUT)
+        if got and got.get("result"):
+            return got
+        unanswered()
+        return None
+
+    def settle(got, tally):
+        save_status(runtime_dir, at, got.get("status"))
+        if got["result"] == "failed":
+            note(f"dispatch: {lead} did not launch on {at}, which gets nothing more for a while: "
+                 f"{got.get('error') or 'no session started there'}")
+            computers.save(runtime_dir, at, failed=datetime.now(timezone.utc).isoformat())
+        else:
+            os.makedirs(os.path.join(runtime_dir, "seeds"), exist_ok=True)
+            for it in request["items"]:
+                with open(os.path.join(runtime_dir, "seeds", f"{it['_id']}.prompt.txt.session"), "w",
+                          encoding="utf-8") as f:
+                    f.write(got.get("session") or "")
+        finish({"launched": True, "handed": HANDED, "failed": False}[got["result"]], tally)
+        with contextlib.suppress(OSError):
+            os.remove(open_file(runtime_dir, request["launch"]))
+
+    return launch_holds.Launch(hold._replace(computer=at, launch=request["launch"]), ask, settle)
