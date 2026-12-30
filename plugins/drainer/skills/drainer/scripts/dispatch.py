@@ -173,6 +173,7 @@ class DispatchPass:
         self.tally = Counter()
         self.launches = []   # the launches this pass decided on, run together once every item is decided
         self.swept = set()   # items an earlier launch this pass took into its batch
+        self.stopped_here = {}  # each named account that can't take work on this computer, and why
         # How many items each conversation's live workers hold, whom they are from, and which conversations a
         # batch worker holds, read on the pass's first forward (count_conversations).
         self.conv_loads, self.conv_corrs, self.conv_batches = None, {}, set()
@@ -227,6 +228,21 @@ class DispatchPass:
     def recorded(self, it, triage_label):
         sessions.seen_record(self.runtime_dir, it["_source"], it["_id"], triage_label)
         pending.remove(self.runtime_dir, it["_source"], it["_id"])  # its worker is open either way
+
+    def account_serves(self, it, at):
+        """Whether the account an item runs on can take work on the computer `at`, "" for this one."""
+        account = named_account(it)
+        return not account or (account in (self.records[at].get("status") or {}).get("accounts", ()) if at
+                               else account not in self.stopped_here)
+
+    def may_open(self, it, at):
+        """Whether a new worker on `it` may open on the computer `at`, "" for this one, room aside. A session that
+        crashed on another computer opens only there, and that computer lists it only while its account can take work."""
+        if "_home" in it:
+            return at == it["_home"]
+        return self.account_serves(it, at) and not (at and (
+            it.get("needsThisComputer") or self.launcher_id
+            or it["_source"] in self.cfg["computers"][at]["skip_sources"]))
 
     def model_for(self, items):
         return self.cfg["worker_model_complex" if any(it["_complexity"] == "complex" for it in items) else "worker_model"]
@@ -287,15 +303,14 @@ class DispatchPass:
                 continue
             try:
                 account = None if "_home" in it else named_account(it)
-                stopped = account and not headless.can_serve(account, self.runtime_dir) and (
-                    f"the {account} account is out of usage or signed out")
+                if account and not headless.can_serve(account, self.runtime_dir):
+                    self.stopped_here[account] = f"the {account} account is out of usage or signed out"
+                stopped = not any(self.may_open(it, at) for at in ("", *self.reached)) and self.stopped_here[account]
             except ValueError as e:  # a mistake in the account names file, which the digest reports too
                 stopped = str(e)
             if stopped:  # it stays pending until the account can serve again
                 self.hold("held_account", f"held {it['_id']} - {stopped}")
                 continue
-            if account:
-                it["needsThisComputer"] = True  # its account is registered, and its usage checked, on this one
             fresh.append(it)
         return fresh
 
@@ -471,9 +486,10 @@ class DispatchPass:
             return False
         holder = self.open_convs[key][0]
         home = self.home_of(holder)
-        if home and (home not in self.reached or remote_workers.refused(self.records[home]) or self.launcher_id):
-            # Its holder is on another computer that can't take it now, or the launching session waits on
-            # a worker, which only this computer can start for it.
+        if (home and (home not in self.reached or remote_workers.refused(self.records[home]) or self.launcher_id)
+                or not self.account_serves(it, home or "")):
+            # Its holder is on another computer that can't take it now, or its account can't take work where
+            # the holder is, or the launching session waits on a worker, which only this computer can start for it.
             self.hold("held_away", f"held behind open worker {holder} on {self.channel}.")
             return True
         self.count_conversations()
@@ -524,15 +540,12 @@ class DispatchPass:
 
     def place(self, it, must_open):
         """Where a new worker on `it` opens: "" for this computer, another computer's name, or None to wait. An
-        item that `must_open` opens here rather than wait. A session that crashed on another computer opens only there."""
-        if "_home" in it:
-            return it["_home"] if self.room[it["_home"]] > 0 else None
+        item that `must_open` opens here rather than wait, when its account can take work here."""
         if "max_launches" in self.cfg:
-            return "" if sum(bool(job.hold.slot) for job in self.launches) < self.cfg["max_launches"] else None
-        only_here = it.get("needsThisComputer") or self.launcher_id
-        at = next((at for at, n in self.room.items() if n > 0 and not (
-            at and (only_here or it["_source"] in self.cfg["computers"][at]["skip_sources"]))), None)
-        return "" if at is None and must_open else at
+            fits = sum(bool(job.hold.slot) for job in self.launches) < self.cfg["max_launches"]
+            return "" if fits and self.may_open(it, "") else None
+        at = next((at for at, n in self.room.items() if n > 0 and self.may_open(it, at)), None)
+        return "" if at is None and must_open and self.may_open(it, "") else at
 
     def choose_batch(self, it, pos, provider, key):
         """The later items sharing `it`'s conversation that its worker takes too (poller-core, "One

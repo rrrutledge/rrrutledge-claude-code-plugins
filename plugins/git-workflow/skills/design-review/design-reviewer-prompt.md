@@ -10,7 +10,7 @@ Read the repo as needed to see what exists already.
 The design is held to everything these teach:
 
 - **Module design:** Ousterhout's *A Philosophy of Software Design*, Parnas on information hiding, SOLID.
-- **Shape of the code:** Fowler's *Refactoring* and its smells, *Design Patterns*, *The Pragmatic Programmer*.
+- **Shape of the code:** Fowler's *Refactoring* and its smells, *Design Patterns*, *The Pragmatic Programmer*, McConnell's *Code Complete*.
 - **Who decides and who acts:** policy apart from mechanism, and the rule of least surprise, from Raymond's *The Art of Unix Programming*; Meyer's command-query separation and design by contract.
 - **Data:** Kleppmann's *Designing Data-Intensive Applications* on systems of record, derived data, and races; Evans's *Domain-Driven Design* on the identity of entities.
 - **Load and failure:** Nygard's *Release It!*.

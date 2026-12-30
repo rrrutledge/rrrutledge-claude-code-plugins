@@ -50,8 +50,9 @@ A `$` reaches the other computer only as this shell keeps it
 the file named by its full path here.
 
 In step 1 this computer's PATH also stands for the other computer's. So step 1
-passes one call that prompts when run on this computer: a python named by a full
-path in a folder on PATH is judged as `python` (approve._is_path_program_over_ssh).
+passes one call that prompts when run on this computer: a python in a folder on
+PATH, named by its full path or one from the home folder, is judged as `python`
+(approve._is_path_program_over_ssh).
 An exported PATH is checked against PATH here too (shell.is_checked_export), and
 an account's config folder is looked for in the home folder here
 (paths.is_home_config_dir).
@@ -69,7 +70,7 @@ from . import ai, scripts, wrappers
 from .cloud import _program
 from .config import get_config
 from .log import log_debug
-from .paths import local_script_path
+from .paths import is_full_local_path, local_script_path
 from .session_mgr import PLUGIN_DIR
 from .shell import bash_words, split_options, split_segments, strip_redirections
 
@@ -266,8 +267,11 @@ def _as_local_calls(remote):
 def _python_name(program):
     """The bare name that runs `program` here, when it is a full path to a
     python this computer has too; else `program`, which the hook judges as any
-    program given by a path."""
+    program given by a path. A relative path stays as written: it starts from
+    the home folder there, not from this session's folder."""
     from .enforce import detect_full_path_program
+    if not is_full_local_path(program):
+        return program
     found = detect_full_path_program(f'{shlex.quote(program)} --version')
     return found[1] if found else program
 

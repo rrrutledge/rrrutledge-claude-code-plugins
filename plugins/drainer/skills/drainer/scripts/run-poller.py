@@ -75,7 +75,7 @@ SKILL_DIR = os.path.dirname(SCRIPT_DIR)
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (ProviderError, ListingSkipped, ProviderBase, HANDED,  # noqa: E402
-                           write_json_atomic, remove_older_than,
+                           named_account, write_json_atomic, remove_older_than,
                            load_providers as base_load_providers, _load_session_mgr, modes as session_modes)  # typed provider failure + self-addressed predicate + shared adapter loader + session-mgr's launcher and session modes
 import drainer_config  # noqa: E402  (the shipped providers folder)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
@@ -155,19 +155,19 @@ def sweep_lock_leftovers(home=None):
 # The rules are in engine/poller-core.md, "Workers on another computer". This computer answers with the functions
 # a local pass uses (answer_request).
 
-def _crashed_here(runtime_dir):
+def _crashed_here(runtime_dir, serving):
     """The sessions that crashed here and may resume now: the ones on the pending list, less any a session mode on here
-    holds, any whose account is known to be stopped, and any already recorded seen, since a listing that overlaps a
-    resume can put its session back on the list."""
+    holds, any on a named account that isn't in `serving` (headless.account_states), and any already recorded seen,
+    since a listing that overlaps a resume can put its session back on the list."""
     resumed, modes = provider_base.load_seen(runtime_dir, "orphan-sessions"), opening.modes_on()
 
-    def stopped(it):
+    def serves(it):
         try:
-            return (account := provider_base.named_account(it)) and headless.known_stopped(account, runtime_dir)
+            return (account := named_account(it)) is None or account in serving
         except ValueError:  # a mistake in the account names file, which holds every item that names an account
-            return True
+            return False
     return [it for it in pending.load_all(runtime_dir) if it["_source"] == "orphan-sessions"
-            and it["_id"] not in resumed and not opening.held_by(it, modes) and not stopped(it)]
+            and it["_id"] not in resumed and not opening.held_by(it, modes) and serves(it)]
 
 
 def own_status(runtime_dir):
@@ -177,11 +177,13 @@ def own_status(runtime_dir):
     computers.add_reading(runtime_dir)
     if agents is None:
         return None
+    serving, stopped = headless.account_states(runtime_dir)
     return {"at": datetime.now(timezone.utc).isoformat(), "runtime_dir": runtime_dir, "agents": agents,
+            "accounts": serving, "stopped_accounts": stopped,
             "conversations": sessions.open_conversations(runtime_dir, agents),
             "items": list(sessions.worker_items(runtime_dir, sessions.live_session_ids(agents))),
             "queue": json.loads(sessions.seen_state("queue-list", runtime_dir).stdout),
-            "crashed": _crashed_here(runtime_dir), **load}
+            "crashed": _crashed_here(runtime_dir, serving), **load}
 
 
 def _saved_result(runtime_dir, launch_id):
@@ -200,8 +202,8 @@ class CannotResume(Exception):
 def open_here(request, cfg, repo, config_repo):
     """Open the worker, or resume the crashed session, that another computer's poller asked for, once per launch id,
     and return the answer: `result` ("launched", "handed" or "failed"), the `session`'s id, a fresh `status`, and
-    `itemOnly` when what failed is that session alone (CannotResume). A request sent again waits for the first to
-    finish and gets its answer."""
+    `itemOnly` when what failed is that session alone (CannotResume). A launch that failed because its account can't
+    take work here has `account_stopped`. A request sent again waits for the first to finish and gets its answer."""
     runtime_dir = cfg["runtime_dir"]
     result_file = remote_workers.open_file(runtime_dir, request["launch"], "result")
     remove_older_than(os.path.join(glob.escape(os.path.dirname(result_file)), "*.json"), 60 * 24 * 3600)
@@ -228,7 +230,10 @@ def open_here(request, cfg, repo, config_repo):
         if "result" not in done:
             # A receipt already there is from a try that ended before it saved its result.
             spawned, error, item_only = left_by(done["began"]), None, False
-            if not spawned:
+            if not spawned and (account := request.get("account")) and not _serves_here(account, runtime_dir):
+                error = f"the {account} account isn't registered here, is out of usage, or is signed out"
+                done["account_stopped"] = True
+            elif not spawned:
                 try:
                     spawned = _spawn_requested(request, cfg, repo, config_repo)
                 except Exception as e:
@@ -237,11 +242,20 @@ def open_here(request, cfg, repo, config_repo):
             done.update(result="handed" if spawned == HANDED else "launched" if spawned else "failed",
                         session=receipt(done["began"]), error=error, itemOnly=item_only)
             write_json_atomic(result_file, done)
-            if done["result"] != "handed" and not item_only:  # neither of those started anything
+            if done["result"] != "handed" and not (item_only or done.get("account_stopped")):  # those started nothing
                 computers.measure_afresh(runtime_dir)
     finally:
         lock.release()
     return {**done, "status": own_status(runtime_dir)}
+
+
+def _serves_here(account, runtime_dir):
+    """Whether another computer's item on `account` can run here. A name nobody registered here can't: session-mgr
+    would run it on the general account."""
+    try:
+        return named_account({"account": account}) is not None and headless.can_serve(account, runtime_dir)
+    except ValueError:  # a mistake in the names file, which the status reports
+        return False
 
 
 def _spawn_requested(request, cfg, repo, config_repo):
@@ -277,7 +291,7 @@ def _resume_requested(it, spawn, runtime_dir, repo):
     if launching.resumed_since(it, baseline, agents):
         pending.remove(runtime_dir, it["_source"], it["_id"])
         return True
-    if (account := provider_base.named_account(it)) and not headless.can_serve(account, runtime_dir):
+    if (account := named_account(it)) and not headless.can_serve(account, runtime_dir):
         raise CannotResume(f"the {account} account is out of usage or signed out")
     if it["cwd"] and not os.path.isdir(it["cwd"]):
         raise CannotResume(f"its folder {it['cwd']} is gone")
