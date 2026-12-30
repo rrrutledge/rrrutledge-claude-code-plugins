@@ -31,7 +31,7 @@ Read those members before asking, per the rule on statuses in Step 1 of `design-
      When his words leave one open and the design turns on it, ask him before going on.
    - **The design.** What the change builds to overcome the problem, how completing the task that way moves the person toward the goal, and anywhere it could move them away from it, in a few sentences; two sentences carry a small change.
      Name anything it gets done later than today, or less of, in total or at once, with both figures, settled by the rule on what the project already does for the person in Step 1 of `design-reviewer-prompt.md`.
-     When the rule on capping the short resource in the same step applies, name each part's cap on the short resource and the other resource whose use grows.
+   - **The extreme cases.** For each part of the design, the extremes it can meet, what the person sees and has to do in each, and what gives way there, settled by the rule on the extreme cases in Step 1 of `design-reviewer-prompt.md`.
    - **The person's steps.** The fewest steps the design can leave the person: each step the change leaves for Russell or whoever uses what it makes, once or on every run, each act in the walk through the task included, with why only that person can do it, settled by the rule on steps in Step 1 of `design-reviewer-prompt.md`; or that it leaves none.
    - **Rough size.** Net lines of code the change adds, lines added minus lines removed.
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
@@ -46,7 +46,7 @@ Read those members before asking, per the rule on statuses in Step 1 of `design-
      Ask him about it per `writing-flow`'s Draft step before going on; a request that itself names the rule and asks for the change is already his answer.
    - **The reverse and what stays behind.** For each operation the change builds or documents, how someone undoes it at each point they may want to, once later work has come to depend on what it made included, and what a later reader still has to work from once any cleanup the change schedules has run.
      Each is covered in the change or ruled out with a reason.
-   - **The proof.** How the change is shown to work, and which tests ship in the diff; a check that others rely on to fail ships with the test that makes it fail.
+   - **The proof.** How the change is shown to work, in the usual case and in each one under **The extreme cases**, and which tests ship in the diff; a check that others rely on to fail ships with the test that makes it fail.
      In a repo with CI meant to run every test, name the job that runs each of those tests, and have the same diff extend that job to any it would skip.
      In any other repo, running them locally is enough: name the command.
      Add a new CI job only when Russell asks for one, in its own PR, and have it run every test in the repo.
