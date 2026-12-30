@@ -16,7 +16,7 @@ Anything meant for the other session goes in a result file.
 
 ## The loop
 
-1. **Make the job folder** in the main checkout, never inside a worktree (a worktree's `.tmp/` is deleted when its session is removed): `<main checkout>/.tmp/results/<job>/`.
+1. **Make the job folder** in the main checkout, never inside a worktree (closing a session can delete its worktree, `.tmp/` included; the `session-mgr:close` skill says when): `<main checkout>/.tmp/results/<job>/`.
    Write `job.json` in it:
    ```json
    {"job": "<job>", "card_id": "<Trello card id, or empty>", "resume_command": "<see step 2>", "sealed": false, "workers": []}

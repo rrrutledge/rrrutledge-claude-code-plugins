@@ -61,7 +61,6 @@ Steps 1 and 2 below are the by-hand path for a session already running, the one 
 
 4. **Close this session now, paused**, via the **`session-mgr:close`** skill with `--pause` (a drainer worker: `python <skill>/scripts/close-session.py --pause`).
    This fires `SessionEnd` cleanly, so the session deregisters from the live-session registry rather than looking crash-interrupted.
-   `--pause` stops the session instead of removing it, because a plain close deletes its worktree and the resume needs that worktree intact.
 
 The resume carries the wake note as a follow-up prompt, so the session comes back under a new session id (the old id leaves the live-session registry), carrying the full history, and starts a turn on that note, registers that id when `SessionStart` fires, and finishes the remaining work exactly where it stopped.
 
