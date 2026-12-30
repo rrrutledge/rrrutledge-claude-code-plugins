@@ -361,8 +361,10 @@ def handle_bash(command):
             log_debug(f"DECISION: Deny (split into two calls): {block[:80]}")
             deny(block)
         log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
+        # ssh_hosts._read_decision looks for any unsafe verdict, a script's or not.
+        context = unsafe or ('judged unsafe' if paths.on_another_computer() and ai.judged_unsafe() else None)
         defer(f"{'script judged unsafe' if unsafe else 'segment not trusted'}: {untrusted[:300]}",
-              untrusted, context=unsafe, ask=describe_taskkill(non_empty),
+              untrusted, context=context, ask=describe_taskkill(non_empty),
               refused=refused_segments(non_empty, untrusted, trusted))
 
     # No $()-substitution re-check is needed here: enforce_bash() blocks any
@@ -384,7 +386,11 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         defer()
+    decide(data)
 
+
+def decide(data):
+    """Print the decision on one hook input, and exit."""
     if isinstance(data, dict) and data.get('hook_event_name') == 'PermissionRequest':
         try:
             on_permission_request(data)
