@@ -14,7 +14,7 @@ single-file hook.
 normal prompt.** Two things are "safe":
 
 1. **Read-only operations** - they can't change anything (`ls`, `grep`,
-   `git status`, `gh pr list`, a GET request).
+   `git status`, `gh pr list`, a GET request that writes no local file).
 2. **Operations that are surely reversible** - the effect can be undone, so the
    worst case is cheap. Opening a PR (you can close it), making a commit (you can
    revert it), creating a branch or label (you can delete it), an MCP "create"
@@ -96,7 +96,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | A program safe in some forms | Approves those forms | `tool_rules.json` or `CHECKERS` in `program_forms.py` ([Rule or code](#rule-or-code)) |
 | `git` | Approves reads and what Git can undo | `specs/git.json` and `checks.py` ([Programs with a spec](#programs-with-a-spec)) |
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
-| `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names | `commands.py`; `archives.py` for archives |
+| `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
@@ -150,12 +150,12 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python, JavaScript, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
-| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, `curl`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `trusted_marketplaces` | Plugin marketplaces, by name, whose installs and updates are approved (the `plugin_marketplace_call` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
-| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision it would get here (the `ssh_hosts.py` docstring); the `config.py` docstring says when to list one |
+| `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision it would get here (the `ssh_hosts.py` docstring gives the exception); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
@@ -326,6 +326,7 @@ safe_compounds/
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling
   curl_judge.py          AI judgment of a write-flagged curl to an untrusted host
+  curl_files.py          which local files a curl writes
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand

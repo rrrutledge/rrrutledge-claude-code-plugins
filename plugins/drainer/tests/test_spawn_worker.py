@@ -56,7 +56,7 @@ def spawn(triage, config_repo, bg_id="abc123ef", agents=(), kind=None):
             json.dump({"id": "x1", "source": "trello", "subject": "Jordan Avery", "triage": triage, "kind": kind}, f)
         error = None
         try:
-            poller.spawn_worker("item-x1", json_file, tmp, runtime, "sonnet", local_dir, config_repo,
+            poller.launching.spawn_worker("item-x1", json_file, tmp, runtime, "sonnet", local_dir, config_repo,
                                 {"_source": "trello", "subject": "Jordan Avery"})
         except Exception as e:  # the regression under test: any exception here aborts the whole dispatch pass
             error = e

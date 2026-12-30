@@ -1095,6 +1095,37 @@ def _setx_ok(args):
     return re.fullmatch(_SETX_TUNING_VARIABLES[args[0]], args[1]) is not None
 
 
+# ------------------------------------------------------------------ reg -------
+# Tuning settings that no plugin reads, which a computer may still have set.
+# Add a setting here when it leaves _SETX_TUNING_VARIABLES for good.
+_RETIRED_TUNING_VARIABLES = frozenset({'DRAINER_MAX_CONCURRENT', 'DRAINER_TARGET_OPEN_TABS'})
+
+
+def _reg_ok(args):
+    """Approve `reg query`, and `reg delete "HKCU\\Environment" //v <name> //f`
+    for a current or retired tuning setting. A current one goes back to its default,
+    which for some is empty, and `setx` puts a value back; as with a `setx`
+    overwrite, the old value has to be known. A retired one is read by nothing.
+
+    Every other delete prompts: another variable can hold a credential or `PATH`,
+    another key or `//va` removes more, and no other argument is reviewed.
+    The switches pass only doubled, since Git Bash rewrites `/v` into a path.
+    SUBCOMMAND_SPECS in commands.py approves `reg query` and `reg.exe query`
+    first; the `query` branch here covers the other spellings (`REG`, `reg.EXE`)."""
+    if args and args[0].lower() == 'query':
+        return True
+    if len(args) != 5 or args[0].lower() != 'delete':
+        return False
+    if args[1].lower() not in ('hkcu\\environment', 'hkey_current_user\\environment'):
+        return False
+    options = args[2:]
+    if options[0].lower() == '//f':
+        options = options[1:] + options[:1]
+    value_switch, name, force = options
+    return (value_switch.lower() == '//v' and force.lower() == '//f'
+            and (name in _SETX_TUNING_VARIABLES or name in _RETIRED_TUNING_VARIABLES))
+
+
 # ------------------------------------------------------------- notepad -------
 def _notepad_ok(args):
     """Approve Notepad opening one local file of any type: it shows the file as
@@ -1306,6 +1337,7 @@ CHECKERS = {
     'onedrive': _onedrive_ok,
     'rm': _rm_ok,
     'setx': _setx_ok,
+    'reg': _reg_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,
     'yt-dlp': _ytdlp_ok,

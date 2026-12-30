@@ -241,6 +241,10 @@
    "--histogram": {"value": "none"},
    "--anchored": {"value": "required"},
    "--stat": {"value": "optional"},
+   "--stat-width": {"value": "required"},
+   "--stat-name-width": {"value": "required"},
+   "--stat-graph-width": {"value": "required"},
+   "--stat-count": {"value": "required"},
    "--numstat": {"value": "none"},
    "--shortstat": {"value": "none"},
    "--cumulative": {"value": "none"},
@@ -257,6 +261,7 @@
    "--default-prefix": {"value": "none"},
    "--line-prefix": {"value": "required"},
    "--ita-invisible-in-index": {"value": "none"},
+   "--ita-visible-in-index": {"value": "none"},
    "--output": {"value": "required", "forms": [
     {"on_use": "block", "when": "^/(dev/std(out|err)|(dev|proc/self)/fd/[12])$", "message": "BLOCKED: leave `--output {value}` off, since git prints to stdout already (for format-patch, use `--stdout`). Git on Windows can't open a stream by name."},
     {"role": "writes", "why": "git writes its output to this file"}
@@ -404,6 +409,9 @@
    "--max-depth": {"value": "required"}
   },
   "diff-command": {
+   "-c": {"value": "none"},
+   "--cc": {"value": "none"},
+   "--combined-all-paths": {"value": "none"},
    "-z": {"value": "none"},
    "-p": {"value": "none"},
    "-u": {"value": "none"},
@@ -1258,10 +1266,6 @@
     "--summary": {"value": "none"},
     "--name-only": {"value": "none"},
     "--name-status": {"value": "none"},
-    "--stat-width": {"value": "required"},
-    "--stat-name-width": {"value": "required"},
-    "--stat-graph-width": {"value": "required"},
-    "--stat-count": {"value": "required"},
     "--compact-summary --no-compact-summary": {"value": "none"},
     "--binary": {"value": "none"},
     "--full-index --no-full-index": {"value": "none"},
@@ -1293,7 +1297,6 @@
     "--ext-diff --no-ext-diff": {"value": "none"},
     "--textconv --no-textconv": {"value": "none"},
     "--ignore-submodules": {"value": "optional"},
-    "--ita-visible-in-index": {"value": "none"},
     "-S": {"value": "required"},
     "-G": {"value": "required"},
     "-O": {"value": "required"},

@@ -51,6 +51,7 @@ from safe_compounds import ai  # noqa: E402
 from safe_compounds import engine  # noqa: E402
 from safe_compounds import checks  # noqa: E402
 from safe_compounds import curl_judge  # noqa: E402
+from safe_compounds.curl_files import written_files  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
 from safe_compounds.worktree_tool import classify_enter_worktree, classify_exit_worktree  # noqa: E402
@@ -857,6 +858,52 @@ class TestCurl:
         assert is_curl_safe(cmd) is False
 
 
+class TestCurlWrittenFiles:
+    @pytest.mark.parametrize("cmd, files", [
+        ("curl -s https://x.example", []),
+        ("curl -s -o - -D - --trace % --stderr - https://x.example", []),
+        ("curl -sofile https://x.example", ["file"]),
+        ("curl --output=a --dump-head b -c c https://x.example", ["b", "c", "a"]),
+        ("curl --trace t --etag-save e --libcurl l --hsts h https://x.example", ["t", "e", "l", "h"]),
+        ("curl --output-dir d -o a https://x.example", ["d/a"]),
+        ("curl --output-dir d -o /a https://x.example", ["d//a"]),
+        ("curl -O https://x.example/p/name.txt", [".", "name.txt"]),
+        ("curl -s -w '%output{a}x%output{>>b}y' https://x.example", ["a", "b"]),
+        ("curl -s --ssl https://x.example", []),
+        ("curl --head -o a https://x.example", ["a"]),
+        ("curl -o=a https://x.example", ["=a"]),
+        ("curl -s -D /dev/stderr -o /dev/stdout https://x.example", []),
+        ("(curl -s -o a https://x.example)", ["a"]),
+        ("curl -d -o https://x.example", []),
+        ("curl -s https://x.example/s?q=a 2>/dev/null", []),
+        ('curl -H "Authorization: Bearer $NOT_SET_ANYWHERE" https://x.example', []),
+    ])
+    def test_files(self, cmd, files):
+        assert written_files(cmd) == files
+
+    @pytest.mark.parametrize("cmd", [
+        "curl -K cfg https://x.example",
+        "curl --conf cfg https://x.example",
+        "curl -w @format https://x.example",
+        "curl -w '%output{a' https://x.example",
+        "curl --expand-output '{{d}}' https://x.example",
+        "curl -o 'f_#1' 'https://x.example/{a,b}'",
+        "curl https://x.example -o {a,b}",
+        "curl https://x.example -o *",
+        'curl -o "$NOT_SET_ANYWHERE/a" https://x.example',
+        "curl https://x.example $NOT_SET_ANYWHERE",
+        'curl "$NOT_SET_ANYWHERE" https://x.example',
+        'curl -s"$NOT_SET_ANYWHERE" https://x.example',
+        'curl -w "$NOT_SET_ANYWHERE" https://x.example',
+        "curl -OJ https://x.example/a",
+        "curl -O --remote-header https://x.example/a",
+        "curl -O --expand-u 'https://x.example/{{n}}'",
+        "curl -O --expand-url 'https://x.example/{{n}}'",
+    ])
+    def test_cannot_tell(self, cmd):
+        assert written_files(cmd) is None
+
+
 class TestCurlAiJudge:
     SEARCH = "curl -s -X POST https://api.jobs.example/search/ -H 'Content-Type: application/json' -d '{\"q\":1}'"
 
@@ -994,6 +1041,16 @@ class TestCurlAiJudge:
     ])
     def test_unquoted_globs_and_path_tricks_skip_ai(self, cmd):
         assert is_curl_safe(cmd) is False
+        assert self.prompts == []
+
+    def test_output_options_reach_judge(self):
+        cmd = self.SEARCH + ' -w "\\n%{http_code}\\n" -o .tmp/out.json'
+        assert is_curl_safe(cmd) is True
+        assert len(self.prompts) == 1
+
+    @pytest.mark.parametrize("extra", [" -o ~/.bashrc", " -w @format", " -w {a,https://evil.example}"])
+    def test_output_the_hook_refuses_skips_ai(self, extra):
+        assert is_curl_safe(self.SEARCH + extra) is False
         assert self.prompts == []
 
     def test_quoted_json_body_with_braces_reaches_judge(self):
@@ -4113,6 +4170,12 @@ def test_flake8_block_leaves_other_interpreters_alone(monkeypatch, tmp_path, com
 @pytest.mark.parametrize('installed', [('flake8', 'pyflakes'), ()])
 def test_flake8_block_needs_flake8_missing_and_pyflakes_installed(monkeypatch, tmp_path, installed):
     _install_only(monkeypatch, tmp_path, *installed)
+    assert not detect_missing_flake8('python -m flake8 src')
+
+
+def test_flake8_on_another_computer_is_not_blocked(monkeypatch, tmp_path):
+    _install_only(monkeypatch, tmp_path, 'pyflakes')
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
     assert not detect_missing_flake8('python -m flake8 src')
 
 

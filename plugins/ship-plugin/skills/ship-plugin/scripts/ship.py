@@ -45,12 +45,17 @@ Every step checks the PR's current state first, so rerunning after any stop resu
 Usage:
   python ship.py [--pr <n>] [--repo <path>] [--admin]   the whole chain
   python ship.py --sync-only                             step 9 alone
+  python ship.py --sync-only --host <host>               step 9 on another computer, over ssh
 
 `--admin` passes through to `gh pr merge` to override branch protection, and skips the wait for a required
 check that has yet to report.
 The repo is the main checkout of `--repo` if given, else of the git repo holding the current directory.
 `--repo` takes `--pr` with it, since the open PR for the current branch belongs to the current
 directory's repo.
+`--host` takes any name `ssh` accepts for a computer whose ssh login runs bash; a key or port it needs
+goes in `~/.ssh/config`. This script's own source
+is what runs there, so that computer needs no copy of it. It runs in the home folder, outside any clone,
+so it skips step 9's Node install in the clone.
 
 Exit codes: 0 shipped, 1 a line starting `ERR` needs attention, 3 `EXIT_WORKTREE` (see step 5).
 """
@@ -75,6 +80,10 @@ INSTALLED = PLUGINS_HOME / 'installed_plugins.json'
 CACHE = PLUGINS_HOME / 'cache' / MARKETPLACE
 POLL_SECONDS = 10
 CHECKS_TIMEOUT = 30 * 60
+# Runs a script piped to it. An ssh login's PATH can lack the folder Python's install manager uses on Windows;
+# it goes first, since a `python` elsewhere on a Windows PATH can be the Microsoft Store's stub.
+REMOTE_PYTHON = ('PATH="$HOME/AppData/Local/Python/bin:$PATH"; '
+                 '"$(command -v python || command -v python3)" -')
 MERGE_TIMEOUT = 30 * 60
 BUMP_TIMEOUT = 10 * 60
 OUTCOME_TIMEOUT = 3 * 60
@@ -86,10 +95,10 @@ class ShipError(Exception):
     """A stop that needs attention; its message is printed after `ERR: `."""
 
 
-def run(cmd, cwd=None, timeout=None, env=None):
+def run(cmd, cwd=None, timeout=None, env=None, stdin=None):
     # gh and git emit UTF-8 (PR bodies carry emoji); the Windows default code page would fail to decode it.
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                          timeout=timeout, env=env)
+                          timeout=timeout, env=env, input=stdin)
 
 
 def last_line(r):
@@ -626,6 +635,8 @@ def sync_account(config_dir):
 def sync():
     """Sync every account's plugins, then run the machine-wide post-steps once for each plugin any of
     them updated. Returns (plugin, scope-or-step, status) rows."""
+    # An ssh login's PATH lacks the folder claude installs to.
+    os.environ['PATH'] = os.environ.get('PATH', '') + os.pathsep + str(HOME / '.local' / 'bin')
     rows, updated, caches = [], set(), []
     for config_dir in account_dirs():
         try:
@@ -650,6 +661,18 @@ def print_sync(rows):
         print(f'{status}: {name} [{scope}]')
     if not rows:
         print(f'nothing to update: every plugin installed from {MARKETPLACE} is at its marketplace version')
+
+
+def sync_host(host):
+    """Run `--sync-only` on `host` by piping this file to its Python, and print what it prints."""
+    # ServerAliveInterval ends the call when the connection drops partway.
+    r = run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '--', host,
+             f'{REMOTE_PYTHON} --sync-only'], stdin=Path(__file__).read_text(encoding='utf-8'))
+    print(r.stdout, end='')
+    # The sync itself exits 0 or 1 and always prints; anything else means its result never came back.
+    if r.returncode not in (0, 1) or not r.stdout:
+        raise ShipError(f'no result from the sync on {host}, which may have run in part: {last_line(r)}')
+    return r.returncode
 
 
 # --- entry point ------------------------------------------------------------------------------------
@@ -741,8 +764,11 @@ def main(argv=None):
     p.add_argument('--repo', help="path to a checkout of the PR's repo (default: from cwd)")
     p.add_argument('--admin', action='store_true', help='override branch protection when merging')
     p.add_argument('--sync-only', action='store_true', help='only refresh the plugin cache')
+    p.add_argument('--host', help='with --sync-only: the computer to refresh, over ssh (its login runs bash; ~/.ssh/config holds any key or port)')
     args = p.parse_args(argv)
-    if args.sync_only:
+    if args.host is not None and (not args.host or not args.sync_only or args.repo):
+        p.error('--host names a computer and goes with --sync-only alone')
+    if args.sync_only and not args.host:
         try:
             repo, slug, _ = resolve_repo(args.repo)
         except ShipError:
@@ -751,7 +777,7 @@ def main(argv=None):
         print_sync(rows)
         return 1 if any(s.startswith('ERR') for _, _, s in rows) else 0
     try:
-        return ship(args.pr, args.repo, args.admin)
+        return sync_host(args.host) if args.host else ship(args.pr, args.repo, args.admin)
     except ShipError as e:
         print(f'ERR: {e}')
         return 1

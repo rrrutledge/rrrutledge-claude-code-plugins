@@ -8,8 +8,9 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    HOME_FOLDER_VARIABLES, is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
-    is_one_trusted_folder, is_trusted_location_program, local_script_path,
+    HOME_FOLDER_VARIABLES, is_admin_only_program, is_admin_or_inherited_folder, is_full_local_path, is_node_path_folder,
+    is_null_device, is_on_inherited_path, is_one_trusted_folder, is_trusted_location_program, local_script_path,
+    on_another_computer,
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
@@ -20,8 +21,8 @@ from .scripts import (
 from . import tofu_tests
 from .shell import (
     BRACE_LIST, EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, bash_words, command_token, find_url_with_unquoted_glob,
-    find_redirections, first_word, literal_words, raw_words, shell_tokenize, split_leading_assignments, strip_redirections,
-    unmark_wildcards,
+    find_redirections, first_word, is_checked_export, literal_words, raw_words, shell_tokenize, split_leading_assignments,
+    strip_redirections, unmark_wildcards,
 )
 from .wildcards import write_out_wildcards
 
@@ -199,24 +200,45 @@ def per_user_paths():
     return [os.path.join(os.path.expanduser('~'), program) for program in PER_USER_PROGRAMS]
 
 
-def _is_per_user_program(seg):
-    """True when the program `seg` starts with is the full path of a
-    PER_USER_PROGRAMS file once bash expands it, so `~` and `$HOME` count where
-    bash would read them as the home folder."""
+def _expanded_program(seg):
+    """The local path of the program `seg` starts with, when it is a full path
+    once bash expands it, so `~` and `$HOME` count where bash would read them
+    as the home folder; else None."""
     body = split_leading_assignments(strip_redirections(seg) or '')[1]
     start, end = next(raw_words(body), (0, 0))
     program = bash_words(body[start:end])
     if not program or not is_full_local_path(program[0]):
-        return False
-    local = local_script_path(program[0])
+        return None
+    return local_script_path(program[0])
+
+
+def _is_per_user_program(seg):
+    """True when the program `seg` starts with (_expanded_program) is a
+    PER_USER_PROGRAMS file."""
+    local = _expanded_program(seg)
     return local is not None and os.path.normcase(local) in {
         os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
 
+def _is_python_on_path_elsewhere(seg):
+    """True for a command judged for another computer whose program
+    (_expanded_program) is a python in a folder this computer's PATH names, so
+    the python rules judge it as `python`. A bare name may not be found there,
+    since ssh's shell can have a shorter PATH. This computer's PATH stands for
+    the other computer's, just as the folder rules let this computer's disk
+    stand for the other's (ssh_hosts.py)."""
+    if not on_another_computer():
+        return False
+    local = _expanded_program(seg)
+    return (local is not None and os.path.basename(local).removesuffix('.exe') in ('python', 'python3', 'py')
+            and is_on_inherited_path(os.path.dirname(local)))
+
+
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
-    folders, trusted locations (is_trusted_location_program) and
-    PER_USER_PROGRAMS. The rest of the checks judge a program
+    folders, trusted locations (is_trusted_location_program),
+    PER_USER_PROGRAMS and, for another computer, a python in a folder on this computer's PATH
+    (_is_python_on_path_elsewhere). The rest of the checks judge a program
     by its file name, and a file elsewhere the user can write could carry any
     name.
 
@@ -229,7 +251,8 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES) or token.lower().endswith(BATCH_SUFFIXES):
         return False
-    return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(seg))
+    return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(seg)
+                or _is_python_on_path_elsewhere(seg))
 
 
 # Built-in command groups of `gh` and `glab`. The first word after the program
@@ -297,15 +320,11 @@ def _is_trusted_value_folder(folder):
 
 
 def _is_path_entry(folder):
-    """True for a PATH entry that is admin-only (is_admin_only_program), or is
-    a full path with no `~` or `%` that the session's PATH already names or
-    that sits in a trusted location. An empty entry, which means the working
+    """True for a PATH entry that is admin-only or already on the session's PATH
+    (is_admin_or_inherited_folder), or is a full path with no `~` or `%` that
+    sits in a trusted location. An empty entry, which means the working
     directory, fails, as does a variable or a relative folder."""
-    if is_admin_only_program(folder.rstrip('/') + '/x'):
-        return True
-    if re.search(r'[~%]', folder) or not is_full_local_path(folder):
-        return False
-    return is_on_inherited_path(folder) or _is_trusted_value_folder(folder)
+    return is_admin_or_inherited_folder(folder) or ('%' not in folder and _is_trusted_value_folder(folder))
 
 
 def is_checked_folder_assignment(word):
@@ -337,12 +356,15 @@ def sets_path(seg):
     finds first, so a PATH the command chooses for itself would turn a
     trusted name into any file the command points at. `env` giving its command
     a PATH whose folders all pass (is_checked_folder_assignment) doesn't
-    count; is_run_trusted judges what it runs. A writable
+    count; is_run_trusted judges what it runs. Neither does an `export` of
+    folders that could already be found (is_checked_export). A writable
     folder already on PATH is an accepted risk: anything that can plant a file
     there can already edit the shell profile."""
     names, rest = split_leading_assignments(seg)
     if 'PATH' in names:
         return True
+    if is_checked_export(seg):
+        return False
     words = shell_tokenize(rest)
     return bool(words) and words[0] in PATH_SETTERS and any(
         re.match(r'^PATH\+?=', w) and not (words[0] == 'env' and is_checked_folder_assignment(w))
@@ -457,8 +479,9 @@ def only_harmless_exports(segments):
     (is_inert_python_setting). A value with a `$`,
     backtick, `%`, `~`, wildcard, brace or parenthesis fails, since its words
     aren't what the text says. Any other setter (`cd`, `unset`, `source`, a
-    bare assignment) fails. NODE_PATH is left to sets_variables, which doesn't
-    count the one form of it that passes."""
+    bare assignment) fails. NODE_PATH and PATH
+    exports are left to sets_variables, which doesn't count the ones
+    shell.is_checked_export passes."""
     from .shell import sets_variables
 
     def harmless(seg):
@@ -790,7 +813,7 @@ def _is_written_segment_trusted(seg, trusted):
         if program != 'find':
             return True
 
-    if word == 'curl':
+    if word.lower().removesuffix('.exe') == 'curl':
         return commands.is_curl_safe(seg)
     if word == 'node':
         return check_node_segment(seg)
@@ -810,7 +833,9 @@ def _is_written_segment_trusted(seg, trusted):
         words = engine.segment_words(seg)
         return bool(words) and engine.allows(words)
     if word in commands.SUBCOMMAND_TOOLS:
-        return commands.check_subcommand_tool(word, seg)
+        # A tool that also has a rule in program_forms.py (reg) passes on either one.
+        return commands.check_subcommand_tool(word, seg) or (
+            word in program_forms.CHECKERS and program_forms.is_program_form_safe(word, seg))
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
     if archives.tool_name(word):

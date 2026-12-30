@@ -552,6 +552,7 @@ CONFIRM = 'curl -sL -X POST --data "confirm=1" "https://info.{domain}/unsubscrib
 @pytest.mark.parametrize("segment", [
     CONFIRM.format(domain="example.com"),
     'curl -s -d confirm=1 https://example.com/lists/unsubscribe',
+    "curl -s -d confirm=1 -o /dev/null -w '%{http_code}' https://example.com/unsubscribe",
 ])
 def test_unsubscribe_post_is_eligible(segment):
     assert ta._parse_bash(segment)[0] == "curl POST unsubscribe"
@@ -567,6 +568,7 @@ def test_unsubscribe_post_is_eligible(segment):
     'curl -d @secrets.txt https://example.com/unsubscribe',                        # a file body
     'curl -d confirm=1 -b cookies.txt https://example.com/unsubscribe',            # a cookie jar
     'curl -d confirm=1 -o out.html https://example.com/unsubscribe',               # an output file
+    "curl -d confirm=1 -w '%output{out}x' https://example.com/unsubscribe",        # a file from the format
     'curl -d confirm=1 https://example.com/unsubscribe?u=1',                       # an unquoted wildcard
 ])
 def test_other_requests_are_ineligible(segment):

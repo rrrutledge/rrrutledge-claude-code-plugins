@@ -481,7 +481,7 @@ def is_path_within_trusted_destination(path, keep_last=False):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
     safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir,
-    `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
+    curl, `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
     the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
@@ -1095,6 +1095,15 @@ def is_on_inherited_path(folder):
     own = os.environ.get('PATH', '').split(os.pathsep)
     return local is not None and os.path.normcase(os.path.normpath(local)) in {
         os.path.normcase(os.path.normpath(entry)) for entry in own if os.path.isabs(entry)}
+
+
+def is_admin_or_inherited_folder(folder):
+    """True for a folder a PATH may name without adding anywhere new to find a
+    program: an admin-only folder (is_admin_only_program), or a full path with
+    no `~` or `%` that the session's PATH already names."""
+    if is_admin_only_program(folder.rstrip('/') + '/x'):
+        return True
+    return not re.search(r'[~%]', folder) and is_full_local_path(folder) and is_on_inherited_path(folder)
 
 
 def is_admin_only_program(path):

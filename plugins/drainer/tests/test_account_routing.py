@@ -127,7 +127,7 @@ register(acme=os.path.join(TMP, "missing"))
 check("a mistake in the names file leaves the feed running", listed(Provider("acme-mail", "acme")), "acme")
 register(acme=ACME)
 rt = tempfile.mkdtemp(prefix="account-capture-")
-with open(poller.capture_item(Provider("mail"), {"_id": "i", "account": "acme"}, rt), encoding="utf-8") as f:
+with open(poller.launching.capture_item(Provider("mail"), {"_id": "i", "account": "acme"}, rt), encoding="utf-8") as f:
     check("the captured record carries it, for the digest", json.load(f).get("account"), "acme")
 
 print("\nthe launch")
@@ -153,7 +153,7 @@ def fake_ask(item_id, what, prompt, brain_file, model, cwd, config_dir=None, tim
     return "OK"
 
 
-poller.ensure_session = fake_ensure
+poller.provider_base.ensure_session = fake_ensure
 sessions.all_agents = lambda rt: AGENTS
 headless.ask = fake_ask
 accounts = {"mail": None, "acme-mail": "acme", "new-mail": "nobody"}
