@@ -18,7 +18,7 @@ FED = f'cat .tmp/job.py | {BOX}'
 @pytest.fixture
 def run(tmp_path, monkeypatch, trusted_json):
     home, work = tmp_path / 'home', tmp_path / 'work'
-    for folder in (home / 'Documents', work / '.tmp', work / '.git', tmp_path / 'plain'):
+    for folder in (home / 'Documents', home / '.claude-alt', work / '.tmp', work / '.git', tmp_path / 'plain'):
         folder.mkdir(parents=True)
     (work / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
     (work / '.tmp' / 'job.py').write_text('print(1)\n')
@@ -58,6 +58,7 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'# run the job\n{FED} "python -"',
     f'{BOX} "~/.local/bin/claude.exe agents --json"',
     f'{BOX} "{{HOME}}/.local/bin/claude.exe agents --json"',
+    f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe auth status"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'

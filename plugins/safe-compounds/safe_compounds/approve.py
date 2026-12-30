@@ -8,9 +8,9 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    HOME_FOLDER_VARIABLES, is_admin_only_program, is_admin_or_inherited_folder, is_full_local_path, is_node_path_folder,
-    is_null_device, is_on_inherited_path, is_one_trusted_folder, is_trusted_location_program, local_script_path,
-    on_another_computer,
+    HOME_FOLDER_VARIABLES, is_admin_only_program, is_admin_or_inherited_folder, is_full_local_path, is_home_config_dir,
+    is_node_path_folder, is_null_device, is_on_inherited_path, is_one_trusted_folder, is_trusted_location_program,
+    local_script_path, on_another_computer,
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
@@ -575,11 +575,19 @@ def _is_report_setting(value):
     return True
 
 
-def is_harmless_setting(word):
+def is_harmless_setting(word, tokens):
     """True for an assignment that changes neither which code runs nor what a
     program may write: a name in HARMLESS_VARIABLES, an LC_ name, or an
-    FFREPORT that passes _is_report_setting. The value must be a PLAIN_VALUE."""
+    FFREPORT that passes _is_report_setting. The value must be a PLAIN_VALUE.
+
+    Also true for a CLAUDE_CONFIG_DIR given to a `claude` read
+    (program_forms.is_claude_read), `tokens` being that command. A config folder
+    can name commands Claude runs, so it must be one of the user's own account
+    folders (paths.is_home_config_dir)."""
     name, _, value = word.partition('=')
+    if name == 'CLAUDE_CONFIG_DIR':
+        return (bool(tokens) and _program(tokens[0]) == 'claude' and program_forms.is_claude_read(tokens[1:])
+                and is_home_config_dir(value))
     if not PLAIN_VALUE.fullmatch(value):
         return False
     if name == 'FFREPORT':
@@ -627,7 +635,10 @@ def is_run_trusted(run, trusted, words):
     expanded value, which would reach the debug log and the AI script check.
     An `ssh` run is judged on its words, each one quoted. Any other run is
     judged on its rebuilt text (`wrappers.join`)."""
-    env_set = [w for w in run.env_set if run.appended or not is_harmless_setting(w)]
+    # The values as bash hands them over, so a `$HOME` in a config folder is read.
+    given = words.env_set if words and len(words.env_set) == len(run.env_set) else run.env_set
+    env_set = [w for w, value in zip(run.env_set, given) if run.appended or not is_harmless_setting(
+        value if w.startswith('CLAUDE_CONFIG_DIR=') else w, run.tokens)]
     if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
         if env_set:
             return False

@@ -6,6 +6,7 @@ import pytest
 
 from safe_compounds import enforce, paths, procs, program_forms, shell, trust
 from safe_compounds.approve import is_segment_trusted
+from _runner import make_folder_link
 from test_units import set_config
 
 
@@ -473,3 +474,14 @@ def test_inheritance_e_undoes_the_approved_icacls_change(tmp_path):
 def test_claude_install_or_update_from_a_trusted_marketplace(command, ok, monkeypatch):
     monkeypatch.setattr(program_forms, 'get_config', lambda: {'trusted_marketplaces': ['listed']})
     assert program_forms._claude_ok(command.split()[1:]) is ok
+
+
+def test_an_account_folder_that_links_out_prompts(repo, tmp_path, monkeypatch):
+    home = tmp_path / 'home'
+    home.mkdir()
+    (repo / '.claude-x').mkdir()
+    make_folder_link(repo / '.claude-x', home / '.claude-linked')
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    command = f'env CLAUDE_CONFIG_DIR={home.as_posix()}/.claude-linked claude auth status'
+    assert not is_segment_trusted(command, set())
