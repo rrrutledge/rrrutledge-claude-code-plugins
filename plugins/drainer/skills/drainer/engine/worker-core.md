@@ -108,7 +108,8 @@ Every one of these systems is searched:
   Pass one `--term` per person, company, and platform name and per item identifier, the sender's brand, the sender's email address, and the person it's addressed to included; leave out Russell's own name and the mail and chat platforms, which every session carries.
   Give a name in its shortest distinctive form too (a first name, a brand's leading word), since notes written in a session use the short form.
   Read each hit's snippets and comments, and open the card or the session's transcript for the full record.
-  A source the output marks failed or timed out is unchecked beyond the results it shows: search it directly, or report it as unchecked.
+  A hit on another computer names the SSH host and the transcript's path there: write a script that prints the part you need, and run it there with `cat .tmp/<name>.py | ssh -o BatchMode=yes <host> "<python> -"`, `<python>` being that computer's `python` in the config's `computers:` block.
+  A source the output marks failed, timed out, or not searched is unchecked beyond the results it shows: search it directly, or report it as unchecked.
 
 Ask the user only when no readable system holds the answer, and work out which system would hold the record before a turn ends on that question.
 A worker that finds nothing reports where it looked and the searches it ran ("not found in Gmail, Outlook, Slack, meeting transcripts, the boards, the provider records, or recent sessions").
