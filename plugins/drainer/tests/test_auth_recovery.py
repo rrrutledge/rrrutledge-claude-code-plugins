@@ -1,6 +1,6 @@
 """Tests for the Slack provider's auth self-heal signal, and the poller's escalation on it.
 
-The actual self-heal (retrying once on invalid_auth by re-deriving fresh creds from the persistent
+The actual self-heal (retrying on an auth error with fresh creds from the persistent
 browser session) lives in the `slack` skill's slack.js, not in Python - there's nothing here to unit-test
 for that half. What IS testable on the Python side: slack-adapter.py's enumerate() must tell "slack.js's
 own internal self-heal already tried and failed" (kind="auth-unrecoverable") apart from an ordinary auth
