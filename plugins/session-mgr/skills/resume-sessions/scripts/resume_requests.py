@@ -51,8 +51,10 @@ class NotReachable(Exception):
 
 
 def this_computer():
-    """This computer's Tailscale name, once everything that a resume from another computer needs here is in place.
-    Raises NotReachable otherwise. Whether the other computer holds an SSH key this one accepts can't be seen here."""
+    """This computer's short Tailscale name, once everything that a resume from another computer needs here is in place.
+    Raises NotReachable otherwise. The other computer's ~/.ssh/config entry for this one goes under that short name, with
+    an IdentityFile when the other computer's key isn't a default one. Whether this computer accepts that key can't be
+    seen here."""
     import desktop_launch
     tailscale = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
     try:
@@ -71,7 +73,7 @@ def this_computer():
         raise NotReachable(f"no SSH server answers on {name}")
     if not desktop_launch.installed():
         raise NotReachable(f"the {desktop_launch.TASK} task isn't installed here (desktop_launch.py install)")
-    return name
+    return name.split(".")[0]
 
 
 def leave(home, python, session, args, report):

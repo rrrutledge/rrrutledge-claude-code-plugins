@@ -32,7 +32,7 @@ bg_session.claude_agents = lambda: []
 resume_requests.FOLDER = os.path.join(TMP, "resume-requests")
 resume_requests.RUN_LOCK = os.path.join(TMP, "run.lock")
 resume_requests.DONE_PATH = os.path.join(TMP, "done.json")
-real_this_computer, resume_requests.this_computer = resume_requests.this_computer, lambda: "home.example.ts.net"
+real_this_computer, resume_requests.this_computer = resume_requests.this_computer, lambda: "home"
 
 
 def load(name):
@@ -171,7 +171,7 @@ def test_command():
     reset()
     code, args = pause("--elsewhere")
     check("it is handed over", code, 0)
-    check("with this computer's name and Python", ("home.example.ts.net" in args, sys.executable.replace("\\", "/") in args), (True, True))
+    check("with this computer's name and Python", ("home" in args, sys.executable.replace("\\", "/") in args), (True, True))
     check("asking again replaces the wait", (pause("--elsewhere")[0], len(bg_session._load_waits()[A])), (0, 1))
     check("one for a peer here names neither", {"--home", "--home-python", "--answers"} & set(pause("--waiting-on", B)[1]), set())
     reset()
@@ -195,13 +195,15 @@ def test_reachable():
     def answer(state="Running", banner=b"SSH-2.0", task=True):
         status = json.dumps({"BackendState": state, "Self": {"DNSName": "home.example.ts.net."}})
         resume_requests.run_subprocess_bounded = lambda *a, **kw: types.SimpleNamespace(stdout=status)
-        resume_requests.socket = types.SimpleNamespace(create_connection=lambda *a, **kw: Conn(banner))
+        # Only the full name shows that Tailscale's DNS works: Windows finds its own short name without it.
+        resume_requests.socket = types.SimpleNamespace(
+            create_connection=lambda address, **kw: Conn(banner if address[0] == "home.example.ts.net" else b""))
         desktop_launch.installed = lambda: task
         try:
             return real_this_computer()
         except resume_requests.NotReachable as e:
             return str(e).split(" ")[0]
-    check("its name", answer(), "home.example.ts.net")
+    check("its short name", answer(), "home")
     check("Tailscale stopped", answer(state="Stopped"), "Tailscale")
     check("no SSH server", answer(banner=b""), "no")
     check("no task", answer(task=False), "the")
@@ -220,7 +222,7 @@ def test_round_trip():
     check("it takes the report along", os.path.exists(REPORT), False)
     deliver()
     check("it goes to the computer the command names",
-          World.sent, [("home.example.ts.net", sys.executable.replace("\\", "/"), "receive")])
+          World.sent, [("home", sys.executable.replace("\\", "/"), "receive")])
     check("which resumes the session", World.launched, [("HOME", A)])
     with open(NOTE, encoding="utf-8") as f:
         note = f.read()
