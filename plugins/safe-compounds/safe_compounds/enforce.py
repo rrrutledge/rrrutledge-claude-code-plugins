@@ -1877,6 +1877,23 @@ def _per_user_path(name):
     return next((path for path in per_user_paths() if _program(path) == name and os.path.isfile(path)), None)
 
 
+def _opened(words, start_word_only=False):
+    """`(opener, targets)` when `words` run `start` or `explorer`, else
+    `(None, [])`: what it opens, then that target's arguments. `explorer` takes
+    one word, and its `/select,` only shows a file in its folder.
+    detect_start_direct_only passes `start_word_only`, since it judges a command
+    spelled `start` alone; detect_start_image takes `start.exe` and `explorer`
+    too."""
+    if start_word_only and words[0].lower() != 'start':
+        return None, []
+    opener = words[0].lower().removesuffix('.exe')
+    if opener == 'start':
+        return opener, _start_targets(words[1:])
+    if opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
+        return opener, words[1:]
+    return None, []
+
+
 def detect_start_direct_only(command):
     """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
     hands to `start`, else None: the word as written, and what to run instead.
@@ -1890,9 +1907,7 @@ def detect_start_direct_only(command):
     A URL, or a word bash would resolve to a folder, with nothing after it,
     only opens, so it passes."""
     for words in _program_words(command):
-        if words[0].lower() != 'start':
-            continue
-        targets = _start_targets(words[1:])
+        _, targets = _opened(words, start_word_only=True)
         if not targets or (len(targets) == 1 and (is_launch_target_safe(targets[0]) or is_folder(_expand_vars(targets[0])))):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
@@ -1914,14 +1929,8 @@ def detect_start_image(command):
     the file in its folder. The extension is read from the whole word, so
     `shot#1.png` counts."""
     for words in _program_words(command):
-        opener = words[0].lower().removesuffix('.exe')
-        if opener == 'start':
-            targets = _start_targets(words[1:])[:1]
-        elif opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
-            targets = words[1:]
-        else:
-            continue
-        for target in targets:
+        opener, targets = _opened(words)
+        for target in targets[:1]:
             if (not re.match(r'(?i)https?://', target)
                     and os.path.splitext(target)[1].lower() in IMAGE_EXTENSIONS):
                 return opener, target
