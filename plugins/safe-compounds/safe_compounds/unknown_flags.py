@@ -181,8 +181,11 @@ def _ask(program, args):
     return result.stdout + result.stderr
 
 
+_LOOKUP_SECONDS = 5
+
+
 def _run(command, folder, env):
-    return subprocess.run(command, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
+    return subprocess.run(command, capture_output=True, timeout=_LOOKUP_SECONDS, stdin=subprocess.DEVNULL,
                           cwd=folder, env=env, encoding='utf-8', errors='replace')
 
 
