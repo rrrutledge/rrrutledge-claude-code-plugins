@@ -178,7 +178,7 @@ def ask(computer, flags, request=None, timeout=90):
         there.computers = types.SimpleNamespace(**{
             **vars(computers), "answer": answers.append,
             "read_request": lambda path: json.loads(json.dumps(request or {}, default=str))})
-        there.answer_request(types.SimpleNamespace(status=flags[0] == "--status", stop=flags[0] == "--stop",
+        there.answer_request(types.SimpleNamespace(status=flags[0] == "--status", stop=flags[0] == "--stop", search=False,
                                                    open="-" if flags[0] == "--open" else None), "R")
     return None if flags[0] in link["lose"] else json.loads(json.dumps(answers[0], default=str))
 
@@ -268,8 +268,7 @@ check("its record's paths point into the other computer's folder",
       os.path.normcase(os.path.join(other.rt, "items", "a.files", "body.txt")))
 with open(record["bodyFile"], encoding="utf-8") as f:
     check("and its attached file is there", f.read(), "the body of a")
-check("its seed says which computer's sessions it can't search",
-      (os.environ["COMPUTERNAME"] in other.spawned[0].note, "not searched" in other.spawned[0].note), (True, True))
+check("its seed names the computer most sessions run on", os.environ["COMPUTERNAME"] in other.spawned[0].note, True)
 check("the saved request is gone", [n for n in os.listdir(os.path.join(laptop.rt, "opens"))], [])
 
 for name, change, room in (
@@ -606,7 +605,7 @@ def through_desktop(launch, output, code):
     there.computers = types.SimpleNamespace(**{**vars(computers), "answer": got.append,
                                                "read_request": lambda path: {**request, "launch": launch}})
     with contextlib.redirect_stdout(io.StringIO()):
-        there.answer_request(types.SimpleNamespace(status=False, stop=False, open="-"), "R")
+        there.answer_request(types.SimpleNamespace(status=False, stop=False, open="-", search=False), "R")
     there._desktop = lambda: None
     return [a["result"] for a in got], len(submitted)
 
@@ -1022,14 +1021,21 @@ computers:
     host: t
     python: p
     repo: r
+    runs_drainer: true
 target: 9
 """
 real_name, os.environ["COMPUTERNAME"] = os.environ["COMPUTERNAME"], "this-pc"
 parsed = drainer_config.parse_computers(BLOCK)
+real_text, drainer_config.config_text = drainer_config.config_text, lambda repo: BLOCK
+block_cfg = drainer_config.read_config("R")
+drainer_config.config_text = real_text
 os.environ["COMPUTERNAME"] = real_name
 check("read, without this computer", (sorted(parsed), parsed["OTHER-PC"]), (["HALF", "OTHER-PC", "THIRD"], {
     "host": "other-pc", "python": "C:/Py 3/python.exe", "repo": "C:/dev/pod",
-    "skip_sources": ["outlook-graph", "zoom"]}))
+    "skip_sources": ["outlook-graph", "zoom"], "runs_drainer": False}))
+check("the one that runs the drainer is searched, and never opened on or asked for its status",
+      (sorted(block_cfg["computers"]), sorted(block_cfg["searched_computers"])),
+      (["HALF", "OTHER-PC"], ["HALF", "OTHER-PC", "THIRD"]))
 check("a missing field reads as empty, so it doesn't look removed", parsed["HALF"]["python"], "")
 with contextlib.redirect_stdout(io.StringIO()):
     check("a half-filled one can't be asked", real_ask(parsed["HALF"], ["--status"]), None)
@@ -1042,8 +1048,8 @@ check("an answer is found among other output, and a cut-off one is none",
 
 print("\nask: a connection turned away before the login is made again; no other failure is, since it may have run")
 clock = [0.0]
-computers.time = types.SimpleNamespace(monotonic=lambda: clock[0],
-                                       sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+computers.other_computer.time = types.SimpleNamespace(monotonic=lambda: clock[0],
+                                                      sleep=lambda s: clock.__setitem__(0, clock[0] + s))
 turned_away = types.SimpleNamespace(stdout="", stderr="kex_exchange_identification: read: Unknown error")
 answered = types.SimpleNamespace(stdout=computers.ANSWER_MARK + '{"result": "launched"}', stderr="")
 
@@ -1055,7 +1061,7 @@ def connections(*results, timeout=30):
     def run(args, timeout, **kw):
         timeouts.append(timeout)
         return results[min(len(timeouts), len(results)) - 1]
-    computers.run_subprocess_bounded = run
+    computers.other_computer.run_subprocess_bounded = run
     with contextlib.redirect_stdout(io.StringIO()):
         return real_ask({"host": "h", "python": "p", "repo": "R"}, ["--open"], timeout=timeout), timeouts
 

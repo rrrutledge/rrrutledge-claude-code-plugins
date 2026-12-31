@@ -214,7 +214,7 @@ check("a verdict on a listing since replaced, or an entry since gone, is dropped
       [("_modeVerdicts" in e) for e in pending.load_all(cfg["runtime_dir"])], [False])
 
 print("\ntwo modes: an item passes both, and a mode that asks about steps holds nothing here")
-on[:] = [mode(), mode("quiet", test="Is it quiet?"), mode("phone", judges="step")]
+on[:] = [mode(), mode("quiet", test="Is it quiet?"), mode("remote", judges="step")]
 cfg = setup(item("a"))
 answers["a"] = FITS
 check("asked once by each mode that judges the work", judge(cfg), ["a", "a"])

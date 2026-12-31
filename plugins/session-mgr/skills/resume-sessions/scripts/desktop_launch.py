@@ -206,6 +206,11 @@ def hold_back():
                 continue
 
 
+def installed():
+    """Whether this computer has the task."""
+    return not _schtasks("/query", "/tn", TASK)
+
+
 def _cpu_list(text):
     """`6-11` as [6, 7, 8, 9, 10, 11]."""
     first, _, last = text.partition("-")

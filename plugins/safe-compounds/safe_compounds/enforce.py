@@ -28,7 +28,8 @@ import string
 import subprocess
 import tempfile
 
-from .approve import BATCH_SUFFIXES, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths, runs_unvetted_copy
+from .approve import (BATCH_SUFFIXES, PATH_SETTERS, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths,
+                      runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
@@ -40,8 +41,9 @@ from .paths import (
     _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
-    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
-    read_script_file, record_assigned_vars, resolve_against_cwd, stray_root_entry, stray_root_reason,
+    is_within_claude_jobs_dir, local_script_path, mode_switch_block, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
+    read_script_file, record_assigned_vars, reset_allowed_edit_dirs, resolve_against_cwd, stray_root_entry,
+    stray_root_reason,
 )
 from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
                             writer_outputs)
@@ -1037,6 +1039,20 @@ def detect_claude_jobs_write(command):
                for _, dest, _ in _written_paths(command))
 
 
+def _in_folder(folder, sources):
+    """The path each of `sources` takes when copied, moved or linked into `folder`."""
+    return [os.path.join(folder, os.path.basename(s.rstrip('/\\'))) for s in sources]
+
+
+def detect_mode_switch_write(command):
+    """paths.mode_switch_block's reason for the first session mode switch a segment writes (the paths
+    _written_paths lists, and what each source becomes in a folder destination), or None. A folder at a
+    switch's path turns the mode on too, so mkdir counts; chmod creates nothing."""
+    targets = (target for word, dest, sources in _written_paths(command) if word != 'chmod'
+               for target in [dest, *(_in_folder(dest, sources) if is_folder(dest) else [])])
+    return next(filter(None, map(mode_switch_block, targets)), None)
+
+
 def detect_stray_root_write(command):
     """The first new folder a `mkdir` would put directly in home or a drive
     root (paths.stray_root_entry), or None."""
@@ -1068,7 +1084,7 @@ def detect_loose_project_file_write(command):
             continue
         targets = [dest]
         if sources and (dest.rstrip('/\\') in made or is_folder(dest)):
-            targets = [os.path.join(dest, os.path.basename(s.rstrip('/\\'))) for s in files]
+            targets = _in_folder(dest, files)
         if any(is_new_loose_project_file(t) for t in targets):
             return True
     return False
@@ -1285,22 +1301,14 @@ def detect_spec_block(command):
     return None
 
 
-def _split_env_chdir(tokens):
-    """(DIR, the command's words) for `env -C DIR command` or `env --chdir`,
-    else ('', tokens)."""
-    if len(tokens) > 2 and _program(tokens[0]) == 'env':
-        return split_chdir_option(tokens[1:]) or ('', tokens)
-    return '', tokens
-
-
 def _env_folder_runs(command, read_env_folder=True):
-    """(the folder a leading `env -C` names, or '', the wrappers.Run) for each
+    """(the folder an `env -C` names, or '', the wrappers.Run) for each
     program `command` runs, past assignments, shell keywords and wrappers."""
     for seg in command_segments(command):
         text = split_leading_assignments(seg.strip().lstrip('({'))[1]
         folder, tokens = '', strip_command_prefixes(shell_tokenize(text))
         if read_env_folder:
-            folder, tokens = _split_env_chdir(tokens)
+            tokens, _, folder = _peel_wrappers(tokens)
         for run in unwrap(tokens) or [Run(tokens, False, ())]:
             if run.tokens:
                 yield folder, run
@@ -1734,14 +1742,15 @@ def detect_full_path_program(command):
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
     (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
-    unjudged where the rules trust the folder; the PER_USER_PROGRAMS files in
-    approve.py are the exception, judged by name. Asking for the name sends the
+    unjudged where the rules trust the folder; the exceptions, judged by name,
+    are the PER_USER_PROGRAMS files and the programs approve._is_path_program
+    names. Asking for the name sends the
     same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
     as bash does. A command that arrives over ssh
     gives None, since the bare name may not be found there;
-    approve._is_path_program_over_ssh covers it."""
+    approve._is_path_program covers it."""
     if over_ssh():
         return None
     for words in _program_words(command):
@@ -1765,6 +1774,27 @@ def detect_full_path_program(command):
         except OSError:
             continue
     return None
+
+
+# A `PATH` assignment with a drive letter opening one of its folders.
+_DRIVE_LETTER_PATH = re.compile(r'PATH\+?=(.*[;:])?[A-Za-z]:[\\/]', re.DOTALL)
+
+
+def detect_drive_letter_path(command):
+    """True when `command` sets `PATH`, ahead of a command or through one of
+    PATH_SETTERS, to a value holding a drive-letter folder. Git Bash splits `PATH`
+    at every `:`, so `C:\\Windows` arrives as a folder `C`, taken from the working
+    directory, and a folder `\\Windows`. Some such values still find their
+    program, but the `/c/...` form always does and the hook can check it."""
+    # The second walk keeps an `env` whose options the first can't read.
+    for run in (*(run for seg in command_segments(command) for run in _program_runs(seg.strip().lstrip('({ '))),
+                *(run for _, run in _env_folder_runs(command, read_env_folder=False))):
+        given = [*run.env_set, *itertools.takewhile(lambda word: re.match(r'\w+\+?=', word), run.tokens)]
+        if _program(run.tokens[0]) in PATH_SETTERS:
+            given += run.tokens[1:]
+        if any(map(_DRIVE_LETTER_PATH.match, given)):
+            return True
+    return False
 
 
 # Programs with their own argument rules, which `start` may be handed: script
@@ -2014,6 +2044,12 @@ def enforce_bash(command, written=None):
                 ' To see the Windows form of a PATH list, run: cygpath -w -p \'<list>\'.'
                 ' For bash equivalents of Windows commands see the PowerShell cmdlet map in the hook.')
 
+    if detect_drive_letter_path(command):
+        return ('BLOCKED: this `PATH` names a folder by drive letter, and Git Bash splits `PATH` at every `:`, '
+                'the one after a drive letter included. Write each folder the Git Bash way, joined by `:`, and '
+                'give the list through `env`: `env "PATH=/c/Windows/System32:/c/Program Files/Git/cmd" '
+                '<command>`. A Windows program still receives the Windows form.')
+
     full_path = detect_full_path_program(command)
     if full_path:
         return (f'BLOCKED: `{full_path[0]}` is a program given by its full path, and `{full_path[1]}` on '
@@ -2050,6 +2086,10 @@ def enforce_bash(command, written=None):
                 '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
                 'directory (or the session scratchpad dir) instead. The one exception is a background '
                 'job\'s jobs/<id>/tmp under a .claude-* config folder.')
+
+    mode_switch = detect_mode_switch_write(command)
+    if mode_switch:
+        return mode_switch
 
     stray = detect_stray_root_write(command)
     if stray:
@@ -2265,39 +2305,74 @@ def detect_wrapped_block(command):
     """The block reason for a command that a wrapper or shell keyword runs
     (`timeout 5 git ...`, `then ...`), else None. A wrapper splits a call the
     way `&&` does, and the blocks, most of which read a segment's first word,
-    apply to what follows it. Each wrapped segment is swapped for what it runs
-    and the whole call is judged again, so the check for a shell reading stdin
-    still sees the `curl` that feeds it: `curl ... | timeout 60 bash` prompts,
-    as `curl ... | bash` does.
+    apply to what follows it. Each wrapped segment is swapped for what it runs and judged again with the
+    text around it, so the check for a shell reading stdin still sees the
+    `curl` that feeds it:
+    `curl ... | timeout 60 bash` prompts, as `curl ... | bash` does.
 
     PowerShell is refused behind any wrapper the hook can read. A segment given
-    a variable or run under `env -C` is otherwise left as written, since the
-    blocks would judge it without the variable or the folder change. `xargs` and
+    a variable is otherwise left as written, since the blocks would judge it
+    without the variable. A pipeline that holds `env -C DIR` is judged on its
+    own, from DIR, so relative paths are read as the command will read them,
+    and the rest of the call is judged from the working directory. `xargs` and
     `find` stay in the segment, for the checks on what they feed."""
+    marks = []
+    split_segments(command, boundaries=marks)
     unwrapped = command
-    for seg, words in zip(split_segments(command), command_segments(command)):
-        words = words.replace('\\\n', '')
-        written = shell_tokenize(words)
-        inner = words.strip().lstrip(' \t\r\n&({')
-        # A `)` with no `(` left to match closes a group around the command.
-        while inner.endswith(')') and inner.count(')') > inner.count('('):
-            inner = inner[:-1].rstrip()
-        rest, plain = _peel_wrappers(shell_tokenize(inner))
-        if not rest:
-            continue
-        if _program(written[0]) not in _POWERSHELL_PROGRAMS and any(
-                _program(run.tokens[0]) in _POWERSHELL_PROGRAMS for run in _program_runs(shlex.join(rest))):
-            return _POWERSHELL_REASON
-        if plain and rest != written:
-            unwrapped = unwrapped.replace(seg.strip(), shlex.join(rest), 1)
+    for start, end in zip([0, *(mark[1] for mark in marks)], [*(mark[0] for mark in marks), len(command)]):
+        pipeline = command[start:end]
+        swapped, folder = pipeline, ''
+        for seg, words in zip(split_segments(pipeline), command_segments(pipeline)):
+            words = words.replace('\\\n', '')
+            written = shell_tokenize(words)
+            inner = words.strip().lstrip(' \t\r\n&({')
+            # A `)` with no `(` left to match closes a group around the command.
+            while inner.endswith(')') and inner.count(')') > inner.count('('):
+                inner = inner[:-1].rstrip()
+            rest, plain, changed_to = _peel_wrappers(shell_tokenize(inner))
+            if not rest:
+                continue
+            if _program(written[0]) not in _POWERSHELL_PROGRAMS and any(
+                    _program(run.tokens[0]) in _POWERSHELL_PROGRAMS for run in _program_runs(shlex.join(rest))):
+                return _POWERSHELL_REASON
+            if plain and rest != written:
+                swapped = swapped.replace(seg.strip(), shlex.join(rest), 1)
+                folder = folder or changed_to
+        if folder:
+            message = _block_from_folder(swapped, folder)
+            if message:
+                return message
+        elif swapped != pipeline:
+            unwrapped = unwrapped.replace(pipeline, swapped, 1)
     return enforce_bash(unwrapped) if unwrapped != command else None
+
+
+def _block_from_folder(command, folder):
+    """enforce_bash's reason for `command` as run in `folder`, else None. A
+    folder that isn't there yet (an earlier command makes it) leaves the
+    command judged from the working directory."""
+    before = os.environ.get('CLAUDE_CWD')
+    target = local_script_path(os.path.expanduser(folder))
+    try:
+        if target and os.path.isdir(target):
+            os.environ['CLAUDE_CWD'] = target
+        message = enforce_bash(command)
+    finally:
+        if before is None:
+            os.environ.pop('CLAUDE_CWD', None)
+        else:
+            os.environ['CLAUDE_CWD'] = before
+        # The allowed edit folders are read once per run from the working folder's settings, so reset them.
+        reset_allowed_edit_dirs()
+    return message and (f'{message}\n(The blocked call runs in `{folder}` through `env -C`, so point what '
+                        'you send instead at that folder.)')
 
 
 def _peel_wrappers(words):
     """(`words` past leading shell keywords, group openers, assignments and
-    wrappers other than `xargs`, False when one of those set a variable or
-    changed folder)."""
-    plain = True
+    wrappers other than `xargs`, False when one of those set a variable, the
+    folder `env -C` changes to or '')."""
+    plain, folder = True, ''
     while words:
         program = _program(words[0])
         if words[0][:1] in ('(', '{'):
@@ -2308,10 +2383,10 @@ def _peel_wrappers(words):
         elif program in WRAPPERS and program != 'xargs':
             options = wrapper_options(program, words)
             if options is None:
-                folder, inner = _split_env_chdir(words)
-                if not folder:
+                found = program == 'env' and _drop_env_chdir(words)
+                if not found:
                     break
-                words, plain = inner, False
+                folder, words = os.path.join(folder, found[0]), found[1]
             else:
                 i, env_set, _ = options
                 words, plain = words[i:], plain and not env_set
@@ -2319,4 +2394,15 @@ def _peel_wrappers(words):
             words = words[1:]
         else:
             break
-    return words, plain
+    return words, plain, folder
+
+
+def _drop_env_chdir(words):
+    """(DIR, `words` without its `-C DIR` or `--chdir`) for an `env` call whose
+    other words before that option are env's own, else None."""
+    for i in range(1, len(words)):
+        found = split_chdir_option(words[i:])
+        if found:
+            options = wrapper_options('env', [*words[:i], 'command'])
+            return (found[0], [*words[:i], *found[1]]) if options and options[0] == i else None
+    return None

@@ -16,7 +16,7 @@ It also repairs live blocked or done background sessions whose job record has lo
 bridgeSessionId - see bridgeless_orphans; one still bridge-less after
 BRIDGE_REPAIR_ATTEMPTS cycles comes back as an orphan. And it keeps live blocked or done sessions from
 being retired for idling - see keep_alive.
-Each run also starts the delivery of any resume that a session on another computer asked for - see
+Each run also starts the sending of any resume still waiting to reach a session on another computer - see
 resume_requests.py.
 This does NOT run the resume-sessions skill's fallback scan (every session transcript's tail) -
 that stays exclusive to the interactive skill, which calls it as a separate step. This script is
@@ -321,8 +321,7 @@ def stranded_waits(jobs, active, orphans, now=None):
     session on that path:
       - runs, and took a turn within PAUSE_HOLD. An open one silent that long has most likely forgotten;
       - is one of `orphans`, or a job inside JOB_SETTLE_GRACE that nobody stopped: it is about to be resumed;
-      - is on another computer, for PAUSE_HOLD after the wait was recorded, since what it does can't be seen here,
-        or while its answer is still to be delivered (resume_requests.answered);
+      - is on another computer, for PAUSE_HOLD after the wait was recorded, since what it does can't be seen here;
       - is paused on a wait of its own. That one is resumed or woken in turn, so of a chain only the last link
         is woken. Sessions that wait on each other in a loop, with nothing else able to act, are each woken.
     A paused session is left asleep when its job record or transcript is gone (it was removed), or when it
@@ -360,13 +359,13 @@ def stranded_waits(jobs, active, orphans, now=None):
             return turn is None or now - turn < bg_session.PAUSE_HOLD
         return ident in coming_back
 
-    awaits, stuck, answered = {}, set(), resume_requests.answered()
+    awaits, stuck = {}, set()
     for sid, (_, waits) in waiting.items():
         path = [ident for wait in waits for ident, _ in holders(wait["on"])]
         awaits[sid] = {paused[ident] for ident in path if ident in paused}
         too_soon = any(now - (_parse_time(wait.get("at")) or now)
                        < (bg_session.PAUSE_HOLD if wait.get("elsewhere") else JOB_SETTLE_GRACE) for wait in waits)
-        if not too_soon and sid not in answered and not any(acts(ident) for ident in path):
+        if not too_soon and not any(acts(ident) for ident in path):
             stuck.add(sid)
 
     def in_dead_loop(sid):
@@ -523,7 +522,7 @@ def main():
     try:
         resume_requests.start_delivery()
     except OSError as e:  # the scan goes on, and the next one tries again
-        print(f"find-orphans: a resume from another computer could not be delivered: {e}", file=sys.stderr)
+        print(f"find-orphans: the resumes waiting to be sent could not be started: {e}", file=sys.stderr)
     orphans = find_confirmed_orphans()
     if orphans is None:
         sys.exit("`claude agents` could not be read, so which sessions are running is unknown")

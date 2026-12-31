@@ -56,9 +56,9 @@ instruction or worker contract): check where the work stands, then compare it ag
 duplicate-sessions.md says it lists, minus the launching session (named as the parent), and settle any overlap by
 duplicate-sessions.md.
 
---home COMPUTER (a resume only) names the computer the session is on. Run on any other computer, the command leaves
-the resume for that one, report included, and its next find-orphans.py scan runs it there (resume_requests.py).
---answers ID ends the wait the session recorded under ID.
+--home COMPUTER with --home-python PATH (a resume only) name the computer the session is on, and the Python there.
+Run where the session isn't, the command sends the resume to that computer over SSH, report included, and keeps
+trying until it gets through (resume_requests.py). --answers ID ends the wait the session recorded under ID.
 
 --work KEY with --note FILE (fresh launches only) names the work the session is for, such as one
 investigation per command shape: when a running session already holds that work, it gets the note and
@@ -82,6 +82,7 @@ writes the guid to `<FILE>.session` beside the brief or prompt file - the receip
 Exit code 1 means nothing was launched; 3 means the work went to a running session (--work with --note).
 """
 import argparse
+import contextlib
 import importlib.util
 import os
 import pathlib
@@ -130,13 +131,10 @@ def _append_resume_me(brief, session_id, cwd, done_title):
     brief, once. The resume command passes the note as the launcher's follow-up prompt, so the
     launcher wakes knowing its wait on done_title is over. The launched session writes its
     report in its own working directory, since its worktree guard refuses edits in the launcher's
-    checkout, and the command's --report-file adds it to the note. Returns the command, or None when
-    no launcher can be found to resume with."""
+    checkout, and the command's --report-file adds it to the note. Returns the command."""
     schedule_resume = _schedule_resume()
     note = brief + ".resume-note.md"
     command = schedule_resume.resume_command(session_id, cwd, note_file=note)
-    if not command:
-        return None
     report = ".tmp/" + os.path.basename(brief) + ".report.md"
     command += f' --report-file "{report}"'
     schedule_resume.write_wake_note(note, done_title)
@@ -219,20 +217,26 @@ def _worker_seed_file(folder, slug, anchor, job, account):
     return path
 
 
-def _add_report(prompt_file, report_file):
-    """End the wake note with the launched session's report under a `## Report` heading, replacing
-    the one a failed earlier attempt added, so a retried resume carries the latest report once. A
-    missing report still lets the resume run, on a note that says the wait is over."""
+def _read_report(report_file):
+    """The launched session's report. A missing one still lets the resume run, on a note that says the wait is over."""
     try:
         with open(report_file, encoding="utf-8") as f:
-            report = f.read().strip()
+            return f.read()
     except OSError:
         print(f"ensure-session: no report at {os.path.abspath(report_file)}; resuming without one.")
+        return None
+
+
+def _add_report(prompt_file, report_file):
+    """End the wake note with the launched session's report under a `## Report` heading, replacing
+    the one a failed earlier attempt added, so a retried resume carries the latest report once."""
+    report = _read_report(report_file)
+    if report is None:
         return
     with open(prompt_file, encoding="utf-8") as f:
         note = f.read().split("\n## Report\n", 1)[0]
     with open(prompt_file, "w", encoding="utf-8") as f:
-        f.write(note + "\n## Report\n\n" + report + "\n")
+        f.write(note + "\n## Report\n\n" + report.strip() + "\n")
 
 
 def _read_summary(path):
@@ -260,8 +264,9 @@ def main(argv=None):
     ap.add_argument("--resume", help="full guid of an existing session to continue in the background")
     ap.add_argument("--report-file", help="with --resume and --prompt-file: a report to append to the "
                     "prompt file first, deleted once the launch succeeds (the command --resume-me builds names it)")
-    ap.add_argument("--home", metavar="COMPUTER", help="with --resume: the computer the session is on, which runs "
-                    "the resume when this is another one")
+    ap.add_argument("--home", metavar="COMPUTER", help="with --resume and --home-python: the computer the session is "
+                    "on, which runs the resume when this is another one")
+    ap.add_argument("--home-python", metavar="PATH", help="with --home: the Python on that computer")
     ap.add_argument("--answers", metavar="ID", help="with --resume: the recorded wait this resume ends")
     ap.add_argument("--model", help="model alias (opus/sonnet), per the handoffs skill's model-choice rule")
     ap.add_argument("--account", metavar="NAME",
@@ -283,7 +288,10 @@ def main(argv=None):
                          "same key finds it (with --note, a running holder gets the note instead, exit 3)")
     ap.add_argument("--note", help="with --work: file holding the note a running holder of the work gets")
     a = ap.parse_args(argv)
-    if a.resume and resume_requests.is_elsewhere(a.home):
+    if a.home and not (a.resume and a.home_python):
+        print("ensure-session: --home needs --resume and --home-python. Run the whole command you were given.")
+        return 1
+    if a.home and not bg_session.transcript_file(a.resume):
         return _leave_for(a)
     a.cwd = a.cwd or (a.resume and (paused_record(a.resume) or {}).get("cwd")) or os.getcwd()
     if a.keep_open and a.resume_me:
@@ -347,9 +355,6 @@ def main(argv=None):
             return 1
         add_duplicate_check(brief, parent_id=launcher_id, account=account)
         resume_me = _append_resume_me(brief, launcher_id, os.getcwd(), name)
-        if not resume_me:
-            print("ensure-session: --resume-me could not locate ensure-session.py to build the resume command.")
-            return 1
 
     slug = folder = None
     if a.worker_of:
@@ -403,23 +408,20 @@ def main(argv=None):
 
 
 def _leave_for(a):
-    """Leave this resume for the computer the session is on."""
-    args = [part for flag, value in vars(a).items() if value and flag not in ("home", "report_file")
+    """Send this resume to the computer the session is on."""
+    args = [part for flag, value in vars(a).items() if value and flag not in ("home", "home_python", "report_file")
             for part in ["--" + flag.replace("_", "-"), value][:1 if value is True else 2]]
-    if a.report_file and not os.path.isfile(a.report_file):
-        print(f"ensure-session: no report at {os.path.abspath(a.report_file)}, so nothing was sent. Run this again from "
-              "the folder that holds it, or without --report-file.")
-        return 1
     try:
-        resume_requests.leave(a.home, a.resume, args, a.report_file)
+        resume_requests.leave(a.home, a.home_python, a.resume, args, a.report_file and _read_report(a.report_file))
     except OSError as e:
-        print(f"ensure-session: that session is on {a.home}, and the request to resume it there could not be left ({e}). "
+        print(f"ensure-session: that session is on {a.home}, and the request to resume it there could not be saved ({e}). "
               "Tell Russell, with your report, since no message reaches a paused session.")
         return 1
     if a.report_file:
-        os.remove(a.report_file)
-    print(f"That session is on {a.home}, which resumes it once OneDrive has synced, usually within "
-          "about 10 minutes. Nothing more to do here.")
+        with contextlib.suppress(OSError):
+            os.remove(a.report_file)
+    print(f"That session is on {a.home}. The resume is saved here and on its way there, tried again every few minutes "
+          "while that computer can't be reached. Nothing more to do here.")
     return 0
 
 

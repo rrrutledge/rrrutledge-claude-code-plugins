@@ -1,6 +1,6 @@
 """Test for scripts/bg_session.py (the one session launcher) and ensure-session.py (its CLI).
 
-Every subprocess call but git's is stubbed (bg_session.run_bounded, shutil.which), the registry read is
+Every subprocess call but git's is stubbed (bg_session.run_subprocess_bounded, shutil.which), the registry read is
 stubbed (bg_session._user_env), and the Claude accounts are fake dirs in a temp dir, so no real
 claude ever launches and no real account is read.
 Run directly: python plugins/session-mgr/tests/test_bg_session.py
@@ -42,7 +42,7 @@ def check(name, condition, detail=""):
 
 @contextlib.contextmanager
 def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returncode=0, agents=None, stderr=""):
-    """Fake accounts (main + backup under a temp dir), a fake registry, a recording run_bounded, and
+    """Fake accounts (main + backup under a temp dir), a fake registry, a recording run_subprocess_bounded, and
     a stubbed claude_agents. Yields a namespace with the temp paths and the recorded calls."""
     tmp = tempfile.mkdtemp(prefix="test-bg-session-")
     main_dir, backup_dir = os.path.join(tmp, "main"), os.path.join(tmp, "backup")
@@ -51,7 +51,7 @@ def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returnco
     registry = dict(registry or {})
     calls = []
 
-    real_run = bg_session.run_bounded
+    real_run = bg_session.run_subprocess_bounded
 
     def fake_run(args, timeout, **kw):
         if args[0] == "git":  # linked_worktree's read-only lookup
@@ -60,7 +60,7 @@ def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returnco
         return subprocess.CompletedProcess(args, returncode, stdout, stderr)
 
     saved_attrs = {name: getattr(bg_session, name) for name in (
-        "run_bounded", "_user_env", "_user_env_all", "DEFAULT_CONFIG_DIR", "ACCOUNTS_PATH", "claude_agents",
+        "run_subprocess_bounded", "_user_env", "_user_env_all", "DEFAULT_CONFIG_DIR", "ACCOUNTS_PATH", "claude_agents",
         "REGISTRY_PATH", "PAUSED_PATH", "stop_session", "list_agents", "_carry_history")}
     bg_session.PAUSED_PATH = os.path.join(tmp, "paused.json")
     bg_session.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
@@ -68,7 +68,7 @@ def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returnco
     with open(bg_session.ACCOUNTS_PATH, "w", encoding="utf-8") as f:
         json.dump([backup_dir], f)
     saved_env = {k: os.environ.get(k) for k in (*bg_session._SESSION_ENV, "CLAUDE_CONFIG_DIR")}
-    bg_session.run_bounded = fake_run
+    bg_session.run_subprocess_bounded = fake_run
     bg_session._user_env = lambda name: (True, registry.get(name))
     bg_session._user_env_all = lambda: dict(registry)
     bg_session.DEFAULT_CONFIG_DIR = main_dir
@@ -592,7 +592,7 @@ def test_failed_launch_says_why():
     with sandbox() as s:
         def missing(args, timeout, **kw):
             raise FileNotFoundError("claude not found")
-        bg_session.run_bounded = missing
+        bg_session.run_subprocess_bounded = missing
         brief = os.path.join(s.tmp, "handoff.md")
         with open(brief, "w", encoding="utf-8") as f:
             f.write("brief")
@@ -645,7 +645,7 @@ def test_claude_agents_merges_accounts():
         def per_account(args, timeout, **kw):
             rc, out = outputs[kw["env"].get("CLAUDE_CONFIG_DIR")]
             return subprocess.CompletedProcess(args, rc, out, "")
-        bg_session.run_bounded = per_account
+        bg_session.run_subprocess_bounded = per_account
         saved_which = shutil.which
         shutil.which = lambda name: "claude"
         try:

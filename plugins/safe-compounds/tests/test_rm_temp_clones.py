@@ -46,6 +46,12 @@ def test_pushed_clone_may_go(clone):
     assert _approved(clone) is True
 
 
+def test_pushed_clone_may_go_under_timeout(clone):
+    command = f'rm -rf "{clone.parent.as_posix()}"'
+    note_lead_segment([f'timeout 60 {command}'])
+    assert is_program_form_safe('rm', command) is True
+
+
 @pytest.mark.parametrize('change', [
     lambda c: (c / 'file.txt').write_text('changed'),
     lambda c: (c / 'new.txt').write_text('x'),

@@ -27,7 +27,7 @@ def run(tmp_path, monkeypatch, trusted_json):
     (work / '.tmp' / 'note.md').write_text('Body\n')
     (tmp_path / 'plain' / 'job.py').write_text('print(1)\n')
     config = tmp_path / 'config.json'
-    config.write_text(json.dumps({'trusted_ssh_hosts': ['box'],
+    config.write_text(json.dumps({'trusted_ssh_hosts': ['box', 'localhost'],
                                   'trusted_marketplaces': ['rrrutledge-claude-code-plugins']}))
     for name, value in {'HOME': home, 'USERPROFILE': home, 'CLAUDE_CWD': work, 'SAFE_COMPOUNDS_CONFIG_JSON': config,
                         'SAFE_COMPOUNDS_TRUSTED_JSON': trusted_json}.items():
@@ -207,6 +207,20 @@ def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
 def test_scp_that_prompts(run, command, tmp_path):
     (tmp_path / 'home' / 'work' / '.tmp').mkdir(parents=True)
     assert run(command)[0] != 'ALLOW'
+
+
+NO_HOST_CHECK = '-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
+
+
+@pytest.mark.parametrize('command, decision', [
+    (f'scp {NO_HOST_CHECK} .tmp/job.py localhost:.tmp/', 'ALLOW'),
+    (f'scp {NO_HOST_CHECK} localhost:work/.tmp/log.txt .tmp/log.txt', 'ALLOW'),
+    (f'scp {NO_HOST_CHECK} .tmp/job.py box:.tmp/', 'PROMPT'),
+    (f'scp {NO_HOST_CHECK} box:.tmp/a localhost:.tmp/b .tmp/', 'PROMPT'),
+])
+def test_scp_skips_the_host_key_check_only_to_this_computer(run, command, decision, tmp_path):
+    (tmp_path / 'home' / 'work' / '.tmp').mkdir(parents=True)
+    assert run(command)[0] == decision
 
 
 # Neither copy lands where the hook can settle the run.
@@ -417,10 +431,8 @@ def test_a_folder_on_path_here_counts_there(on_path, command):
     f'{BOX} "find . -execdir py/bin/python.exe {{WORK}}/.tmp/job.py \';\'"',
     f'{BOX} "{{HOME}}/py/bin/other.exe {{WORK}}/.tmp/job.py"',
     f'{BOX} "{{HOME}}/py/bin/python.exe {{PLAIN}}/job.py"',
-    # A local call by full path prompts.
-    '{HOME}/py/bin/python.exe .tmp/job.py',
 ])
-def test_a_folder_off_path_or_a_local_full_path_prompts(on_path, command):
+def test_a_folder_off_path_over_ssh_prompts(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
 
 
@@ -444,6 +456,10 @@ def test_the_per_user_python_counts_there_off_path(on_path, command):
 ])
 def test_only_the_per_user_python_itself_counts_off_path(on_path, command):
     assert on_path(command)[0] == 'PROMPT'
+
+
+def test_a_local_python_on_path_by_full_path_is_judged_as_python(on_path):
+    assert on_path('{HOME}/py/bin/python.exe .tmp/job.py')[0] == 'ALLOW'
 
 
 def test_a_relative_python_after_a_folder_change_is_refused(on_path):

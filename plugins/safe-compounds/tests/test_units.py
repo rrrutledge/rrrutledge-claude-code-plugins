@@ -4302,6 +4302,17 @@ def test_flake8_on_another_computer_is_not_blocked(monkeypatch, tmp_path):
     assert not detect_missing_flake8('python -m flake8 src')
 
 
+def test_mode_switch_is_not_blocked_without_session_mgr(monkeypatch):
+    monkeypatch.setattr(paths.session_mgr, 'plugin_file', lambda plugin, tail: None)
+    assert paths.mode_switch_block('~/.claude/phone-mode') is None
+
+
+def test_mode_switch_block_names_no_local_path_on_another_computer(monkeypatch):
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+    reason = paths.mode_switch_block('~/.claude/phone-mode')
+    assert 'on the computer this command runs on' in reason and 'python "' not in reason
+
+
 # Here rather than in the corpus: where PATH's `ssh` is this same file, the
 # hook as a whole asks for the bare name instead.
 def test_windows_openssh_path_is_judged_as_ssh():

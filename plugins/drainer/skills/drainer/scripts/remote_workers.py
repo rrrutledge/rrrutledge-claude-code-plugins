@@ -23,7 +23,7 @@ RESEND_AFTER = timedelta(minutes=5)   # how long an unanswered launch waits befo
 REFUSED_FOR = timedelta(minutes=15)   # how long a computer whose launch failed gets nothing more
 # Seconds a pass, which holds the dispatch lock, waits for an answer. The run goes on there after that: a later
 # pass reads the next status, and asks again about a launch.
-STATUS_TIMEOUT = 30
+STATUS_TIMEOUT = 90
 OPEN_TIMEOUT = 120
 OPENS_DIR = "opens"   # each launch's request, on both computers, and on the one it opened on its result
 
@@ -145,8 +145,7 @@ def save_request(runtime_dir, items, model, keys, mode_note, **spawn):
     be sent again, and return it. `keys` are their conversations, whose acknowledgements go along. `mode_note` and
     `spawn` go to spawn_worker there; a resume's wake note takes the first and the `peers` of the second."""
     ledger = load_ack_ledger(runtime_dir)
-    away_note = (f"This session does not run on {os.environ['COMPUTERNAME']}, where most of Russell's sessions do, and "
-                 "a search of recent sessions here can't see those: report them as not searched.\n")
+    away_note = f"This session does not run on {os.environ['COMPUTERNAME']}, where most of Russell's sessions do.\n"
     # `account` only when it is registered here: an item can name one nobody registered, and that runs as general.
     request = {"launch": uuid.uuid4().hex, "runtime_dir": runtime_dir, "items": items, "model": model,
                "account": named_account(items[0]),

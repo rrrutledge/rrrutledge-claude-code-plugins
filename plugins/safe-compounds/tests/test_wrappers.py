@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from safe_compounds import ai, writes
+from safe_compounds import ai, enforce, writes
 from safe_compounds.approve import has_own_checker, is_segment_trusted
 from safe_compounds.commands import is_output_redirection_safe, is_start_safe
 from safe_compounds.enforce import enforce_bash
@@ -19,6 +19,14 @@ def cwd(tmp_path, monkeypatch):
     monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
     monkeypatch.chdir(tmp_path)
     return tmp_path
+
+
+def test_env_chdir_blocks_are_judged_from_that_folder(cwd, monkeypatch):
+    (cwd / 'sub').mkdir()
+    monkeypatch.setattr(enforce, 'enforce_bash', lambda command: os.environ['CLAUDE_CWD'])
+    message = enforce._block_from_folder('ls', 'sub')
+    assert str(cwd / 'sub').replace('\\', '/') in message.replace('\\', '/')
+    assert os.environ['CLAUDE_CWD'] == str(cwd)
 
 
 @pytest.mark.parametrize('command', [

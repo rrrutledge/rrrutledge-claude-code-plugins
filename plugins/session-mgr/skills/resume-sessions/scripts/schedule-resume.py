@@ -9,10 +9,9 @@ session comes back in the background, with full history, to finish the rest. See
 resume-on-completion.md next to this file for the whole pattern.
 
 This script produces the fiddly part - the exact `ensure-session.py --resume <id>`
-line - so no session has to hand-assemble it. The line works on any computer that syncs the OneDrive
-folder in resume_requests.py, whichever one the other session is on: it names this computer (--home), and
-points at the launcher in the marketplace checkout, whose path is the same on every computer
-with this Windows account name. It only PRINTS the command; delivering it (a SendMessage to a
+line - so no session has to hand-assemble it. The line points at the launcher in the marketplace checkout, whose
+path is the same on every computer with this Windows account name. With --elsewhere it also names this computer
+(--home), so a peer on another one sends the resume here (resume_requests.py). It only PRINTS the command; delivering it (a SendMessage to a
 peer, a line in a spawned session's handoff doc) and self-closing afterward are
 the calling session's own steps, since those are tool calls a script can't make.
 
@@ -29,11 +28,12 @@ Everything else defaults from the session's own environment:
                    why; add --done-title "<the awaited session's title>" to have this script write the
                    standard "your wait is over" note there
     --waiting-on   the awaited session's id, for a --done-title that several sessions, or none, answer to
-    --elsewhere    the --done-title session is on another computer, so it isn't looked up here
+    --elsewhere    the --done-title session is on another computer, so it isn't looked up here; refused when a
+                   resume from there couldn't work (resume_requests.this_computer)
 
 The awaited session, found by its --done-title, is recorded as what this one waits on (bg_session.record_wait),
 so find-orphans.py wakes this session if nobody ever runs the command. One that is --elsewhere is recorded under
-an id made from its title, so asking it again replaces the wait. With --workers (a coordinator), no
+an id made from its title, or from --waiting-on when two share a title, so asking it again replaces the wait. With --workers (a coordinator), no
 session is looked up here; each --worker-of launch records the wait on that worker.
 
 The command is emitted for a Git Bash / Bash-tool caller (the shell a peer or a
@@ -50,19 +50,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bg_session  # noqa: E402
 import resume_requests  # noqa: E402
 
-MARKETPLACE_LAUNCHER = os.path.expanduser(
-    "~/.claude/plugins/marketplaces/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/"
-    "scripts/ensure-session.py")
+MARKETPLACE_LAUNCHER = os.path.expanduser(f"~/{resume_requests.MARKETPLACE_SCRIPTS}/ensure-session.py")
 
 
 def resolve_launcher():
     """ensure-session.py in the marketplace checkout, which stays on main. The copy beside this file where there is no such checkout."""
     if os.path.isfile(MARKETPLACE_LAUNCHER):
         return MARKETPLACE_LAUNCHER
-    sibling = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ensure-session.py")
-    if os.path.isfile(sibling):
-        return sibling
-    return None
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "ensure-session.py")
 
 
 def fwd(path):
@@ -86,23 +81,19 @@ def write_wake_note(path, done_title):
         f.write(WAKE_NOTE.format(done_title=done_title))
 
 
-def resume_command(session_id, cwd, title=None, note_file=None, answers=None):
-    """The `ensure-session.py --resume` line that brings session_id back in cwd, or None when no
-    launcher can be found. ensure-session.py's --resume-me builds its handoff instruction from this.
+def resume_command(session_id, cwd, title=None, note_file=None, home=None, answers=None):
+    """The `ensure-session.py --resume` line that brings session_id back in cwd.
+    ensure-session.py's --resume-me builds its handoff instruction from this.
     note_file, when given, rides along as --prompt-file: the follow-up that tells the woken session
-    why it woke. answers is the id of the wait it ends, needed when the session that runs it is elsewhere."""
-    launcher = resolve_launcher()
-    if not launcher:
-        return None
-    command = f'python "{fwd(launcher)}" --resume {session_id} --cwd "{fwd(os.path.abspath(cwd))}"'
+    why it woke. For a session on another computer to run, home is this computer's name and answers the id of
+    the wait it ends."""
+    command = f'python "{fwd(resolve_launcher())}" --resume {session_id} --cwd "{fwd(os.path.abspath(cwd))}"'
     if title:
         command += f' --title "{title}"'
     if note_file:
         command += f' --prompt-file "{fwd(os.path.abspath(note_file))}"'
-    if resume_requests.this_computer():
-        command += f" --home {resume_requests.this_computer()}"
-    if answers:
-        command += f" --answers {answers}"
+    if home:
+        command += f' --home {home} --home-python "{fwd(sys.executable)}" --answers {answers}'
     return command
 
 
@@ -161,16 +152,19 @@ def main(argv=None):
     if args.elsewhere and not args.done_title:
         print("schedule-resume: --elsewhere needs --done-title, the title of the session on the other computer.", file=sys.stderr)
         return 1
+    home = None
     if args.done_title:
         if not args.note_file:
             print("schedule-resume: --done-title needs --note-file to write the note to.", file=sys.stderr)
             return 1
         if args.elsewhere:
-            if not resume_requests.can_reach():
-                print(f"schedule-resume: {resume_requests.SHARED} is not on this computer, so a session on another one "
-                      "can't resume this one. Stay open, and ask it to reply with SendMessage.", file=sys.stderr)
+            try:
+                home = resume_requests.this_computer()
+            except resume_requests.NotReachable as e:
+                print(f"schedule-resume: a session on another computer can't resume this one: {e}. Stay open, and ask it "
+                      "to reply with SendMessage.", file=sys.stderr)
                 return 1
-            args.waiting_on = uuid.uuid5(uuid.NAMESPACE_URL, args.done_title).hex
+            args.waiting_on = uuid.uuid5(uuid.NAMESPACE_URL, args.waiting_on or args.done_title).hex
         elif not args.workers:
             args.waiting_on = args.waiting_on or awaited_session(args.done_title, args.session_id)
         if not args.waiting_on and not args.workers:
@@ -180,12 +174,7 @@ def main(argv=None):
         print(f"schedule-resume: note file not found: {args.note_file}", file=sys.stderr)
         return 1
 
-    command = resume_command(args.session_id, args.cwd, args.title, args.note_file,
-                             args.waiting_on if args.elsewhere else None)
-    if not command:
-        print("schedule-resume: could not locate ensure-session.py (no marketplace checkout and no "
-              "copy beside this script).", file=sys.stderr)
-        return 1
+    command = resume_command(args.session_id, args.cwd, args.title, args.note_file, home, args.waiting_on)
     if args.waiting_on:
         bg_session.record_wait(args.session_id, args.waiting_on, args.done_title, args.elsewhere)
     elif not args.workers:

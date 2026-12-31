@@ -11,10 +11,11 @@ Closing right away takes the blocked session off Russell's session list and, for
 
 **The test: my next step cannot start until a session I launched, or a named peer, answers me or finishes - so I hand that session the resume command and close paused, in the same turn.**
 It fires the moment it becomes true, a question sent to a peer included, and whichever computer that session is on.
-Two sessions stay open for the wait instead:
+Three sessions stay open for the wait instead:
 
 - **Own subagents or background commands running:** closing kills them.
 - **Terminal session waiting on an answer:** closing kills the tab Russell is talking to it in.
+- **Waiting on a peer on another computer that can't resume this one:** `schedule-resume.py --elsewhere` says so (step 1).
 
 A session that stays open hands over no resume command: it launches with `--keep-open` instead of `--resume-me`, and asks the other session to reply with `SendMessage`.
 
