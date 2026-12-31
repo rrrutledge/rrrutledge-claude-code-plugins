@@ -84,8 +84,9 @@ def _repos_under(path, limit):
 def _temp_delete_ok(path, leads):
     """True if deleting `path`, in a temp folder, takes no repo with it, or
     only repos that can be cloned again (checks.can_be_cloned_again). A repo is
-    read before the command runs, so it passes only when `leads`: the delete is
-    the command's first segment, and no later segment names rm."""
+    read before the command runs, so it passes only when `leads`
+    (_leads_command): the delete leads the command, and no later segment names
+    rm."""
     repos = _repos_under(path, _TEMP_SCAN_LIMIT)
     if not repos:
         return repos == []
@@ -817,32 +818,58 @@ _CLAUDE_JOB_ID = re.compile(r'[0-9a-f]{8}')
 _CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
 
 
-_lead_words = []
 _segments = []
+# The `test` operators that only look at a path. `-v` stays out: it runs a
+# substitution written in an array subscript, quoted or not.
+_FILE_CHECKS = {'-e', '-f', '-d', '-s', '-r', '-w', '-x', '-L', '-h'}
 
 
 def note_lead_segment(segments):
-    """Hold the words of the command's first segment, the one call that runs on
-    the files as the hook reads them, and every segment. On another computer no
-    call does, so none leads."""
-    global _lead_words, _segments
+    """Hold every segment of the command, for _leads_command."""
+    global _segments
     _segments = list(segments)
-    first = segments[0] if segments and not on_another_computer() else ''
-    _lead_words = bash_words((strip_redirections(first) or '').strip()) or []
+
+
+def _segment_words(segment):
+    """The call's words, without its redirections or a `timeout` around it."""
+    return without_timeout(bash_words((strip_redirections(segment) or '').strip()) or [])
+
+
+def _is_file_check(segment):
+    """True for `test` or `[ ]` of one _FILE_CHECKS operator on one path, `!`
+    allowed. It is read as written, so a redirection, substitution or wildcard
+    fails it."""
+    text = segment.strip().removeprefix('! ')
+    if text.startswith('[ ') and text.endswith(' ]'):
+        text = 'test ' + text[2:-2]
+    words = literal_words(text) or []
+    if words[:2] == ['test', '!']:
+        del words[1]
+    return len(words) == 3 and words[0] == 'test' and words[1] in _FILE_CHECKS
 
 
 def _leads_command(program, args, once, after_sleeps=False):
-    """True when `program args` is the command's first segment and no later
-    segment's words match the pattern `once`, since that later call could have
-    the same words and would run on files the hook never read. Case is ignored,
-    as it is for the program name, and a segment whose words can't be read is
-    searched as written. With `after_sleeps`, `sleep` segments of plain times
-    may come first, since they print nothing and change nothing. A `timeout`
-    around the call is read past (wrappers.without_timeout)."""
-    words, later = without_timeout(_lead_words), _segments[1:]
-    while (after_sleeps and later and words[:1] == ['sleep']
-           and all(re.fullmatch(r'[0-9]+[smhd]?', time) for time in words[1:])):
-        words, later = without_timeout(bash_words((strip_redirections(later[0]) or '').strip()) or []), later[1:]
+    """True when `program args` is the first call of the command that could
+    change a file and no later segment's words match the pattern `once`, since
+    that later call could have the same words and would run on files the hook
+    never read. Case is ignored, as it is for the program name, and a segment
+    whose words can't be read is searched as written.
+
+    Only segments that print nothing and change nothing may come first: file
+    checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
+    times. A `timeout` around the call is read past (wrappers.without_timeout).
+    On another computer the hook reads none of the files, so no call leads."""
+    if on_another_computer() or not _segments:
+        return False
+    first, later = _segments[0], _segments[1:]
+    while later:
+        words = _segment_words(first)
+        slept = (after_sleeps and words[:1] == ['sleep']
+                 and all(re.fullmatch(r'[0-9]+[smhd]?', time) for time in words[1:]))
+        if not (slept or _is_file_check(first)):
+            break
+        first, later = later[0], later[1:]
+    words = _segment_words(first)
     if not (words and checked_program(os.path.basename(words[0])) == program and words[1:] == args):
         return False
     for segment in later:
@@ -1060,8 +1087,8 @@ def _ssh_ok(args):
     ssh_hosts.py judges the remote command and its stdin. On any other host the
     remote command is a report, and ssh gets no stdin:
 
-    ssh sends whatever it reads on stdin to the host, so only `sleep` segments
-    may come before the ssh call on the command line, and no later segment may
+    ssh sends whatever it reads on stdin to the host, so the ssh call must lead
+    the command (_leads_command, with `after_sleeps`), and no later segment may
     name ssh: then no pipe feeds it. A redirection into it is refused before any
     checker runs.
 
@@ -1326,9 +1353,9 @@ def _ssh_keygen_ok(args):
 
     A new pair needs one `-f`, in ~/.ssh or a trusted location, with neither
     that file nor its `.pub` there: ssh-keygen overwrites the `.pub` without
-    asking, and the private key file on a `y` from stdin. The call must be the command's first
-    segment, so no earlier segment puts a file there after this check, and no
-    later segment may name ssh-keygen, since it would run on files the check
+    asking, and the private key file on a `y` from stdin. The call must lead the
+    command (_leads_command), so no earlier segment puts a file there after this
+    check, and no later segment may name ssh-keygen, since it would run on files the check
     never saw."""
     opts, positionals = split_options(args, SSH_KEYGEN_VALUED, keeps_equals=True)
     names = {name for name, _ in opts}
@@ -1433,7 +1460,7 @@ def _icacls_ok(args):
     the inherited entries back. A grant set on the file itself for another
     account stays through the lock and the undo.
 
-    The change must be the command's first segment, so no earlier segment
+    The change must lead the command (_leads_command), so no earlier segment
     swaps the file or folder it was judged by, and no later segment may name
     `/inheritance` or `/grant`.
 

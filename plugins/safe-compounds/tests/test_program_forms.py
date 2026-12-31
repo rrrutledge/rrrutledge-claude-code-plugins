@@ -368,6 +368,14 @@ def test_ssh_keygen_creates_only_where_neither_file_exists(repo, taken, approved
     assert program_forms.is_program_form_safe('ssh-keygen', command) is approved
 
 
+@pytest.mark.parametrize('remote, approved', [('0', True), ('1', False)])
+def test_no_call_leads_on_another_computer(repo, monkeypatch, remote, approved):
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', remote)
+    command = 'ssh-keygen -t ed25519 -N "" -f .tmp/new_key'
+    program_forms.note_lead_segment(['test -e .tmp/new_key', command])
+    assert program_forms.is_program_form_safe('ssh-keygen', command) is approved
+
+
 def _icacls_approved(command, *later):
     program_forms.note_lead_segment([command, *later])
     return program_forms.is_program_form_safe('icacls', command)
