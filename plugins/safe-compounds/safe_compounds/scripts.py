@@ -892,6 +892,10 @@ def classify_interpreter_call(segment, command, preloads=None):
                               where another segment can set NODE_OPTIONS,
                               PYTHONPATH, or another variable that loads code.
 
+    A leading `-3` of `py` is the launcher's choice of the installed Python 3,
+    so the rest reads as it would without it. Any other version word stays
+    unknown, since the launcher may download a version that isn't installed.
+
     A node preload (_preload_path) that runs unread leaves the returned kind and
     value the same as without it. Any other preload file is added to `preloads`
     for the caller to judge, and makes the call unknown for a caller that passes
@@ -907,7 +911,7 @@ def classify_interpreter_call(segment, command, preloads=None):
     rest = words[1:]
     if command == 'py' and len(rest) == 1 and rest[0] in _PY_LIST_OPTIONS:
         return 'no-code', None
-    i = 0
+    i = 1 if command == 'py' and rest[:1] == ['-3'] else 0
     while i < len(rest):
         word = rest[i]
         name, has_value, value = word.partition('=')

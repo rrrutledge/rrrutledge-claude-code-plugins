@@ -803,3 +803,26 @@ def test_branch_delete_needs_one_folder(ai_on, tmp_path):
     call["cwd"] = str(tmp_path / "session")
     assert ta.approves(call, [command]) is False
     assert ai_on["prompts"] == []
+
+
+@pytest.mark.parametrize("segment", [
+    "schtasks //change //tn MyTask //tr C:/tools/other.exe",
+    "SchTasks.exe /Change /TN MyTask -TR /opt/run.sh /ST 09:00",
+])
+def test_a_repointed_task_is_eligible(segment):
+    shape, _, parsed = ta._parse_bash(segment)
+    assert shape == "schtasks /change /tr"
+    assert parsed["targets"] == [("MyTask", "name")]
+    assert ta.matches_segment(segment)
+
+
+@pytest.mark.parametrize("segment", [
+    "schtasks //change //tn MyTask //disable",                      # repoints nothing
+    "schtasks //change //tn MyTask //tr x.exe //rp secret",         # a password
+    "schtasks //change //tn MyTask //tr x.exe //z",                 # deletes the task later
+    "schtasks //change //tn MyTask //tr x.exe //ru SYSTEM",         # another account
+    "schtasks //change //tn MyTask //tr x.exe //rl HIGHEST",        # more rights
+    "schtasks //create //tn MyTask //tr x.exe //sc daily",
+])
+def test_other_task_changes_are_not_eligible(segment):
+    assert ta._parse_bash(segment) is None

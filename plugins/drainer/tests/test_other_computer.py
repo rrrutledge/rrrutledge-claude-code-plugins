@@ -34,6 +34,7 @@ def load_quiet_poller(name):
 here, there = load_quiet_poller("poller_here"), load_quiet_poller("poller_there")
 import computers  # noqa: E402
 import drainer_config  # noqa: E402
+import judging  # noqa: E402
 import pending  # noqa: E402
 import provider_base  # noqa: E402
 
@@ -216,7 +217,7 @@ def setup(entries=(), target=5, full=False, skip=(), block=True):
 def dispatch(cfg, config_repo="MAIN", **kw):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        here.dispatch.dispatch_pass(cfg, prov, "L", config_repo, pending.load_all(laptop.rt), **kw)
+        here.dispatch.dispatch_pass(cfg, prov, "L", config_repo, None, **kw)
     return out.getvalue()
 
 
@@ -729,6 +730,201 @@ check("out of the config: forgotten, and its held item is on the digest queue",
       (computers.load_all(laptop.rt), queued["a"]["leftOn"]), ({}, PC))
 check("its unanswered launch is dropped, and the item waits here", (holds(), left()), ({}, ["b"]))
 
+print("\nwork sent back from there")
+spec = importlib.util.spec_from_file_location("send_back", os.path.join(SCRIPTS, "send-back.py"))
+send_back = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(send_back)
+send_back.sessions = there.sessions
+
+
+def sends_back(sid="there-guid-1", closes=True, done=()):
+    """The worker `sid` over there runs send-back.py; without `closes` its session is still open after."""
+    notes = os.path.join(other.rt, "notes.txt")
+    with open(notes, "w", encoding="utf-8") as f:
+        f.write("found the thread")
+    send_back.close = lambda: other.agents.clear() or 0 if closes else 0
+    os.environ["CLAUDE_CODE_SESSION_ID"] = sid
+    with contextlib.redirect_stdout(io.StringIO()):
+        return send_back.main(["--runtime-dir", other.rt, "--notes-file", notes, *(a for iid in done for a in ("--done", iid))])
+
+
+def record_here(iid):
+    with open(os.path.join(laptop.rt, "items", f"{iid}.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+real_session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+NOTES = f"Sent back from {os.environ['COMPUTERNAME']}.\n\nfound the thread"
+cfg = setup([item("a")], full=True)
+dispatch(cfg)
+check("a worker there is pointed to send-back.md", "send-back.md" in other.spawned[-1].note, True)
+with open(record_here("a")["bodyFile"], "w", encoding="utf-8") as f:
+    f.write("the first capture")
+sends_back(closes=False)
+dispatch(cfg)
+check("while its session is still open, nothing comes back", (left(), seen, queued), ([], {"a": "needs-you"}, {}))
+other.agents.clear()
+dispatch(cfg)
+check("then it is pending again, off the digest queue, and never goes back there",
+      (left(), seen, queued, other.ids()), (["a"], {}, {}, ["a"]))
+laptop_load.update(QUIET)
+dispatch(cfg)
+check("it opens here once there is room", (where(), left()), ((["a"], ["a"]), []))
+check("with the notes, and where from", record_here("a")["sentBack"], NOTES)
+with open(record_here("a")["bodyFile"], encoding="utf-8") as f:
+    check("and its first capture", f.read(), "the first capture")
+check("its entry there is cleared", there.own_status(other.rt)["queue"], [])
+cfg = setup([item("k1", "sheet|k", received="2026-12-01T10:00Z"), item("k2", "sheet|k")], full=True)
+dispatch(cfg)
+other.result = there.HANDED
+pending.put(laptop.rt, item("k3", "sheet|k"))
+dispatch(cfg)
+with open(os.path.join(other.rt, "seeds", "k3.prompt.txt.session"), "w", encoding="utf-8") as f:
+    f.write("there-guid-1")  # as a hand-over leaves it
+other.result = True
+sends_back()
+dispatch(cfg)
+check("a batch and the follow-up handed to it come back together", left(), ["k1", "k2", "k3"])
+laptop_load.update(QUIET)
+dispatch(cfg)
+check("and open as one worker", (laptop.ids(), laptop.spawned[0].batch, left()), (["k1"], ["k2", "k3"], []))
+
+cfg = setup([item("k1", "sheet|k", received="2026-12-01T10:00Z"), item("k2", "sheet|k")], full=True)
+dispatch(cfg)
+check("a --done id it doesn't hold sends nothing", (sends_back(done=["k9"]), there.own_status(other.rt)["queue"]), (1, []))
+sends_back(done=["k1"])
+dispatch(cfg)
+check("a finished item of a batch stays finished", (left(), seen), (["k2"], {"k1": "needs-you"}))
+pending.put(laptop.rt, item("k3", "sheet|k", received="2026-12-05T10:00Z"))
+pending.put(laptop.rt, item("k4", "sheet|k", received="2026-12-05T10:00Z", _bucket="auto-handle"))
+dispatch(cfg)
+check("a later message in its conversation waits behind it, an auto-handle one too",
+      (left(), other.ids()), (["k2", "k3", "k4"], ["k1"]))
+pending.put(laptop.rt, item("k5", "sheet|k", received="2026-12-06T10:00Z", _screen="flagged"))
+dispatch(cfg)
+check("one the security screen flagged doesn't", (left(), other.ids()), (["k2", "k3", "k4"], ["k1", "k5"]))
+
+cfg = setup([item("k1", "sheet|k")], full=True)
+dispatch(cfg)
+pending.put(laptop.rt, item("k2", "sheet|k", received="2026-12-05T10:00Z"))
+sends_back()
+real = here.keeper.run, here.read_config, here.load_providers, here.ensure_main_worktree, here.announce_modes
+here.keeper.run = lambda rt, dispatch_round, *a, **k: dispatch_round()
+here.read_config = lambda repo, runtime_root=None: cfg
+prov["sheet"].name = "sheet"
+here.load_providers = lambda c, health: [prov["sheet"]]
+here.ensure_main_worktree, here.announce_modes = lambda repo: "MAIN", lambda log: None
+with contextlib.redirect_stdout(io.StringIO()):
+    here.serve("L")
+here.keeper.run, here.read_config, here.load_providers, here.ensure_main_worktree, here.announce_modes = real
+check("so does one already waiting when it comes back, in the scheduled run", (left(), other.ids()), (["k1", "k2"], ["k1"]))
+laptop_load.update(QUIET)
+laptop.result = False
+dispatch(cfg)
+check("a returned item whose worker doesn't launch here stays pending", (left(), "k1" in seen), (["k1", "k2"], False))
+laptop.result = True
+dispatch(cfg)
+check("and opens at the next pass, still ahead of the later one", (laptop.ids()[-1], left()), ("k1", ["k2"]))
+check("with the notes on its record", record_here("k1")["sentBack"], NOTES)
+here.launching.capture_item(prov["sheet"], item("k1", "sheet|k"), laptop.rt)
+check("which a later launch of the same item, no longer a returned one, starts without", "sentBack" in record_here("k1"), False)
+
+cfg = setup([item("k1", "sheet|k"), item("k2", "sheet|k")], full=True)
+dispatch(cfg)
+real_seen_state = send_back.sessions.seen_state
+
+
+def k2_fails(command, *args):
+    if command == "queue-add" and "k2" in args:
+        return types.SimpleNamespace(returncode=1, stderr="locked")
+    return real_seen_state(command, *args)
+
+
+send_back.sessions.seen_state = k2_fails
+check("a send-back that can't queue every item sends none", (sends_back(), there.own_status(other.rt)["queue"]), (1, []))
+send_back.sessions.seen_state = real_seen_state
+
+cfg = setup([item("a", _bucket="auto-handle")], full=True)
+dispatch(cfg)
+sends_back()
+dispatch(cfg)
+check("an auto-handle item comes back as one", [e["_bucket"] for e in pending.load_all(laptop.rt)], ["auto-handle"])
+
+
+def feed(listed):
+    with contextlib.redirect_stdout(io.StringIO()):
+        here.feed_pending(laptop.rt, {"sheet": {it["_id"] for it in listed}}, {"sheet"}, listed, [])
+
+
+judged = {"calm": {"fits": True, "reason": "", "asked": "now"}}
+cfg = setup([item("a", received="2026-11-01T09:00Z", _modeVerdicts=judged)], full=True)
+dispatch(cfg)
+sends_back()
+dispatch(cfg)
+check("it keeps what the session modes judged", pending.get(laptop.rt, "sheet", "a")["_modeVerdicts"], judged)
+feed([item("n")])
+check("one its source no longer lists stays pending", left(), ["a", "n"])
+laptop_load["cpu"], load["cpu"] = 80, 95
+dispatch(cfg)
+check("and goes ahead of newer work", (laptop.ids(), left()), (["a"], ["n"]))
+
+cfg = setup([item("a")], full=True)
+dispatch(cfg)
+with open(record_here("a")["bodyFile"], "w", encoding="utf-8") as f:
+    f.write("the first capture")
+sends_back()
+dispatch(cfg)
+edited = item("a", subject="edited")
+check("one whose listing changed isn't judged again", judging.reuse_pending_verdicts(laptop.rt, edited), True)
+feed([edited])
+laptop_load.update(QUIET)
+dispatch(cfg)
+check("and opens with its notes", (laptop.ids(), record_here("a")["sentBack"]), (["a"], NOTES))
+with open(record_here("a")["bodyFile"], encoding="utf-8") as f:
+    check("and its first capture", f.read(), "the first capture")
+
+cfg = setup([item("a")], full=True)
+link["lose"] = {"--open"}
+dispatch(cfg)
+link["lose"] = set()
+sends_back()
+dispatch(cfg)
+check("one whose launch is unsettled here stays queued there", len(there.own_status(other.rt)["queue"]), 1)
+backdate(6)
+dispatch(cfg)
+dispatch(cfg)
+check("and comes back once it settles", (left(), seen, holds()), (["a"], {}, {}))
+pending.remove(laptop.rt, "sheet", "a")
+status = there.own_status(other.rt)
+status["queue"] = [{"id": "a", "source": "sheet", "item": {"sentBack": NOTES, "ackItem": item("a")}}]
+computers.save(laptop.rt, PC, taken=["a"])
+here.remote_workers.save_status(laptop.rt, PC, status)
+check("an entry already taken isn't taken twice", left(), [])
+status["at"] = datetime.now(timezone.utc).isoformat()
+status["items"] = [[[["side-job", 1]], {"id": "b"}], [[["side-job", 1]], {"id": "c", "batch": True}]]
+status["queue"] = [{"id": i, "source": "sheet", "item": {"sentBack": NOTES, "ackItem": item(i)}} for i in "bc"]
+here.remote_workers.save_status(laptop.rt, PC, status)
+check("a session its worker handed work to keeps an item there, but not the rest of a named batch", left(), ["c"])
+
+cfg = setup([item("a", "sheet|k")], full=True)
+dispatch(cfg)
+sends_back()
+other.session("later")
+other.work["sheet|k"] = "later"
+dispatch(cfg)
+dispatch(cfg)
+check("a later worker there on its conversation isn't handed it", (left(), other.ids()), (["a"], ["a"]))
+
+setup()
+other.session("empty-handed")
+check("a session with no item sends nothing, and stays open",
+      (sends_back("empty-handed"), len(other.agents), there.own_status(other.rt)["queue"]), (1, 1, []))
+check("nor does one the scan doesn't list", sends_back("unknown"), 1)
+if real_session_id is None:
+    del os.environ["CLAUDE_CODE_SESSION_ID"]
+else:
+    os.environ["CLAUDE_CODE_SESSION_ID"] = real_session_id
+
 print("\ncrashed sessions there")
 
 
@@ -789,8 +985,9 @@ check("they are recorded there and not here, and nothing stays in flight",
 owed = there.launching.load_wake_notes_owed(other.rt)
 with open(owed["c1"]["note_file"], encoding="utf-8") as f:
     note = f.read()
-check("each is owed its wake note, which says where it runs",
-      (sorted(owed), f"does not run on {os.environ['COMPUTERNAME']}" in note), (["c1", "c2"], True))
+check("each is owed its wake note, which says where it runs, and nothing of a worker's rules there",
+      (sorted(owed), f"does not run on {os.environ['COMPUTERNAME']}" in note, "send-back.md" in note),
+      (["c1", "c2"], True, False))
 crash("c1")
 dispatch(cfg)
 check("one resumed already isn't asked for again, though an overlapping listing put it back", len(resumed), 2)

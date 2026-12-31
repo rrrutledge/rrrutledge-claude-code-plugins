@@ -495,6 +495,12 @@ def test_a_full_python_path_passes_when_it_is_the_python_here(tmp_path, monkeypa
     assert not ssh_hosts.is_remote_command_ok('C:/here/python.exe - --count 3', ('box',))
 
 
+def test_a_file_fed_to_py_3_is_judged_as_that_file(monkeypatch):
+    from safe_compounds import ssh_hosts
+    monkeypatch.setattr(ssh_hosts, '_fed_files', {'C:/w/job.py'})
+    assert ssh_hosts._as_local_calls('py -3 -I -') == ['py -3 -I C:/w/job.py']
+
+
 @pytest.mark.parametrize('command, files', [
     ('cat a.py | ssh box "python -"', {'a.py'}),
     ('cat a.py | ssh box "python -"; cat b.py | ssh box "python -"', {'a.py', 'b.py'}),

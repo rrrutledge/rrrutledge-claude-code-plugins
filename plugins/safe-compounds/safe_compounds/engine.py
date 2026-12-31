@@ -66,6 +66,12 @@ Role fields, on an option, positional or subcommand entry:
     changes_config     marks a use that writes config (see sets_config)
     default            on a positional, the value its role judges when the
                        call leaves it out (`git init` makes its repo in `.`)
+    when_option        option names: the role applies only when the call
+                       carries one, a value read as options included
+    unless_option      option names: the role is lifted when the call carries
+                       one after the subcommand, as written (a global `-p`
+                       is another option, and a value read as options never
+                       lifts a role)
     forms              a list of these field groups, each applied on its own
 
 The roles:
@@ -405,6 +411,11 @@ def _setting_ok(spec, key, value, call):
 def _judge_form(spec, form, value, call, pending, kind):
     """Apply one form's role to `value`; raise _Stop when it refuses."""
     if not _applies(form, value):
+        return
+    needed = form.get('when_option')
+    if needed and not any(use.name in needed for use, _ in call.uses + call.shadow_uses):
+        return
+    if any(use.name in form.get('unless_option', ()) and owner is not spec for use, owner in call.uses):
         return
     why = form.get('why', '')
     if value is not None:
