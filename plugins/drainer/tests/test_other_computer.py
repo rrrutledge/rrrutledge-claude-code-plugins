@@ -1048,8 +1048,8 @@ check("an answer is found among other output, and a cut-off one is none",
 
 print("\nask: a connection turned away before the login is made again; no other failure is, since it may have run")
 clock = [0.0]
-computers.time = types.SimpleNamespace(monotonic=lambda: clock[0],
-                                       sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+computers.other_computer.time = types.SimpleNamespace(monotonic=lambda: clock[0],
+                                                      sleep=lambda s: clock.__setitem__(0, clock[0] + s))
 turned_away = types.SimpleNamespace(stdout="", stderr="kex_exchange_identification: read: Unknown error")
 answered = types.SimpleNamespace(stdout=computers.ANSWER_MARK + '{"result": "launched"}', stderr="")
 
@@ -1061,7 +1061,7 @@ def connections(*results, timeout=30):
     def run(args, timeout, **kw):
         timeouts.append(timeout)
         return results[min(len(timeouts), len(results)) - 1]
-    computers.run_subprocess_bounded = run
+    computers.other_computer.run_subprocess_bounded = run
     with contextlib.redirect_stdout(io.StringIO()):
         return real_ask({"host": "h", "python": "p", "repo": "R"}, ["--open"], timeout=timeout), timeouts
 

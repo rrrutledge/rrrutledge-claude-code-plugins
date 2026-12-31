@@ -124,83 +124,15 @@ class ListingSkipped(ProviderError):
         super().__init__(message, kind="skipped")
 
 
-# Bounded subprocess calls - the shared fix for a whole class of hangs discovered live on 2026-09-24.
-#
-# `subprocess.run(..., timeout=X, capture_output=True)` on Windows has a hang buried in its own stdlib
-# implementation: when the timeout fires, `subprocess.run` kills the process and then calls
-# `communicate()` a SECOND time with NO timeout at all, to drain whatever output is left, before
-# re-raising TimeoutExpired. If the killed child doesn't release its stdout/stderr pipes promptly, that
-# second call blocks forever - and every caller in this codebase that passes `timeout=` to
-# `subprocess.run` is exposed to it, not just node helpers. It first surfaced as a wedged node/ImapFlow
-# child in the gmail adapter (pipes stayed open 45+ minutes after being killed); the same signature
-# (MainThread blocked in `communicate -> _communicate -> join` against an alive-but-idle, 0%-CPU child)
-# then recurred independently ~20 minutes later in the poller's headless `claude -p` triage call - a
-# completely different code path, confirming this is a property of the pattern, not of node.exe.
 # A hung child stalls the feed cycle or dispatch pass that called it. The keeper kills a feed cycle at
 # `feed_timeout`, but a dispatch pass has no such kill, so bounding each child is what keeps dispatch
-# moving.
-#
-# `run_subprocess_bounded` is used everywhere in this codebase a subprocess call needs a
-# timeout: it runs the child via `Popen` directly instead of `subprocess.run(timeout=...)`, so the
-# post-kill drain gets its own short, separately-bounded timeout. Total wall-clock time is always capped
-# at `timeout + drain_timeout`, no matter what the child does after being killed.
+# moving. session-mgr's bounded_process.py, loaded below, does the bounding.
 NODE_TIMEOUT_SECONDS = 90
 
 # For any call that may have to renew a sign-in through the browser: room for browser-chauffeur's connect to
 # recover and the page to load after it. slack.js can need that on any call, since a device-bound Slack
 # cookie expires about every 30 minutes, so `run_node` gives it this bound by default.
 BROWSER_SIGN_IN_TIMEOUT_SECONDS = 200
-
-# How long to wait, after killing a timed-out child, for its stdout/stderr pipes to actually drain.
-# Deliberately separate from the caller's own timeout and deliberately short: it bounds the worst case at
-# that timeout + this, no matter how long the killed child takes to release its pipes.
-DRAIN_TIMEOUT_SECONDS = 10
-
-
-def run_subprocess_bounded(args, timeout, drain_timeout=DRAIN_TIMEOUT_SECONDS, check=False, **kw):
-    """Run `args` bounded end-to-end at `timeout + drain_timeout`, no matter what the child does.
-
-    Deliberately does NOT use `subprocess.run(..., timeout=...)` - see the module comment above for why
-    that hangs unboundedly on Windows once a killed child fails to release its stdout/stderr pipes
-    promptly. Popen here gives the post-kill drain its own short, separately-bounded timeout instead.
-
-    Kills the whole process tree (`taskkill /F /T`), not just the immediate child, in case the child (or
-    a library it uses) spawns its own child process - a lone `proc.kill()` would only terminate the
-    immediate process and could leave a grandchild alive, still holding the pipe open and reproducing the
-    same hang one level down.
-
-    `input=` (stdin text) is supported like `subprocess.run`. `check=True` raises
-    `subprocess.CalledProcessError` on a nonzero exit, mirroring `subprocess.run(check=True)`, so an
-    existing caller that relies on that contract (e.g. drainer_config._git) can drop in unchanged.
-
-    Never raises `subprocess.TimeoutExpired` itself (a real timeout instead comes back as an ordinary
-    failed CompletedProcess, same as `run_node`'s existing contract) - a caller that needs to tell a
-    timeout apart from any other nonzero exit reads the `timed_out` attribute this stamps onto the
-    returned CompletedProcess (absent, i.e. falsy via getattr, on the non-timeout path).
-    """
-    input_data = kw.pop("input", None)
-    stdin = subprocess.PIPE if input_data is not None else kw.pop("stdin", None)
-    proc = subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, encoding="utf-8", errors="replace", **kw)
-    try:
-        stdout, stderr = proc.communicate(input=input_data, timeout=timeout)
-        result = subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                        capture_output=True, creationflags=NO_WINDOW)
-        try:
-            stdout, stderr = proc.communicate(timeout=drain_timeout)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout, stderr = "", ""
-        result = subprocess.CompletedProcess(
-            args, 1, stdout=stdout or "",
-            stderr=((stderr or "") + f"\ntimed out after {timeout}s: "
-                    f"{' '.join(str(a) for a in args)}")[:500])
-        result.timed_out = True
-    if check and result.returncode != 0:
-        raise subprocess.CalledProcessError(result.returncode, args, result.stdout, result.stderr)
-    return result
 
 
 def write_json_atomic(path, data):
@@ -238,8 +170,8 @@ def run_node(args, **kw):
     """Every adapter's IMAP/REST/API call goes through here, so a single stalled node helper (a hung socket
     read, an IMAP server that accepts the connection but never answers) would otherwise be able to block a
     run_node call - and with it the whole poller cycle, since every provider enumerates sequentially in one
-    process. See `run_subprocess_bounded` above for the bound this relies on. Bounded at `timeout`
-    (the caller's, else the default chosen below) + DRAIN_TIMEOUT_SECONDS: the call fails after that,
+    process. Bounded by session-mgr's bounded_process.py at `timeout`
+    (the caller's, else the default chosen below) + its short drain limit: the call fails after that,
     the adapter's own `res.returncode != 0` check raises ProviderError like any other node-helper failure,
     per-provider isolation keeps the rest of the cycle draining, and the next cycle just retries.
     """
@@ -468,6 +400,7 @@ def _load_session_mgr(name, skill="resume-sessions"):
 
 
 bg_session = _load_session_mgr("bg_session")
+run_subprocess_bounded = _load_session_mgr("bounded_process").run_subprocess_bounded
 spawn_bg = bg_session.spawn_bg
 ensure_session = bg_session.ensure_session
 if "scratch_only" not in inspect.signature(ensure_session).parameters:

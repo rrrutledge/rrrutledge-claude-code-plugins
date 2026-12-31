@@ -26,9 +26,8 @@ DEFAULT_MAIN_WORKTREE = os.path.join(
 def _git(args, timeout=60):
     """Run one git command, raising on a nonzero exit (so the caller's try/except can fall back).
     Bounded via run_subprocess_bounded (not a bare subprocess.run timeout) so a git process that hangs
-    past its timeout and then doesn't tear down promptly can't freeze the poller the way a wedged node
-    helper once did - see provider_base's module comment for the full story. creationflags keeps it
-    window-less under the pythonw poller."""
+    past its timeout and then doesn't tear down promptly can't freeze the poller - session-mgr's
+    bounded_process.py says why. creationflags keeps it window-less under the pythonw poller."""
     return run_subprocess_bounded(
         ["git", *args], timeout=timeout, check=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
