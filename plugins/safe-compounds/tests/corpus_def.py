@@ -3635,6 +3635,12 @@ CASES = [
     {"id": "ssh_under_timeout_unread_option", "tool": "Bash", "command": 'timeout --unknown 20 ssh host.example uname', "expect": "PROMPT"},
     {"id": "ssh_under_timeout_after_another_call", "tool": "Bash", "command": 'ls; timeout 20 ssh host.example hostname', "expect": "BLOCK"},
     {"id": "ssh_keygen_under_timeout", "tool": "Bash", "command": 'timeout 20 ssh-keygen -t ed25519 -N "" -f .tmp/new_key', "expect": "ALLOW"},
+    {"id": "ssh_under_time", "tool": "Bash", "command": 'time ssh -o ConnectTimeout=10 host.example hostname', "expect": "ALLOW"},
+    {"id": "ssh_under_time_p_and_timeout", "tool": "Bash", "command": 'time -p timeout 20 ssh host.example uptime', "expect": "ALLOW"},
+    {"id": "ssh_under_time_fed_by_pipe", "tool": "Bash", "command": 'cat notes.txt | time ssh host.example uname', "expect": "PROMPT"},
+    {"id": "ssh_under_time_other_command", "tool": "Bash", "command": 'time ssh host.example cat notes.txt', "expect": "PROMPT"},
+    {"id": "ssh_under_time_writing_a_file", "tool": "Bash", "command": 'time -o out.txt ssh host.example hostname', "expect": "PROMPT"},
+    {"id": "ssh_keygen_under_time", "tool": "Bash", "command": 'time ssh-keygen -t ed25519 -N "" -f .tmp/new_key', "expect": "ALLOW"},
 ]
 
 HAND_WRITTEN = list(CASES)
