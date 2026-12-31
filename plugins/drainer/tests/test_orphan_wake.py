@@ -66,6 +66,21 @@ try:
                  "woken_at": (now - timedelta(hours=1)).isoformat(), "notes": 0}
     owed["junk"] = "x"
     poller.write_json_atomic(os.path.join(tmp, poller.launching.WAKE_NOTES_OWED_FILE), owed)
+    owed_file = os.path.join(tmp, poller.launching.WAKE_NOTES_OWED_FILE)
+    with open(owed_file, encoding="utf-8") as f:
+        before = f.read()
+    awaiting = poller.launching.sessions_awaiting_wake_note
+    check("awaiting: the unexpired entries whose note hasn't landed, listed or not", awaiting(tmp, agents, now),
+          {"a", "c"})
+    check("and the same with no scan", awaiting(tmp, None, now), {"a", "c"})
+    check("none once they are all past the limit", awaiting(tmp, agents, now + poller.launching.WAKE_NOTE_TTL * 2),
+          set())
+    notes_seen["guid-resumed"] = 1
+    check("a session now under a new id is checked in that transcript",
+          awaiting(tmp, [{"id": "a", "sessionId": "guid-resumed", "pid": 1}], now), {"c"})
+    with open(owed_file, encoding="utf-8") as f:
+        check("asking changes nothing", (f.read() == before, os.path.exists(expired_note)), (True, True))
+    check("no record, nothing awaiting", awaiting(os.path.join(tmp, "absent"), None, now), set())
     poller.launching.deliver_wake_notes(tmp, ".", agents, now, 1)
     check("a reachable session gets the note", sent, [("pipe-a", None)])
     check("it is sent a short pointer to the note's file",

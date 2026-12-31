@@ -548,6 +548,29 @@ def owe_wake_note(runtime_dir, short_id, it, agents, baseline, mode_note=""):
     _change_wake_notes_owed(runtime_dir, lambda owed: owed.update({short_id: entry}))
 
 
+def _wake_note_status(short_id, entry, agents, now):
+    """`(landed, expired)` for one owed entry, or None for one that isn't a complete record: whether the note shows
+    in the transcript of the session now under `short_id` (the one recorded at the wake when `agents` doesn't list
+    it), and whether WAKE_NOTE_TTL has passed."""
+    if not (isinstance(entry, dict) and {"session_id", "item", "note_file"} <= entry.keys()):
+        return None
+    agent = provider_base.live_agent(short_id, agents) if agents else None
+    guid = (agent or {}).get("sessionId") or entry["session_id"]
+    try:
+        expired = now - datetime.fromisoformat(entry["woken_at"]) >= WAKE_NOTE_TTL
+    except (KeyError, TypeError, ValueError):
+        expired = True
+    return _notes_in_transcript(guid) > entry.get("notes", 0), expired
+
+
+def sessions_awaiting_wake_note(runtime_dir, agents, now):
+    """The short ids of the woken sessions whose wake note is still on its way: owed, within WAKE_NOTE_TTL and not
+    yet in the transcript. `agents` is a `claude agents` scan or None, and `now` an aware datetime. Read-only, so
+    another process can ask."""
+    return {short_id for short_id, entry in load_wake_notes_owed(runtime_dir).items()
+            if _wake_note_status(short_id, entry, agents, now) == (False, False)}
+
+
 def deliver_wake_notes(runtime_dir, repo, agents, now, most):
     """Send the wake-note pointer to at most `most` of the woken sessions still owed their wake note that are
     reachable now, since each send is a `claude -p` call made under the dispatch lock.
@@ -559,15 +582,10 @@ def deliver_wake_notes(runtime_dir, repo, agents, now, most):
         return
     kept, retry_last, given_up, sends = {}, {}, {}, 0
     for short_id, entry in owed.items():
-        if not (isinstance(entry, dict) and {"session_id", "item", "note_file"} <= entry.keys()):
+        status = _wake_note_status(short_id, entry, agents, now)
+        if status is None:
             continue
-        agent = provider_base.live_agent(short_id, agents) if agents else None
-        guid = (agent or {}).get("sessionId") or entry["session_id"]
-        try:
-            expired = now - datetime.fromisoformat(entry["woken_at"]) >= WAKE_NOTE_TTL
-        except (KeyError, TypeError, ValueError):
-            expired = True
-        landed = _notes_in_transcript(guid) > entry.get("notes", 0)
+        landed, expired = status
         if landed:
             print(f"wake note: {entry['item']} - delivered to woken session {short_id}.")
             continue  # its file stays, since the session may not have opened it yet
