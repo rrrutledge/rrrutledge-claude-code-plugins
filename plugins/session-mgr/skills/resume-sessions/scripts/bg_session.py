@@ -1115,10 +1115,14 @@ def end_waits_on(session_guid, short_ids):
                   lambda waits: [e for e in waits if e["on"].split("-", 1)[0] not in short_ids])
 
 
-def record_wait(session_guid, awaited, title):
+def record_wait(session_guid, awaited, title, elsewhere=False):
     """Record that `session_guid` arranged to be resumed by the session `awaited` (full guid or short id),
-    known to people as `title`. It counts once the session pauses."""
+    known to people as `title`. It counts once the session pauses. `elsewhere` marks a session on another
+    computer: `awaited` is then the stand-in id schedule-resume.py makes for it, which the resume command names
+    with --answers."""
     entry = {"on": awaited, "title": title or "", "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if elsewhere:
+        entry["elsewhere"] = True
     _update_waits(session_guid, lambda waits: [e for e in waits if e["on"] != awaited] + [entry])
 
 
@@ -1179,6 +1183,18 @@ def paused_sessions(agents):
 # How long a launch holds its work as "starting": a session that new may not be listed or reachable
 # yet, so it can't take a note, and a second launch on its work would be a duplicate.
 WORK_STARTING = datetime.timedelta(minutes=5)
+
+
+def just_continued(session_guid):
+    """Whether `session_guid` goes on under a new id that started within WORK_STARTING, whatever resumed it. Another
+    resume then would start a second copy beside the one running."""
+    latest = latest_session(session_guid)
+    _, job = find_job(latest.split("-", 1)[0], latest)
+    started = _iso_at(job or {}, "createdAt")
+    return (latest != session_guid and bool(started)
+            and datetime.datetime.now(datetime.timezone.utc) - started < WORK_STARTING)
+
+
 # Which holder wins when several launches on one key hold it, best first; on a tie the earlier launch
 # keeps the work, so a launch made beside a holder that couldn't take a note never takes it over.
 WORK_RANK = {"live": 0, "starting": 1, "handoff": 2, "paused": 3}
@@ -1337,7 +1353,7 @@ Do the checks below before anything else."""
 NO_ANSWER_INTRO = """# You were woken without an answer
 
 You closed paused, waiting on {titles}.
-Nothing you wait on has resumed you: each session has ended, has done nothing for {days} days, or is itself waiting on you.
+Nothing you wait on has resumed you: each session has ended, has done nothing for {days} days, is itself waiting on you, or is on another computer and hasn't answered in {days} days.
 No answer or report came with this note, so find out for yourself whether the work you waited on was done.
 Do the checks below before anything else, and read any card you or that session commented on."""
 ORPHAN_WAKE_OUTCOMES = """
