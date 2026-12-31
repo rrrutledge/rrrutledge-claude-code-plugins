@@ -10,7 +10,7 @@ The whole launch runs there because the `claude daemon` that owns background ses
 whichever launch finds none running, and passes its own desktop, rights and priority to every session.
 
 Usage:
-    python desktop_launch.py install [--cpu-list 6-11]    register the task (once per computer, and again when its definition here changes)
+    python desktop_launch.py install    register the task (once per computer, and again when its definition here changes)
     python desktop_launch.py submit -- <ensure-session.py flags>
     python desktop_launch.py submit --script <path> -- <its flags>    run that Python script in place of ensure-session.py
     python desktop_launch.py uninstall
@@ -22,9 +22,9 @@ Relative paths in the flags are read from submit's own folder. The launch runs w
 --resume-me fails, and --keep-open and handoff links have no effect. --work, --worker-of and the before-you-start
 session list cover this computer alone.
 
---cpu-list keeps every session, and all it starts, on those logical processors, which leaves the rest to whoever
-is using the computer. Give a computer with low-power cores a range of its fast ones: Windows moves programs that
-have no window onto the low-power cores, and sessions run very slowly there once those cores are full.
+On a computer with low-power cores, exempt claude, python, pythonw, bash, git and node from power throttling,
+as an administrator, with `powercfg /powerthrottling disable /path <exe>`: Windows can keep programs that have no
+window on those cores, and sessions run very slowly there once the cores are full.
 
 The task's action names this file, so install from a path that survives plugin updates: the marketplace
 checkout under ~/.claude/plugins/marketplaces/.
@@ -69,7 +69,7 @@ TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <Priority>4</Priority>
   </Settings>
-  <Actions Context="Author"><Exec><Command>{pythonw}</Command><Arguments>"{script}" run{cpu_list}</Arguments></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>{pythonw}</Command><Arguments>"{script}" run</Arguments></Exec></Actions>
 </Task>
 """
 
@@ -154,8 +154,8 @@ def submit(args, script=None):
     return answer["code"], answer["output"]
 
 
-def run(cpu_list=None):
-    """Serve one submit: run its script, on the processors in `cpu_list` when given, and answer it."""
+def run():
+    """Serve one submit: run its script and answer it."""
     with Listener(PIPES + PIPE_PREFIX + uuid.uuid4().hex, family="AF_PIPE") as listener:
         give_up = threading.Timer(MEET_WAIT, os._exit, [0])  # accept() has no timeout of its own
         give_up.start()
@@ -168,19 +168,16 @@ def run(cpu_list=None):
         except (OSError, EOFError):  # submit ended before asking for anything
             return
         try:
-            answer = _launch(request, cpu_list)
+            answer = _launch(request)
         except (OSError, ValueError) as e:  # raised before the script starts
             answer = {"code": NOTHING_LAUNCHED, "output": f"desktop_launch: could not run the script: {e}"}
         try:
             conn.send_bytes(json.dumps(answer).encode())
         except OSError:  # submit ended during the launch; the launched session keeps running
             pass
-    keep_to_processors()
 
 
-def _launch(request, cpu_list):
-    if cpu_list:
-        psutil.Process().cpu_affinity(cpu_list)  # everything the launch starts inherits it
+def _launch(request):
     res = subprocess.run([_python("python.exe"), request.get("script") or ENSURE_SESSION, *request["args"]], cwd=request["cwd"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
@@ -188,69 +185,42 @@ def _launch(request, cpu_list):
     return {"code": res.returncode, "output": res.stdout.strip()}
 
 
-def keep_to_processors():
-    """Keep every `claude daemon` and the sessions under it on this process's own processors, which are the task's.
-    A daemon started by hand runs on all the computer's processors, and so would its sessions."""
-    me = psutil.Process()
-    for daemon in _daemons():
-        try:
-            family = [daemon, *daemon.children(recursive=True)]
-        except psutil.Error:
-            continue
-        for member in family:
-            try:
-                member.cpu_affinity(me.cpu_affinity())
-            except (psutil.Error, OSError):  # it ended, or isn't ours to change
-                continue
-
-
 def installed():
     """Whether this computer has the task."""
     return not _schtasks("/query", "/tn", TASK)
 
 
-def _cpu_list(text):
-    """`6-11` as [6, 7, 8, 9, 10, 11]."""
-    first, _, last = text.partition("-")
-    cpus = list(range(int(first), int(last or first) + 1))
-    if not cpus or cpus[-1] >= os.cpu_count():
-        raise argparse.ArgumentTypeError(f"this computer's processors are 0-{os.cpu_count() - 1}")
-    return cpus
-
-
-def _task_xml(user, cpu_list):
+def _task_xml(user):
     return TASK_XML.format(user=escape(user), pythonw=escape(_python("pythonw.exe")),
-                           script=escape(os.path.abspath(__file__)),
-                           cpu_list=f" --cpu-list {cpu_list[0]}-{cpu_list[-1]}" if cpu_list else "")
+                           script=escape(os.path.abspath(__file__)))
 
 
-def install(cpu_list=None):
+def install():
     user = subprocess.run(["whoami"], capture_output=True, encoding="oem", creationflags=NO_WINDOW).stdout.strip()
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "task.xml")
         with open(path, "w", encoding="utf-16") as f:
-            f.write(_task_xml(user, cpu_list))
+            f.write(_task_xml(user))
         return _schtasks("/create", "/tn", TASK, "/xml", path, "/f")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
-    sub.add_parser("uninstall")
-    for name in ("install", "run"):
-        sub.add_parser(name).add_argument("--cpu-list", type=_cpu_list, help="logical processors sessions may use, as 6-11")
+    for name in ("install", "uninstall", "run"):
+        sub.add_parser(name)
     p = sub.add_parser("submit")
     p.add_argument("--script", help="a Python script to run in place of ensure-session.py")
     p.add_argument("args", nargs=argparse.REMAINDER)
     a = ap.parse_args(argv)
     if a.command == "run":
-        run(a.cpu_list)
+        run()
         return 0
     if a.command == "submit":
         code, output = submit(a.args[1:] if a.args[:1] == ["--"] else a.args, a.script)
         print(output)
         return code
-    error = install(a.cpu_list) if a.command == "install" else _schtasks("/delete", "/tn", TASK, "/f")
+    error = install() if a.command == "install" else _schtasks("/delete", "/tn", TASK, "/f")
     print(f"desktop_launch: {error}" if error else f"{a.command}ed the {TASK} task.")
     return 1 if error else 0
 
