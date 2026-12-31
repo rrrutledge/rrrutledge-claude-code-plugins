@@ -16,6 +16,8 @@ enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
 import fnmatch
+import importlib.machinery
+import importlib.metadata
 import importlib.util
 import itertools
 import json
@@ -1569,13 +1571,18 @@ _PROGRAMS_RUN_AS_MODULES = {
 }
 
 
+def _cwd_has_module(name):
+    """True when the working directory holds a module or folder called `name`,
+    which `python -m name` could find."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return (os.path.isdir(os.path.join(cwd, name))
+            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+
+
 def _has_module(name):
     """True when `python -m name` could find code: a module this Python has
-    installed, or a module or folder of that name in the working directory."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    return (importlib.util.find_spec(name) is not None
-            or os.path.isdir(os.path.join(cwd, name))
-            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+    installed, or one _cwd_has_module finds."""
+    return importlib.util.find_spec(name) is not None or _cwd_has_module(name)
 
 
 def _python_module(words, program):
@@ -1609,6 +1616,33 @@ def detect_program_run_as_module(command):
     return None
 
 
+def detect_package_run_as_module(command):
+    """Return `(module, distributions)` when `command` runs `python -m <module>`
+    with the hook's own `python` (_hooks_python_modules) on an installed package
+    that has no `__main__`, so the call fails as written, else None.
+
+    Left alone: a dotted name, since finding it would import its parent; a name
+    the working directory holds; a folder no installed distribution claims; and
+    a distribution with a console or GUI
+    entry point, a command that may be what the call was after.
+    packages_distributions needs Python 3.10, and before 3.12 lists only
+    distributions that record their top-level names."""
+    owners = getattr(importlib.metadata, 'packages_distributions', None)
+    for module in _hooks_python_modules(command):
+        if not owners or not module.isidentifier() or module.startswith('__') or _cwd_has_module(module):
+            continue
+        spec = importlib.util.find_spec(module)
+        if spec is None or spec.submodule_search_locations is None:
+            continue
+        if importlib.machinery.PathFinder.find_spec('__main__', list(spec.submodule_search_locations)):
+            continue
+        names = list(dict.fromkeys(filter(None, owners().get(module, ()))))
+        if names and not any(entry.group in ('console_scripts', 'gui_scripts')
+                             for name in names for entry in importlib.metadata.distribution(name).entry_points):
+            return module, names
+    return None
+
+
 def detect_icacls_second_name(command):
     """True when an `icacls` run is given two file names. It takes one name and
     then `/` switches, so the call fails as written with `Invalid parameter`.
@@ -1621,21 +1655,27 @@ def detect_icacls_second_name(command):
     return False
 
 
-def detect_missing_flake8(command):
-    """True when `command` runs `python -m flake8`, flake8 isn't there to run
-    (_has_module) and pyflakes, which the hook approves, is. The hook can only
-    speak for the `python` it runs as, so a call that may find flake8 elsewhere
-    is left alone: an interpreter under another name or a path, or a command
-    that activates an environment, sets where Python looks, installs something,
-    or runs a tool that can do either. So is a command for another computer."""
-    if on_another_computer():
-        return False
-    if re.search(r'activate|install|PATH=|PYTHONHOME=', command):
-        return False
+def _hooks_python_modules(command):
+    """The modules `command` runs as `python -m <module>` with the `python` the
+    hook itself runs as, so a module that Python can't import is missing for the
+    command too. Empty when the command may find its modules elsewhere: it is for
+    another computer, or it activates an environment, sets where Python looks,
+    installs something, or runs a tool that can do any of these. Modules run by
+    an interpreter under another name or a path are not listed."""
+    if on_another_computer() or re.search(r'activate|install|PATH=|PYTHONHOME=', command):
+        return []
     runs = list(_program_runs(command))
     if any(run.tokens[0] in ('source', '.', 'workon', 'pyenv', 'conda', 'uv', 'poetry') for run in runs):
-        return False
-    return (any(run.tokens[0] == 'python' and _python_module(list(run.tokens), 'python') == 'flake8' for run in runs)
+        return []
+    return list(filter(None, (_python_module(list(run.tokens), 'python')
+                              for run in runs if run.tokens[0] == 'python')))
+
+
+def detect_missing_flake8(command):
+    """True when `command` runs `python -m flake8` with the hook's own `python`
+    (_hooks_python_modules), flake8 isn't there to run (_has_module) and
+    pyflakes, which the hook approves, is."""
+    return ('flake8' in _hooks_python_modules(command)
             and not _has_module('flake8') and _has_module('pyflakes'))
 
 
@@ -2260,6 +2300,14 @@ def enforce_bash(command, written=None):
                 f'      npm --prefix {cd_target} test\n\n'
                 '  • For file operations: Use paths relative to the current directory.\n\n'
                 'The Bash tool\'s working directory is already set correctly. Just run commands directly.')
+
+    # This check reads the working directory, so it runs after the `cd` blocks.
+    package = detect_package_run_as_module(command)
+    if package:
+        module, names = package
+        return (f'BLOCKED: `python -m {module}` fails: the package `{module}` has no `__main__`, so Python cannot '
+                f'run it. `python -m pip show {" ".join(names)}` gives the version and summary of each installed '
+                f'distribution that provides `{module}`; add `-f` to list the installed files.')
 
     script_exec = detect_exec_of_script(command)
     if script_exec:

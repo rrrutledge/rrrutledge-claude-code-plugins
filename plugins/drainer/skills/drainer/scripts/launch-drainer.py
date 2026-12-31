@@ -19,7 +19,6 @@ doesn't bring it. Another computer's poller passes it over SSH (computers.py), s
 one has all that poller's code expects.
 """
 import argparse
-import ctypes
 import json
 import os
 import re
@@ -143,9 +142,6 @@ def main():
     args, passthrough = ap.parse_known_args()
 
     if args.at_version:
-        # This runs every minute on a computer someone else may be using, so it and all it starts give way to
-        # them: BELOW_NORMAL_PRIORITY_CLASS, on this process (-1).
-        ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)
         # An SSH login's PATH lacks the folder claude installs to, and the poller runs claude by name.
         os.environ["PATH"] = os.path.join(HOME, ".local", "bin") + os.pathsep + os.environ.get("PATH", "")
         missing = _bring_to(args.at_version)
