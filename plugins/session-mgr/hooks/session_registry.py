@@ -1,9 +1,9 @@
 """SessionStart and SessionEnd hook: keeps each session's entry in the live-session registry.
 
-hooks.json gives the SessionStart run no `timeout`, so Claude Code's 600-second default applies. On a busy
-computer, starting Python alone can take longer than 10 seconds, and a run cancelled before it writes leaves
-the session unregistered. The run stays synchronous so a session can't end before its entry is written, which
-would leave the entry of a closed session behind.
+The SessionStart run relies on Claude Code's 600-second default time limit (hooks.json): on a busy computer,
+starting Python alone can be slow, and a run cancelled before it writes leaves the session unregistered. It
+stays synchronous so a session can't end before its entry is written, which would leave the entry of a closed
+session behind.
 """
 import json
 import os

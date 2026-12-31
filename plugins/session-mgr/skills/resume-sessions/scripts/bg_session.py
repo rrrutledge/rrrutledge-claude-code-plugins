@@ -47,9 +47,8 @@ ONE_SHOT_CACHE_FLAGS = ["--settings", '{"promptCacheTtl": "5m"}']
 # the drainer's parallel launch threads, find-orphans - so the lock has two layers. _RECORDS_LOCK makes
 # one process's threads take turns, and its outermost holder also locks a byte of RECORDS_LOCK_PATH,
 # which every other process respects. Windows drops that file lock when its holder dies, so a crash
-# leaves nothing stale. A wait past RECORDS_LOCK_WAIT goes ahead unlocked, so a stuck holder never holds
-# up a session's start; the wait sits well inside the timeout hooks.json gives session-mgr's hooks (a hold
-# lasts milliseconds).
+# leaves nothing stale. A wait past RECORDS_LOCK_WAIT goes ahead unlocked, so a stuck holder delays
+# a session's start by at most that long (a hold lasts milliseconds).
 _RECORDS_LOCK = threading.RLock()
 RECORDS_LOCK_PATH = os.path.expanduser("~/.claude/session-mgr/records.lock")
 RECORDS_LOCK_WAIT = 5
