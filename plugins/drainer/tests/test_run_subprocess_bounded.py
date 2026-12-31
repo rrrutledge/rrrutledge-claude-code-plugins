@@ -1,8 +1,5 @@
-"""Tests for provider_base.run_subprocess_bounded (and run_node, its thin wrapper): the shared fix for
-the 2026-09-24 incident where a node helper wedged badly enough that it stayed alive - and kept its
-stdout/stderr pipes open - even after being killed. `subprocess.run(..., timeout=X)` hangs unboundedly
-on Windows in exactly that situation (its own stdlib implementation calls `communicate()` a SECOND time
-with no timeout at all, to drain leftover output, after a TimeoutExpired kill). These tests simulate a
+"""Tests for run_subprocess_bounded (session-mgr's bounded_process.py, which says why it exists), as provider_base loads
+it, and for run_node, its thin wrapper. These tests simulate a
 child that never responds to `communicate()`, not even after being killed, and assert the call still
 returns within a small bounded wall-clock time instead of hanging - a hung child freezes the loop that
 called it (the feed cycle or the dispatch pass) for as long as it stays hung.

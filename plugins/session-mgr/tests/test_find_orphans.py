@@ -184,12 +184,15 @@ def test_agents_unreadable_reports_nothing():
         seed(sid)
         write_transcript(sid, [ran("claude stop " + sid[:8])])
         check("the scan has no answer", find_orphans.find_confirmed_orphans() is None)
+        started = []
         try:
+            find_orphans.resume_requests.start_delivery = lambda: started.append(1)
             find_orphans.main()
             code = 0
         except SystemExit as e:
             code = e.code
         check("and the script fails rather than printing an empty list", bool(code), code)
+        check("the script starts any delivery", started == [1], started)
         check("entry not pruned", sid in find_orphans.load_registry())
 
 

@@ -50,7 +50,7 @@ RUN = """import sys
 sys.path.insert(0, sys.argv[1])
 import desktop_launch as dl
 dl.ENSURE_SESSION, dl.PIPE_PREFIX, dl.MEET_WAIT = sys.argv[2], sys.argv[3], float(sys.argv[4])
-dl.hold_back = lambda: None
+dl.keep_to_processors = lambda: None
 dl.run()
 """
 runs = []
@@ -172,9 +172,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
 print("\nthe task")
 task = ET.fromstring(dl._task_xml("PC\\me & co", [0]).split("?>", 1)[1])
 values = {el.tag.split("}")[1]: el.text for el in task.iter()}
-check("runs in the desktop, without administrator rights, below normal, several at once",
+check("runs in the desktop, without administrator rights, at normal priority, several at once",
       [values[k] for k in ("LogonType", "RunLevel", "Priority", "MultipleInstancesPolicy")],
-      ["InteractiveToken", "LeastPrivilege", "7", "Parallel"])
+      ["InteractiveToken", "LeastPrivilege", "4", "Parallel"])
 check("carries the processors sessions may use", values["Arguments"].endswith("run --cpu-list 0-0"), True)
 try:
     dl._cpu_list(f"0-{os.cpu_count()}")
@@ -183,25 +183,25 @@ except dl.argparse.ArgumentTypeError:
     refused = True
 check("refuses processors this computer lacks", refused, True)
 
-print("\nholding sessions back")
+print("\nkeeping sessions to the task's processors")
 SLEEP = ("import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
          "print(flush=True); time.sleep(30)")
-HOLD = """import sys
+KEEP = """import sys
 sys.path.insert(0, sys.argv[1])
 import psutil, desktop_launch as dl
-me = psutil.Process()
-me.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS); me.ionice(psutil.IOPRIO_LOW); me.cpu_affinity([0])
+psutil.Process().cpu_affinity([0])
 dl._daemons = lambda: [psutil.Process(int(sys.argv[2]))]
-dl.hold_back()
+dl.keep_to_processors()
 """
 daemon = psutil.Popen([sys.executable, "-c", SLEEP], stdout=subprocess.PIPE)
 try:
     daemon.stdout.readline()  # printed once its child is running
     family = [daemon, *daemon.children(recursive=True)]
-    subprocess.run([sys.executable, "-c", HOLD, SCRIPTS, str(daemon.pid)], check=True)
-    check("a daemon started by hand and its sessions get the task's priority and processors",
-          [(p.nice(), p.ionice(), p.cpu_affinity()) for p in family],
-          [(psutil.BELOW_NORMAL_PRIORITY_CLASS, psutil.IOPRIO_LOW, [0])] * len(family))
+    family[-1].nice(psutil.IDLE_PRIORITY_CLASS)
+    priorities = [p.nice() for p in family]
+    subprocess.run([sys.executable, "-c", KEEP, SCRIPTS, str(daemon.pid)], check=True)
+    check("a daemon started by hand and its sessions get the task's processors and keep their own priority",
+          [(p.nice(), p.cpu_affinity()) for p in family], [(priority, [0]) for priority in priorities])
 finally:
     for p in family:
         p.kill()
