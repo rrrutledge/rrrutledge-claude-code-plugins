@@ -17,8 +17,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
   An item's **unread span** is every unread message apart from these matches, and the item is keyed to the newest of them.
   A prefix holds no comma.
 
-Auth is by environment variables.
-Credentials: `SLACK_BOT_TOKEN` (the Slack API token - for a personal user token, the `xoxc-` value), `SLACK_COOKIE_D` (the `d` session cookie - required for a browser `xoxc` token, which is `invalid_auth` without it, and for the `client.*` endpoints), and `SLACK_TEAM_ID` (the workspace's team id) in the environment.
+Auth is by the three environment variables in the `slack` skill's Auth section.
 
 The `slack` `slack.js` lives at `<slack-skill>/scripts/slack.js` - run it with `node`.
 
@@ -44,9 +43,9 @@ Judge the content the same way triage always does - the marker itself just has n
 ## AUTH-GLANCE
 Run `node slack.js --check`.
 If it prints "Signed in as …" you're connected.
-If it errors with `invalid_auth` / `not_authed`, the token or the `d` cookie expired or was revoked.
-For a browser-sniffed user token, re-sniff **both** from the browser (the token from `localStorage.localConfig_v2.teams[<teamId>].token`; the `d` cookie from DevTools → Application → Cookies) and re-set `SLACK_BOT_TOKEN` / `SLACK_COOKIE_D`.
-There is no refresh-token flow; never surface a raw auth error to the user.
+For an auth error, follow the `slack` skill's Auth section.
+An `xoxp`/`xoxb` app token has no browser session to read, so reissue it in the Slack app settings.
+Never surface a raw auth error to the user.
 
 ## SITUATIONAL-CHECK (do this BEFORE drafting any reply)
 The captured item is the message as it arrived; the conversation may have moved on.
