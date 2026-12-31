@@ -1167,6 +1167,12 @@ CASES = [
     {"id": "schtasks_query_lower", "tool": "Bash", "command": "schtasks /query /TN MyTask", "expect": "ALLOW"},
     {"id": "schtasks_query_capitalized", "tool": "Bash", "command": "schtasks /Query /TN MyTask", "expect": "ALLOW"},
     {"id": "schtasks_change_prompts", "tool": "Bash", "command": "schtasks /Create /TN MyTask /TR notepad.exe /SC once", "expect": "PROMPT"},
+    {"id": "schtasks_query_wildcard", "tool": "Bash", "command": "schtasks //query //tn Drainer*", "expect": "ALLOW"},
+    {"id": "schtasks_change_disable", "tool": "Bash", "command": "schtasks //change //tn MyTask //disable", "expect": "ALLOW"},
+    {"id": "schtasks_change_behind_enable_prompts", "tool": "Bash", "command": "schtasks //enable //change //tn MyTask //tr C:/tools/other.exe", "expect": "PROMPT"},
+    {"id": "schtasks_change_start_time", "tool": "Bash", "command": "schtasks /Change /TN MyTask /ST 09:00", "expect": "ALLOW"},
+    {"id": "schtasks_change_run_prompts", "tool": "Bash", "command": "schtasks //change //tn MyTask //tr C:/tools/other.exe", "expect": "PROMPT"},
+    {"id": "schtasks_change_run_dash_prompts", "tool": "Bash", "command": "schtasks.exe /Change /TN MyTask -TR notepad.exe", "expect": "PROMPT"},
     {"id": "reg_query_capitalized", "tool": "Bash", "command": "reg QUERY HKLM\\Software\\Foo", "expect": "ALLOW"},
 
     # --- wevtutil (read-only verbs allowed, write/destructive verbs prompt) --
@@ -2765,6 +2771,10 @@ CASES = [
     {"id": "inspect_main_module_prompts", "tool": "Bash", "command": "python -m inspect pip.__main__",
      "expect": "PROMPT"},
     {"id": "py_lists_pythons", "tool": "Bash", "command": "py -0p", "expect": "ALLOW"},
+    {"id": "py_3_version", "tool": "Bash", "command": "py -3 --version", "expect": "ALLOW"},
+    {"id": "py_minor_version_prompts", "tool": "Bash", "command": "py -3.15 --version", "expect": "PROMPT"},
+    {"id": "py_3_after_a_flag_prompts", "tool": "Bash", "command": "py -I -3 --version", "expect": "PROMPT"},
+    {"id": "python_3_selector_prompts", "tool": "Bash", "command": "python -3 --version", "expect": "PROMPT"},
     {"id": "py_long_list_option", "tool": "Bash", "command": "py --list-paths", "expect": "ALLOW"},
     {"id": "py_list_option_with_a_script_prompts", "tool": "Bash", "command": "py -0p missing/run.py",
      "expect": "PROMPT"},
