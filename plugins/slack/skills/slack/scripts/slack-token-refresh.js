@@ -1,12 +1,12 @@
 // Headless, deterministic self-heal for the personal `xoxc-` Slack user token slack.js authenticates
 // with (SLACK_BOT_TOKEN / SLACK_COOKIE_D). That token pair periodically rotates (most often just the `d`
 // session cookie, not the token itself - see docs/slack-token-refresh.md in personal-ai-pod for the
-// manual procedure this automates) and slack.js then fails every call with `invalid_auth` or
-// `dbsc_cookie_invalid` until someone re-derives it from a logged-in browser session. This script does that re-derivation on its own: it
+// manual procedure this automates) and slack.js then fails every call with `invalid_auth` until someone
+// re-derives it from a logged-in browser session. This script does that re-derivation on its own: it
 // connects to the persistent, already-logged-in browser (browser-chauffeur), opens Slack's own web
-// client, and reads the SAME token and cookies a human would otherwise have to sniff out of DevTools by hand.
+// client, and reads the SAME two values a human would otherwise have to sniff out of DevTools by hand.
 //
-// No AI is involved and none is needed - the extraction is a fixed, mechanical read of what Slack's
+// No AI is involved and none is needed - the extraction is a fixed, mechanical read of two values Slack's
 // own client keeps in localStorage/cookies once a human has signed in there at least once. That "at least
 // once" is the one thing this script cannot do for itself: if the persistent browser's OWN Slack session
 // has fully logged out (not just the derived xoxc/cookie pair rotating, but the actual browser session),
@@ -14,7 +14,7 @@
 // guessing or hanging.
 //
 // Driven by slack.js's own `refreshCreds()` (a plain `child_process` spawn - see its `call()`), so any
-// command that hits an auth error self-heals uniformly, not just the drainer's own enumerate. Output is
+// command that hits invalid_auth self-heals uniformly, not just the drainer's own enumerate. Output is
 // one JSON object on stdout, mirroring the roost-discord-read.js convention:
 //   { "status": "ok", "token": "xoxc-...", "cookie": "..." } - fresh creds extracted
 //   { "status": "not_logged_in" } - needs a human to sign in
@@ -52,7 +52,7 @@ function cdpPort() {
 }
 
 // Whether this browser profile is actually signed into the target Slack team, and the fresh xoxc token
-// and cookie value if so. `localConfig_v2` is Slack's OWN persisted per-team client config - it exists, and
+// + `d` cookie if so. `localConfig_v2` is Slack's OWN persisted per-team client config - it exists, and
 // carries a team's token, precisely when a human has signed into that team in this browser profile. That
 // makes it a strictly better signal than scraping the rendered UI for a login form: it is the exact
 // artifact we need to extract anyway, so "is it there" and "what do we extract" collapse into one read
@@ -68,20 +68,11 @@ async function extractCreds(tab, teamId) {
   }, teamId).catch(() => null);
   if (!token) return null;
 
-  const cookie = cookieValue(await tab.context().cookies('https://slack.com'));
-  return cookie ? { token, cookie } : null;
-}
+  const cookies = await tab.context().cookies('https://slack.com');
+  const dCookie = cookies.find(c => c.name === 'd' && c.domain.endsWith('slack.com'));
+  if (!dCookie || !dCookie.value) return null;
 
-// What goes after `d=` in the Cookie header. A browser with a device-bound session (DBSC) also holds a
-// `dbd` cookie that lives about 30 minutes and that only the browser can renew; Slack answers `d` without
-// it with `dbsc_cookie_invalid`. It rides inside this one value, so every caller that sends
-// `d=<cookie>` carries it.
-function cookieValue(cookies) {
-  const find = (name) => cookies.find(c => c.name === name && c.domain.endsWith('slack.com') && c.value);
-  const d = find('d');
-  if (!d) return null;
-  const dbd = find('dbd');
-  return dbd ? `${d.value}; dbd=${dbd.value}` : d.value;
+  return { token, cookie: dCookie.value };
 }
 
 async function run() {

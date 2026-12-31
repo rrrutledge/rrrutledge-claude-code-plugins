@@ -1,10 +1,10 @@
 // Read / mark-read a Slack workspace via the Slack Web API.
 //
-// Auth: set SLACK_BOT_TOKEN to a Slack API token, SLACK_COOKIE_D to the companion cookie value
+// Auth: set SLACK_BOT_TOKEN to a Slack API token, SLACK_COOKIE_D to the companion `d` session cookie
 // (required when the token type needs it — e.g. a browser `xoxc` token is invalid_auth without it; a
 // bot/app token that doesn't need a cookie can set it to any non-empty value), and SLACK_TEAM_ID to the
 // workspace's team id. No npm deps of its own — uses Node's built-in fetch (Node 18+) — though on
-// an auth error it shells out to the sibling `slack-token-refresh.js` to self-heal (see `call()`), and
+// invalid_auth it shells out to the sibling `slack-token-refresh.js` to self-heal (see `call()`), and
 // THAT script needs browser-chauffeur's install; steady-state calls never take that path.
 //
 // Auth glance:   node slack.js --check
@@ -137,7 +137,7 @@
 const { credential } = require('./credential-env');
 let TOKEN = credential('SLACK_BOT_TOKEN');
 let COOKIE = credential('SLACK_COOKIE_D');
-const TEAM = credential('SLACK_TEAM_ID');
+const TEAM = process.env.SLACK_TEAM_ID;
 
 const args = Object.fromEntries(
   process.argv.slice(2).map(a => {
@@ -152,29 +152,17 @@ function requireAuth() {
   }
 }
 
-// The xoxc token + `d` cookie pair rotates periodically (usually just the cookie, not the token), and on
-// a device-bound session the cookie value expires about every 30 minutes; every call then fails with one
-// of AUTH_ERRORS until a fresh pair is read. The call layer handles that itself: take a pair another call
-// or process already refreshed, else re-derive one from the persistent, already-logged-in
-// browser-chauffeur browser (the sibling `slack-token-refresh.js` - a plain, deterministic script, no AI
-// involved), and retry. This covers every command that funnels through `call()`. It can only READ a
-// session that's already authenticated there; if that browser has logged out, the error says to sign in.
-const AUTH_ERRORS = new Set(['invalid_auth', 'dbsc_cookie_invalid']);
-const SIGN_IN = 'sign in to Slack again in the persistent browser';
-let refreshFailure = null;  // why this process's refresh failed; it isn't tried again
-
-// Take the stored pair when its cookie differs from the one Slack just rejected.
-function adoptStored(rejected) {
-  const cookie = credential('SLACK_COOKIE_D');
-  if (!cookie || cookie === rejected) return false;
-  COOKIE = cookie;
-  TOKEN = credential('SLACK_BOT_TOKEN') || TOKEN;
-  return true;
-}
-
-// null once TOKEN/COOKIE hold a freshly read pair, else why they don't.
+// The xoxc token + `d` cookie pair rotates periodically (usually just the cookie, not the token) and
+// every call then fails with invalid_auth until someone re-derives a fresh pair. Rather than surfacing
+// that to every caller, ONE retry is built into the call layer itself: on invalid_auth, re-derive a fresh
+// pair from the persistent, already-logged-in browser-chauffeur browser (the sibling `slack-token-refresh.js`
+// - a plain, deterministic script, no AI involved) and retry once. This fixes every command that funnels
+// through `call()` - list-unread, show, mark, react, send, everything - not just whichever one happened
+// to trip over the rotation first. It can only ever READ a session that's already authenticated there; if
+// that browser's OWN Slack session has also logged out, there's nothing to re-derive, and the error below
+// says so plainly rather than retrying forever.
 function refreshCreds() {
-  if (!TEAM) return 'SLACK_TEAM_ID is unset';
+  if (!TEAM) return false;
   const { execFileSync } = require('child_process');
   const path = require('path');
   try {
@@ -183,15 +171,13 @@ function refreshCreds() {
       // Room for connectBrowser to recover a stalled connect and still read the page.
       { encoding: 'utf8', timeout: 150000, stdio: ['ignore', 'pipe', 'pipe'] });
     const result = JSON.parse(out.trim());
-    if (result.status !== 'ok' || !result.token || !result.cookie) return SIGN_IN;
+    if (result.status !== 'ok' || !result.token || !result.cookie) return false;
     TOKEN = result.token;
     COOKIE = result.cookie;
     persistToRegistry({ SLACK_BOT_TOKEN: TOKEN, SLACK_COOKIE_D: COOKIE });
-    return null;
-  } catch (e) {
-    // Only the script's own `ERROR:` line goes in the message, since its stdout carries the pair.
-    const line = String(e.stderr || '').split('\n').find(l => l.startsWith('ERROR:'));
-    return `the refresh script failed${line ? `: ${line.slice(7, 200).trim()}` : ''}`;
+    return true;
+  } catch {
+    return false;  // a crashed/timed-out refresh attempt is still just a failed one
   }
 }
 
@@ -213,8 +199,7 @@ function persistToRegistry(values) {
 
 // One Slack Web API call. The token goes in the Authorization header; the companion `d` cookie rides
 // along in the Cookie header (most api/ paths and all client.* paths reject a browser xoxc token alone).
-async function call(method, params = {}, tried = {}) {
-  const sent = COOKIE;
+async function call(method, params = {}, _isRetry = false) {
   const body = new URLSearchParams(params).toString();
   const res = await fetch(`https://slack.com/api/${method}`, {
     method: 'POST',
@@ -227,19 +212,13 @@ async function call(method, params = {}, tried = {}) {
   });
   const json = await res.json();
   if (!json.ok) {
-    if (AUTH_ERRORS.has(json.error)) {
-      if (!tried.refreshed) {
-        if (!tried.adopted && (COOKIE !== sent || adoptStored(sent))) {
-          return call(method, params, { adopted: true });
-        }
-        refreshFailure = refreshFailure || refreshCreds();
-        if (!refreshFailure) return call(method, params, { adopted: true, refreshed: true });
-      }
-      if (tried.refreshed) refreshFailure = SIGN_IN;  // a fresh pair was rejected too: stop refreshing
+    if (json.error === 'invalid_auth' && !_isRetry) {
+      if (refreshCreds()) return call(method, params, true);
       // The exact wording here is a load-bearing signal - the drainer's slack-adapter.py greps for
       // "auto-refresh did not fix it" to tell "already tried and failed, escalate to Russell now" apart
       // from an ordinary transient auth blip. Keep this string and that match in sync if either changes.
-      throw new Error(`${method} failed: ${json.error} - auto-refresh did not fix it (${refreshFailure || SIGN_IN})`);
+      throw new Error(`${method} failed: invalid_auth - auto-refresh did not fix it (check the `
+        + `persistent browser's own Slack sign-in, or SLACK_TEAM_ID if unset)`);
     }
     throw new Error(`${method} failed: ${json.error || 'unknown'}`);
   }
