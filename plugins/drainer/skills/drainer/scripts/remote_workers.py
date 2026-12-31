@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 import capacity  # noqa: E402  (how many workers a computer has room for)
 import computers  # noqa: E402  (asking another computer to run run-poller.py, and what each last answered)
 import launch_holds  # noqa: E402  (what each launch still running holds)
+import pending  # noqa: E402  (where an item sent back waits again)
 import sessions  # noqa: E402  (the seen records)
 from provider_base import HANDED, load_ack_ledger, named_account, write_json_atomic  # noqa: E402
 
@@ -54,18 +55,36 @@ def item_files(runtime_dir, iid):
 
 
 def save_status(runtime_dir, name, status):
-    """Keep a computer's status, and put the digest entries its workers queued there on this computer's queue.
-    The next status request names those, and they are removed there. False when there is no status."""
+    """Keep a computer's status, put the digest entries its workers queued there on this computer's queue, and take
+    back the items they sent back. The next status request names those entries, and they are removed there. An item
+    sent back waits for a later status while its session is still open, or while its launch is unsettled here, which
+    would record it seen. False when there is no status."""
     if not status:
         return False
     record = computers.load_all(runtime_dir).get(name, {})
     if status["at"] <= (record.get("status") or {}).get("at", ""):
         return True  # a slow launch's answer, older than the status a later pass read
+    now = datetime.now(timezone.utc)
     known = set(record.get("taken") or [])
-    taken = [entry["id"] for entry in status["queue"]
-             if entry["id"] in known or _queue_here(runtime_dir, entry, status["runtime_dir"])]
-    computers.save(runtime_dir, name, asked=datetime.now(timezone.utc).isoformat(), status=status, taken=taken)
+    # A session a named batch handed one item to carries that item alone, so only the batch's own worker holds the rest.
+    busy = {rec["id"] for hits, rec in status["items"]
+            if not rec.get("batch") or any(not depth for _, depth in hits)} | launch_holds.Holds(runtime_dir, now).items
+
+    def take(entry):
+        if "sentBack" in entry["item"]:
+            return entry["id"] not in busy and _take_back(runtime_dir, entry)
+        return _queue_here(runtime_dir, entry, status["runtime_dir"])
+
+    taken = [entry["id"] for entry in status["queue"] if entry["id"] in known or take(entry)]
+    computers.save(runtime_dir, name, asked=now.isoformat(), status=status, taken=taken)
     return True
+
+
+def _take_back(runtime_dir, entry):
+    """Put an item another computer's worker sent back (send-back.py) on the pending list again, with the worker's
+    notes as `_sentBack`. True once it is there."""
+    pending.put(runtime_dir, {**entry["item"]["ackItem"], "_sentBack": entry["item"]["sentBack"]})
+    return not getattr(sessions.seen_state("requeue", runtime_dir, entry["source"], entry["id"]), "returncode", 0)
 
 
 def _queue_here(runtime_dir, entry, their_dir):
@@ -142,10 +161,14 @@ def openings_there(record):
 
 def save_request(runtime_dir, items, model, keys, mode_note, **spawn):
     """Save the request for a worker on `items` (the lead first), or for the resume of one crashed session, so it can
-    be sent again, and return it. `keys` are their conversations, whose acknowledgements go along. `mode_note` and
-    `spawn` go to spawn_worker there; a resume's wake note takes the first and the `peers` of the second."""
+    be sent again, and return it. `keys` are their conversations, whose acknowledgements go along. A worker is pointed
+    to engine/send-back.md. `mode_note` and `spawn` go to spawn_worker there; a resume's wake note takes the first and
+    the `peers` of the second."""
     ledger = load_ack_ledger(runtime_dir)
     away_note = f"This session does not run on {os.environ['COMPUTERNAME']}, where most of Russell's sessions do.\n"
+    if "_home" not in items[0]:
+        away_note += ("Russell is never at this computer, so work that needs him at it goes back. Read `send-back.md`, "
+                      "beside worker-core.md, before you start: where the two differ, it wins.\n")
     # `account` only when it is registered here: an item can name one nobody registered, and that runs as general.
     request = {"launch": uuid.uuid4().hex, "runtime_dir": runtime_dir, "items": items, "model": model,
                "account": named_account(items[0]),

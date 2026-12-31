@@ -1599,8 +1599,8 @@ def detect_program_run_as_module(command):
     program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
     (_has_module), else None. The call then fails as written, with any
     arguments, ones xargs adds included. The `py` launcher's version word
-    (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
-    it. A command for another computer gives None, since this computer's
+    (`py -3`) is dropped first, whichever version it names, since
+    `classify_interpreter_call` reads only `-3`. A command for another computer gives None, since this computer's
     modules say nothing about what is installed there."""
     if on_another_computer():
         return None
