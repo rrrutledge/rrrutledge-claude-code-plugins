@@ -101,6 +101,16 @@ def test_ancestor_walk_returns_none_without_claude_exe():
         psutil.Process = orig_process
 
 
+def test_session_start_has_no_time_limit():
+    print("test: hooks.json runs the registry hook at SessionStart synchronously, with no timeout of its own")
+    with open(os.path.join(PLUGIN_ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
+        groups = json.load(f)["hooks"]["SessionStart"]
+    hooks = [h for g in groups for h in g["hooks"] if "session_registry.py" in h["command"]]
+    check("wired once", len(hooks) == 1, f"got {hooks}")
+    check("no timeout", all("timeout" not in h for h in hooks), f"got {hooks}")
+    check("not async", not any(h.get("async") for h in hooks), f"got {hooks}")
+
+
 def test_session_start_records_pid_key():
     print("test: SessionStart writes a 'pid' key alongside cwd/started_at")
     session_id = f"test-session-registry-{uuid.uuid4()}"
@@ -191,6 +201,7 @@ def test_deliberate_close_of_real_tab_is_removed():
 if __name__ == "__main__":
     test_ancestor_walk_finds_claude_exe()
     test_ancestor_walk_returns_none_without_claude_exe()
+    test_session_start_has_no_time_limit()
     test_session_start_records_pid_key()
     test_session_start_records_host_pid()
     test_abrupt_close_of_real_tab_is_kept()

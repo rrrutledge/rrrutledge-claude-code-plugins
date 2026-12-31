@@ -1,6 +1,6 @@
 ---
 name: modes
-description: "Session modes. Use on \"phone mode on/off\", \"I'm on my phone\", \"I'm back\", when waiting on Russell while a mode is on, or at a drainer browser gate."
+description: "Session modes. Use on \"remote mode on/off\", \"phone mode\", \"I'm on my phone\", \"I'm back\", when waiting on Russell while a mode is on, or at a drainer browser gate."
 ---
 
 # Session modes
@@ -15,10 +15,11 @@ Below, `modes.py` stands for `python "${CLAUDE_PLUGIN_ROOT}/skills/modes/scripts
 
 Run the command that matches what Russell says.
 
-- **"Phone mode on" or "I'm on my phone":** run `modes.py on phone` with a 600000 ms timeout, then tell Russell what it printed.
+- **"Remote mode on", "phone mode on", or "I'm on my phone":** run `modes.py on remote` with a 600000 ms timeout, then tell Russell what it printed.
   When this session is itself waiting on a step the mode parks, park it next.
-- **"Phone mode off" or "I'm back at my computer":** run `modes.py off phone` and tell him.
-  A card parked for phone mode alone comes up within the hour it was given.
+- **"Remote mode off", "phone mode off", or "I'm back at my computer":** run `modes.py off remote` and tell him.
+  "I'm back at my computer" on a computer your instructions say he is never at means another one, so leave the mode as it is and say so.
+  A card parked for remote mode alone comes up within the hour it was given.
 
 A mode on the clock starts and ends by itself.
 
@@ -38,11 +39,10 @@ What every mode that is on lets through goes ahead as usual, and anything else i
 ## Park the work
 
 A mode being on is Russell's say-so to park and close, so run these steps without asking him.
-A drainer worker whose work belongs on another computer, by worker-core's "On the wrong computer", follows that section in place of these steps.
 
 1. **Check the modes** with `modes.py status`, which names the definition file of each mode that is on.
    When every mode is off, handle the step as usual.
-2. **Write the card text** to a `.tmp/` file: what the work is and its source link, the parked step and where he does it (a URL, an app, a window), how far it got, and the next step with everything that waits on it, an item CLEAR the parked step blocks included.
+2. **Write the card text** to a `.tmp/` file: what the work is and its source link, the parked step and where it happens (a URL, an app, a window), how far it got, and the next step with everything that waits on it, an item CLEAR the parked step blocks included.
    Add what the session that finishes the card needs from this one: a resume instruction this session was handed, copied whole with absolute paths, and a `Recurs:` card's current Start, which its next occurrence counts from.
    Copy each file that session needs into the main checkout's `.tmp/`, which outlives this session's worktree, and name it in the text.
 3. **Put it on the card.**

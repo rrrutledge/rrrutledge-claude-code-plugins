@@ -12,8 +12,9 @@ item again in its source and writes it back, so a lost entry costs one cycle, ne
 
 An entry is the item dict exactly as the poller holds it (its `_id`, `_source`, `_bucket`, `_screen` and
 the other `_` fields included), plus three fields this module keeps from cycle to cycle: `_pendingSince`, the
-time it first entered the list; `_sentBack`, on an item sent back from another computer; and `_verdicts`, the
-answer to each question asked of it (opening.py), kept while the item's listing is unchanged.
+time it first entered the list; `_sentBack`, on an item sent back from another computer; and
+`_modeVerdicts`, whether it suits each session mode that judged it (opening.py), kept while the item's
+listing is unchanged.
 """
 import hashlib
 import json
@@ -72,37 +73,38 @@ def same_listing(item, entry):
     return _stored_form(listing(item)) == listing(entry)
 
 
-def verdicts(runtime_dir, item):
-    """The verdicts stored for `item`, `{question name: verdict}`; empty once its listing has changed."""
+def mode_verdicts(runtime_dir, item):
+    """The mode verdicts stored for `item`, `{mode name: verdict}`; empty once its listing has changed."""
     entry = get(runtime_dir, item["_source"], item["_id"])
-    return entry.get("_verdicts") or {} if entry and same_listing(item, entry) else {}
+    return entry.get("_modeVerdicts") or {} if entry and same_listing(item, entry) else {}
 
 
 def put(runtime_dir, item):
-    """Store or refresh one item's entry. Keeps an earlier entry's `_pendingSince` and `_sentBack`, and its
-    `_verdicts` while the listing is unchanged, over any the item brings. Skips the write when nothing changed,
-    so a feed cycle re-finding a held item costs a read, not a write."""
+    """Store or refresh one item's entry. Keeps an earlier entry's `_pendingSince`, and its `_modeVerdicts` while
+    the listing is unchanged, over any the item brings. Skips the write when nothing changed, so a feed cycle
+    re-finding a held item costs a read, not a write. An entry sent back from another computer stays as its first
+    worker got it, whatever its source lists now: that work is already begun, and the next worker checks the source."""
     path = _path(runtime_dir, item["_source"], item["_id"])
     old = _read(path)
+    if old and "_sentBack" in old:
+        return False
     entry = _stored_form(item)
     entry["_pendingSince"] = (old or {}).get("_pendingSince") or datetime.now(timezone.utc).isoformat()
-    if old and "_sentBack" in old:
-        entry["_sentBack"] = old["_sentBack"]
-    if kept := verdicts(runtime_dir, item):
-        entry["_verdicts"] = kept
+    if verdicts := mode_verdicts(runtime_dir, item):
+        entry["_modeVerdicts"] = verdicts
     if old == entry:
         return False
     _write(path, entry)
     return True
 
 
-def put_verdict(runtime_dir, item, question, verdict):
-    """Store the item's verdict on the question named `question`. Does nothing when the entry has gone, or now
-    holds a listing other than the one judged."""
+def put_mode_verdict(runtime_dir, item, mode, verdict):
+    """Store one mode's verdict on the item's entry. Does nothing when the entry has gone, or now holds a
+    listing other than the one judged."""
     path = _path(runtime_dir, item["_source"], item["_id"])
     entry = _read(path)
     if entry and same_listing(item, entry):
-        entry.setdefault("_verdicts", {})[question] = verdict
+        entry.setdefault("_modeVerdicts", {})[mode] = verdict
         _write(path, entry)
 
 

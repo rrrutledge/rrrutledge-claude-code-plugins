@@ -18,7 +18,7 @@ Read the shared brain → situational-check → DO the action → contact the pe
 The question at every step is: is there something for *us* to do?
 Work-for-us lives in exactly two places: an **incoming triage source** (an unread email, an unread Slack/Teams message, a card not yet promoted to a worker session) or an **open worker session**.
 Apart from work a mode parked (`/session-mgr:modes`), a Trello card's only three jobs are tracking that a *third party* owes the next move ("Waiting on someone else", step 6), backing up a paused session's resume ("Blocked on another in-flight session's work", step 6), and holding a source's incoming items back purely for lack of open-session capacity (job-search outreach cards).
-The session stays open until your part and Russell's part are both actually finished or the work has gone elsewhere to be carried on: parked by a mode (`/session-mgr:modes` decides whether the session stays open), or sent back ("On the wrong computer" below).
+The session stays open until your part and Russell's part are both actually finished (after a mode parks its work, `/session-mgr:modes` decides whether it stays open).
 
 ## Sending
 This section is the drainer's one statement of when anything goes out; every other drainer file points here.
@@ -81,7 +81,6 @@ That changes the right action.
 Before nudging anyone to make something happen, find out on your own whether it already happened: check each thing the item is waiting on against the system that records it, searching every system "Search around before concluding" names.
 A dated note on the item saying something is still pending is the claim to check, not the answer.
 When a check can't be run - the page URL is unknown, a sign-in has expired - name what's unchecked and what blocked it, and ask Russell for that instead of drafting a nudge on the old note.
-On another computer, "On the wrong computer" decides whether the work goes back instead.
 Only a check showing it really hasn't happened leads to a ping, addressed to whoever owns the next step.
 
 **A ping about a job role also checks the posting is still open.**
@@ -109,7 +108,8 @@ Every one of these systems is searched:
   Pass one `--term` per person, company, and platform name and per item identifier, the sender's brand, the sender's email address, and the person it's addressed to included; leave out Russell's own name and the mail and chat platforms, which every session carries.
   Give a name in its shortest distinctive form too (a first name, a brand's leading word), since notes written in a session use the short form.
   Read each hit's snippets and comments, and open the card or the session's transcript for the full record.
-  A source the output marks failed or timed out is unchecked beyond the results it shows: search it directly, or report it as unchecked.
+  A hit on another computer names the SSH host and the transcript's path there: write a script that prints the part you need, and run it there with `cat .tmp/<name>.py | ssh -o BatchMode=yes <host> "<python> -"`, `<python>` being that computer's `python` in the config's `computers:` block.
+  A source the output marks failed, timed out, or not searched is unchecked beyond the results it shows: search it directly, or report it as unchecked.
 
 Ask the user only when no readable system holds the answer, and work out which system would hold the record before a turn ends on that question.
 A worker that finds nothing reports where it looked and the searches it ran ("not found in Gmail, Outlook, Slack, meeting transcripts, the boards, the provider records, or recent sessions").
@@ -228,25 +228,6 @@ Every item you resolve without surfacing it to Russell closes this way, at once,
 If any browser-chauffeur work this session drives, at any step, hits a gate only Russell can clear (login, CAPTCHA, MFA-to-phone, an in-page action needing a human), follow **`engine/browser-gate.md`** instead of browser-chauffeur's live `AskUserQuestion` step or a wait on a subagent's `HELP_NEEDED`: a drainer worker runs unattended, so nobody would answer.
 A page staged for his final press that expires before he reaches it, and an item whose record carries a `Timer site:` line, follow that file's **A site that times out**.
 
-## On the wrong computer
-Your seed says when this session runs on another computer than most of Russell's do.
-**There, send the work back once something this computer lacks would change what you do or tell Russell**: a mailbox, credential, sign-in, file, or program the work needs.
-**Send it back too when its next step is Russell's and he would have to come to this computer to take it**: a gate only he can clear, or a page or file here that you would otherwise leave ready for him.
-Report a search that can't run here, and wouldn't change the outcome, as unchecked.
-Once Russell has had a turn in this session, tell him, in the turn that sends the work back, what is missing or needs him here, and that the work opens again on his usual computer.
-
-1. **Write the notes** to a `.tmp/` file: what you found, what you did, what Russell said, what is staged and where, and what is left, for each item you hold.
-   The next session has these notes and the original item, so put in full anything it needs from a file on this computer.
-2. **Close your browser tabs** per "Close silently", step 4.
-3. **Send it back**: `python <skill>/scripts/send-back.py --runtime-dir <runtime_dir> --notes-file <path>`.
-   Add one `--lacks "<what is missing>"` per mailbox, credential, sign-in, file, or program missing here.
-   Name each in a few general words, since the drainer uses them to place later work, and reuse your seed's wording for one it already lists.
-   Add one `--done <id>` per item you already finished, so it stays finished.
-   This closes the session, so make it your last act.
-
-**When `items/<id>.json` carries `sentBack`, you are that next session.**
-Start from its `notes`, and check what they call done or staged against the source before you build on it.
-
 ## 3. Do the action (you do the work WITH the user)
 
 **One session carries one deliverable - the item it was seeded on, or the batch its seed lists.
@@ -294,7 +275,7 @@ Put the same rule in the brief of any subagent you send to research.
 Whatever the sender asks Russell to do is step 3's work whenever the pod can do it with facts it can find (`context.md`, `~/OneDrive/Claude/personal-facts.md`, his mailboxes, calendars, and files) or a system it can drive: a form to fill, a link or document to send, a fact about him to share, a calendar slot to book or an invite to accept, an account or access to set up.
 Do it now, and stage only its irreversible final button (a form's Submit, an invite's Send) for Russell, per the global staging rule.
 An ask that needs a fact or a judgment only Russell holds comes back to him as one complete question (§1's one-brief rule), and the work resumes on his answer.
-An ask only his own hands can finish is still ours to set up: open the page for him in the browser (browser-chauffeur), ready at the step he takes (on another computer, send the work back per "On the wrong computer"), or give him the exact steps when there is no page to open; every LinkedIn action gets its link for him to click, per the LinkedIn ban.
+An ask only his own hands can finish is still ours to set up: open the page for him in the browser (browser-chauffeur), ready at the step he takes, or give him the exact steps when there is no page to open; every LinkedIn action gets its link for him to click, per the LinkedIn ban.
 Wherever he sends something by hand because the pod can't draft it there (LinkedIn, a text message), the chat is the draft: the text goes in the same message as the link or place, shown per `document-authoring`'s **Draft text in chat**, and after he sends it you ask for a screenshot and compare it against the draft, per the global `CLAUDE.md`.
 The reply to the sender then reports the ask done once he has done it.
 Triage's `kind` and `triageReason` are a quick read of a skimmed body; the ask in the item's own words decides what step 3 does.
@@ -428,7 +409,7 @@ For a drainer worker this overrides the generic end-of-turn close check's "new i
 Stamp `disposition: "briefed"`, set `dispositionReason` to a one-line headline, and write the briefing itself into a `summary` field on `items/<id>.json`: the findings, any deadline or number that matters, and anything he might choose to do with it.
 
 ## 6b. Closing when both parts are done
-After a mode's park, `/session-mgr:modes` alone decides whether this session closes, and "On the wrong computer" closes the one that sends its work back.
+After a mode's park, `/session-mgr:modes` alone decides whether this session closes.
 
 **The close condition is symmetric: your part done, and his part done - not just yours.**
 The open session is where the two of you hold your shared unfinished work, so stay open while a draft you staged hasn't been sent, work that's his to do is undone (even with a tracker card filed for it), or you're waiting on an answer from him.

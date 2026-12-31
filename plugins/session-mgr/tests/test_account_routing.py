@@ -57,7 +57,7 @@ def fake_run(args, timeout, **kw):
     return subprocess.CompletedProcess(args, 0, f"backgrounded · {SHORT} · name\n", "")
 
 
-bg_session.run_bounded = fake_run
+bg_session.run_subprocess_bounded = fake_run
 bg_session.list_agents = lambda d: listings.get(d, [])
 
 

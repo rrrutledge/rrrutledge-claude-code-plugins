@@ -26,9 +26,8 @@ DEFAULT_MAIN_WORKTREE = os.path.join(
 def _git(args, timeout=60):
     """Run one git command, raising on a nonzero exit (so the caller's try/except can fall back).
     Bounded via run_subprocess_bounded (not a bare subprocess.run timeout) so a git process that hangs
-    past its timeout and then doesn't tear down promptly can't freeze the poller the way a wedged node
-    helper once did - see provider_base's module comment for the full story. creationflags keeps it
-    window-less under the pythonw poller."""
+    past its timeout and then doesn't tear down promptly can't freeze the poller - session-mgr's
+    bounded_process.py says why. creationflags keeps it window-less under the pythonw poller."""
     return run_subprocess_bounded(
         ["git", *args], timeout=timeout, check=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -87,8 +86,8 @@ def parse_provider_names(text):
 
 
 def parse_computers(text):
-    """The other computers the poller may open workers on, from the top-level `computers:` block:
-    `{Windows computer name: {"host", "python", "repo", "skip_sources"}}`. Every computer reads
+    """The other computers, from the top-level `computers:` block:
+    `{Windows computer name: {"host", "python", "repo", "skip_sources", "runs_drainer"}}`. Every computer reads
     the same file, so the entry naming this one is left out. Any other entry stays, a half-filled one
     included, since a computer missing from here counts as removed (remote_workers.py refresh_computers): without
     `host`, `python` or `repo` it can't be reached."""
@@ -110,7 +109,8 @@ def parse_computers(text):
             continue
         sources = fields.get("skip_sources", "").strip("[]").split(",")
         computers[name] = {**{k: fields.get(k, "") for k in ("host", "python", "repo")},
-                           "skip_sources": [s.strip().strip("\"'") for s in sources if s.strip()]}
+                           "skip_sources": [s.strip().strip("\"'") for s in sources if s.strip()],
+                           "runs_drainer": fields.get("runs_drainer", "").lower() == "true"}
     return computers
 
 
@@ -143,9 +143,13 @@ def read_config(repo, runtime_root=None):
     local_dir = scalar("local_dir", "drainer-local")
     if not os.path.isabs(local_dir):
         local_dir = os.path.join(repo, local_dir)
+    others = parse_computers(text)
     return {
         "providers": parse_provider_names(text),
-        "computers": parse_computers(text),
+        # The ones this poller may open workers on. The one that runs the drainer opens its own workers, and asking it for
+        # its status would take the entries off its digest queue.
+        "computers": {name: entry for name, entry in others.items() if not entry["runs_drainer"]},
+        "searched_computers": others,  # search_around.py searches the sessions on every one
         "repo": repo,  # so adapters that drain configured targets (e.g. trello boards) can re-read this file
         "runtime_dir": runtime_dir,
         "local_dir": local_dir,

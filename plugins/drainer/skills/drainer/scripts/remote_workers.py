@@ -24,7 +24,7 @@ RESEND_AFTER = timedelta(minutes=5)   # how long an unanswered launch waits befo
 REFUSED_FOR = timedelta(minutes=15)   # how long a computer whose launch failed gets nothing more
 # Seconds a pass, which holds the dispatch lock, waits for an answer. The run goes on there after that: a later
 # pass reads the next status, and asks again about a launch.
-STATUS_TIMEOUT = 30
+STATUS_TIMEOUT = 90
 OPEN_TIMEOUT = 120
 OPENS_DIR = "opens"   # each launch's request, on both computers, and on the one it opened on its result
 
@@ -56,34 +56,34 @@ def item_files(runtime_dir, iid):
 
 def save_status(runtime_dir, name, status):
     """Keep a computer's status, put the digest entries its workers queued there on this computer's queue, and take
-    back the items they sent back, with what the computer lacked. The next status request names those entries, and
-    they are removed there. An item sent back waits for a later status while its session is still open, or while
-    its launch is unsettled here, which would record it seen. False when there is no status."""
+    back the items they sent back. The next status request names those entries, and they are removed there. An item
+    sent back waits for a later status while its session is still open, or while its launch is unsettled here, which
+    would record it seen. False when there is no status."""
     if not status:
         return False
     record = computers.load_all(runtime_dir).get(name, {})
     if status["at"] <= (record.get("status") or {}).get("at", ""):
         return True  # a slow launch's answer, older than the status a later pass read
     now = datetime.now(timezone.utc)
-    busy = {rec["id"] for _, rec in status["items"]} | launch_holds.Holds(runtime_dir, now).items
-    known, taken, lacks = set(record.get("taken") or []), [], dict(record.get("lacks") or {})
-    for entry in status["queue"]:
-        sent_back = entry["item"].get("sentBack")
-        if entry["id"] not in known:
-            if sent_back and (entry["id"] in busy or not _take_back(runtime_dir, name, entry)):
-                continue
-            if not sent_back and not _queue_here(runtime_dir, entry, status["runtime_dir"]):
-                continue
-            lacks.update(dict.fromkeys(sent_back["lacks"] if sent_back else (), now.isoformat()))
-        taken.append(entry["id"])
-    computers.save(runtime_dir, name, asked=now.isoformat(), status=status, taken=taken, lacks=lacks)
+    known = set(record.get("taken") or [])
+    # A session a named batch handed one item to carries that item alone, so only the batch's own worker holds the rest.
+    busy = {rec["id"] for hits, rec in status["items"]
+            if not rec.get("batch") or any(not depth for _, depth in hits)} | launch_holds.Holds(runtime_dir, now).items
+
+    def take(entry):
+        if "sentBack" in entry["item"]:
+            return entry["id"] not in busy and _take_back(runtime_dir, entry)
+        return _queue_here(runtime_dir, entry, status["runtime_dir"])
+
+    taken = [entry["id"] for entry in status["queue"] if entry["id"] in known or take(entry)]
+    computers.save(runtime_dir, name, asked=now.isoformat(), status=status, taken=taken)
     return True
 
 
-def _take_back(runtime_dir, name, entry):
-    """Put an item a worker on the computer `name` sent back (send-back.py) on the pending list again, with
-    `_sentBack`: what was lacking, the worker's notes and `name`. True once it is there."""
-    pending.put(runtime_dir, {**entry["item"]["ackItem"], "_sentBack": {**entry["item"]["sentBack"], "computer": name}})
+def _take_back(runtime_dir, entry):
+    """Put an item another computer's worker sent back (send-back.py) on the pending list again, with the worker's
+    notes as `_sentBack`. True once it is there."""
+    pending.put(runtime_dir, {**entry["item"]["ackItem"], "_sentBack": entry["item"]["sentBack"]})
     return not getattr(sessions.seen_state("requeue", runtime_dir, entry["source"], entry["id"]), "returncode", 0)
 
 
@@ -93,27 +93,6 @@ def _queue_here(runtime_dir, entry, their_dir):
     path = os.path.join(runtime_dir, "items", f"{entry['id']}.json")
     write_json_atomic(path, json.loads(moved(json.dumps(entry["item"]).encode("utf-8"), their_dir, runtime_dir)))
     return not getattr(sessions.seen_state("queue-add", runtime_dir, entry["source"], entry["id"], path), "returncode", 0)
-
-
-def account_there(it, record):
-    """Whether the account an item runs on can take work on another computer, by its saved record."""
-    account = named_account(it)
-    return not account or account in (record.get("status") or {}).get("accounts", ())
-
-
-def open_to(it, computer, record):
-    """Whether an item may go to another computer at all, by its `computers:` entry and its saved record."""
-    return account_there(it, record) and not (
-        it.get("needsThisComputer") or it.get("_sentBack") or it["_source"] in computer["skip_sources"])
-
-
-def lacking_there(cfg):
-    """`{name: what it lacks}` for each of the config's computers: what workers found missing, and what each of
-    its `skip_sources` reads."""
-    records = computers.load_all(cfg["runtime_dir"])
-    return {name: sorted({*computers.lacks(records.get(name, {})),
-                          *(f"what the drainer's {source} source reads" for source in computer["skip_sources"])})
-            for name, computer in (cfg.get("computers") or {}).items()}
 
 
 def refresh_computers(cfg, merged=True, log=print):
@@ -180,18 +159,16 @@ def openings_there(record):
     return 0 if refused(record) else capacity.openings(record["status"], elsewhere=True)
 
 
-def save_request(runtime_dir, items, model, keys, mode_note, lacking=None, **spawn):
+def save_request(runtime_dir, items, model, keys, mode_note, **spawn):
     """Save the request for a worker on `items` (the lead first), or for the resume of one crashed session, so it can
-    be sent again, and return it. `keys` are their conversations, whose acknowledgements go along. A worker is told
-    what its computer is `lacking`. `mode_note` and `spawn` go to spawn_worker there; a resume's wake note takes the
-    first and the `peers` of the second."""
+    be sent again, and return it. `keys` are their conversations, whose acknowledgements go along. A worker is pointed
+    to engine/send-back.md. `mode_note` and `spawn` go to spawn_worker there; a resume's wake note takes the first and
+    the `peers` of the second."""
     ledger = load_ack_ledger(runtime_dir)
-    away_note = (f"This session does not run on {os.environ['COMPUTERNAME']}, where most of Russell's sessions do, and "
-                 "a search of recent sessions here can't see those: report them as not searched.\n")
-    if lacking is not None:
-        away_note += ("When something else this computer lacks gets in the way, or Russell would have to come to it, "
-                      "follow worker-core's \"On the wrong computer\"."
-                      + (f" Known to be missing here: {'; '.join(lacking)}." if lacking else "") + "\n")
+    away_note = f"This session does not run on {os.environ['COMPUTERNAME']}, where most of Russell's sessions do.\n"
+    if "_home" not in items[0]:
+        away_note += ("Russell is never at this computer, so work that needs him at it goes back. Read `send-back.md`, "
+                      "beside worker-core.md, before you start: where the two differ, it wins.\n")
     # `account` only when it is registered here: an item can name one nobody registered, and that runs as general.
     request = {"launch": uuid.uuid4().hex, "runtime_dir": runtime_dir, "items": items, "model": model,
                "account": named_account(items[0]),

@@ -10,12 +10,12 @@ Closing right away takes the blocked session off Russell's session list and, for
 ## When this pattern applies (and when a tracker card is still right)
 
 **The test: my next step cannot start until a session I launched, or a named peer, answers me or finishes - so I hand that session the resume command and close paused, in the same turn.**
-It fires the moment it becomes true, a question sent to a peer included.
+It fires the moment it becomes true, a question sent to a peer included, and whichever computer that session is on.
 Three sessions stay open for the wait instead:
 
 - **Own subagents or background commands running:** closing kills them.
 - **Terminal session waiting on an answer:** closing kills the tab Russell is talking to it in.
-- **Waiting on a peer on another computer** (`ListAgents` shows it as `on <computer>`): the resume command runs only on this computer.
+- **Waiting on a peer on another computer that can't resume this one:** `schedule-resume.py --elsewhere` says so (step 1).
 
 A session that stays open hands over no resume command: it launches with `--keep-open` instead of `--resume-me`, and asks the other session to reply with `SendMessage`.
 
@@ -36,9 +36,9 @@ Resume-on-completion supplements that pattern for the identifiable-session case.
 
 ## The steps
 
-**A fresh spawn does steps 1 and 2 in the launch itself: add `--resume-me` to the `ensure-session.py` call (a drainer worker's `spawn-handoff.py` forwards it).**
+**A fresh spawn on this computer does steps 1 and 2 in the launch itself: add `--resume-me` to the `ensure-session.py` call (a drainer worker's `spawn-handoff.py` forwards it).**
 The launcher appends the resume command and the "run it once this is done" instruction to the end of the brief, where the new session reads it with the Read tool (a seed line truncates on the command's quotes), then prints the remaining steps; record the paper trail (step 3) and close paused (step 4) in that same turn.
-Steps 1 and 2 below are the by-hand path for a session already running, the one with the answer or the blocking work, called the peer there.
+Steps 1 and 2 below are the by-hand path for a session already running, or one spawned on another computer: the one with the answer or the blocking work, called the peer there.
 
 1. **Capture the resume command.**
    From inside the blocked session, via the Bash tool, run:
@@ -46,8 +46,8 @@ Steps 1 and 2 below are the by-hand path for a session already running, the one 
    python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/schedule-resume.py" \
        --note-file ".tmp/resume-note-<slug>.md" --done-title "<the peer session's title>"
    ```
-   It reads this session's id from `$CLAUDE_CODE_SESSION_ID` and its working directory from the current directory (override either with `--session-id` / `--cwd`), writes the wake note to `--note-file` (the cue that the wait is over), and prints the exact `python "<ensure-session.py>" --resume <guid> --cwd "<cwd>" --prompt-file "<note>"` line that brings this session back as a background session, told why it woke.
-   The command carries only paths and a guid, so it drops verbatim into a message or a doc without anything mangling it.
+   It reads this session's id from `$CLAUDE_CODE_SESSION_ID` and its working directory from the current directory (override either with `--session-id` / `--cwd`), writes the wake note to `--note-file` (the cue that the wait is over), and prints the exact command that brings this session back as a background session, told why it woke.
+   **For a peer on another computer** (`ListAgents` shows it as `on <computer>`, or only as a Remote Control row), add `--elsewhere`.
 
 2. **Hand that command to the peer with `SendMessage`.**
    Say what the peer must have before running it: your question's answer, or confirmation the work is done (Russell submitted / merged / confirmed - whatever "done" means for that task, his own steps included per "When this pattern applies"), then paste the command and tell the peer to write a short report to `.tmp/<slug>.report.md` in its own working directory first (its answer or what it did, where to find it, anything that differed from the ask, and any `Russell still to do:` lines, telling the peer which of his steps go on them per that section), then run the command via its Bash tool with `--report-file ".tmp/<slug>.report.md"` added, which adds the report to the note.
@@ -67,6 +67,7 @@ The resume carries the wake note as a follow-up prompt, so the session comes bac
 ## When the other session never runs the command
 
 Once nothing a paused background session waits on can still resume it, the drainer wakes it with a note saying no answer came; `stranded_waits` in `scripts/find-orphans.py` holds the rule.
+A wake from a wait on another computer can come while that session is still working; ask it again and close paused again.
 
 ## Why this is safe against a duplicate worker (drainer)
 

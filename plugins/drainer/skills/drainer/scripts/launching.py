@@ -52,10 +52,10 @@ def item_record(runtime_dir, iid):
 
 def capture_item(provider, it, runtime_dir):
     """Capture an item, with the `account` its source gave it (collect_new) on the record. Returns its json's path.
-    An item that was sent back gets `sentBack` on it, and keeps its first capture while its listing is unchanged,
-    since an archived message can't be read again."""
-    sent_back, first = it.get("_sentBack"), item_record(runtime_dir, it["_id"]).get("ackItem")
-    if sent_back and first and pending.same_listing(it, first):
+    An item that was sent back gets `sentBack` on it, and keeps its first capture, since an archived message can't be
+    read again."""
+    sent_back = it.get("_sentBack")
+    if sent_back and item_record(runtime_dir, it["_id"]):
         json_file = os.path.join(runtime_dir, "items", f"{it['_id']}.json")
     else:
         json_file = provider.capture(it, it["_id"], runtime_dir)
@@ -289,11 +289,14 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     """Launch one worker on the captured item at `json_file`, or on a batch: `batch` holds the
     `(iid, json_file, item)` of every other item swept into this launch, and `title` names the batch
     session. `work` is the conversation key the launch names as its work (`own_only` for a named batch).
-    `mode_note` says why no session mode holds this work, which the worker gets so it doesn't ask.
+    `mode_note` is what the worker is told about this launch, in its seed or in the note a live worker gets.
     The seed lists every item, and each swept item gets a receipt naming the worker, as a handed-over
     item does. True once the worker launched; HANDED when the item went to the live worker holding its
     conversation (routed there as `item["_handTo"]`) instead, whose id its receipt then holds."""
     title = title or worker_title(iid, json_file)
+    if item.get("_sentBack"):  # said in the seed, and in the note when a live worker takes the item instead
+        mode_note += ("A worker on another computer started this and sent it back. Begin from its notes, `sentBack` in the "
+                      "item's json, and check what they call done or staged against the source before you build on it.\n")
     seeds = os.path.join(runtime_dir, "seeds")
     os.makedirs(seeds, exist_ok=True)
     prompt_file = os.path.join(seeds, f"{iid}.prompt.txt")

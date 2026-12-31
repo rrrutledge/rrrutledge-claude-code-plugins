@@ -49,14 +49,14 @@ def remove(refusal=None, merged_head=None, dirty="", deletes=True, record="workt
                 os.rmdir(worktree)
         return subprocess.CompletedProcess(args, code, out, "")
 
-    saved, saved_account = (bg_session.run_bounded, bg_session.find_job), os.environ.get("CLAUDE_CONFIG_DIR")
-    bg_session.run_bounded = fake_run
+    saved, saved_account = (bg_session.run_subprocess_bounded, bg_session.find_job), os.environ.get("CLAUDE_CONFIG_DIR")
+    bg_session.run_subprocess_bounded = fake_run
     bg_session.find_job = lambda short: (ACCOUNT, {record: worktree}) if record else (False, None)
     os.environ["CLAUDE_CONFIG_DIR"] = "D:/inherited-account"
     try:
         return bg_session.remove_session(SHORT), calls
     finally:
-        bg_session.run_bounded, bg_session.find_job = saved
+        bg_session.run_subprocess_bounded, bg_session.find_job = saved
         os.environ.pop("CLAUDE_CONFIG_DIR")
         if saved_account is not None:
             os.environ["CLAUDE_CONFIG_DIR"] = saved_account

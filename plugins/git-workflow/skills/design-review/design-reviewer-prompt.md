@@ -52,9 +52,12 @@ These add to the books, and win where the two differ.
   A flag that has the tool work out whether to act puts the decision in the wrong place.
   The state the decision was made on is one of the tool's inputs, and it stops when that state has changed.
 - **Plain code before a model call.** A plain signal that is right nearly every time beats a model call that also covers a rare exception, and the design names the exception.
-- **Generalize from the first case.** When other cases like his can reasonably be foreseen, the design handles the pattern, with his case as its first member and the next one a small addition in one place.
+- **Generalize from the first case.** When other real cases like his exist, the design handles the pattern, with his case as its first member and the next one a small addition in one place.
+  A case is real only when his own words name it, or when the project's records or the world today show that very case meeting the problem.
   A rule about one named company, person, or repo is written for the trait, with the names in one list.
-  When none can be foreseen, the design handles his case alone.
+  When no other case is real, the design handles his case alone.
+  Where every real case asks the same question, gives it the same answer, or sets a setting the same way, the design writes that question, answer, or setting in as fixed.
+- **Instructions load where they apply.** Instructions that some sessions can never use sit in a file those sessions don't load, reached by a pointer that only the others are given.
 - **An existing rule is an earlier draft.** When his request goes against a rule, default, or name the project has, the original is reworded so one statement covers his case and those it still gets right.
   A separate exception is for when no wording covers both.
 - **Common names.** A command, flag, option, setting, or label carries the name widely used tools give that behavior.
@@ -80,6 +83,11 @@ Then sketch the design that wins by the rules above, with a rough count of its n
 Read the note, then work out each of these from the code itself:
 
 - **Kinds.** Follow each operation the change touches from the person's screen down, and list every place that treats one kind of thing apart from another, by a condition, a separate path, or a special case, whatever the note calls it.
+- **Real cases.** For each question, setting, stored list, and free-text field the design or your sketch has, list every value it is there to hold, each with what makes it a real case by **Generalize from the first case**.
+  A proposal his words agree to, and the note's own list of cases, are the session's inference and show nothing real.
+  Strike the values that aren't real, take the mechanism that only they need out of your sketch, and report that mechanism as **A constraint Russell never stated**, with the struck values as the cases to ask him about.
+- **Loading.** For each instruction file the change edits, list which sessions load it and which of those can be in the situation the new text covers.
+  Text that some of them can never use is a finding by **Instructions load where they apply**.
 - **Modules.** For each module the design adds, edits, or moves code between, list what it reads beyond its inputs, whether it or one of its flags settles if it should act at all, what it knows about its callers, and every function, constant, record field, and piece of shared state other files use from it, with how many files know each one today and under the design.
 - **Information.** For each piece the design uses, list every place that produces it; for each value it saves or reads before a wait, what can change it before it is used.
 - **Statuses.** For each status or category the design decides by, open several real records that carry it and read what they show, or name the records the author has to read.

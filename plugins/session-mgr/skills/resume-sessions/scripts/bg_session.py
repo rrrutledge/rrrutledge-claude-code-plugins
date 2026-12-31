@@ -35,7 +35,8 @@ import sys
 import threading
 import time
 
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bounded_process import NO_WINDOW, run_subprocess_bounded  # noqa: E402
 # For a `claude -p` call that is never resumed: its cache writes use the 5-minute TTL, which bills
 # less than the 1-hour default of a subscription's main conversation. Sessions that wait on Russell
 # keep the default, so a pause doesn't expire their context.
@@ -47,28 +48,28 @@ ONE_SHOT_CACHE_FLAGS = ["--settings", '{"promptCacheTtl": "5m"}']
 # the drainer's parallel launch threads, find-orphans - so the lock has two layers. _RECORDS_LOCK makes
 # one process's threads take turns, and its outermost holder also locks a byte of RECORDS_LOCK_PATH,
 # which every other process respects. Windows drops that file lock when its holder dies, so a crash
-# leaves nothing stale. A wait past RECORDS_LOCK_WAIT goes ahead unlocked, so a stuck holder never holds
-# up a session's start; the wait sits well inside the timeout hooks.json gives session-mgr's hooks (a hold
-# lasts milliseconds).
+# leaves nothing stale. A wait past RECORDS_LOCK_WAIT goes ahead unlocked, so a stuck holder delays
+# a session's start by at most that long (a hold lasts milliseconds). Keep it well inside the timeout
+# hooks.json gives the SessionEnd hook, which end-session.py enforces.
 _RECORDS_LOCK = threading.RLock()
 RECORDS_LOCK_PATH = os.path.expanduser("~/.claude/session-mgr/records.lock")
 RECORDS_LOCK_WAIT = 5
 _records_lock_depth = 0
 
 
-def _lock_records_file():
-    """The lock file's handle once its first byte is locked, or None when it can't be (off Windows, an
-    unopenable file, or a wait past RECORDS_LOCK_WAIT)."""
+def lock_file(path, wait=0):
+    """The handle of the lock file at `path` once its first byte is locked, or None when it can't be (off Windows,
+    an unopenable file, or held for more than `wait` seconds). unlock_file, or the process ending, releases it."""
     try:
         import msvcrt
     except ImportError:
         return None
     try:
-        os.makedirs(os.path.dirname(RECORDS_LOCK_PATH), exist_ok=True)
-        fh = open(RECORDS_LOCK_PATH, "a+")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fh = open(path, "a+")
     except OSError:
         return None
-    deadline = time.monotonic() + RECORDS_LOCK_WAIT
+    deadline = time.monotonic() + wait
     while True:
         try:
             fh.seek(0)
@@ -77,13 +78,11 @@ def _lock_records_file():
         except OSError:
             if time.monotonic() >= deadline:
                 fh.close()
-                print(f"session-mgr: waited {RECORDS_LOCK_WAIT}s for {RECORDS_LOCK_PATH}; writing without it, "
-                      "so a write made beside it may be lost.", file=sys.stderr)
                 return None
             time.sleep(0.01)
 
 
-def _unlock_records_file(fh):
+def unlock_file(fh):
     import msvcrt
     try:
         fh.seek(0)
@@ -98,14 +97,19 @@ def records_lock():
     """Hold the records lock across processes. Re-entrant within a thread."""
     global _records_lock_depth
     with _RECORDS_LOCK:
-        fh = _lock_records_file() if _records_lock_depth == 0 else None
+        fh = None
+        if _records_lock_depth == 0:
+            fh = lock_file(RECORDS_LOCK_PATH, RECORDS_LOCK_WAIT)
+            if not fh and os.name == "nt":
+                print(f"session-mgr: could not lock {RECORDS_LOCK_PATH} within {RECORDS_LOCK_WAIT}s; writing without it, "
+                      "so a write made beside it may be lost.", file=sys.stderr)
         _records_lock_depth += 1
         try:
             yield
         finally:
             _records_lock_depth -= 1
             if fh:
-                _unlock_records_file(fh)
+                unlock_file(fh)
 
 
 def _load_record(path):
@@ -182,26 +186,6 @@ ACCOUNTS_PATH = os.path.expanduser("~/.claude/session-mgr/accounts.json")
 # of their own because an older installed session-mgr rewrites accounts.json as a plain list.
 ACCOUNT_NAMES_PATH = os.path.expanduser("~/.claude/session-mgr/account-names.json")
 GENERAL = "general"
-
-
-def run_bounded(args, timeout, input=None, **kw):
-    """Run `args` with a hard `timeout`, killing the whole process tree on expiry (a lone kill can leave
-    a grandchild holding the output pipes open, so the wait never ends). `input` is text for its stdin.
-    Returns a CompletedProcess; a timeout comes back as returncode 1."""
-    proc = subprocess.Popen(args, stdin=None if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", **kw)
-    try:
-        out, err = proc.communicate(input=input, timeout=timeout)
-        return subprocess.CompletedProcess(args, proc.returncode, out, err)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
-                       creationflags=NO_WINDOW)
-        try:
-            out, err = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            out, err = "", ""
-        return subprocess.CompletedProcess(args, 1, out or "", (err or "") + f"\ntimed out after {timeout}s")
 
 
 # ------------------------------------------------------------------------------------------ accounts
@@ -466,8 +450,8 @@ def find_job(short_id, session_guid=None):
 
 def _service_command(verb, short_id, config_dir, *flags, timeout=60):
     try:
-        return run_bounded(["claude", verb, short_id, *flags], timeout=timeout,
-                           env=_account_env(config_dir, _launch_env()), creationflags=NO_WINDOW)
+        return run_subprocess_bounded(["claude", verb, short_id, *flags], timeout=timeout,
+                                      env=_account_env(config_dir, _launch_env()), creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         return subprocess.CompletedProcess(["claude", verb, short_id], 1, "", str(e))
 
@@ -489,12 +473,12 @@ def _already_merged(commit, worktree):
     merge that deletes the remote branch leaves the commits on no remote, so `claude rm` calls them
     unpushed though main holds the work."""
     try:
-        status = run_bounded(["git", "-C", worktree, "status", "--porcelain"], timeout=120,
-                             creationflags=NO_WINDOW)
+        status = run_subprocess_bounded(["git", "-C", worktree, "status", "--porcelain"], timeout=120,
+                                        creationflags=NO_WINDOW)
         if status.returncode or status.stdout.strip():
             return False
-        prs = run_bounded(["gh", "pr", "list", "--state", "merged", "--search", commit, "--json", "headRefOid"],
-                          timeout=60, cwd=worktree, creationflags=NO_WINDOW)
+        prs = run_subprocess_bounded(["gh", "pr", "list", "--state", "merged", "--search", commit, "--json", "headRefOid"],
+                                     timeout=60, cwd=worktree, creationflags=NO_WINDOW)
         return prs.returncode == 0 and any(pr["headRefOid"] == commit for pr in json.loads(prs.stdout))
     except (OSError, ValueError):
         return False
@@ -574,8 +558,8 @@ def list_agents(config_dir):
     with none running (both measured on Claude Code 2.1.356)."""
     env = {**_account_env(config_dir), "CLAUDE_CODE_OAUTH_TOKEN": "placeholder-listing-needs-no-sign-in"}
     try:
-        res = run_bounded([shutil.which("claude") or "claude", "agents", "--json"], timeout=30, env=env,
-                          creationflags=NO_WINDOW)
+        res = run_subprocess_bounded([shutil.which("claude") or "claude", "agents", "--json"], timeout=30, env=env,
+                                     creationflags=NO_WINDOW)
         agents = json.loads(res.stdout or "[]") if res.returncode == 0 else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -684,7 +668,7 @@ def send_note(address, message, cwd):
     # A sender running inside a session must not hand the call that session's identity.
     env = _account_env(config_dir, _launch_env())
     try:
-        res = run_bounded(
+        res = run_subprocess_bounded(
             # Delivery is one SendMessage call with no judgment in it, so the smallest model makes it.
             [claude, "-p", "--model", "haiku", "--permission-mode", "manual",
              "--output-format", "stream-json", "--verbose", "--setting-sources", "",
@@ -777,7 +761,7 @@ def _run_claude_bg(args, cwd, env):
     and reports the reason (_launch_failed): what claude said on stderr (stdout when stderr is empty)
     with its exit code, or why it never ran."""
     try:
-        res = run_bounded(args, timeout=120, cwd=canonical_cwd(cwd), env=env, creationflags=NO_WINDOW)
+        res = run_subprocess_bounded(args, timeout=120, cwd=canonical_cwd(cwd), env=env, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         _launch_failed(f"could not run claude: {e}")
         return None
@@ -1131,10 +1115,14 @@ def end_waits_on(session_guid, short_ids):
                   lambda waits: [e for e in waits if e["on"].split("-", 1)[0] not in short_ids])
 
 
-def record_wait(session_guid, awaited, title):
+def record_wait(session_guid, awaited, title, elsewhere=False):
     """Record that `session_guid` arranged to be resumed by the session `awaited` (full guid or short id),
-    known to people as `title`. It counts once the session pauses."""
+    known to people as `title`. It counts once the session pauses. `elsewhere` marks a session on another
+    computer: `awaited` is then the stand-in id schedule-resume.py makes for it, which the resume command names
+    with --answers."""
     entry = {"on": awaited, "title": title or "", "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if elsewhere:
+        entry["elsewhere"] = True
     _update_waits(session_guid, lambda waits: [e for e in waits if e["on"] != awaited] + [entry])
 
 
@@ -1195,6 +1183,18 @@ def paused_sessions(agents):
 # How long a launch holds its work as "starting": a session that new may not be listed or reachable
 # yet, so it can't take a note, and a second launch on its work would be a duplicate.
 WORK_STARTING = datetime.timedelta(minutes=5)
+
+
+def just_continued(session_guid):
+    """Whether `session_guid` goes on under a new id that started within WORK_STARTING, whatever resumed it. Another
+    resume then would start a second copy beside the one running."""
+    latest = latest_session(session_guid)
+    _, job = find_job(latest.split("-", 1)[0], latest)
+    started = _iso_at(job or {}, "createdAt")
+    return (latest != session_guid and bool(started)
+            and datetime.datetime.now(datetime.timezone.utc) - started < WORK_STARTING)
+
+
 # Which holder wins when several launches on one key hold it, best first; on a tie the earlier launch
 # keeps the work, so a launch made beside a holder that couldn't take a note never takes it over.
 WORK_RANK = {"live": 0, "starting": 1, "handoff": 2, "paused": 3}
@@ -1353,7 +1353,7 @@ Do the checks below before anything else."""
 NO_ANSWER_INTRO = """# You were woken without an answer
 
 You closed paused, waiting on {titles}.
-Nothing you wait on has resumed you: each session has ended, has done nothing for {days} days, or is itself waiting on you.
+Nothing you wait on has resumed you: each session has ended, has done nothing for {days} days, is itself waiting on you, or is on another computer and hasn't answered in {days} days.
 No answer or report came with this note, so find out for yourself whether the work you waited on was done.
 Do the checks below before anything else, and read any card you or that session commented on."""
 ORPHAN_WAKE_OUTCOMES = """
@@ -1383,8 +1383,8 @@ def orphan_wake_note(agents, account=GENERAL, no_answer_from=(), reader=None):
 def linked_worktree(path):
     """`(worktree root, main checkout)` when the folder `path` is in a linked git worktree, else None."""
     try:
-        res = run_bounded(["git", "-C", path, "rev-parse", "--path-format=absolute", "--show-toplevel",
-                           "--git-dir", "--git-common-dir"], timeout=30, creationflags=NO_WINDOW)
+        res = run_subprocess_bounded(["git", "-C", path, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                                      "--git-dir", "--git-common-dir"], timeout=30, creationflags=NO_WINDOW)
     except OSError:
         return None
     if res.returncode:

@@ -23,7 +23,8 @@ Fowler's Dead Code and Speculative Generality name most of what to cut, with the
 
 - **Reached by tests alone.** It is unused.
 - **A parser, handler, or branch.** It is used when something in the system produces the input or state it handles.
-- **What the job needs.** This covers what the note names to refactor, migrate, reword, or rename, what Check 2 asks for, a function that keeps a module's insides from its callers, and what handles a pattern the note or Check 2 names, even while each has one caller or one case.
+- **What the job needs.** This covers what the note names to refactor, migrate, reword, or rename, what Check 2 asks for, and a function that keeps a module's insides from its callers, each even while it has one caller.
+  Code that handles a pattern, a refactor the note names for it included, is needed as far as **Generalize from the first case** in the design-reviewer prompt asks for it.
 
 Look too for an existing helper the change could call, and a longer construction where a shorter one reads as clearly.
 

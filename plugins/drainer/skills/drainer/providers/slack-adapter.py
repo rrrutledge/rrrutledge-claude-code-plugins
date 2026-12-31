@@ -9,9 +9,9 @@ This is the API sibling of `gmail-adapter.py` / `outlook-graph-adapter.py`: same
 different transport. slack.js talks the Slack Web API with a personal xoxc token + xoxd `d` cookie from
 the environment (SLACK_BOT_TOKEN / SLACK_COOKIE_D / SLACK_TEAM_ID).
 
-**Self-heal on `invalid_auth` lives in slack.js itself, not here.** That xoxc/cookie pair rotates
-periodically (usually just the `d` session cookie, not the token); `slack.js`'s `call()` retries
-ONCE on `invalid_auth` by re-deriving a fresh pair from the persistent, already-logged-in
+**Self-heal on auth errors lives in slack.js itself, not here.** That xoxc/cookie pair rotates
+periodically (usually just the cookie, not the token); `slack.js`'s `call()` retries on `invalid_auth`
+or `dbsc_cookie_invalid` with a fresh pair read from the persistent, already-logged-in
 browser-chauffeur browser (the sibling `slack-token-refresh.js` - a plain, deterministic script, no AI
 involved) before giving up, and persists the fresh pair to the Windows registry so the next process
 (the poller's next feed cycle, a worker session, a manual run) picks it up too. This adapter never
@@ -40,7 +40,7 @@ from provider_base import (ProviderBase, ProviderError, run_node, find_skill_scr
                            BROWSER_SIGN_IN_TIMEOUT_SECONDS)
 
 # slack.js's exact wording (see its `call()`) when ITS OWN internal auto-refresh already ran and still
-# didn't clear invalid_auth - the strong signal that a human is needed now, not just another cycle's
+# didn't clear the auth error - the strong signal that a human is needed now, not just another cycle's
 # ordinary auth retry. Keep this string and slack.js's in sync if either changes.
 _UNRECOVERABLE_MARKER = "auto-refresh did not fix it"
 
@@ -163,7 +163,7 @@ class Provider(ProviderBase):
         res = run_node(cmd, timeout=BROWSER_SIGN_IN_TIMEOUT_SECONDS)
         if res.returncode != 0:
             stderr = res.stderr.strip()[:300]
-            # slack.js already tried its own internal auto-refresh and it still didn't clear invalid_auth
+            # slack.js already tried its own internal auto-refresh and it still didn't clear the auth error
             # (see the module docstring) - a stronger signal than an ordinary transient auth blip, worth
             # escalating to Russell immediately rather than waiting for the once-a-day digest.
             kind = "auth-unrecoverable" if _UNRECOVERABLE_MARKER in stderr else "auth"

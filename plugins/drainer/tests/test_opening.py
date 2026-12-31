@@ -195,7 +195,7 @@ answers["b"] = RuntimeError("killed")
 with contextlib.suppress(RuntimeError):
     opening.judge_pending([item("a"), item("b")], prov, cfg, "R")
 check("a cycle cut off part way keeps what it judged",
-      [bool(e.get("_verdicts")) for e in sorted(pending.load_all(cfg["runtime_dir"]), key=lambda e: e["_id"])],
+      [bool(e.get("_modeVerdicts")) for e in sorted(pending.load_all(cfg["runtime_dir"]), key=lambda e: e["_id"])],
       [True, False])
 
 cfg = setup(item("a"), item("b"))
@@ -208,19 +208,19 @@ check("so both wait", dispatch(cfg)[0], [])
 cfg = setup(item("a"))
 stale = item("a")
 pending.put(cfg["runtime_dir"], item("a", subject="edited"))
-pending.put_verdict(cfg["runtime_dir"], stale, "focus", {"fits": True})
-pending.put_verdict(cfg["runtime_dir"], item("gone"), "focus", {"fits": True})
+pending.put_mode_verdict(cfg["runtime_dir"], stale, "focus", {"fits": True})
+pending.put_mode_verdict(cfg["runtime_dir"], item("gone"), "focus", {"fits": True})
 check("a verdict on a listing since replaced, or an entry since gone, is dropped",
-      [("_verdicts" in e) for e in pending.load_all(cfg["runtime_dir"])], [False])
+      [("_modeVerdicts" in e) for e in pending.load_all(cfg["runtime_dir"])], [False])
 
 print("\ntwo modes: an item passes both, and a mode that asks about steps holds nothing here")
-on[:] = [mode(), mode("quiet", test="Is it quiet?"), mode("phone", judges="step")]
+on[:] = [mode(), mode("quiet", test="Is it quiet?"), mode("remote", judges="step")]
 cfg = setup(item("a"))
 answers["a"] = FITS
 check("asked once by each mode that judges the work", judge(cfg), ["a", "a"])
 entry = pending.load_all(cfg["runtime_dir"])[0]
 check("both let it through", opening.held_by(entry, opening.modes_on()), {})
-entry["_verdicts"]["quiet"].update(fits=False, reason="loud")
+entry["_modeVerdicts"]["quiet"].update(fits=False, reason="loud")
 check("one that doesn't is named", opening.held_by(entry, opening.modes_on()), {"quiet": "loud"})
 on[:] = [mode()]
 
@@ -261,34 +261,6 @@ check("and its worker is told nothing", notes[-1], "")
 real, opening.session_modes = opening.session_modes, None
 check("a session-mgr with no modes reads as none on", opening.modes_on(), [])
 opening.session_modes = real
-
-print("\nanother computer that lacks something: each item that could open there is asked about once")
-many = [item(f"i{n:02}") for n in range(25)]
-cfg = setup(*many)
-
-
-def ask_about(lacking):
-    asked.clear()
-    waiting = sorted(pending.load_all(cfg["runtime_dir"]), key=lambda e: e["_id"])
-    quiet(opening.judge_computers, {"SPARE": waiting}, {"SPARE": lacking}, prov, cfg, "R")
-    return sorted(iid for iid, _, _ in asked)
-
-
-check("nothing lacking: no call", ask_about([]), [])
-answers["i00"] = FITS
-check("the first 20", ask_about(["Outlook"]), [it["_id"] for it in many[:20]])
-check("told what the computer lacks", "- Outlook\n" in asked[0][2], True)
-check("the rest next cycle", ask_about(["Outlook"]), [it["_id"] for it in many[20:]])
-check("then none", ask_about(["Outlook"]), [])
-entries = {e["_id"]: e for e in pending.load_all(cfg["runtime_dir"])}
-check("a no keeps the item away, and a yes doesn't",
-      [opening.suits(entries[iid], "SPARE", ["Outlook"]) for iid in ("i00", "i01")], [True, False])
-check("the no holds while that is still lacking, whatever else is",
-      [opening.suits(entries["i01"], "SPARE", lacking) for lacking in (["Outlook", "Zoom"], ["Zoom"], [])],
-      [False, True, True])
-asked_again = ask_about(["Outlook", "Zoom"])
-check("a longer list is asked about again, but for a no that still holds", asked_again, ["i00"])
-cfg = setup(item("a"))
 
 print("\nmay_open: one session about to launch")
 check("no mode on: yes, with no call", (quiet(opening.may_open, "T", "w", cfg, "R")[0], asked), (True, []))

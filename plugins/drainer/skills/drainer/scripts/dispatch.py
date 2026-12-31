@@ -63,30 +63,29 @@ ORPHAN_RECENT = timedelta(days=7)
 
 def order_needs(needs_you_items, now=None):
     """The needs-you dispatch order. Recent orphans (ended within ORPHAN_RECENT) come first, then items sent
-    back from another computer, both ahead of any priority band. Then every other source by
-    band_rank (priority, level, referral - the queue policy defined once in provider_base) and `received`,
-    descending. Older orphans come last. Each orphan
-    group runs most recently ended first. An orphan with no readable time counts as recent."""
+    back from another computer, both ahead of any priority band. Then every other source by band_rank
+    (priority, level, referral - the queue policy defined once in provider_base) and `received`,
+    descending. Older orphans come last. Each orphan group runs most recently ended first. An orphan with no
+    readable time counts as recent."""
     now = now or datetime.now(timezone.utc)
     orphans = sorted((it for it in needs_you_items if it["_source"] == "orphan-sessions"),
                      key=lambda it: it.get("received") or "", reverse=True)
     other = sorted((it for it in needs_you_items if it["_source"] != "orphan-sessions"),
-                   key=lambda it: (*band_rank(it), it.get("received") or ""), reverse=True)
+                   key=lambda it: ("_sentBack" in it, *band_rank(it), it.get("received") or ""), reverse=True)
 
     def recent(it):
         ended = received_dt(it)
         return ended is None or now - ended < ORPHAN_RECENT
-    return ([it for it in orphans if recent(it)] + sorted(other, key=lambda it: not it.get("_sentBack"))
-            + [it for it in orphans if not recent(it)])
+    return ([it for it in orphans if recent(it)] + other + [it for it in orphans if not recent(it)])
 
 
 # ---------------------------------------------------------------------------- pending list and dispatch
 
 DISPATCH_LOCK_FILE = "dispatch.lock"
-DISPATCH_LOCK_WAIT = 120  # seconds an on-demand run or a pass waits for another pass to finish
-# How many wake notes a pass sends, at up to 90s each, so an on-demand run waiting for its lock still gets it in time.
-# A run with --all-wake-notes sends every one it can.
-WAKE_NOTE_SENDS_PER_PASS = 1
+WAKE_NOTE_SENDS_PER_PASS = 1  # a run with --all-wake-notes sends every wake note it can
+# Seconds an on-demand run or a pass waits for the dispatch lock, enough for a keeper pass: one computer's status, the
+# wake notes at up to 90 each (session-mgr's bg_session.send_note), then the launches it waits for.
+DISPATCH_LOCK_WAIT = remote_workers.STATUS_TIMEOUT + 90 * WAKE_NOTE_SENDS_PER_PASS + launch_holds.LAUNCH_WAIT
 
 
 @contextlib.contextmanager
@@ -127,7 +126,7 @@ _LAST_LOGGED_PASS = [None]  # the keeper's last logged pass summary, so an uncha
 # Why an item waits on the pending list, by what the pass counts it under, as the summary line says it. An item held
 # for another computer (`held_away`) is counted beside these and named only when the config has other computers.
 HELD = {"held_corr": "same correspondent", "held_conv": "conversation's worker still starting",
-        "held_paused": "paused or handed-off worker", "held_cap": f"batch at {BATCH_MAX}",
+        "held_returned": "behind work sent back", "held_paused": "paused or handed-off worker", "held_cap": f"batch at {BATCH_MAX}",
         "held_waiting": "enough waiting for Russell", "held_room": "no room", "held_launching": "launch still running",
         "held_mode": "by a session mode", "held_account": "on a named account that can't serve"}
 
@@ -234,18 +233,18 @@ class DispatchPass:
 
     def account_serves(self, it, at):
         """Whether the account an item runs on can take work on the computer `at`, "" for this one."""
-        return (remote_workers.account_there(it, self.records[at]) if at
-                else named_account(it) not in self.stopped_here)
+        account = named_account(it)
+        return not account or (account in (self.records[at].get("status") or {}).get("accounts", ()) if at
+                               else account not in self.stopped_here)
 
     def may_open(self, it, at):
         """Whether a new worker on `it` may open on the computer `at`, "" for this one, room aside. A session that
         crashed on another computer opens only there, and that computer lists it only while its account can take work."""
         if "_home" in it:
             return at == it["_home"]
-        if not at:
-            return self.account_serves(it, at)
-        return (not self.launcher_id and remote_workers.open_to(it, self.cfg["computers"][at], self.records[at])
-                and opening.suits(it, at, self.lacking[at]))
+        return self.account_serves(it, at) and not (at and (
+            it.get("needsThisComputer") or it.get("_sentBack") or self.launcher_id
+            or it["_source"] in self.cfg["computers"][at]["skip_sources"]))
 
     def model_for(self, items):
         return self.cfg["worker_model_complex" if any(it["_complexity"] == "complex" for it in items) else "worker_model"]
@@ -261,7 +260,6 @@ class DispatchPass:
         if self.items is None:  # read after the refresh, which puts the items sent back on the list
             self.items = pending.load_all(self.runtime_dir)
         self.records = computers.load_all(self.runtime_dir)
-        self.lacking = remote_workers.lacking_there(self.cfg)
         computers.add_reading(self.runtime_dir)
         self.started = datetime.now(timezone.utc)
         if not self.channel and launching.load_wake_notes_owed(self.runtime_dir):
@@ -418,9 +416,20 @@ class DispatchPass:
         if needs_first:
             self.decide_auto(auto, behind_needs=True)
 
+    def behind_returned(self, it, provider):
+        """Hold an item behind one that was sent back in its conversation or from its correspondent, whatever that one
+        waits for, so it can't open elsewhere first. True when held. One the security screen flagged never waits."""
+        if it.get("_sentBack") or it.get("_screen") or not self.returned & {
+                provider.conversation_key(it), sessions.hold_identity(provider, it)}:
+            return False
+        self.hold("held_returned", f"held {it['_id']} - an earlier item sent back from another computer goes first")
+        return True
+
     def decide_auto(self, auto, behind_needs=False):
         for it in auto:
             try:
+                if self.behind_returned(it, self.prov[it["_source"]]):
+                    continue
                 if behind_needs and sessions.held_for_correspondent(
                         sessions.hold_identity(self.prov[it["_source"]], it), self.active_correspondents):
                     self.hold_for_correspondent(it)  # behind the needs-you item sharing it, decided before it
@@ -441,9 +450,7 @@ class DispatchPass:
         iid = it["_id"]
         key = provider.conversation_key(it)
         corr = sessions.hold_identity(provider, it)
-        if not it.get("_sentBack") and self.returned & {key, corr}:
-            # Behind the item that was sent back, whatever that one waits for, so it can't open elsewhere first.
-            self.hold("held_conv", f"held {iid} - an earlier item sent back from another computer goes first")
+        if self.behind_returned(it, provider):
             return
         # Ahead of the correspondent hold and the wait for room: a worker already open on this conversation takes
         # the item, which costs no new session.
@@ -562,15 +569,15 @@ class DispatchPass:
         at = next((at for at, n in self.room.items() if n > 0 and self.may_open(it, at)), None)
         return "" if at is None and must_open and self.may_open(it, "") else at
 
-    def choose_batch(self, it, pos, provider, key, at):
-        """The later items sharing `it`'s conversation that its worker, opening at `at`, takes too (poller-core,
-        "One conversation, one worker")."""
+    def choose_batch(self, it, pos, provider, key):
+        """The later items sharing `it`'s conversation that its worker takes too (poller-core, "One
+        conversation, one worker")."""
         batch = []
         for other in self.needs[pos + 1:]:
             if len(batch) + 1 >= BATCH_MAX:
                 break
             if (other["_source"] != it["_source"] or other.get("_screen")
-                    or provider.conversation_key(other) != key or not self.may_open(other, at or "")):
+                    or provider.conversation_key(other) != key):
                 continue
             if sessions.held_for_correspondent(sessions.hold_identity(provider, other), self.active_correspondents):
                 continue
@@ -637,7 +644,7 @@ class DispatchPass:
         launching.stamp_item_fields(json_file, **stamp)
         if it["_source"] == "orphan-sessions":
             return self.plan_resume(it, corr)
-        batch = self.choose_batch(it, pos, provider, key, at) if claims_conv else []
+        batch = self.choose_batch(it, pos, provider, key) if claims_conv else []
         self.plan_worker(it, batch, provider, key, corr, json_file, claims_conv, at)
         return True
 
@@ -730,7 +737,7 @@ class DispatchPass:
         if at:
             keys = {self.prov[it["_source"]].conversation_key(it) for it in items}
             request = remote_workers.save_request(self.runtime_dir, items, model, keys, self.mode_note,
-                                                  lacking=self.lacking[at], peers=self.peers_for(None, at), **spawn)
+                                                  peers=self.peers_for(None, at), **spawn)
             self.launches.append(self.launch_there(at, request, hold, finish))
             return
 

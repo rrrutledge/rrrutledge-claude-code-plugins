@@ -27,8 +27,8 @@ modes.ANNOUNCED = modes.SWITCHES / "session-mgr" / "modes-announced.json"
 SHIPPED = modes.FOLDERS[0]
 MINE = modes.SWITCHES / "modes"
 modes.FOLDERS = (SHIPPED, MINE)
-MARKER = modes.SWITCHES / "phone-mode"
-ON = f"phone: on, and its test is {SHIPPED / 'phone.md'}"
+MARKER = modes.SWITCHES / "remote-mode"
+ON = f"remote: on, and its test is {SHIPPED / 'remote.md'}"
 failures = []
 
 
@@ -63,19 +63,19 @@ try:
     os.environ["CLAUDE_CODE_SESSION_ID"] = "me"
 
     print("switch: off until turned on, and the reminder prints only while on")
-    check("starts off", run("status"), "phone: off")
+    check("starts off", run("status"), "remote: off")
     check("no reminder while off", run("remind"), "")
-    check("turning it off while off is fine", run("off", "phone"), "phone mode is off.")
+    check("turning it off while off is fine", run("off", "remote"), "remote mode is off.")
 
     print("\non: creates the marker and notes every other live session")
-    out = run("on", "phone")
+    out = run("on", "remote")
     on_note = sent[0][1]
     check("marker created", (MARKER.exists(), run("status")), (True, ON))
-    check("reminder", run("remind"), "Phone mode is on: before waiting on Russell, check `/session-mgr:modes` for "
+    check("reminder", run("remind"), "Remote mode is on: before waiting on Russell, check `/session-mgr:modes` for "
           "whether it parks that step")
     check("only the other live sessions with an inbox are sent to", sorted(s for s, _ in sent), ["a", "b"])
     check("the note names the mode, and the skill with its path",
-          all(m.startswith("Phone mode is on.") and "/session-mgr:modes" in m and "/skills/modes/SKILL.md" in m
+          all(m.startswith("Remote mode is on.") and "/session-mgr:modes" in m and "/skills/modes/SKILL.md" in m
               for _, m in sent), True)
     check("the note has no backslash to garble", any("\\" in m for _, m in sent), False)
     check("counts what landed", "Told 1 of 3 other open session(s)." in out, True)
@@ -83,10 +83,10 @@ try:
           ["not reached: Trello: unreachable", "not reached: no inbox"])
 
     bg.claude_agents = lambda: None
-    check("an unreadable session list still turns it on", ("none were told" in run("on", "phone"), run("status")),
+    check("an unreadable session list still turns it on", ("none were told" in run("on", "remote"), run("status")),
           (True, ON))
-    run("off", "phone")
-    check("off removes the marker", (MARKER.exists(), run("status")), (False, "phone: off"))
+    run("off", "remote")
+    check("off removes the marker", (MARKER.exists(), run("status")), (False, "remote: off"))
 
     print("\na mode on the clock: on for its whole day, local midnight to midnight")
     MINE.mkdir(parents=True)
@@ -120,16 +120,16 @@ try:
 
     print("\nboth modes on: each reminds, and the last to end sets the return")
     sunday, monday = at(2027, 1, 3, 15), at(2027, 1, 4)
-    phone = modes.load()[0]["phone"]
+    remote = modes.load()[0]["remote"]
     real_now, modes.local_now = modes.local_now, lambda: sunday
     MARKER.touch()
-    check("both are on", names_on(sunday), ["phone", "focus"])
+    check("both are on", names_on(sunday), ["remote", "focus"])
     check("one reminder each, and the second says what it covers",
           [line.split(" mode")[0] + (" asked" if "he has asked for" in line else "") for line in run("remind").splitlines()],
-          ["Phone", "Focus asked"])
+          ["Remote", "Focus asked"])
     check("status names both tests", run("status").splitlines(),
           [ON, f"focus: on, and its test is {MINE / 'focus.md'}, asked of all work but what Russell has asked for since it came on"])
-    check("a manual mode returns work in an hour", phone.returns(sunday), sunday + datetime.timedelta(hours=1))
+    check("a manual mode returns work in an hour", remote.returns(sunday), sunday + datetime.timedelta(hours=1))
     check("a mode on the clock returns it when it ends", focus.returns(sunday), monday)
     check("one that ended while the session was parking returns it in an hour", focus.returns(monday),
           monday + datetime.timedelta(hours=1))
@@ -137,18 +137,18 @@ try:
     modes.park = lambda desc, due, **kw: parked.append(due)
     desc_file = MINE.parent / "desc.txt"
     desc_file.write_text("d", encoding="utf-8")
-    for flags in ([], ["--mode", "phone"], ["--mode", "phone", "--mode", "focus"], ["--mode", "focus", "--mode", "phone"]):
+    for flags in ([], ["--mode", "remote"], ["--mode", "remote", "--mode", "focus"], ["--mode", "focus", "--mode", "remote"]):
         run("park", "--card", "C", "--desc-file", str(desc_file), *flags)
     check("park --mode takes the latest return", parked, [sunday + datetime.timedelta(hours=1)] * 2 + [monday] * 2)
     modes.park = real_park
     MARKER.unlink()
     modes.local_now = lambda: monday
-    check("off again, status says when it is next on", run("status").splitlines(), ["phone: off", "focus: off until Sunday"])
+    check("off again, status says when it is next on", run("status").splitlines(), ["remote: off", "focus: off until Sunday"])
     modes.local_now = real_now
 
-    modes.turn_on(phone)
+    modes.turn_on(remote)
     os.utime(MARKER, (1000, 1000))
-    modes.turn_on(phone)
+    modes.turn_on(remote)
     check("turning a mode on again leaves the time it came on", MARKER.stat().st_mtime, 1000)
 
     print("\nannounce: one note per window, and again only when nobody was reached")
@@ -173,7 +173,7 @@ try:
     bg.send_note = reach
     to, said = announce(sunday)
     check("so the next call tries again", to, ["a", "b"])
-    check("with the note `on` sends", {m for _, m in sent}, {on_note.replace("Phone", "Focus")})
+    check("with the note `on` sends", {m for _, m in sent}, {on_note.replace("Remote", "Focus")})
     check("and says who it missed", said, ["focus mode is on.", "Told 1 of 3 other open session(s).",
                                            "  not reached: Trello: unreachable", "  not reached: no inbox"])
     check("one session reached settles the window", announce(at(2027, 1, 3, 23, 59)), ([], []))
@@ -196,11 +196,11 @@ try:
             ("extra", "---\nschedule: sunday\njudges: work\ncolor: red\n---\nx\n", "needs exactly the keys"),
             ("someday", "---\nschedule: someday\njudges: work\n---\nx\n", "has schedule: someday"),
             ("empty", "---\nschedule: sunday\njudges: work\n---\n\n", "has no test"),
-            ("phone", "---\nschedule: sunday\njudges: work\n---\nx\n", "has the name of")):
+            ("remote", "---\nschedule: sunday\njudges: work\n---\nx\n", "has the name of")):
         (MINE / f"{name}.md").write_text(content, encoding="utf-8")
         found, problems = modes.load()
         check(f"{name}: {said}", (len(problems), said in problems[0], f"{name}.md" in problems[0]), (1, True, True))
-        check("  the good ones still load", (sorted(found), found["phone"].path), (["focus", "phone"], SHIPPED / "phone.md"))
+        check("  the good ones still load", (sorted(found), found["remote"].path), (["focus", "remote"], SHIPPED / "remote.md"))
         check("  and status prints it", f"problem: {problems[0]}" in run("status"), True)
         (MINE / f"{name}.md").unlink()
     check("a changed test changes the version", define("focus", test="Is it a chore?") or
@@ -215,7 +215,7 @@ try:
           (modes.load()[1], modes.load()[0]["spaced"].test), ([], "x"))
     spaced.unlink()
     MINE.rmdir()
-    check("no folder: no problem", (sorted(modes.load()[0]), modes.load()[1]), (["phone"], []))
+    check("no folder: no problem", (sorted(modes.load()[0]), modes.load()[1]), (["remote"], []))
     target = MINE.parent / "gone"
     target.mkdir()
     _winapi.CreateJunction(str(target), str(MINE))
@@ -341,7 +341,7 @@ for name, argv in (("a mode needs a definition", ["on", "nap"]),
                    ("--board needs --name", ["park", "--board", "B", "--desc-file", desc]),
                    ("a board or a card", ["park", "--desc-file", desc]),
                    ("--on takes a YYYY-MM-DD date", ["park", "--card", "C", "--desc-file", desc, "--on", "12-3-2026"]),
-                   ("--on or --mode", ["park", "--card", "C", "--desc-file", desc, "--on", "2026-12-03", "--mode", "phone"]),
+                   ("--on or --mode", ["park", "--card", "C", "--desc-file", desc, "--on", "2026-12-03", "--mode", "remote"]),
                    ("--mode needs a definition", ["park", "--card", "C", "--desc-file", desc, "--mode", "nap"])):
     try:
         with contextlib.redirect_stderr(io.StringIO()):
