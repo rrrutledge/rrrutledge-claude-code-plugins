@@ -23,13 +23,14 @@ Set three environment variables (never in a file):
 
 - **`SLACK_BOT_TOKEN`** — the Slack API token (for a personal user token, the `xoxc-` value).
 - **`SLACK_COOKIE_D`** — the `d` session cookie value (the `xoxd-…` companion to an `xoxc` token).
+  On a device-bound browser session the stored value is `<d>; dbd=<dbd>`, everything that follows `d=` in the Cookie header.
 - **`SLACK_TEAM_ID`** — the workspace's team id.
 
-**Secrets stay machine-local.** The plugin code is shared via the marketplace; the token/cookie are
-per-machine, so the workspace is only reachable where you've set them. For a browser-sniffed user token,
-the token and cookie expire periodically — when `--check` reports `invalid_auth`, re-sniff both from the
-browser (the token from `localStorage.localConfig_v2.teams[<teamId>].token`, the cookie from
-DevTools → Application → Cookies → `d`) and re-set the env vars. There is no refresh-token flow.
+**Secrets stay machine-local.**
+The plugin code is shared via the marketplace; the token/cookie are per-machine, so the workspace is only reachable where you've set them.
+
+For first setup of a browser-issued pair, the token is `localStorage.localConfig_v2.teams[<teamId>].token` and the cookies are under DevTools → Application → Cookies.
+An error containing `auto-refresh did not fix it` names what to do in parentheses.
 
 ## Scripts
 
