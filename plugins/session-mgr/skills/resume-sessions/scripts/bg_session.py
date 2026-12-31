@@ -605,6 +605,18 @@ def live_agent(receipt, agents):
                  if receipt in (a.get("id"), a.get("sessionId")) and a.get("pid")), None)
 
 
+def _session_record(agent):
+    """Claude Code's own record of a live session, `<config dir>/sessions/<pid>.json`, or {} when it can't be
+    read or holds another session. `agent` is its `claude agents` entry."""
+    root = os.path.expanduser(agent.get("configDir") or os.path.join("~", ".claude"))
+    try:
+        with open(os.path.join(root, "sessions", f"{agent['pid']}.json"), encoding="utf-8") as f:
+            rec = json.load(f) or {}
+    except (OSError, ValueError):
+        return {}
+    return rec if rec.get("sessionId") == agent.get("sessionId") else {}
+
+
 def session_address(receipt, agents):
     """`(messaging pipe, config dir)` of the live session a receipt names, or None.
 
@@ -614,15 +626,8 @@ def session_address(receipt, agents):
     a = live_agent(receipt, agents)
     if not a:
         return None
-    root = os.path.expanduser(a.get("configDir") or os.path.join("~", ".claude"))
-    try:
-        with open(os.path.join(root, "sessions", f"{a['pid']}.json"), encoding="utf-8") as f:
-            rec = json.load(f) or {}
-    except (OSError, ValueError):
-        return None
-    pipe = rec.get("messagingSocketPath")
-    ok = pipe and rec.get("sessionId") == a.get("sessionId")
-    return (pipe, root if a.get("configDir") else None) if ok else None
+    pipe = _session_record(a).get("messagingSocketPath")
+    return (pipe, os.path.expanduser(a["configDir"]) if a.get("configDir") else None) if pipe else None
 
 
 def _note_delivered(stream, to, message):
@@ -1181,7 +1186,7 @@ def paused_sessions(agents):
 # that key to launch, and session-mgr alone answers whether anything already holds that work: the
 # sessions launched on the key, followed through their resumes and handoffs.
 # How long a launch holds its work as "starting": a session that new may not be listed or reachable
-# yet, so it can't take a note, and a second launch on its work would be a duplicate.
+# yet, so it may not be able to take a note, and a second launch on its work would be a duplicate.
 WORK_STARTING = datetime.timedelta(minutes=5)
 
 
@@ -1196,7 +1201,8 @@ def just_continued(session_guid):
 
 
 # Which holder wins when several launches on one key hold it, best first; on a tie the earlier launch
-# keeps the work, so a launch made beside a holder that couldn't take a note never takes it over.
+# keeps the work, so a launch made beside a holder that couldn't take a note never takes it over. Who gets
+# a note is settled apart from this, by who can read one (_note_takers).
 WORK_RANK = {"live": 0, "starting": 1, "handoff": 2, "paused": 3}
 
 
@@ -1238,6 +1244,52 @@ def work_holders(prefix="", agents=None):
             if holder and (key not in out or WORK_RANK[holder[1]] < WORK_RANK[out[key][1]]):
                 out[key] = holder
     return out
+
+
+# How long a session waits on a permission prompt or question dialog before it counts as stuck. Russell
+# answers most within a minute, and a note sent meanwhile is read as soon as he does.
+STUCK_AFTER = datetime.timedelta(minutes=2)
+
+
+def _stuck(agent):
+    """The facts of a live session stuck on Russell, or None. A session stopped at a permission prompt or a
+    question dialog has the status "waiting" and reads no message until he answers; one that ended its turn on a
+    question in chat is "idle", and a message wakes it. The facts: `id`, `name`, `waiting_for` in Claude
+    Code's words, `since` (epoch seconds), and `link`, its claude.ai/code page ("" without Remote Control)."""
+    if agent.get("status") != "waiting":
+        return None
+    rec = _session_record(agent)
+    since = (rec.get("statusUpdatedAt") or 0) / 1000
+    if not since or time.time() - since < STUCK_AFTER.total_seconds():
+        return None
+    bridge = rec.get("bridgeSessionId")
+    return {"id": agent.get("id") or agent.get("sessionId"), "name": agent.get("name") or "",
+            "waiting_for": agent.get("waitingFor") or "an answer", "since": since,
+            "link": f"https://claude.ai/code/{bridge}" if bridge else ""}
+
+
+def _note_takers(key, agents):
+    """`[(id, facts)]`: the running sessions holding the work `key`, the one a note goes to first. `facts` is
+    _stuck's answer. A launched session (or the one a resume continued it under) comes before one it handed
+    work to, which may hold only part of it. Then one that can read a note comes before a stuck one, then the
+    earlier launch, and within a launch the latest handoff."""
+    data = _load_paused()
+    holders = holder_resolver(data)
+    running = {}
+    for e in data["work"].get(key, []):
+        for ident, depth in reversed(holders(e["session"])):
+            agent = live_agent(ident, agents)
+            if agent and not (depth and e.get("ownOnly")):
+                running.setdefault(agent["sessionId"], (ident, bool(depth), _stuck(agent)))
+    return [(ident, facts) for ident, _, facts in sorted(running.values(), key=lambda r: (r[1], bool(r[2])))]
+
+
+def stuck_holders(key):
+    """The facts (_stuck) of the stuck sessions holding the work `key` when a note on it would go to one of
+    them, else []. A caller that would rather start a session than queue a note behind Russell's answer
+    launches on the key without a note."""
+    facts = [f for _, f in _note_takers(key, claude_agents() or [])]
+    return [f for f in facts if f] if facts and facts[0] else []
 
 
 def forget_session(session_guid):
@@ -1454,12 +1506,13 @@ HANDED = "handed"
 
 
 def hand_over(key, note, cwd, anchor=None):
-    """Deliver `note` to the running session holding the work `key` (work_holders: "live" or
-    "handoff"). On a verified delivery, writes that session's id to `<anchor>.session` when there is an
-    anchor and returns the id; else None."""
+    """Deliver `note` to the first of the running sessions holding the work `key` (_note_takers). When that one
+    is stuck on Russell, it reads the note once he answers; stuck_holders tells a caller beforehand. On a
+    verified delivery, writes that session's id to `<anchor>.session` when there is an anchor and returns
+    the id; else None."""
     agents = claude_agents() or []
-    ident, state = work_holders(key, agents).get(key) or (None, None)
-    return _deliver(ident, agents, note, cwd, anchor) if state in ("live", "handoff") else None
+    takers = _note_takers(key, agents)
+    return _deliver(takers[0][0], agents, note, cwd, anchor) if takers else None
 
 
 def _deliver(ident, agents, note, cwd, anchor):
@@ -1496,7 +1549,7 @@ def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, 
     goes to the running session holding that work (hand_over) and nothing starts once it is delivered;
     otherwise the launch goes ahead in the same call, so a note never waits to be re-sent. A session
     that launches is recorded on the key (record_work, with `own_only`), so the next launch on it finds
-    it. A holder still starting (WORK_STARTING) can't take a note yet, so a launch beside it goes ahead.
+    it. A holder still starting may not be reachable yet, and then a launch beside it goes ahead.
 
     A resume with a follow-up whose session is already running under a new guid, as when find-orphans gave
     up on the wait this resume answers, hands it the follow-up and starts nothing, on the

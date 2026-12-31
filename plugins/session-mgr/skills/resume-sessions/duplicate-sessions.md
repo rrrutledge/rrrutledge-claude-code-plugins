@@ -34,6 +34,7 @@ Russell talks to exactly one session per topic, the keeper, so the session that 
 2. If it is the same work, the session that started earlier keeps it (`ListAgents` shows each row's start).
    The rule settles it the same way from both sides, so neither session waits on Russell to pick.
    Russell's own interactive session keeps it whenever it started.
+   A peer stopped at a prompt only Russell can answer reads no message until he does, so carry on with the work, and settle it with that peer once he has answered.
 3. The session standing down stands down only for the part of its work the keeper confirms it will carry through to completion.
    Have the keeper name what it will deliver, and compare that against everything your work covers.
 4. When your work has other parts that need nothing from the keeper's work, hand over the overlapping part and stay open for those parts alone.

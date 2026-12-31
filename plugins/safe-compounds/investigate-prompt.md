@@ -12,6 +12,12 @@ Before step 1's reading, make your first reply to Russell quote each call's full
 Russell checks your analysis against that text, so quote it whole, however long it is.
 When the brief marks the command cut short, say so next to the quote.
 
+## When the brief names a stuck investigation
+
+A "Stuck investigation" section holds a line for each earlier session on this shape that has stopped at a prompt only Russell can answer.
+Copy those lines to the top of every message you write him, the one that brings him your result included, until he has answered that session.
+That session is a peer stopped at a prompt, so follow the duplicate-sessions rule from "Before you start" for one.
+
 ## 1. Read the standard
 
 Read [Philosophy](README.md#philosophy), [Adding a safe command](README.md#adding-a-safe-command), and [Rule or code](README.md#rule-or-code) in `plugins/safe-compounds/README.md`.
@@ -48,8 +54,9 @@ A call is handled when either of these holds:
   A branch from another command shape counts.
 - **An earlier investigation of this shape covers it**: `trace-waiting` lists a branch headed "Earlier investigation of this shape, unfinished" and its replay allows or denies the call.
   What you do depends on the state it prints for that session:
-  - **live**: that session keeps the work, per the duplicate-sessions rule from "Before you start".
+  - **live**, when the brief doesn't name that session as stuck, or Russell has answered it since: that session keeps the work, per the duplicate-sessions rule from "Before you start".
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
+  - **live** and still stuck: tell Russell its rule covers this call once he answers it, and stay open to take the repeats until he does.
   - **gone** or **unknown**: you adopt the branch.
     Verify it by running the local tests [Tests](README.md#tests) names on that branch (a worktree on it).
     Then review and push it (step 6, item 5), record its verdict with `--branch <that branch>` (step 7), and go on to step 8.
@@ -90,7 +97,12 @@ The outcome is one of:
 - **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
 - **Approvable on Russell's word**: the shape is irreversible but routine, and Russell asks for it in the conversation before it runs, so an entry in `transcript_approvable.json` lets the hook approve it when his current-turn words ask for it ([Calls you ask for](README.md#calls-you-ask-for)).
   The `transcript_approval.py` docstring lists the shapes that join only by Russell's explicit decision.
-- **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, or entry approvable on his word can work; give the reason each of those three fails.
+- **Config entry**: an entry in this computer's `~/.claude/safe-compounds-config.json` ([Configuration](README.md#configuration)) makes the hook decide the call.
+  Claude Code asks Russell to confirm a write to that file, so that prompt is where he decides.
+  Give the finding and the exact entry, then make the edit with the Edit tool in the same turn, so the prompt shows him the change.
+  Once he approves it, trace the call again and record `covered` with the entry as the reason (step 7), then close with the `session-mgr:close` skill.
+  When he declines it, talk it through with him as below.
+- **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, entry approvable on his word, or config entry can work; give the reason each of those four fails.
   Also propose a covers pattern: a Python regex that matches all of the brief's "Covers match text", with a regex part in place of each value the reason treats as interchangeable and literal text everywhere else.
   A later call it matches starts no investigation, so keep it as narrow as the reason (the `settled_cover` docstring in `explain.py` gives the match).
 - **Timing**: step 2's first result.
@@ -119,7 +131,7 @@ When he picks an allow rule, a block rule, or approvable on his word:
 Record it before the PR opens, since the PR is scored as it opens and the score reads how Russell answered from this record.
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
-The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 records `covered`.
+The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 and a config entry record `covered`.
 When he leaves a question open, add `--question "<the question>"`, so a later investigation of this shape sees it in its brief.
 For `stays-prompt`, add `--covers "<the pattern>"` when he agreed to the covers pattern from step 5.
 

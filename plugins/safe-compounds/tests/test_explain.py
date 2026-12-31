@@ -213,7 +213,7 @@ def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path
 
 def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append((shape, brief)) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: launched.append((shape, brief)) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'stays-prompt',
                                            'reason': 'writes a file'})
@@ -239,7 +239,7 @@ def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(en
 
 def test_the_brief_carries_the_whole_command_in_a_fence_the_command_cannot_close(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     command = 'foo --opt="a&$top=50" ' + 'x' * 900 + ' "```inner```"'
     explain.launch(write_call(bash_entry(command)))
@@ -250,7 +250,7 @@ def test_the_brief_carries_the_whole_command_in_a_fence_the_command_cannot_close
 
 def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: {'safe-compounds-lesson/open'})
     for branch in ('open', 'gone'):
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'block-rule',
@@ -267,7 +267,7 @@ def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, mo
 
 def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     for n in range(explain.HISTORY_LINES + 3):
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'stays-prompt',
@@ -279,7 +279,7 @@ def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
 
 
 def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch):
-    def spawn(repo, shape, brief):
+    def spawn(repo, shape, brief, **_):
         raise TimeoutError
     monkeypatch.setattr(explain, 'spawn', spawn)
     explain.launch(write_call(bash_entry('foo')))
@@ -294,7 +294,7 @@ def stays(covers='', question='', shape='taskkill', time_=0):
 
 def test_a_repeat_its_settled_pattern_matches_starts_nothing_and_is_recorded(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: launched.append(shape) or 'sid')
     stays(covers=r'taskkill //PID \d+ //T //F', time_=5)
     explain.append(prompts.ledger_path(), {'time': 6, 'shape': 'taskkill', 'status': 'launched', 'session_id': 'a'})
     stays()
@@ -323,7 +323,7 @@ PATTERN = r'taskkill //PID \d+ //T //F'
 ])
 def test_a_repeat_launches_unless_a_settled_pattern_matches_it(env, monkeypatch, ledger, segment):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: launched.append(shape) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     for status, covers, question in ledger:
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'taskkill', 'status': status,
@@ -383,7 +383,7 @@ def test_record_keeps_the_covers_pattern_and_refuses_a_bad_one(env, monkeypatch,
 
 def test_the_brief_shows_a_verdicts_covers_pattern(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     stays(covers=PATTERN)
     explain.launch(write_call(bash_entry('cd x && taskkill //IM x', 'taskkill //IM x')))
@@ -394,7 +394,7 @@ def test_the_brief_shows_a_verdicts_covers_pattern(env, monkeypatch):
 
 
 def test_launch_removes_stale_call_and_pending_files(env, monkeypatch):
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: 'sid')
     long_ago = time.time() - explain.STALE_CALL_SECONDS - 60
     call('never prompted')
     prompts.record_defer('segment not trusted', 'never prompted')
@@ -408,7 +408,7 @@ def test_launch_removes_stale_call_and_pending_files(env, monkeypatch):
 
 def test_launch_starts_a_session_for_each_call_whatever_session_it_came_from(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: briefs.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     for session in ('user', 'inv-1', 'inv-2'):
         explain.launch(write_call(dict(bash_entry('git push'), session_id=session)))
@@ -471,9 +471,40 @@ def test_spawn_launches_plainly_when_session_mgr_predates_work_keys(env, monkeyp
     assert len(runs) == 2 and '--work' not in runs[1] and '--keep-open' in runs[1]
 
 
+def test_a_repeat_behind_a_stuck_investigation_starts_one_that_tells_russell(env, monkeypatch):
+    asked, runs = [], []
+    facts = {'id': 'aaaa1111', 'name': 'why foo prompted', 'waiting_for': 'permission prompt',
+             'since': time.time() - 600, 'link': 'https://claude.ai/code/session_x'}
+    monkeypatch.setattr(explain.session_mgr, 'load_module', lambda name: type('B', (), {
+        'stuck_holders': staticmethod(lambda key: asked.append(key) or [facts, dict(facts, id='bbbb2222', link='')])}))
+    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'ensure-session.py')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+
+    def run(args, env=None, **kw):
+        runs.append(args)
+        return type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})
+
+    monkeypatch.setattr(explain.subprocess, 'run', run)
+    explain.launch(write_call(bash_entry('foo')))
+    [args] = runs
+    assert asked == ['safe-compounds:foo'] == [args[args.index('--work') + 1]] and '--note' not in args
+    with open(args[args.index('--prompt-file') + 1], encoding='utf-8') as f:
+        brief = f.read()
+    assert '## Stuck investigation' in brief and f"[{facts['name']}]({facts['link']})" in brief and '`claude attach bbbb2222`' in brief
+    [entry] = prompts.read_lines(prompts.ledger_path())
+    assert entry['status'] == 'launched'
+
+
+def test_no_stuck_section_when_an_investigation_can_act_or_session_mgr_cannot_tell(env, monkeypatch):
+    for module in (None, type('Old', (), {}), type('B', (), {'stuck_holders': staticmethod(lambda key: [])})):
+        monkeypatch.setattr(explain.session_mgr, 'load_module', lambda name: module)
+        assert explain.stuck_investigation('foo') == []
+    assert explain.stuck_lines([]) == []
+
+
 def test_a_hand_over_is_recorded_in_place_of_a_launch(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or explain.Handed('running'))
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: briefs.append(brief) or explain.Handed('running'))
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.launch(write_call(bash_entry('foo')))
     [entry] = prompts.read_lines(prompts.ledger_path())
@@ -482,7 +513,7 @@ def test_a_hand_over_is_recorded_in_place_of_a_launch(env, monkeypatch):
 
 def test_a_hand_over_stays_out_of_the_next_brief(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, **_: briefs.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'handed-over',
                                            'session_id': 'running', 'brief': 'x'})
