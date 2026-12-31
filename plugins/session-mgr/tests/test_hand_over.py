@@ -10,7 +10,6 @@ import importlib.util
 import os
 import sys
 import tempfile
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.abspath(os.path.join(HERE, "..", "skills", "resume-sessions", "scripts"))
@@ -44,14 +43,8 @@ sent, spawned = [], []
 deliver = [True]
 mute = set()  # live sessions with no messaging address
 real = {n: getattr(bg_session, n) for n in ("claude_agents", "session_address", "send_note", "spawn_bg",
-                                            "add_duplicate_check", "write_receipt", "WORK_STARTING", "_session_record")}
-waiting = {}  # live session -> seconds it has waited at a prompt, None when its record can't be read
-bg_session.claude_agents = lambda: [
-    {"sessionId": s, "pid": 1, "name": f"n-{s}",
-     **({"status": "waiting", "waitingFor": "permission prompt"} if s in waiting else {"status": "idle"})}
-    for s in live]
-bg_session._session_record = lambda a: ({} if waiting.get(a["sessionId"]) is None else {
-    "statusUpdatedAt": (time.time() - waiting[a["sessionId"]]) * 1000, "bridgeSessionId": "session_x"})
+                                            "add_duplicate_check", "write_receipt", "WORK_STARTING")}
+bg_session.claude_agents = lambda: [{"sessionId": s, "pid": 1} for s in live]
 bg_session.session_address = lambda ident, agents: (
     (f"pipe-{ident}", None) if ident in live and ident not in mute else None)
 bg_session.send_note = lambda address, note, cwd: sent.append((address[0], note)) or deliver[0]
@@ -68,7 +61,6 @@ def reset(*sessions, work=()):
     sent.clear()
     spawned.clear()
     mute.clear()
-    waiting.clear()
     deliver[0] = True
     bg_session._update_paused(lambda d: d.update(work={}, handoffs={}, successors={}, paused={}))
     for session, own_only in work:
@@ -138,12 +130,6 @@ try:
     bg_session.record_handoff(LAUNCHED, HANDOFF)
     check("a live handoff takes the note", go(work=KEY, note="N"), (bg_session.HANDED, HANDOFF))
 
-    reset(HANDOFF, OTHER, work=[(LAUNCHED, False)])
-    bg_session.record_handoff(LAUNCHED, HANDOFF)
-    bg_session.record_handoff(LAUNCHED, OTHER)
-    check("of two live handoffs, the one work_holders names takes it",
-          go(work=KEY, note="N"), (bg_session.HANDED, holders()[KEY][0]))
-
     print("\nlaunch with work: otherwise it launches and records the key")
     reset()
     check("nobody holds it -> launched", go(work=KEY, note="N"), (NEW, NEW))
@@ -165,50 +151,13 @@ try:
     reset(work=[(LAUNCHED, False)])
     check("a holder still starting, not listed yet -> launched", (go(work=KEY, note="N")[0], sent), (NEW, []))
     reset(LAUNCHED, work=[(LAUNCHED, False)])
-    waiting[LAUNCHED] = 600
-    check("one still starting can be stuck", [f["id"] for f in bg_session.stuck_holders(KEY)], [LAUNCHED])
+    bg_session.record_pause(LAUNCHED, "l", tmp)
+    check("a holder still starting, closing paused -> launched", (go(work=KEY, note="N")[0], sent), (NEW, []))
     bg_session.WORK_STARTING = datetime.timedelta(0)
     reset(LAUNCHED, work=[(LAUNCHED, False)])
     check("work with no note -> no note, a launch", (go(work=KEY)[0], sent), (NEW, []))
     reset(LAUNCHED)
     check("no work -> no note, a launch, nothing recorded", (go(note="N")[0], sent, holders()), (NEW, [], {}))
-
-    print("\na holder stuck at a prompt only Russell can answer")
-    reset(LAUNCHED, work=[(LAUNCHED, False)])
-    check("an idle holder isn't stuck", bg_session.stuck_holders(KEY), [])
-    waiting[LAUNCHED] = 10
-    check("nor one that just stopped at a prompt", bg_session.stuck_holders(KEY), [])
-    waiting[LAUNCHED] = None
-    check("nor one whose record can't be read", bg_session.stuck_holders(KEY), [])
-    waiting[LAUNCHED] = 600
-    [facts] = bg_session.stuck_holders(KEY)
-    check("its facts", (facts.get("id"), facts.get("name"), facts.get("waiting_for"), facts.get("link")),
-          (LAUNCHED, f"n-{LAUNCHED}", "permission prompt", "https://claude.ai/code/session_x"))
-    check("when it stopped", abs(time.time() - facts.get("since", 0) - 600) < 5, True)
-    check("the drainer still sees it as live", holders(), {KEY: (LAUNCHED, "live")})
-    check("a note still goes to it when it is the only one", go(work=KEY, note="N"), (bg_session.HANDED, LAUNCHED))
-    check("a launch with no note starts beside it", go(work=KEY)[0], NEW)
-    live.add(OTHER)
-    bg_session.record_work(KEY, OTHER)
-    check("a later holder that can act -> not stuck", bg_session.stuck_holders(KEY), [])
-    check("and it gets the note", go(work=KEY, note="N"), (bg_session.HANDED, OTHER))
-    waiting.clear()
-    check("once answered, the earlier one gets it again", go(work=KEY, note="N"), (bg_session.HANDED, LAUNCHED))
-    reset(HANDOFF, work=[(LAUNCHED, False)])
-    bg_session.record_handoff(LAUNCHED, HANDOFF)
-    waiting[HANDOFF] = 600
-    check("a stuck handoff counts too", [f["id"] for f in bg_session.stuck_holders(KEY)], [HANDOFF])
-    waiting.clear()
-    live.add(LAUNCHED)
-    waiting[LAUNCHED] = 600
-    check("a stuck session keeps a note from its handoff, which may hold only part of the work",
-          go(work=KEY, note="N"), (bg_session.HANDED, LAUNCHED))
-    check("so the work counts as stuck", [f["id"] for f in bg_session.stuck_holders(KEY)], [LAUNCHED])
-    reset(LAUNCHED, OTHER, work=[(LAUNCHED, False), (OTHER, False)])
-    waiting.update({LAUNCHED: 600, OTHER: 300})
-    check("every stuck holder is named, the earlier launch first",
-          [f["id"] for f in bg_session.stuck_holders(KEY)], [LAUNCHED, OTHER])
-    check("nothing holds the key -> not stuck", bg_session.stuck_holders("test:none"), [])
 
     print("\nensure-session --work: exit 3 on a hand-over, 0 on a launch")
     note = os.path.join(tmp, "note.txt")

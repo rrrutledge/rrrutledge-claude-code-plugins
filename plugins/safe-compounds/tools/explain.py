@@ -13,7 +13,7 @@ launch CALL_FILE
     its lesson branch, and the new session's id in the ledger. The brief lists
     the earlier launches and verdicts on the call's command shape
     (`shape_key`), and which of their lesson branches origin still holds.
-    A repeat of a shape whose running investigation can read a note goes to that
+    A repeat of a shape whose investigation is still running goes to that
     session instead of a new one, and a repeat Russell already settled as a
     prompt starts nothing (the `launch` docstring says how).
     Removes CALL_FILE either way.
@@ -23,7 +23,7 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
-    A verdict that settles a choice Russell made also logs how he took the
+    A verdict in CHOICE_VERDICTS also logs how Russell took the
     recommendation (document-authoring's rule_choice.py), which the PR's score
     reads when it opens.
 
@@ -329,23 +329,7 @@ def match_text(call):
     return '' if tool_input.get('truncated') else json.dumps(tool_input, sort_keys=True)
 
 
-def stuck_lines(stuck):
-    """The brief's section on the shape's stuck investigations (`stuck`, from session-mgr's stuck_holders), or
-    no lines. It holds the very words that tell him, for the session to
-    copy into its messages."""
-    if not stuck:
-        return []
-    return [
-        '## Stuck investigation',
-        'Use these lines as "When the brief names a stuck investigation" in `investigate-prompt.md` says:',
-        '',
-        *(f'> **Waiting on you since {_local_time(s["since"])}** ({s["waiting_for"]}): '
-          + (f'[{s["name"]}]({s["link"]})' if s['link'] else f'{s["name"]}, `claude attach {s["id"]}`') for s in stuck),
-        '',
-    ]
-
-
-def write_brief(repo, shape, call, launch_id, history, stuck=()):
+def write_brief(repo, shape, call, launch_id, history):
     """Write the call file and the brief, both named for this launch.
 
     The brief carries the call's whole command text under "Command" so the investigation session
@@ -368,7 +352,6 @@ def write_brief(repo, shape, call, launch_id, history, stuck=()):
         f'Shape (pass it exactly to `explain.py record --shape`): `{shape}`',
         f'Branch: `{lesson_branch(shape, launch_id)}`',
         '',
-        *stuck_lines(stuck),
         f'## Call: {_local_time(call.get("time", 0))} - {call.get("tool")}',
         f'- Call file (for `explain.py trace`): `{call_file}`'
         + (' (input cut short, so a trace replays only its start)' if tool_input.get('truncated') else ''),
@@ -402,22 +385,10 @@ class Handed(str):
     already on the same work instead of starting one: that session's id."""
 
 
-def work_key(shape):
-    """What an investigation launch names as its work in session-mgr's work record."""
-    return f'safe-compounds:{shape}'
-
-
-def stuck_investigation(shape):
-    """The facts of the shape's stuck investigations when a repeat would go to one of them (session-mgr's
-    stuck_holders), else [], as when session-mgr is missing or too old to tell."""
-    find = getattr(session_mgr.load_module('bg_session'), 'stuck_holders', None)
-    return find(work_key(shape)) if find else []
-
-
-def spawn(repo, shape, brief, hand_over=True):
+def spawn(repo, shape, brief):
     """Start a Sonnet session in `repo` on the brief; return its full session id
     (empty when it can't be read), or None when the launch failed. The launch
-    names the shape as its work, so with `hand_over` session-mgr hands a note pointing at the
+    names the shape as its work, so session-mgr hands a note pointing at the
     brief to a running session already on that work instead
     (ensure-session.py --work); then this returns that session's id as Handed."""
     title = f'safe-compounds: why `{shape}` prompted'[:80]
@@ -430,7 +401,7 @@ def spawn(repo, shape, brief, hand_over=True):
     with open(f'{brief}.note', 'w', encoding='utf-8') as f:
         # Forward slashes, so the relay that sends the note has no backslash to mangle.
         f.write(HANDOVER_NOTE.format(shape=shape, brief=brief.replace(os.sep, '/')))
-    args += ['--work', work_key(shape)] + (['--note', f'{brief}.note'] if hand_over else [])
+    args += ['--work', f'safe-compounds:{shape}', '--note', f'{brief}.note']
     # Without the prompting session's id, ensure-session's duplicate check lists that session as a live
     # peer rather than as the parent that handed the work over.
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
@@ -457,9 +428,8 @@ def spawn(repo, shape, brief, hand_over=True):
 def launch_shape(repo, shape, call, history):
     launch_id = secrets.token_hex(3)
     try:
-        stuck = stuck_investigation(shape)
-        brief = write_brief(repo, shape, call, launch_id, history, stuck)
-        session = spawn(repo, shape, brief, hand_over=not stuck)
+        brief = write_brief(repo, shape, call, launch_id, history)
+        session = spawn(repo, shape, brief)
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
         session = None
@@ -480,7 +450,7 @@ def settled_cover(ledger, shape, call):
 
     Walks the shape's ledger entries from the newest. A launch or hand-over
     with no verdict newer than it means an investigation may still be open,
-    so the call launches, and the `launch` docstring says which session takes it. A `stays-prompt`
+    so the call launches and session-mgr hands it over. A `stays-prompt`
     verdict with an open question ends the walk, as does any other verdict
     or entry: a `covered` one in particular, since a repeat after it means
     the covering rule still isn't deciding the call. The call is settled when,
@@ -521,13 +491,11 @@ def launch(call_file):
     investigations of one shape never write over each other.
     The launch names its work, the shape (`safe-compounds:<shape>`), to
     session-mgr, which knows the sessions launched on it: when one is running
-    (or one it resumed or handed off as) and can read a note, that session gets a note pointing at
+    (or one it resumed or handed off as), that session gets a note pointing at
     the brief and nothing starts, and the ledger records `handed-over` in place
-    of a launch. A running investigation includes one that already recorded its
-    verdict but is still open, which folds the call into what it has. When the one
-    to get the note is stuck at a prompt only Russell can answer (`stuck_investigation`), a
-    new session starts, tells him what is waiting, and takes the repeats after
-    it. When none is running, or the note can't be delivered, a new session starts on the brief as usual. A repeat
+    of a launch. That includes an investigation that already recorded its
+    verdict but is still open, which folds the call into what it has. When none is running, or the note
+    can't be delivered, a new session starts on the brief as usual. A repeat
     that arrives before the first launch can be reached starts a session of its own, and
     session-mgr's duplicate check in its brief settles the pair. Also removes
     call files an earlier launcher left behind when it was killed, and pending

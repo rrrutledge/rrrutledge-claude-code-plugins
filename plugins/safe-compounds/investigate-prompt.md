@@ -12,12 +12,6 @@ Before step 1's reading, make your first reply to Russell quote each call's full
 Russell checks your analysis against that text, so quote it whole, however long it is.
 When the brief marks the command cut short, say so next to the quote.
 
-## When the brief names a stuck investigation
-
-A "Stuck investigation" section holds a line for each earlier session on this shape that has stopped at a prompt only Russell can answer.
-Copy those lines to the top of every message you write him, the one that brings him your result included, until he has answered that session.
-That session is a peer stopped at a prompt, so follow the duplicate-sessions rule from "Before you start" for one.
-
 ## 1. Read the standard
 
 Read [Philosophy](README.md#philosophy), [Adding a safe command](README.md#adding-a-safe-command), and [Rule or code](README.md#rule-or-code) in `plugins/safe-compounds/README.md`.
@@ -54,9 +48,8 @@ A call is handled when either of these holds:
   A branch from another command shape counts.
 - **An earlier investigation of this shape covers it**: `trace-waiting` lists a branch headed "Earlier investigation of this shape, unfinished" and its replay allows or denies the call.
   What you do depends on the state it prints for that session:
-  - **live**, when the brief doesn't name that session as stuck, or Russell has answered it since: that session keeps the work, per the duplicate-sessions rule from "Before you start".
+  - **live**: that session keeps the work, per the duplicate-sessions rule from "Before you start".
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
-  - **live** and still stuck: tell Russell its rule covers this call once he answers it, and stay open to take the repeats until he does.
   - **gone** or **unknown**: you adopt the branch.
     Verify it by running the local tests [Tests](README.md#tests) names on that branch (a worktree on it).
     Then review and push it (step 6, item 5), record its verdict with `--branch <that branch>` (step 7), and go on to step 8.
