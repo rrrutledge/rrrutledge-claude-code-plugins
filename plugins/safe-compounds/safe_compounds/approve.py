@@ -16,7 +16,7 @@ from .go_tests import is_go_test_safe
 from .scripts import (
     check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
     check_prove_segment, CONTENT_CHECKED_SUFFIXES, INTERPRETERS, PYTHONS, SCRIPT_FILE_SUFFIXES, direct_script_language,
-    classify_interpreter_call, is_env_chdir_safe,
+    classify_interpreter_call, is_env_chdir_safe, perl_loops,
     is_unread_script_call,
 )
 from . import tofu_tests
@@ -139,7 +139,7 @@ def files_written_by(segments):
     `tee` writes the files it names. Redirections aren't counted: enforce.py
     blocks every one that writes a file before any approval.
 
-    A python or node script that runs unread counts as writing none. It may
+    A python, node or perl script that runs unread counts as writing none. It may
     write anything, but it is already approved to do whatever a rewritten file
     could make an earlier call do."""
     written = []
@@ -490,7 +490,7 @@ def is_switch_off_setting(name, value):
 def only_harmless_exports(segments):
     """True when every segment of `segments` that can set a variable or change
     the folder (shell.sets_variables) is an `export NAME=value ...` that loads
-    no code, so a later python or node segment can still be read
+    no code, so a later python, node or perl segment can still be read
     (shell.exports_are_harmless).
 
     A name passes when sets_only_inert_variables does, or when it is one of
@@ -498,7 +498,7 @@ def only_harmless_exports(segments):
     (is_inert_python_setting). A value with a `$`,
     backtick, `%`, `~`, wildcard, brace or parenthesis fails, since its words
     aren't what the text says. Any other setter (`cd`, `unset`, `source`, a
-    bare assignment) fails. NODE_PATH and PATH
+    bare assignment) fails. MODULE_PATH_VARIABLES and PATH
     exports are left to sets_variables, which doesn't count the ones
     shell.is_checked_export passes."""
     from .shell import sets_variables
@@ -540,10 +540,11 @@ def fixed_script_index(tokens):
 
 def takes_appended_args_unread(run):
     """The words of `run`, from the interpreter through the script, when it is a
-    python or node script that takes the arguments a wrapper appends without the
+    python, node or perl script that takes the arguments a wrapper appends without the
     hook judging them, else None. The script runs unread from a trusted script
     folder (is_unread_script_call), so the hook approves it whatever arguments it
-    names, and hidden ones add nothing to that.
+    names, and hidden ones add nothing to that. A perl run with a loop switch
+    returns None, since perl itself opens what is appended (scripts.perl_loops).
 
     The call must name its script (fixed_script_index), so no appended word can
     be an interpreter option or choose it. The interpreter must be a bare name. A
@@ -554,7 +555,7 @@ def takes_appended_args_unread(run):
     if run.appended is not True or not run.tokens or run.tokens[0] not in INTERPRETERS:
         return None
     index = fixed_script_index(run.tokens)
-    if index is None:
+    if index is None or (run.tokens[0] == 'perl' and perl_loops(run.tokens[1:index])):
         return None
     words = run.tokens[:index + 1]
     # Only these words go to is_unread_script_call, which can't parse a `{}` among the arguments.
@@ -624,11 +625,11 @@ def is_run_trusted(run, trusted, words):
     the hook can't see, since `xargs -I` input can rewrite an assignment. A
     command given any other variable prompts, as a variable set before a plain
     command is blocked (PATH, GIT_SSH_COMMAND and LD_PRELOAD can each run
-    another program), except a python or node script
+    another program), except a python, node or perl script
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
-    no interpreter reads reaches only it. It may also be given a NODE_PATH,
+    no interpreter reads reaches only it. It may also be given a MODULE_PATH_VARIABLES name,
     PATH or home folder variable that passes is_checked_folder_assignment, or one of
     the switch-off settings (is_switch_off_setting).
 
@@ -651,7 +652,7 @@ def is_run_trusted(run, trusted, words):
 
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds. When
-    `words` is known and bash would expand nothing in it, a python or node call
+    `words` is known and bash would expand nothing in it, a python, node or perl call
     is judged on text quoted from `words`, so a quoted `?` or `*` stays
     literal. A run holding a `$` or `~` doesn't qualify: `words` carries the
     expanded value, which would reach the debug log and the AI script check.

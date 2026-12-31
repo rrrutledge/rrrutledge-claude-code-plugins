@@ -77,7 +77,6 @@ from .shell import bash_words, first_word, split_options, split_segments, strip_
 _NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 # `[user@]host`
 _DESTINATION = f'(?:{_NAME}@)?{_NAME}'
-# The form that runs a script here on another computer, named by each block that asks for it.
 
 
 def _pipe_language(program):
@@ -86,7 +85,8 @@ def _pipe_language(program):
 
 
 def _pipe_form(program):
-    """How to run a script of `program`'s language on another computer."""
+    """How to run a script of `program`'s language here on another computer,
+    named by each block that asks for it."""
     language = _pipe_language(program)
     return (f'`cat .tmp/<name>.{language["temp_suffix"]} | ssh <options> <host> "{language["commands"][0]} -"`, '
             'as a call of its own')

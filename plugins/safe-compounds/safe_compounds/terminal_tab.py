@@ -31,7 +31,7 @@ _POWERSHELL = re.compile(r'(?<![\w-])(powershell|pwsh)(?![\w-])', re.IGNORECASE)
 _TAB_OPTIONS = {'-d': 'dir', '--startingDirectory': 'dir', '--title': 'title'}
 
 ALLOWED_FORMS = ('`wt -w 0 new-tab claude attach <8-character session id>` to show a background session, or '
-                 '`wt -w 0 new-tab python <absolute path to a .tmp script>` to run a script in a tab')
+                 '`wt -w 0 new-tab python|perl <absolute path to a .tmp script>` to run a script in a tab')
 
 
 def is_terminal_program(word):

@@ -162,7 +162,7 @@ def _preload_path(option, value):
 # perl's switches that load no code and write no file: they set warnings, taint and
 # encoding, or wrap the script in a read loop. -0, -l and -C take a value attached,
 # and perl lets them all share one word (`-lane`).
-_PERL_SWITCHES = r'(?:[wWXtTfcnpag]|[0l][0-7]*|C(?:[0-9]+|[IOEioAaSDL]*))'
+_PERL_SWITCHES = r'(?:[wWXtTfcnpag]|[0l][0-7]*|C(?:[0-9]+(?![0-9])|[IOEioAaSDL]*(?![IOEioAaSDL])))'
 _PERL_FLAGS = re.compile(f'-{_PERL_SWITCHES}+')
 _PERL_INLINE = re.compile(f'-{_PERL_SWITCHES}*([eE])(.*)', re.DOTALL)
 _PERL_INCLUDE = re.compile(f'-{_PERL_SWITCHES}*I(.*)', re.DOTALL)
@@ -170,6 +170,10 @@ _PERL_VALUE_NEXT = re.compile(f'-{_PERL_SWITCHES}*[IMmeE]')
 # Pragmas that come with perl and only change how the script is read.
 _PERL_PRAGMAS = {'-Mstrict', '-Mwarnings', '-Mutf8'}
 _PERL_NO_CODE = {'-v', '--version', '-h', '--help'}
+# -n, -p and -a (which turns on -n) read each file argument with perl's two-argument
+# open, so a `|` in the name runs a command and a leading `>` or `+>` writes a file.
+_PERL_LOOP = re.compile(r'-[^M]*[npa]')
+_PERL_OPEN_MODE = re.compile(r'\||^\s*[+>]')
 
 # One record for each language the hook reads scripts of. Lists of interpreter names and script
 # suffixes elsewhere in the hook come from here:
@@ -378,6 +382,11 @@ def perl_inline_flag(args):
     return None
 
 
+def perl_loops(switches):
+    """True when perl's `switches` make it open the arguments after the script itself."""
+    return any(_PERL_LOOP.match(word) for word in switches)
+
+
 def _classify_perl_call(args):
     """classify_interpreter_call for `args`, the words after `perl`.
 
@@ -388,7 +397,6 @@ def _classify_perl_call(args):
     _PERL_PRAGMAS (they load code), -i (rewrites files), -S and -x (another file
     is the script), and -d and -D (the debugger)."""
     i = 0
-    loops = False
     while i < len(args):
         word = args[i]
         if word in _PERL_NO_CODE:
@@ -411,14 +419,11 @@ def _classify_perl_call(args):
             continue
         if not (_PERL_FLAGS.fullmatch(word) or word in _PERL_PRAGMAS):
             return 'unknown', None
-        loops = loops or bool(re.match(r'-[^CM]*[np]', word))
         i += 1
     positional = args[i:]
     if not positional or positional[0] == '-':
         return 'stdin', None
-    # -n and -p open each argument with perl's two-argument open, which runs a
-    # name holding `|` as a command.
-    if loops and any('|' in word for word in positional[1:]):
+    if perl_loops(args[:i]) and any(_PERL_OPEN_MODE.search(word) for word in positional[1:]):
         return 'unknown', None
     return 'file', positional[0]
 
@@ -435,14 +440,19 @@ _PROVE_SHORT_FLAGS = re.compile(r'-[lbrvqQwWtTfocspmhHV]+')
 
 
 def check_prove_segment(seg):
-    """Approve a `prove` call as `pytest` is approved: the options above, -j,
-    and -I with a folder that runs unread, on test paths and a working folder
+    """Approve a `prove` call in the form _prove_stays_in_repo allows."""
+    words = command_words(seg)
+    return bool(words) and words[0] == 'prove' and _prove_stays_in_repo(words[1:])
+
+
+def _prove_stays_in_repo(args, folder=None):
+    """True when `prove args`, run in `folder` (the working directory when
+    None), is as safe as an approved `pytest` call: the options above, -j,
+    and -I with a folder that runs unread, on test paths and a run folder
     whose code runs without a read of its contents. Words after `::` go to the
     tests as their arguments."""
-    words = command_words(seg)
-    if not words or words[0] != 'prove' or not _cwd_runs_unread():
+    if not (_runs_unread(folder) if folder else _cwd_runs_unread()):
         return False
-    args = words[1:]
     i = 0
     while i < len(args):
         word = args[i]
@@ -450,7 +460,7 @@ def check_prove_segment(seg):
         if word == '::':
             return True
         if not word.startswith('-'):
-            if not _runs_unread(word):
+            if not _runs_unread(_from_folder(word, folder)):
                 return False
         elif word not in _PROVE_FLAGS and not _PROVE_SHORT_FLAGS.fullmatch(word):
             valued = re.fullmatch(r'(-I|-j|--jobs=|--jobs)(.*)', word)
@@ -459,7 +469,7 @@ def check_prove_segment(seg):
             value = valued[2]
             if not value:
                 value, i = (args[i] if i < len(args) else ''), i + 1
-            if not (value and is_module_folder(value) if valued[1] == '-I' else _is_whole_number(value)):
+            if not (value and is_module_folder(_from_folder(value, folder)) if valued[1] == '-I' else _is_whole_number(value)):
                 return False
     return True
 
@@ -576,7 +586,7 @@ _PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
 def command_words(segment):
     """bash_words for a command, or None when unsure, when it starts with a
     `NAME=value` word, or when another segment can set variables: either can
-    change the code an interpreter loads. For python and node, another segment
+    change the code an interpreter loads. For python, node and perl, another segment
     that only exports names that load no code (approve.only_harmless_exports)
     doesn't count."""
     words = bash_words(segment)
@@ -701,15 +711,17 @@ def _runs_unread(target):
 def is_env_chdir_safe(seg):
     """True for `env -C DIR` (or `--chdir`) running one of two commands:
 
-    - `<python or node> script args`, when the script, looked up from DIR
+    - `<interpreter> script args`, when the script, looked up from DIR
       (env_chdir_script), sits in a trusted script folder. Such a script runs
       without a read of its contents from any folder, so DIR only decides which
       file runs. A `..` in the script doesn't pass, and neither does a command
-      that assigns NODE_PATH, since node reads a relative one from DIR, or one
-      with a node preload option before the script, for the same reason.
-    - `pytest args` or `python -m pytest args`, when DIR is a trusted location
-      and the args pass the pytest check with relative paths read from DIR
-      (_pytest_stays_in_repo). A `..` in an arg doesn't pass.
+      that assigns a MODULE_PATH_VARIABLES name, since the interpreter reads a relative one from DIR, or one
+      with a node preload option or a perl `-I` before the script, for the
+      same reason.
+    - `pytest args`, `python -m pytest args` or `prove args`, when DIR is a
+      trusted location and the args pass that runner's check with relative
+      paths read from DIR (_pytest_stays_in_repo, _prove_stays_in_repo). A
+      `..` in an arg doesn't pass.
 
     Any other command under `env -C` doesn't pass, since its check would read
     relative paths from the working directory. A second env option doesn't pass
@@ -718,16 +730,21 @@ def is_env_chdir_safe(seg):
     found = env_chdir_script(seg)
     if found:
         return not set(MODULE_PATH_VARIABLES) & set(assigned_vars()) and _runs_unread(found[1])
-    return _is_env_chdir_pytest_safe(seg)
+    return _is_env_chdir_test_safe(seg)
 
 
-def _is_env_chdir_pytest_safe(seg):
+def _is_env_chdir_test_safe(seg):
     found = _env_chdir_run(seg)
     if not found:
         return False
     folder, words = found
+    check = _pytest_stays_in_repo
     if words[0] == 'pytest':
         args = words[1:]
+    elif words[0] == 'prove':
+        if set(MODULE_PATH_VARIABLES) & set(assigned_vars()):
+            return False
+        args, check = words[1:], _prove_stays_in_repo
     elif words[0] in PYTHONS:
         kind, value = classify_interpreter_call(shlex.join(words), words[0])
         if kind != 'module' or value[0] != 'pytest':
@@ -738,7 +755,7 @@ def _is_env_chdir_pytest_safe(seg):
     # The args are matched as text for `::` and globs, so a `..`, whose place depends on DIR's links, doesn't pass.
     if any(re.search(r'\.\.([/\\\[]|::|$)', arg) for arg in args):
         return False
-    return is_in_trusted_location(folder) and _pytest_stays_in_repo(args, folder)
+    return is_in_trusted_location(folder) and check(args, folder)
 
 
 def is_unread_script_call(seg):
@@ -1030,7 +1047,7 @@ def classify_interpreter_call(segment, command, preloads=None):
     """Read a python, node or perl call the way bash and the interpreter do.
 
     Returns (kind, value):
-      ('no-code', None)       help, version, a syntax check, or the `py`
+      ('no-code', None)       help, version, a python or node syntax check (perl's `-c` runs code), or the `py`
                               launcher listing Pythons: nothing runs
                               but a syntax check's node preloads.
       ('inline', code)        code given on the command line.
