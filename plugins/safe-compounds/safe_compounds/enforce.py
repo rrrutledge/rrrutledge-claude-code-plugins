@@ -16,6 +16,8 @@ enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
 import fnmatch
+import importlib.machinery
+import importlib.metadata
 import importlib.util
 import itertools
 import json
@@ -1614,6 +1616,33 @@ def detect_program_run_as_module(command):
     return None
 
 
+def detect_package_run_as_module(command):
+    """Return `(module, distributions)` when `command` runs `python -m <module>`
+    with the hook's own `python` (_hooks_python_modules) on an installed package
+    that has no `__main__`, so the call fails as written, else None.
+
+    Left alone: a dotted name, since finding it would import its parent; a name
+    the working directory holds; a folder no installed distribution claims; and
+    a distribution with a console or GUI
+    entry point, a command that may be what the call was after.
+    packages_distributions needs Python 3.10, and before 3.12 lists only
+    distributions that record their top-level names."""
+    owners = getattr(importlib.metadata, 'packages_distributions', None)
+    for module in _hooks_python_modules(command):
+        if not owners or not module.isidentifier() or module.startswith('__') or _cwd_has_module(module):
+            continue
+        spec = importlib.util.find_spec(module)
+        if spec is None or spec.submodule_search_locations is None:
+            continue
+        if importlib.machinery.PathFinder.find_spec('__main__', list(spec.submodule_search_locations)):
+            continue
+        names = list(dict.fromkeys(filter(None, owners().get(module, ()))))
+        if names and not any(entry.group in ('console_scripts', 'gui_scripts')
+                             for name in names for entry in importlib.metadata.distribution(name).entry_points):
+            return module, names
+    return None
+
+
 def detect_icacls_second_name(command):
     """True when an `icacls` run is given two file names. It takes one name and
     then `/` switches, so the call fails as written with `Invalid parameter`.
@@ -2271,6 +2300,14 @@ def enforce_bash(command, written=None):
                 f'      npm --prefix {cd_target} test\n\n'
                 '  • For file operations: Use paths relative to the current directory.\n\n'
                 'The Bash tool\'s working directory is already set correctly. Just run commands directly.')
+
+    # This check reads the working directory, so it runs after the `cd` blocks.
+    package = detect_package_run_as_module(command)
+    if package:
+        module, names = package
+        return (f'BLOCKED: `python -m {module}` fails: the package `{module}` has no `__main__`, so Python cannot '
+                f'run it. `python -m pip show {" ".join(names)}` gives the version and summary of each installed '
+                f'distribution that provides `{module}`; add `-f` to list the installed files.')
 
     script_exec = detect_exec_of_script(command)
     if script_exec:

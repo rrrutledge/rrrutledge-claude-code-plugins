@@ -39,7 +39,7 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read, detect_raw_trello_write,
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
-    _launched_runs, detect_program_run_as_module, detect_missing_flake8,
+    _launched_runs, detect_program_run_as_module, detect_missing_flake8, detect_package_run_as_module,
 )
 from safe_compounds.blocks import find_block  # noqa: E402
 from safe_compounds.scripts import (  # noqa: E402
@@ -4300,6 +4300,57 @@ def test_flake8_on_another_computer_is_not_blocked(monkeypatch, tmp_path):
     _install_only(monkeypatch, tmp_path, 'pyflakes')
     monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
     assert not detect_missing_flake8('python -m flake8 src')
+
+
+def _installed_package(monkeypatch, tmp_path, files=(), entry_points=''):
+    """An installed distribution `demo-dist` holding the package `demopkg`, and
+    an empty working directory."""
+    site, cwd = tmp_path / 'site', tmp_path / 'cwd'
+    info = site / 'demo_dist-1.0.dist-info'
+    for folder in (site / 'demopkg', info, cwd):
+        folder.mkdir(parents=True)
+    for name in ('__init__.py', *files):
+        (site / 'demopkg' / name).write_text('')
+    (info / 'METADATA').write_text('Name: demo-dist\nVersion: 1.0\n')
+    (info / 'top_level.txt').write_text('demopkg\n')
+    (info / 'RECORD').write_text('demopkg/__init__.py,,\n')
+    (info / 'entry_points.txt').write_text(entry_points)
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setenv('CLAUDE_CWD', str(cwd))
+    return cwd
+
+
+@pytest.mark.parametrize('command', [
+    'python -m demopkg --version',
+    'git diff --stat; python -m demopkg 2>&1 | head',
+])
+def test_python_m_of_a_package_without_main_blocks(monkeypatch, tmp_path, command):
+    _installed_package(monkeypatch, tmp_path)
+    assert 'python -m pip show demo-dist' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('files, entry_points', [
+    (('__main__.py',), ''),
+    ((), '[console_scripts]\ndemo = demopkg:main\n'),
+    ((), '[gui_scripts]\ndemo = demopkg:main\n'),
+])
+def test_python_m_of_a_package_that_runs_or_has_a_command_is_left_alone(monkeypatch, tmp_path, files, entry_points):
+    _installed_package(monkeypatch, tmp_path, files, entry_points)
+    assert detect_package_run_as_module('python -m demopkg') is None
+
+
+def test_python_m_package_block_leaves_a_dotted_name_or_working_directory_module_alone(monkeypatch, tmp_path):
+    cwd = _installed_package(monkeypatch, tmp_path)
+    assert detect_package_run_as_module('python -m demopkg.sub') is None
+    (cwd / 'demopkg').mkdir()
+    assert detect_package_run_as_module('python -m demopkg') is None
+
+
+def test_python_m_of_a_folder_no_distribution_claims_is_left_alone(monkeypatch, tmp_path):
+    _installed_package(monkeypatch, tmp_path)
+    (tmp_path / 'site' / 'loose').mkdir()
+    assert detect_package_run_as_module('python -m loose') is None
+    assert detect_package_run_as_module('python -m nothing_by_this_name') is None
 
 
 def test_mode_switch_is_not_blocked_without_session_mgr(monkeypatch):
