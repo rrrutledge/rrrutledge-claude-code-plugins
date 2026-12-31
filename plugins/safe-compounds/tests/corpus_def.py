@@ -1987,6 +1987,12 @@ CASES = [
     {"id": 'onedrive_bare', "tool": "Bash", "command": 'OneDrive.exe', "expect": "PROMPT"},
     {"id": 'start_onedrive_blocks', "tool": "Bash",
      "command": 'start "" "{HOME}/AppData/Local/Microsoft/OneDrive/OneDrive.exe" //background', "expect": "BLOCK"},
+    {"id": 'explorer_onedrive_blocks', "tool": "Bash",
+     "command": 'explorer "{HOME}/AppData/Local/Microsoft/OneDrive/OneDrive.exe"', "expect": "BLOCK"},
+    {"id": 'explorer_exe_opener_blocks', "tool": "Bash", "command": 'explorer.exe node.exe', "expect": "BLOCK"},
+    {"id": 'explorer_bare_onedrive_word', "tool": "Bash", "command": 'explorer OneDrive', "expect": "PROMPT"},
+    {"id": 'explorer_select_program', "tool": "Bash", "command": 'explorer //select,C:/tmp/OneDrive.exe', "expect": "PROMPT"},
+    {"id": 'explorer_other_program', "tool": "Bash", "command": 'explorer setup.exe', "expect": "PROMPT"},
     {"id": 'onedrive_two_switches', "tool": "Bash", "command": 'OneDrive.exe //shutdown //reset', "expect": "PROMPT"},
     # icacls: showing permissions; locking a file to yourself is in test_program_forms.py.
     {"id": 'icacls_show', "tool": "Bash", "command": "icacls '{HOME}/.ssh/id_ed25519'", "expect": "ALLOW"},
