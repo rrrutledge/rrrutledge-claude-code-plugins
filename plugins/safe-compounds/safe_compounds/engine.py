@@ -89,7 +89,14 @@ The roles:
                        noted as a worktree the session made
                        (paths.note_new_worktree), and a refused one blocks
                        with `message`, which sends it to `.claude/worktrees`,
-                       unless it is already there or on another computer
+                       unless it is already there or on another computer; with
+                       `new_project`, a refused one blocks with `message`,
+                       which sends a throwaway repo to `.tmp`, unless it is a
+                       `~/Dev/<owner>/<repo>` folder or its place can't be
+                       told. This block also applies to a call run on another
+                       computer over ssh, judged from this computer's disk,
+                       since the other computer isn't asked about every command
+                       (ssh_hosts.py says when)
     deletes, forces    prompt, unless `check` passes
     sets_config        on an option, its `key=value` (a bare `key` sets it to
                        true) goes to the config rule; on a positional, the
@@ -147,7 +154,8 @@ from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
 from .paths import (convert_msys_path_to_windows, dev_checkout, from_folder, is_clone_in_place, is_dev_checkout,
-                    is_in_trusted_location, is_under_claude_worktrees, note_new_worktree, on_another_computer)
+                    is_in_trusted_location, is_outside_dev_projects, is_under_claude_worktrees, note_new_worktree,
+                    on_another_computer, resolve_against_cwd)
 from .shell import BRACE_LIST, EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -443,6 +451,11 @@ def _judge_form(spec, form, value, call, pending, kind):
                     raise _Stop('block', form['message'].format(value=value))
                 if checkout and is_dev_checkout(checkout, source) and not on_another_computer():
                     raise _Stop('block', form['message'].format(checkout=checkout))
+                if form.get('new_project') and is_outside_dev_projects(path):
+                    # As `~`, so a call run on another computer isn't shown this one's home folder.
+                    home = re.escape(os.path.normpath(os.path.expanduser('~')))
+                    shown = re.sub(home + r'(?=$|[\\/])', '~', os.path.normpath(resolve_against_cwd(convert_msys_path_to_windows(path))))
+                    raise _Stop('block', form['message'].format(value=shown))
                 raise _Stop('prompt', f'{value} would make a repo outside the working directory and the '
                             'trusted locations')
             if form.get('new_worktree'):
