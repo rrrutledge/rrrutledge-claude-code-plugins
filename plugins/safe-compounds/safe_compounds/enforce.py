@@ -1569,13 +1569,18 @@ _PROGRAMS_RUN_AS_MODULES = {
 }
 
 
+def _cwd_has_module(name):
+    """True when the working directory holds a module or folder called `name`,
+    which `python -m name` could find."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return (os.path.isdir(os.path.join(cwd, name))
+            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+
+
 def _has_module(name):
     """True when `python -m name` could find code: a module this Python has
-    installed, or a module or folder of that name in the working directory."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    return (importlib.util.find_spec(name) is not None
-            or os.path.isdir(os.path.join(cwd, name))
-            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+    installed, or one _cwd_has_module finds."""
+    return importlib.util.find_spec(name) is not None or _cwd_has_module(name)
 
 
 def _python_module(words, program):
@@ -1621,21 +1626,27 @@ def detect_icacls_second_name(command):
     return False
 
 
-def detect_missing_flake8(command):
-    """True when `command` runs `python -m flake8`, flake8 isn't there to run
-    (_has_module) and pyflakes, which the hook approves, is. The hook can only
-    speak for the `python` it runs as, so a call that may find flake8 elsewhere
-    is left alone: an interpreter under another name or a path, or a command
-    that activates an environment, sets where Python looks, installs something,
-    or runs a tool that can do either. So is a command for another computer."""
-    if on_another_computer():
-        return False
-    if re.search(r'activate|install|PATH=|PYTHONHOME=', command):
-        return False
+def _hooks_python_modules(command):
+    """The modules `command` runs as `python -m <module>` with the `python` the
+    hook itself runs as, so a module that Python can't import is missing for the
+    command too. Empty when the command may find its modules elsewhere: it is for
+    another computer, or it activates an environment, sets where Python looks,
+    installs something, or runs a tool that can do any of these. Modules run by
+    an interpreter under another name or a path are not listed."""
+    if on_another_computer() or re.search(r'activate|install|PATH=|PYTHONHOME=', command):
+        return []
     runs = list(_program_runs(command))
     if any(run.tokens[0] in ('source', '.', 'workon', 'pyenv', 'conda', 'uv', 'poetry') for run in runs):
-        return False
-    return (any(run.tokens[0] == 'python' and _python_module(list(run.tokens), 'python') == 'flake8' for run in runs)
+        return []
+    return list(filter(None, (_python_module(list(run.tokens), 'python')
+                              for run in runs if run.tokens[0] == 'python')))
+
+
+def detect_missing_flake8(command):
+    """True when `command` runs `python -m flake8` with the hook's own `python`
+    (_hooks_python_modules), flake8 isn't there to run (_has_module) and
+    pyflakes, which the hook approves, is."""
+    return ('flake8' in _hooks_python_modules(command)
             and not _has_module('flake8') and _has_module('pyflakes'))
 
 
