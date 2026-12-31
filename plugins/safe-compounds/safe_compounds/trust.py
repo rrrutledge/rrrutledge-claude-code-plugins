@@ -41,6 +41,7 @@ TRUSTED_COMMANDS = {
     'seq', 'set', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'stat', 'strings', 'systeminfo',
     'tac', 'tail', 'tasklist', 'test', 'touch', 'tr', 'tree', 'tty', 'type',
     'uname', 'unexpand', 'uptime', 'users',
+    'ver',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',
     'yarn', 'yes',
 }

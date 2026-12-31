@@ -528,6 +528,7 @@ NOT_CHECKED = {
     'nbtstat', 'notepad', 'npm', 'npx',
     'onedrive',
     'pip', 'pnpm', 'powercfg', 'prettier', 'psql', 'py-spy',
+    'query',
     'reg', 'rg', 'ruff',
     'sc', 'schtasks', 'setx', 'shellcheck', 'snyk', 'soffice',
     'tailscale', 'trivy', 'typeperf',

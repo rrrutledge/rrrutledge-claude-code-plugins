@@ -1096,5 +1096,29 @@
   "tool": "Bash",
   "command": "pdftotext -cfg custom.cfg in.pdf out.txt",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_query_allow_1",
+  "tool": "Bash",
+  "command": "query user",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_query_allow_2",
+  "tool": "Bash",
+  "command": "query session",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_query_prompt_1",
+  "tool": "Bash",
+  "command": "query",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ver_allow_1",
+  "tool": "Bash",
+  "command": "ver",
+  "expect": "ALLOW"
  }
 ]

@@ -226,6 +226,14 @@
       "dump"
     ]
   },
+  "query": {
+    "subcommands": [
+      "process",
+      "session",
+      "termserver",
+      "user"
+    ]
+  },
   "rg": {
     "unless_flags": [
       "--hostname-bin",
