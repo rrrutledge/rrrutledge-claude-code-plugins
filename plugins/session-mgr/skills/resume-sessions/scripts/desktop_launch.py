@@ -10,7 +10,7 @@ The whole launch runs there because the `claude daemon` that owns background ses
 whichever launch finds none running, and passes its own desktop, rights and priority to every session.
 
 Usage:
-    python desktop_launch.py install [--cpu-list 6-11]    register the task (once per computer)
+    python desktop_launch.py install [--cpu-list 6-11]    register the task (once per computer, and again when its definition here changes)
     python desktop_launch.py submit -- <ensure-session.py flags>
     python desktop_launch.py submit --script <path> -- <its flags>    run that Python script in place of ensure-session.py
     python desktop_launch.py uninstall
@@ -53,8 +53,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MEET_WAIT = 90  # seconds submit and the task's run wait for each other: run starts slowly on a busy computer, and never when nobody is signed in
 NOTHING_LAUNCHED, UNKNOWN = 1, 4
 
-# Priority 7 is below-normal CPU with low disk and memory priority, so the programs of whoever is using the
-# computer run ahead of sessions.
+# Priority 4 is normal CPU, disk and memory priority. A task with no priority set runs at 7, below normal on all
+# three, and everything it starts inherits that.
 # Parallel, because a start that arrives while another launch runs would otherwise be dropped.
 # LeastPrivilege and InteractiveToken are what put the session in the desktop without administrator rights.
 TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
@@ -67,7 +67,7 @@ TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
     <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <Priority>7</Priority>
+    <Priority>4</Priority>
   </Settings>
   <Actions Context="Author"><Exec><Command>{pythonw}</Command><Arguments>"{script}" run{cpu_list}</Arguments></Exec></Actions>
 </Task>
@@ -175,7 +175,7 @@ def run(cpu_list=None):
             conn.send_bytes(json.dumps(answer).encode())
         except OSError:  # submit ended during the launch; the launched session keeps running
             pass
-    hold_back()
+    keep_to_processors()
 
 
 def _launch(request, cpu_list):
@@ -188,9 +188,9 @@ def _launch(request, cpu_list):
     return {"code": res.returncode, "output": res.stdout.strip()}
 
 
-def hold_back():
-    """Give every `claude daemon` and the sessions under it this process's own CPU priority, disk priority and
-    processors, which are the task's. A daemon started by hand has none of them, and nor would its sessions."""
+def keep_to_processors():
+    """Keep every `claude daemon` and the sessions under it on this process's own processors, which are the task's.
+    A daemon started by hand runs on all the computer's processors, and so would its sessions."""
     me = psutil.Process()
     for daemon in _daemons():
         try:
@@ -199,8 +199,6 @@ def hold_back():
             continue
         for member in family:
             try:
-                member.nice(me.nice())
-                member.ionice(me.ionice())
                 member.cpu_affinity(me.cpu_affinity())
             except (psutil.Error, OSError):  # it ended, or isn't ours to change
                 continue
