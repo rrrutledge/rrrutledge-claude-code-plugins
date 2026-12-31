@@ -52,10 +52,10 @@ from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
-from .scripts import (INTERPRETERS, LANGUAGES, PLUGIN_CACHE_INTERPRETERS, SCRIPT_FILE_SUFFIXES,
-                      classify_interpreter_call, language_of, perl_inline_flag, env_chdir_script,
+from .scripts import (INTERPRETERS, LANGUAGES, PYTHONS, SCRIPT_FILE_SUFFIXES,
+                      classify_interpreter_call, language_of, env_chdir_script,
                       extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
-                      node_inline_flag, split_chdir_option)
+                      split_chdir_option)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -281,33 +281,13 @@ SHELL_SCRIPT_REMEDY = ('Run the commands directly, each as its own Bash call. Fo
                        'own Bash call with run_in_background: true. For tests, run: python -m pytest <files or folder>')
 
 
-def _python_runs_inline_code(args):
-    """True when python's own options in `args` reach `-c` before `-m`.
-    `-` and `--` end the options."""
-    for word in args[:first_operand_index(args, 'python')]:
-        if word in ('-', '--'):
-            break
-        # -W and -X take the rest of their cluster as a value, as does the
-        # py launcher's -V:.
-        switch = re.match(r'-[^-WXVcm]*([cm])', word)
-        if switch:
-            return switch[1] == 'c'
-    return False
-
-
 def detect_inline_script(command):
     """The inline-code flag a python, node, perl or shell segment uses, with its
     rewrite. A shell's script string is code the hook doesn't read, and any
     single-dash flag holding a `c` (`-c`, `-lc`) counts, wherever it follows
     the shell.
-    Python's inline code is a `-c` among the interpreter's own options, alone or
-    in a cluster, with the code attached or in the next word (`-c CODE`,
-    `-cCODE`, `-IcCODE`). A `-c` after the script, or after `-m <module>`
-    (pytest's config file), belongs to that script or module.
-    Node's inline code is an inline option among node's own, in any spelling
-    (scripts.node_inline_flag).
-    Perl's is `-e` or `-E` among perl's own switches, alone or sharing a word
-    (scripts.perl_inline_flag).
+    An interpreter's inline code is found by its language record's `inline_flag`
+    (scripts.py).
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
     launches. When unwrap can't read what xargs runs, as with a second wrapper
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
@@ -331,20 +311,9 @@ def detect_inline_script(command):
             elif word in INTERPRETERS:
                 start = next((i for i, w in enumerate(words) if _program(w) == word), 0)
                 args = words[start + 1:]
-                if LANGUAGES[word] == 'python':
-                    if _python_runs_inline_code(args):
-                        return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
-                elif word == 'perl':
-                    if flag := perl_inline_flag(args):
-                        return f'perl {flag}', (
-                            'Write a .tmp/script.pl using the Write tool, then run: perl .tmp/script.pl. Switches '
-                            'such as -n and -p stay ahead of the script (perl -p .tmp/script.pl <file>); to '
-                            'change a file, use the Edit tool or have the script write it')
-                elif flag := node_inline_flag(args):
-                    return f'node {flag}', (
-                        'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js '
-                        '(print a result with console.log; a relative require path starts from the '
-                        "script's folder)")
+                record = language_of(word)
+                if flag := record['inline_flag'](args):
+                    return f"{record['commands'][0]} {flag}", record['rewrite']
     return None, None
 
 
@@ -934,14 +903,13 @@ def _subprocess_in_tmp_python(command):
     """Return the .tmp/ Python script using subprocess that `command` runs,
     however it is launched: by an interpreter or as the program itself,
     directly, through a wrapper, or through `env -C`. Else None."""
-    interpreters = ('python', 'python3', 'py')
     filenames = []
     for run in _program_runs(command):
         words = [_expand_variables(word) for word in run.tokens]
         program = _program(words[0])
         if words[0].lower().endswith('.py'):
             filenames.append(words[0])
-        elif program in interpreters:
+        elif program in PYTHONS:
             filenames.append(_first_prefix(words, lambda text: extract_script_filename(text, program)))
     # unwrap doesn't read `env -C`, so that form is found from its `env` word,
     # first in the segment or behind another wrapper.
@@ -952,7 +920,7 @@ def _subprocess_in_tmp_python(command):
         start = next((i for i, word in enumerate(words) if _program(word) == 'env'), None)
         found = None if start is None else _first_prefix(
             list(map(_expand_variables, words[start:])), env_chdir_script)
-        if found and found[0] in interpreters:
+        if found and found[0] in PYTHONS:
             filenames.append(found[1].replace('\\', '/'))
     for filename in filenames:
         if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
@@ -965,7 +933,7 @@ def _subprocess_in_tmp_python(command):
 def detect_plugin_cache_reference(command):
     """True if a command segment references a path under the installed
     plugin cache (~/.claude/plugins/cache/...) other than running a plugin's
-    own script through its interpreter (PLUGIN_CACHE_INTERPRETERS) -- that's the normal,
+    own script through its interpreter (scripts.INTERPRETERS) -- that's the normal,
     supported way plugins invoke their own tooling and isn't included.
     Everything else (ls, cat, grep, find, cp, mv, ln, touch, chmod, ...)
     against a cache path either hits Claude Code's own "sensitive file"
@@ -976,7 +944,7 @@ def detect_plugin_cache_reference(command):
     installed plugin."""
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word and word not in PLUGIN_CACHE_INTERPRETERS and PLUGIN_CACHE_PATTERN.search(seg):
+        if word and word not in INTERPRETERS and PLUGIN_CACHE_PATTERN.search(seg):
             return True
     return False
 
@@ -1613,7 +1581,7 @@ def detect_program_run_as_module(command):
         return None
     for run in _program_runs(command):
         program, words = _program(run.tokens[0]), list(run.tokens)
-        if program not in ('python', 'python3', 'py'):
+        if program not in PYTHONS:
             continue
         if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
             words = [words[0], *words[2:]]
