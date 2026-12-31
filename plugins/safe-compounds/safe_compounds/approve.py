@@ -15,7 +15,7 @@ from .paths import (
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
-    CONTENT_CHECKED_SUFFIXES, INTERPRETERS, SCRIPT_FILE_SUFFIXES, direct_script_language,
+    check_prove_segment, CONTENT_CHECKED_SUFFIXES, INTERPRETERS, SCRIPT_FILE_SUFFIXES, direct_script_language,
     classify_interpreter_call, is_env_chdir_safe,
     is_unread_script_call,
 )
@@ -405,7 +405,7 @@ def check_shell_keyword(word, seg, trusted):
 # Programs is_segment_trusted sends to their own checker by name, ahead of the
 # trusted set and tool_rules.json. Keep in step with that dispatch.
 OWN_CHECKER_NAMES = {'curl', *INTERPRETERS, 'sed', 'start', 'explorer', 'powershell', 'pwsh',
-                     'taskkill', 'wt', 'find', 'pytest'}
+                     'taskkill', 'wt', 'find', 'pytest', 'prove'}
 
 
 def has_own_checker(word):
@@ -852,6 +852,8 @@ def _is_written_segment_trusted(seg, trusted):
         return check_interpreter_segment(seg, word)
     if word == 'pytest':
         return check_pytest_segment(seg)
+    if word == 'prove':
+        return check_prove_segment(seg)
     language = direct_script_language(word)
     if language:
         return check_direct_script_segment(seg, language)

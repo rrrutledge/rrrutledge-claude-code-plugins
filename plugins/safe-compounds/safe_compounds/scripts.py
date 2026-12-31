@@ -1,4 +1,4 @@
-"""Safety analysis for node/python/batch file scripts, and for Workflow tool scripts.
+"""Safety analysis for node/python/perl/batch file scripts, and for Workflow tool scripts.
 
 Deny-by-default: a script is auto-approved only when it lives in a trusted
 directory (its safety is implied by where it is) or when the AI fallback
@@ -6,7 +6,7 @@ affirmatively judges it safe. A script we cannot affirmatively clear falls
 through to a prompt - we do not approve arbitrary code just because it lacks
 known-bad tokens.
 
-A python or node call is approved only when the hook has checked the code it
+A python, node or perl call is approved only when the hook has checked the code it
 runs, or the call runs none (see classify_interpreter_call's 'no-code'). Code it can't read
 prompts, except where a rule BLOCKs the call and asks for a form it can check.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
@@ -35,7 +35,7 @@ from .cloud import _program
 from .paths import (
     ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
     is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, on_another_computer, overlaps_sensitive_read_path,
-    read_script_file, stray_root_entry, MODULE_PATH_VARIABLES,
+    read_script_file, stray_root_entry, MODULE_PATH_VARIABLES, is_module_folder,
 )
 from .shell import (
     ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, brace_words, raw_words, exports_are_harmless, has_unquoted_windows_drive_path,
@@ -170,6 +170,18 @@ def _preload_path(option, value):
 #   skips_script     options and option prefixes that leave xargs or find no script to pick.
 #   pipes_over_ssh   `cat <file> | ssh <host> "<name> -"` is judged as running the file.
 #   runs_in_tab      a Windows Terminal tab may run its script.
+# perl's switches that load no code and write no file: they set warnings, taint and
+# encoding, or wrap the script in a read loop. -0, -l and -C take a value attached,
+# and perl lets them all share one word (`-lane`).
+_PERL_SWITCHES = r'(?:[wWXtTfcnpag]|[0l][0-7]*|C(?:[0-9]+|[IOEioAaSDL]*))'
+_PERL_FLAGS = re.compile(f'-{_PERL_SWITCHES}+')
+_PERL_INLINE = re.compile(f'-{_PERL_SWITCHES}*([eE])(.*)', re.DOTALL)
+_PERL_INCLUDE = re.compile(f'-{_PERL_SWITCHES}*I(.*)', re.DOTALL)
+_PERL_VALUE_NEXT = re.compile(f'-{_PERL_SWITCHES}*[IMmeE]')
+# Pragmas that come with perl and only change how the script is read.
+_PERL_PRAGMAS = {'-Mstrict', '-Mwarnings', '-Mutf8'}
+_PERL_NO_CODE = {'-v', '--version', '-h', '--help'}
+
 _INTERPRETER_OPTIONS = {
     'python': {
         'commands': ('python', 'python3', 'py'),
@@ -245,6 +257,17 @@ _INTERPRETER_OPTIONS = {
             '--test-reporter': lambda v: v in _NODE_BUILTIN_REPORTERS,
         },
     },
+    # perl's command line is read by _classify_perl_call, from the patterns above.
+    'perl': {
+        'commands': ('perl',),
+        'judge': 'perl',
+        'temp_suffix': 'pl',
+        'direct_suffixes': ('.pl',),
+        'other_suffixes': ('.t',),
+        'skips_script': (_PERL_NO_CODE | {'-V'}, ()),
+        'pipes_over_ssh': True,
+        'runs_in_tab': True,
+    },
 }
 
 
@@ -290,6 +313,8 @@ def takes_next_word(word, language):
     value: a 'valued' option, a node preload or _NODE_UNLISTED_VALUED option,
     python's `--check-hash-based-pycs`, or a python bundle ending in `-W` or
     `-X` (`-uX utf8`)."""
+    if language == 'perl':
+        return bool(_PERL_VALUE_NEXT.fullmatch(word))
     if language == 'python' and (word == '--check-hash-based-pycs' or re.fullmatch(r'-[^-WX]*[WX]', word)):
         return True
     return word in _INTERPRETER_OPTIONS[language]['valued'] or (
@@ -310,6 +335,104 @@ def node_inline_flag(args):
     own = args[:first_operand_index(args, 'node')]
     names = (word.partition('=')[0] for word in own)
     return next((name for name in names if name in _INTERPRETER_OPTIONS['node']['inline']), None)
+
+
+def perl_inline_flag(args):
+    """`-e` or `-E` when perl's own switches in `args`, the words after `perl`,
+    hand it code on the command line, alone or sharing a word (`-pe`, `-lane`), else None."""
+    for word in args[:first_operand_index(args, 'perl')]:
+        if word in ('-', '--'):
+            return None
+        found = _PERL_INLINE.fullmatch(word)
+        if found:
+            return f'-{found[1]}'
+    return None
+
+
+def _classify_perl_call(args):
+    """classify_interpreter_call for `args`, the words after `perl`.
+
+    A -I folder adds a place perl looks for modules, so it passes when its
+    scripts run unread (paths.is_module_folder). `-c` is a switch like any other,
+    since perl runs a script's BEGIN blocks and `use` lines to check it. Every
+    switch not named here leaves the call unknown, among them -M and -m beyond
+    _PERL_PRAGMAS (they load code), -i (rewrites files), -S and -x (another file
+    is the script), and -d and -D (the debugger)."""
+    i = 0
+    loops = False
+    while i < len(args):
+        word = args[i]
+        if word in _PERL_NO_CODE:
+            return 'no-code', None
+        if word == '--':
+            i += 1
+            break
+        if word == '-' or not word.startswith('-'):
+            break
+        inline = _PERL_INLINE.fullmatch(word)
+        if inline:
+            code = inline[2] or (args[i + 1] if i + 1 < len(args) else None)
+            return ('unknown', None) if code is None else ('inline', code)
+        include = _PERL_INCLUDE.fullmatch(word)
+        if include:
+            folder = include[1] or (args[i + 1] if i + 1 < len(args) else '')
+            if not folder or not is_module_folder(folder):
+                return 'unknown', None
+            i += 1 if include[1] else 2
+            continue
+        if not (_PERL_FLAGS.fullmatch(word) or word in _PERL_PRAGMAS):
+            return 'unknown', None
+        loops = loops or bool(re.match(r'-[^CM]*[np]', word))
+        i += 1
+    positional = args[i:]
+    if not positional or positional[0] == '-':
+        return 'stdin', None
+    # -n and -p open each argument with perl's two-argument open, which runs a
+    # name holding `|` as a command.
+    if loops and any('|' in word for word in positional[1:]):
+        return 'unknown', None
+    return 'file', positional[0]
+
+
+# prove's options that pick, order, and report tests. Left out, so they prompt,
+# among others: -e/--exec, -M, -P, --harness, --formatter and --source (each runs
+# what it names), and --state, -a/--archive and --rc (they write or read other files).
+_PROVE_FLAGS = {
+    '--lib', '--blib', '--recurse', '--verbose', '--quiet', '--QUIET', '--failures', '--comments', '--shuffle',
+    '--reverse', '--merge', '--timer', '--color', '--nocolor', '--parse', '--directives', '--normalize', '--trap',
+    '--dry', '--help', '--version',
+}
+_PROVE_SHORT_FLAGS = re.compile(r'-[lbrvqQwWtTfocspmhHV]+')
+
+
+def check_prove_segment(seg):
+    """Approve a `prove` call as `pytest` is approved: the options above, -j,
+    and -I with a folder that runs unread, on test paths and a working folder
+    whose code runs without a read of its contents. Words after `::` go to the
+    tests as their arguments."""
+    words = command_words(seg)
+    if not words or words[0] != 'prove' or not _cwd_runs_unread():
+        return False
+    args = words[1:]
+    i = 0
+    while i < len(args):
+        word = args[i]
+        i += 1
+        if word == '::':
+            return True
+        if not word.startswith('-'):
+            if not _runs_unread(word):
+                return False
+        elif word not in _PROVE_FLAGS and not _PROVE_SHORT_FLAGS.fullmatch(word):
+            valued = re.fullmatch(r'(-I|-j|--jobs=|--jobs)(.*)', word)
+            if not valued:
+                return False
+            value = valued[2]
+            if not value:
+                value, i = (args[i] if i < len(args) else ''), i + 1
+            if not (value and is_module_folder(value) if valued[1] == '-I' else _is_whole_number(value)):
+                return False
+    return True
 
 
 # pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1),
@@ -652,6 +775,9 @@ def env_chdir_script(seg):
     last = max(i for i, word in enumerate(rest) if word == script)
     if rest[0] == 'node' and any(word.partition('=')[0] in _NODE_PRELOADS for word in rest[1:last]):
         return None
+    # A relative -I folder is read from DIR too.
+    if rest[0] == 'perl' and any(_PERL_INCLUDE.fullmatch(word) for word in rest[1:last]):
+        return None
     if os.name == 'nt':
         script = convert_msys_path_to_windows(script)
         # A rooted path with no drive (/tmp/x.py), or one relative to a drive
@@ -872,7 +998,7 @@ _PY_LIST_OPTIONS = {'-0', '-0p', '--list', '--list-paths'}
 
 
 def classify_interpreter_call(segment, command, preloads=None):
-    """Read a python or node call the way bash and the interpreter do.
+    """Read a python, node or perl call the way bash and the interpreter do.
 
     Returns (kind, value):
       ('no-code', None)       help, version, a syntax check, or the `py`
@@ -906,6 +1032,8 @@ def classify_interpreter_call(segment, command, preloads=None):
     words = command_words(segment)
     if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
         return 'unknown', None
+    if language == 'perl':
+        return _classify_perl_call(words[1:])
     syntax_only = False
     test_runner = False
     rest = words[1:]
@@ -971,7 +1099,7 @@ def classify_interpreter_call(segment, command, preloads=None):
 
 
 def extract_script_filename(segment, command):
-    """Return the script file a node/python call runs, as bash passes it, or None."""
+    """Return the script file an interpreter call runs, as bash passes it, or None."""
     kind, value = classify_interpreter_call(segment, command)
     return value if kind == 'file' else None
 

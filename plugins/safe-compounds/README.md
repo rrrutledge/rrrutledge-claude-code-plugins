@@ -101,7 +101,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
-| `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
+| `python`, `node`, `perl`, and batch files, and `prove` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
 | A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
 | A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
@@ -152,7 +152,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
-| `trusted_script_dirs` | Extra folders whose Python, JavaScript, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
+| `trusted_script_dirs` | Extra folders whose Python, JavaScript, Perl, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, an `scp` to or from your own computer, `curl`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |

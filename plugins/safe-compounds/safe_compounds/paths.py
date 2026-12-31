@@ -1173,7 +1173,7 @@ def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
 
 
 # Variables that only add a place an interpreter looks for modules.
-MODULE_PATH_VARIABLES = ('NODE_PATH',)
+MODULE_PATH_VARIABLES = ('NODE_PATH', 'PERL5LIB')
 
 
 def is_module_folder(folder):

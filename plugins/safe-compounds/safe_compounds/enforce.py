@@ -53,7 +53,7 @@ from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (INTERPRETERS, LANGUAGES, PLUGIN_CACHE_INTERPRETERS, SCRIPT_FILE_SUFFIXES,
-                      classify_interpreter_call, language_of, env_chdir_script,
+                      classify_interpreter_call, language_of, perl_inline_flag, env_chdir_script,
                       extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
                       node_inline_flag, split_chdir_option)
 from .shell import (
@@ -296,7 +296,7 @@ def _python_runs_inline_code(args):
 
 
 def detect_inline_script(command):
-    """The inline-code flag a python, node or shell segment uses, with its
+    """The inline-code flag a python, node, perl or shell segment uses, with its
     rewrite. A shell's script string is code the hook doesn't read, and any
     single-dash flag holding a `c` (`-c`, `-lc`) counts, wherever it follows
     the shell.
@@ -306,6 +306,8 @@ def detect_inline_script(command):
     (pytest's config file), belongs to that script or module.
     Node's inline code is an inline option among node's own, in any spelling
     (scripts.node_inline_flag).
+    Perl's is `-e` or `-E` among perl's own switches, alone or sharing a word
+    (scripts.perl_inline_flag).
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
     launches. When unwrap can't read what xargs runs, as with a second wrapper
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
@@ -332,6 +334,12 @@ def detect_inline_script(command):
                 if LANGUAGES[word] == 'python':
                     if _python_runs_inline_code(args):
                         return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
+                elif word == 'perl':
+                    if flag := perl_inline_flag(args):
+                        return f'perl {flag}', (
+                            'Write a .tmp/script.pl using the Write tool, then run: perl .tmp/script.pl. Switches '
+                            'such as -n and -p stay ahead of the script (perl -p .tmp/script.pl <file>); to '
+                            'change a file, use the Edit tool or have the script write it')
                 elif flag := node_inline_flag(args):
                     return f'node {flag}', (
                         'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js '
