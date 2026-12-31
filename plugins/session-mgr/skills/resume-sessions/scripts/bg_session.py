@@ -48,7 +48,8 @@ ONE_SHOT_CACHE_FLAGS = ["--settings", '{"promptCacheTtl": "5m"}']
 # one process's threads take turns, and its outermost holder also locks a byte of RECORDS_LOCK_PATH,
 # which every other process respects. Windows drops that file lock when its holder dies, so a crash
 # leaves nothing stale. A wait past RECORDS_LOCK_WAIT goes ahead unlocked, so a stuck holder delays
-# a session's start by at most that long (a hold lasts milliseconds).
+# a session's start by at most that long (a hold lasts milliseconds). Keep it well inside the timeout
+# hooks.json gives the SessionEnd hook, which end-session.py enforces.
 _RECORDS_LOCK = threading.RLock()
 RECORDS_LOCK_PATH = os.path.expanduser("~/.claude/session-mgr/records.lock")
 RECORDS_LOCK_WAIT = 5
