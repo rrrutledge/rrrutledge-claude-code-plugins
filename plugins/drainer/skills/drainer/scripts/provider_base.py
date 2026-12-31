@@ -146,8 +146,9 @@ class ListingSkipped(ProviderError):
 # at `timeout + drain_timeout`, no matter what the child does after being killed.
 NODE_TIMEOUT_SECONDS = 90
 
-# For a provider's enumerate, the first call of a cycle and so the one that may have to renew a sign-in
-# through the browser: room for browser-chauffeur's connect to recover and the page to load after it.
+# For any call that may have to renew a sign-in through the browser: room for browser-chauffeur's connect to
+# recover and the page to load after it. slack.js can need that on any call, since a device-bound Slack
+# cookie expires about every 30 minutes, so `run_node` gives it this bound by default.
 BROWSER_SIGN_IN_TIMEOUT_SECONDS = 200
 
 # How long to wait, after killing a timed-out child, for its stdout/stderr pipes to actually drain.
@@ -238,11 +239,12 @@ def run_node(args, **kw):
     read, an IMAP server that accepts the connection but never answers) would otherwise be able to block a
     run_node call - and with it the whole poller cycle, since every provider enumerates sequentially in one
     process. See `run_subprocess_bounded` above for the bound this relies on. Bounded at `timeout`
-    (NODE_TIMEOUT_SECONDS unless the caller passes one) + DRAIN_TIMEOUT_SECONDS: the call fails after that,
+    (the caller's, else the default chosen below) + DRAIN_TIMEOUT_SECONDS: the call fails after that,
     the adapter's own `res.returncode != 0` check raises ProviderError like any other node-helper failure,
     per-provider isolation keeps the rest of the cycle draining, and the next cycle just retries.
     """
-    timeout = kw.pop("timeout", NODE_TIMEOUT_SECONDS)
+    default = BROWSER_SIGN_IN_TIMEOUT_SECONDS if os.path.basename(args[0]) == "slack.js" else NODE_TIMEOUT_SECONDS
+    timeout = kw.pop("timeout", default)
     return run_subprocess_bounded(["node", *args], timeout=timeout, creationflags=NO_WINDOW, **kw)
 
 
