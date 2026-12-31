@@ -43,7 +43,8 @@ Read those members before asking, per **Decide from the result** in `design-revi
      For each thing the change adds to what has to be known, or takes away, count the places that know it today and under the design.
      Where kinds of thing have to be handled differently, name the one interface they sit behind and the single place that adds a kind.
    - **The PRs.** What each PR holds and its share of the rough size: one PR, or the refactor stack `git-workflow` calls for, naming the existing code the refactor PR rearranges, the one place the behavior PR then makes its change, and every other file the behavior PR edits, with why the shared place can't carry that edit.
-   - **The broader pattern.** The other cases foreseen and where the next one is added, or why none can be.
+   - **The broader pattern.** The other real cases, by **Generalize from the first case** in `design-reviewer-prompt.md`, each with what shows it, and where the next one is added; or that there are none.
+     When part of the design is there only for cases nothing shows, ask Russell which of them he has seen before going on, a proposal he agreed to included.
    - **The names.** Each command, flag, option, setting, or label the change adds or edits, beside the name widely used tools give that behavior.
    - **The existing rules the request goes against.** Each rule, default, or name in the project that Russell's request goes against, quoted, with its rewording or separate exception.
      Ask him about it per `writing-flow`'s Draft step before going on; a request that itself names the rule and asks for the change is already his answer.
@@ -67,7 +68,7 @@ Read those members before asking, per **Decide from the result** in `design-revi
    A **loss against today** gets its fix in the design; when every way of doing what he asked carries a loss, it goes to him as a question that puts today's behavior beside the new one.
    When every way of doing what he asked misses the goal, that goes to him as a question too, with what would serve the goal.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, in the PR `git-workflow`'s rule on stacked PRs puts them in.
-   Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself, unless it revises an existing rule the request goes against, which takes step 1's question.
+   Handling a broader pattern of real cases, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself, unless it revises an existing rule the request goes against, which takes step 1's question.
    A **constraint Russell never stated** that drives extra code goes to him as one short question quoting its wording in the brief, plan, or proposal; the design waits on his answer.
    An **exception where the original should change** goes to him as step 1's question on existing rules; the design waits on his answer.
    When the note changed, settle every step 1 item for the design as it now stands, a design that replaces an earlier one included, and log the note again.
