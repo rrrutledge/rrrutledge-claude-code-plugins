@@ -1948,6 +1948,12 @@ CASES = [
     {"id": 'ssh_keygen_fed_yes', "tool": "Bash", "command": 'yes | ssh-keygen -t ed25519 -N "" -f .tmp/new_key', "expect": "PROMPT"},
     {"id": 'ssh_keygen_after_another_segment', "tool": "Bash", "command": 'cp notes.txt .tmp/new_key && ssh-keygen -N "" -f .tmp/new_key', "expect": "BLOCK"},
     {"id": 'ssh_keygen_twice', "tool": "Bash", "command": 'ssh-keygen -N "" -f .tmp/new_key && echo y | ssh-keygen -N "" -f .tmp/new_key', "expect": "PROMPT"},
+    # A file check may come ahead of a call that must lead.
+    {"id": 'ssh_keygen_if_absent', "tool": "Bash", "command": 'test -e .tmp/new_key || ssh-keygen -t ed25519 -N "" -f .tmp/new_key; cat .tmp/new_key.pub', "expect": "ALLOW"},
+    {"id": 'ssh_keygen_if_absent_brackets', "tool": "Bash", "command": '! [ -f .tmp/new_key ] && ssh-keygen -t ed25519 -N "" -f .tmp/new_key', "expect": "ALLOW"},
+    {"id": 'ssh_keygen_if_absent_inner_not', "tool": "Bash", "command": '[ ! -f .tmp/new_key ] && ssh-keygen -t ed25519 -N "" -f .tmp/new_key', "expect": "ALLOW"},
+    {"id": 'ssh_keygen_after_redirected_check', "tool": "Bash", "command": 'test -e .tmp/other > .tmp/new_key || ssh-keygen -N "" -f .tmp/new_key', "expect": "BLOCK"},
+    {"id": 'ssh_keygen_after_variable_check', "tool": "Bash", "command": "test -v 'a[0]' || ssh-keygen -N \"\" -f .tmp/new_key", "expect": "PROMPT"},
     {"id": 'ssh_keygen_fingerprint', "tool": "Bash", "command": 'ssh-keygen -lf ~/.ssh/id_ed25519.pub', "expect": "ALLOW"},
     {"id": 'ssh_keygen_find_host', "tool": "Bash", "command": 'ssh-keygen -F github.com', "expect": "ALLOW"},
     {"id": 'ssh_keygen_public_from_private', "tool": "Bash", "command": 'ssh-keygen -y -f ~/.ssh/id_ed25519', "expect": "ALLOW"},
@@ -2585,6 +2591,9 @@ CASES = [
      "expect": "BLOCK"},
     {"id": "python_m_grep_xargs_blocked", "tool": "Bash",
      "command": "cat files.txt | xargs python -m grep -n x", "expect": "BLOCK"},
+    # pluggy installs with pytest, and has no `__main__` and no console or GUI entry point.
+    {"id": "python_m_package_without_main_blocked", "tool": "Bash", "command": "python -m pluggy --version",
+     "expect": "BLOCK"},
     {"id": "claude_rm_session_ok", "tool": "Bash", "command": "claude rm 6d173417", "expect": "ALLOW"},
     {"id": "claude_rm_discard_no_record_prompts", "tool": "Bash", "command": "claude rm 6d173417 --discard-unpushed 0123456789012345678901234567890123456789@0123456789abcdef0123456789abcdef", "expect": "PROMPT"},
     {"id": "claude_stop_session_ok", "tool": "Bash", "command": "claude stop 6d173417", "expect": "ALLOW"},
