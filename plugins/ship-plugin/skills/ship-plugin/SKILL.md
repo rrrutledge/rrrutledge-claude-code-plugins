@@ -34,8 +34,8 @@ The session handles the two calls a script can't make: leaving a worktree throug
    A merge conflict is resolved by merging `origin/main` into the branch, fixing the conflicts, and pushing; then rerun.
    Any other `ERR` goes to Russell as printed.
 4. **Relay the result.**
-   Pass on the script's `PR`, `outcome`, `pulled`, `live`, and `note` lines.
+   Pass on the script's `PR`, `outcome`, `pulled`, `live`, `note`, `opened`, and `waiting` lines, and each line naming `config`.
 
 A PR Russell merged himself still gets its main checkout synced by running step 1 on it.
-`python "<base directory>/scripts/ship.py" --sync-only` updates this computer's plugins and its clone of the plugins repo right away, for when a change can't wait for the drainer.
+`python "<base directory>/scripts/ship.py" --sync-only` updates this computer's Claude config, plugins, and clone of the plugins repo right away, for when a change can't wait for the drainer.
 Add `--host <host>` to do it on another of Russell's computers, named as `ssh` names it.
