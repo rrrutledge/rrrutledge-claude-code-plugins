@@ -296,8 +296,9 @@ def find_copied_run_block(command, refused):
 
 
 def _as_local_calls(remote):
-    """The local calls `remote` is judged as: itself, or, when it is a python
-    reading its code from a named feed, that python run on each fed file. None
+    """The local calls `remote` is judged as: itself, or, when it is an interpreter
+    in SSH_PIPE_INTERPRETERS reading its code from a named feed, that interpreter
+    run on each fed file. None
     when a fed call reads a variable, whose value the other computer holds."""
     single = len(split_segments(remote)) == 1
     words = bash_words(remote) if single else None
@@ -314,8 +315,8 @@ def _as_local_calls(remote):
 
 
 def _interpreter_name(program):
-    """The bare name that runs `program` here, when it is a full path to a
-    python this computer has too; else `program`, which the hook judges as any
+    """The bare name that runs `program` here, when it is a full path to an
+    interpreter this computer has too; else `program`, which the hook judges as any
     program given by a path. A relative path stays as written: it starts from
     the home folder there, not from this session's folder."""
     from .enforce import detect_full_path_program

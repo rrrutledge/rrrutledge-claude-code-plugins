@@ -2436,6 +2436,7 @@ CASES = [
     {"id": "perl_tmp_script_direct", "tool": "Bash", "command": "./.tmp/live.pl session", "files": {".tmp/live.pl": ""}, "expect": "ALLOW"},
     {"id": "perl_safe_switches", "tool": "Bash", "command": "perl -w -Mstrict -Mwarnings -CSD .tmp/live.pl", "files": {".tmp/live.pl": ""}, "expect": "ALLOW"},
     {"id": "perl_loop_switches", "tool": "Bash", "command": "perl -lan .tmp/live.pl data.txt", "files": {".tmp/live.pl": ""}, "expect": "ALLOW"},
+    {"id": "perl_include_name_no_loop", "tool": "Bash", "command": "perl -I.tmp/app .tmp/live.pl \"a|b\"", "files": {".tmp/live.pl": ""}, "expect": "ALLOW"},
     {"id": "perl_include_trusted", "tool": "Bash", "command": "perl -I .tmp -I.tmp/lib .tmp/live.pl", "files": {".tmp/live.pl": ""}, "expect": "ALLOW"},
     {"id": "perl_env_include_trusted", "tool": "Bash", "command": "env PERL5LIB=.tmp perl .tmp/live.pl", "files": {".tmp/live.pl": ""}, "expect": "ALLOW"},
     {"id": "perl_version", "tool": "Bash", "command": "perl -v", "expect": "ALLOW"},

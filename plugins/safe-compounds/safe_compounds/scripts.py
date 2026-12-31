@@ -172,7 +172,7 @@ _PERL_PRAGMAS = {'-Mstrict', '-Mwarnings', '-Mutf8'}
 _PERL_NO_CODE = {'-v', '--version', '-h', '--help'}
 # -n, -p and -a (which turns on -n) read each file argument with perl's two-argument
 # open, so a `|` in the name runs a command and a leading `>` or `+>` writes a file.
-_PERL_LOOP = re.compile(r'-[^M]*[npa]')
+_PERL_LOOP = re.compile(f'-{_PERL_SWITCHES}*[npa]')
 _PERL_OPEN_MODE = re.compile(r'\||^\s*[+>]')
 
 # One record for each language the hook reads scripts of. Lists of interpreter names and script
