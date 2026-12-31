@@ -42,7 +42,7 @@ A mode being on is Russell's say-so to park and close, so run these steps withou
 
 1. **Check the modes** with `modes.py status`, which names the definition file of each mode that is on.
    When every mode is off, handle the step as usual.
-2. **Write the card text** to a `.tmp/` file: what the work is and its source link, the parked step and where he does it (a URL, an app, a window), how far it got, and the next step with everything that waits on it, an item CLEAR the parked step blocks included.
+2. **Write the card text** to a `.tmp/` file: what the work is and its source link, the parked step and where it happens (a URL, an app, a window), how far it got, and the next step with everything that waits on it, an item CLEAR the parked step blocks included.
    Add what the session that finishes the card needs from this one: a resume instruction this session was handed, copied whole with absolute paths, and a `Recurs:` card's current Start, which its next occurrence counts from.
    Copy each file that session needs into the main checkout's `.tmp/`, which outlives this session's worktree, and name it in the text.
 3. **Put it on the card.**
