@@ -865,6 +865,25 @@
   },
   "count-objects": {"any_options": true},
   "merge-base": {"any_options": true},
+  "merge-file": {
+   "options": {
+    "-p --stdout": {"value": "none"},
+    "--no-stdout": {"value": "none"},
+    "--object-id": {"value": "none"},
+    "--diff3 --no-diff3 --zdiff3 --no-zdiff3": {"value": "none"},
+    "--ours --no-ours --theirs --no-theirs --union --no-union": {"value": "none"},
+    "--diff-algorithm --marker-size -L": {"value": "required"},
+    "--no-marker-size": {"value": "none"},
+    "-q --quiet --no-quiet": {"value": "none"}
+   },
+   "positionals": [
+    {"name": "file1", "forms": [
+     {"role": "writes", "unless_option": ["-p", "--stdout", "--object-id"], "why": "the merge result replaces this file"},
+     {"role": "writes", "when_option": ["--no-stdout"], "why": "the merge result replaces this file"}
+    ]},
+    {"name": "other", "repeat": true}
+   ]
+  },
   "merge-tree": {
    "options": {
     "--write-tree": {"value": "none"},
@@ -1325,7 +1344,10 @@
     "--divider": {"value": "none"},
     "--trailer": {"value": "required"},
     "--no-trailer": {"value": "none"}
-   }
+   },
+   "positionals": [
+    {"name": "file", "repeat": true, "role": "writes", "when_option": ["--in-place"], "why": "rewrites this file"}
+   ]
   },
   "index-pack": {
    "options": {
