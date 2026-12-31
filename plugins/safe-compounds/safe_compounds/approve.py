@@ -9,12 +9,13 @@ from . import ai, archives, commands, engine, program_forms, rules, terminal_tab
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
     HOME_FOLDER_VARIABLES, is_admin_only_program, is_admin_or_inherited_folder, is_file_name_runs, is_full_local_path,
-    is_home_config_dir, is_node_path_folder, is_null_device, is_on_inherited_path, is_one_trusted_folder,
+    is_home_config_dir, is_module_folder, is_null_device, MODULE_PATH_VARIABLES, is_on_inherited_path, is_one_trusted_folder,
     is_per_user_python_folder, is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
 )
 from .go_tests import is_go_test_safe
 from .scripts import (
-    check_batch_segment, check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
+    check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
+    CONTENT_CHECKED_SUFFIXES, INTERPRETERS, SCRIPT_FILE_SUFFIXES, direct_script_language,
     classify_interpreter_call, is_env_chdir_safe,
     is_unread_script_call,
 )
@@ -176,14 +177,8 @@ def leaves_test_files_alone(seg):
     return all(takes_unseen_args(c) or _is_tofu(c) for c in _launched(seg))
 
 
-# Script suffixes whose own checkers read the file's contents, so where the
-# file sits doesn't decide whether it's safe. Matched case-sensitively, as the
-# script dispatch in is_segment_trusted does.
-CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 # Batch files, whose contents are checked too. Windows runs them in any letter case.
 BATCH_SUFFIXES = ('.cmd', '.bat')
-# Suffixes that mark the word after an interpreter as a script file.
-SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 
 
 # Programs that install under the home folder, which the user can write, and are
@@ -353,7 +348,7 @@ def is_checked_folder_assignment(word):
     """True for an assignment whose name is in the code-loading set but whose
     every folder passes a check, so a script that runs unread may be given it:
 
-    - `NODE_PATH=<folder>` where is_node_path_folder passes the folder.
+    - a MODULE_PATH_VARIABLES name where is_module_folder passes the folder.
 
     - `PATH=<folder>[:<folder>...]` where every folder passes _is_path_entry,
       so a name looked up on it finds only what an administrator installed,
@@ -365,8 +360,8 @@ def is_checked_folder_assignment(word):
       (_is_trusted_value_folder), so a program loads its user config and
       modules from a trusted location."""
     name, _, value = word.partition('=')
-    if name == 'NODE_PATH':
-        return is_node_path_folder(value)
+    if name in MODULE_PATH_VARIABLES:
+        return is_module_folder(value)
     if name == 'PATH':
         return ';' not in value and all(_is_path_entry(folder) for folder in value.split(':'))
     return name.upper() in HOME_FOLDER_VARIABLES and _is_trusted_value_folder(value)
@@ -409,7 +404,7 @@ def check_shell_keyword(word, seg, trusted):
 
 # Programs is_segment_trusted sends to their own checker by name, ahead of the
 # trusted set and tool_rules.json. Keep in step with that dispatch.
-OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'py', 'sed', 'start', 'explorer', 'powershell', 'pwsh',
+OWN_CHECKER_NAMES = {'curl', *INTERPRETERS, 'sed', 'start', 'explorer', 'powershell', 'pwsh',
                      'taskkill', 'wt', 'find', 'pytest'}
 
 
@@ -556,7 +551,7 @@ def takes_appended_args_unread(run):
     different file than the call names, and neither does one with find's `{}` in
     the words returned. The caller checks them for the `xargs -I` replace
     string."""
-    if run.appended is not True or not run.tokens or run.tokens[0] not in ('node', 'python', 'python3', 'py'):
+    if run.appended is not True or not run.tokens or run.tokens[0] not in INTERPRETERS:
         return None
     index = fixed_script_index(run.tokens)
     if index is None:
@@ -684,7 +679,7 @@ def is_run_trusted(run, trusted, words):
         # These tokens are bash's words (_is_written_segment_trusted), so quoting
         # every one keeps a `*` or `~` that ssh sends from being read here.
         text = shlex.join(run.tokens)
-    elif (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
+    elif (words is not None and _program(run.tokens[0]) in INTERPRETERS
             and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())
             and not any(re.search(r'[$~]', token) for token in run.tokens)):
         text = shlex.join(words.tokens)
@@ -725,7 +720,7 @@ def find_unquoted_url_block(segments):
     interpreter or script."""
     for seg in segments:
         word = first_word(seg)
-        if word in ('node', 'python', 'python3', 'py') or word.endswith(CONTENT_CHECKED_SUFFIXES):
+        if word in INTERPRETERS or word.endswith(CONTENT_CHECKED_SUFFIXES):
             url = find_url_with_unquoted_glob(seg)
             if url:
                 return (
@@ -853,16 +848,13 @@ def _is_written_segment_trusted(seg, trusted):
 
     if word.lower().removesuffix('.exe') == 'curl':
         return commands.is_curl_safe(seg)
-    if word == 'node':
-        return check_node_segment(seg)
-    if word in ('python', 'python3', 'py'):
-        return check_python_segment(seg, word)
+    if word in INTERPRETERS:
+        return check_interpreter_segment(seg, word)
     if word == 'pytest':
         return check_pytest_segment(seg)
-    if word.endswith('.py'):
-        return check_direct_script_segment(seg, 'python')
-    if word.endswith(('.js', '.mjs', '.ts')):
-        return check_direct_script_segment(seg, 'javascript')
+    language = direct_script_language(word)
+    if language:
+        return check_direct_script_segment(seg, language)
     if word == 'go' and is_go_test_safe(seg):
         return True
     if word == 'sed':

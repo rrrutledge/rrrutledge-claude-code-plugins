@@ -30,7 +30,7 @@ import string
 import subprocess
 import tempfile
 
-from .approve import (BATCH_SUFFIXES, PATH_SETTERS, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths,
+from .approve import (BATCH_SUFFIXES, PATH_SETTERS, fixed_script_index, per_user_paths,
                       runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
@@ -52,7 +52,8 @@ from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
-from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
+from .scripts import (INTERPRETERS, LANGUAGES, PLUGIN_CACHE_INTERPRETERS, SCRIPT_FILE_SUFFIXES,
+                      classify_interpreter_call, language_of, env_chdir_script,
                       extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
                       node_inline_flag, split_chdir_option)
 from .shell import (
@@ -325,10 +326,10 @@ def detect_inline_script(command):
             if word in SCRIPT_SHELLS:
                 if any(re.match(r'-[^-]*c', w) for w in words[1:]):
                     return f'{word} -c', SHELL_SCRIPT_REMEDY
-            elif word in ('python', 'python3', 'py', 'node'):
+            elif word in INTERPRETERS:
                 start = next((i for i, w in enumerate(words) if _program(w) == word), 0)
                 args = words[start + 1:]
-                if word != 'node':
+                if LANGUAGES[word] == 'python':
                     if _python_runs_inline_code(args):
                         return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
                 elif flag := node_inline_flag(args):
@@ -350,7 +351,6 @@ def detect_wrapper_picks_script(command):
 
     The interpreter is also found behind a second wrapper under `xargs -I` that
     `unwrap` can't read (`xargs -I{} timeout 100 python {}`)."""
-    interpreters = ('python', 'python3', 'py', 'node')
     for seg in command_segments(command):
         seg = seg.replace('\\\n', '')  # bash drops a line continuation
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
@@ -366,19 +366,18 @@ def detect_wrapper_picks_script(command):
             behind = _words_past_wrappers(words)
             runs = [Run(behind, True, ())] if behind else []
         for run in runs or []:
-            if not run.appended or _program(run.tokens[0]) not in interpreters:
+            if not run.appended or _program(run.tokens[0]) not in INTERPRETERS:
                 continue
             args = run.tokens[1:]
-            language = 'node' if _program(run.tokens[0]) == 'node' else 'python'
+            language = LANGUAGES[_program(run.tokens[0])]
+            skipped, prefixes = language_of(_program(run.tokens[0]))['skips_script']
             at = first_operand_index(args, language)
             script = args[at] if at < len(args) else None
             flags = args[:at]
             module = next((f[2:] or script or '' for f in flags if f.startswith('-m')), '')
             if replace and replace in module:
                 return True
-            node_version = _program(run.tokens[0]) == 'node' and '-v' in flags
-            if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
-                                   for f in flags):
+            if any(f in skipped or f.startswith(prefixes) for f in flags):
                 continue
             # A script the call certainly names is checked with the words ahead of it. A script file
             # right after the interpreter is certainly the script even when its name can't be read (a
@@ -475,7 +474,7 @@ def detect_stdin_script(command):
     xargs or find -exec adds arguments to isn't one: those can name the script."""
     for run in _program_runs(command):
         program = _program(run.tokens[0])
-        if not run.appended and program in ('python', 'python3', 'py', 'node'):
+        if not run.appended and program in INTERPRETERS:
             if classify_interpreter_call(join(run.tokens), program)[0] == 'stdin':
                 return program
     return None
@@ -1413,7 +1412,7 @@ def detect_env_chdir_rewrite(command):
                     return (f'BLOCKED: `env -C {folder} {program} ...` runs {program} in another folder, which '
                             f'{program} does itself. Re-send it as `{program} {option} <folder> ...`, with the '
                             'folder quoted as you had it.')
-                if target in ('node', 'python', 'python3', 'py'):
+                if target in INTERPRETERS:
                     script = extract_script_filename(shlex.join(run), target)
                     if script and (has_parent_part(folder) or has_parent_part(script)):
                         return (f'BLOCKED: `env -C {folder} {target} {script}` has `..` in a path, which a '
@@ -1840,7 +1839,7 @@ def detect_drive_letter_path(command):
 # Programs with their own argument rules, which `start` may be handed: script
 # interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
-_DIRECT_ONLY_PROGRAMS = ({'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad', 'onedrive'}
+_DIRECT_ONLY_PROGRAMS = ({*INTERPRETERS, 'pythonw', 'pyw', 'notepad', 'onedrive'}
                          | HEADLESS_BROWSER_NAMES)
 
 
@@ -2245,7 +2244,7 @@ def enforce_bash(command, written=None):
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
     if interpreter:
-        suffix = 'js' if interpreter == 'node' else 'py'
+        suffix = language_of(interpreter)['temp_suffix']
         return (f'BLOCKED: "{interpreter}" is reading its code from stdin, which can\'t be safety-checked. '
                 f'Don\'t feed code through stdin: write it to .tmp/<name>.{suffix} with the Write tool and run '
                 f'that file directly: {interpreter} .tmp/<name>.{suffix}. To check the version, run: '

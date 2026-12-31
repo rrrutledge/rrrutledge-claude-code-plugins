@@ -257,7 +257,7 @@ def is_checked_export(segment):
     check:
 
     - `export NODE_PATH=<one folder>`, full or relative to the folder the
-      command runs in, where paths.is_node_path_folder passes it.
+      command runs in, where paths.is_module_folder passes it.
     - `export PATH=<value>` where _is_findable_path_value passes it, so a name
       looked up afterwards finds only what could already be found, in an order
       the command chooses. A trusted-location folder, which `env PATH=` takes
@@ -267,13 +267,14 @@ def is_checked_export(segment):
     if len(written) == 2 and written[0] == 'export' and written[1].startswith('PATH='):
         return _is_findable_path_value(written[1][len('PATH='):])
     words = strip_command_prefixes(segment.split())
-    if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
+    from .paths import MODULE_PATH_VARIABLES, is_module_folder
+    if len(words) != 2 or words[0] != 'export' or not words[1].startswith(
+            tuple(f'{name}=' for name in MODULE_PATH_VARIABLES)):
         return False
     value = bash_words(words[1].partition('=')[2])
     if value is None or len(value) != 1:
         return False
-    from .paths import is_node_path_folder
-    return is_node_path_folder(value[0])
+    return is_module_folder(value[0])
 
 
 def _is_cd_to_cwd(segment):
