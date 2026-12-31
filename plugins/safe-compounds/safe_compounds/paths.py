@@ -1178,9 +1178,8 @@ MODULE_PATH_VARIABLES = ('NODE_PATH',)
 
 def is_module_folder(folder):
     """True when `folder`, a MODULE_PATH_VARIABLES value, names one folder whose
-    scripts run without a read of their contents (is_in_trusted_script_dir). Such
-    a variable only adds a place to look for modules, so such a folder adds no
-    code that couldn't already run unread."""
+    scripts run without a read of their contents (is_in_trusted_script_dir). So a
+    folder that passes adds no code that couldn't already run unread."""
     return is_one_trusted_folder(folder, is_in_trusted_script_dir)
 
 

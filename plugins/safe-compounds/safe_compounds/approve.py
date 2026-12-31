@@ -15,7 +15,7 @@ from .paths import (
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
-    CONTENT_CHECKED_SUFFIXES, INTERPRETERS, SCRIPT_FILE_SUFFIXES, direct_script_language,
+    CONTENT_CHECKED_SUFFIXES, INTERPRETERS, PYTHONS, SCRIPT_FILE_SUFFIXES, direct_script_language,
     classify_interpreter_call, is_env_chdir_safe,
     is_unread_script_call,
 )
@@ -244,7 +244,7 @@ def _is_path_program(seg):
         return False
     name = os.path.basename(local).removesuffix('.exe')
     folder = os.path.dirname(local)
-    if name in ('python', 'python3', 'py'):
+    if name in PYTHONS:
         if (over_ssh() or is_full_local_path(word)) and is_on_inherited_path(folder):
             return True
         if over_ssh() and is_per_user_python_folder(folder):

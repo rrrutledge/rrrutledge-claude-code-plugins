@@ -14,7 +14,7 @@ A script the AI judges unsafe prompts too, and Claude is told why; the README's
 
 (Enforcement blocks code given on the command line or read from stdin, and asks
 for a .tmp/ file instead, which can be read and checked;
-`enforce.detect_inline_script` says how inline code is found.)
+each language record's `inline_flag` says how inline code is found.)
 
 `ask_ai_about_workflow_script` is the odd one out: it judges a Workflow tool's
 inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
@@ -159,8 +159,8 @@ def _preload_path(option, value):
     return None if path is not None and os.path.isdir(path) else value
 
 
-# One record for each language the hook reads scripts of. Each list of interpreter names, script
-# suffixes or per-language facts elsewhere in the hook comes from here:
+# One record for each language the hook reads scripts of. Lists of interpreter names and script
+# suffixes elsewhere in the hook come from here:
 #   commands         the names that run it.
 #   judge            what the script judge and messages call it.
 #   temp_suffix      the suffix a rewrite message asks for.
@@ -170,7 +170,9 @@ def _preload_path(option, value):
 #   skips_script     options and option prefixes that leave xargs or find no script to pick.
 #   pipes_over_ssh   `cat <file> | ssh <host> "<name> -"` is judged as running the file.
 #   runs_in_tab      a Windows Terminal tab may run its script.
-_INTERPRETER_OPTIONS = {
+#   inline_flag      from the words after the name, the option handing it code on the command line.
+#   rewrite          what the block on that option says to do instead.
+_LANGUAGE_RECORDS = {
     'python': {
         'commands': ('python', 'python3', 'py'),
         'judge': 'python',
@@ -181,6 +183,8 @@ _INTERPRETER_OPTIONS = {
         'skips_script': ({'--version', '--help', '-V', '-h', '--check'}, ('-m', '-c')),
         'pipes_over_ssh': True,
         'runs_in_tab': True,
+        'inline_flag': lambda args: python_inline_flag(args),
+        'rewrite': 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py',
         'no_code': {'--version', '-V', '-VV', '--help', '-h', '--help-all'},
         'inline': {'-c'},
         'module': {'-m'},
@@ -201,6 +205,10 @@ _INTERPRETER_OPTIONS = {
         'skips_script': ({'--version', '--help', '-V', '-h', '--check', '-v'}, ('-m', '-c')),
         'pipes_over_ssh': False,
         'runs_in_tab': False,
+        'inline_flag': lambda args: node_inline_flag(args),
+        'rewrite': ('Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js '
+                    '(print a result with console.log; a relative require path starts from the '
+                    "script's folder)"),
         'no_code': {'--version', '-v', '--help', '-h', '--v8-options'},
         'inline': {'-e', '--eval', '-p', '--print', '-pe'},
         'module': set(),
@@ -252,24 +260,24 @@ def _names(records):
     return tuple(name for record in records for name in record['commands'])
 
 
-# {interpreter name: its language's key in _INTERPRETER_OPTIONS}
-LANGUAGES = {name: language for language, record in _INTERPRETER_OPTIONS.items() for name in record['commands']}
+# {interpreter name: its language's key in _LANGUAGE_RECORDS}
+LANGUAGES = {name: language for language, record in _LANGUAGE_RECORDS.items() for name in record['commands']}
 INTERPRETERS = tuple(LANGUAGES)
-PYTHONS = _INTERPRETER_OPTIONS['python']['commands']
-SSH_PIPE_INTERPRETERS = _names(r for r in _INTERPRETER_OPTIONS.values() if r['pipes_over_ssh'])
-TAB_INTERPRETERS = _names(r for r in _INTERPRETER_OPTIONS.values() if r['runs_in_tab'])
+PYTHONS = _LANGUAGE_RECORDS['python']['commands']
+SSH_PIPE_INTERPRETERS = _names(r for r in _LANGUAGE_RECORDS.values() if r['pipes_over_ssh'])
+TAB_INTERPRETERS = _names(r for r in _LANGUAGE_RECORDS.values() if r['runs_in_tab'])
 # {suffix of a script run as the program itself: what the judge calls its language}
-SUFFIX_LANGUAGES = {suffix: r['judge'] for r in _INTERPRETER_OPTIONS.values() for suffix in r['direct_suffixes']}
+SUFFIX_LANGUAGES = {suffix: r['judge'] for r in _LANGUAGE_RECORDS.values() for suffix in r['direct_suffixes']}
 # Script suffixes whose own checkers read the file's contents, so where the
 # file sits doesn't decide whether it's safe. Matched case-sensitively.
 CONTENT_CHECKED_SUFFIXES = tuple(SUFFIX_LANGUAGES)
 # Suffixes that mark the word after an interpreter as a script file.
 SCRIPT_FILE_SUFFIXES = CONTENT_CHECKED_SUFFIXES + tuple(
-    suffix for r in _INTERPRETER_OPTIONS.values() for suffix in r['other_suffixes'])
+    suffix for r in _LANGUAGE_RECORDS.values() for suffix in r['other_suffixes'])
 
 
 def language_of(command):
-    return _INTERPRETER_OPTIONS[LANGUAGES[command]]
+    return _LANGUAGE_RECORDS[LANGUAGES[command]]
 
 
 def direct_script_language(word):
@@ -292,7 +300,7 @@ def takes_next_word(word, language):
     `-X` (`-uX utf8`)."""
     if language == 'python' and (word == '--check-hash-based-pycs' or re.fullmatch(r'-[^-WX]*[WX]', word)):
         return True
-    return word in _INTERPRETER_OPTIONS[language]['valued'] or (
+    return word in _LANGUAGE_RECORDS[language]['valued'] or (
         language == 'node' and word in _NODE_PRELOADS | _NODE_UNLISTED_VALUED)
 
 
@@ -309,7 +317,24 @@ def node_inline_flag(args):
     script belongs to the script."""
     own = args[:first_operand_index(args, 'node')]
     names = (word.partition('=')[0] for word in own)
-    return next((name for name in names if name in _INTERPRETER_OPTIONS['node']['inline']), None)
+    return next((name for name in names if name in _LANGUAGE_RECORDS['node']['inline']), None)
+
+
+def python_inline_flag(args):
+    """`-c` when python's own options in `args`, the words after the interpreter,
+    reach it before `-m`, else None. It may stand alone or in a cluster, with
+    the code attached or in the next word (`-c CODE`, `-cCODE`, `-IcCODE`). A
+    `-c` after the script, or after `-m <module>` (pytest's config file),
+    belongs to that script or module. `-` and `--` end the options."""
+    for word in args[:first_operand_index(args, 'python')]:
+        if word in ('-', '--'):
+            break
+        # -W and -X take the rest of their cluster as a value, as does the
+        # py launcher's -V:.
+        switch = re.match(r'-[^-WXVcm]*([cm])', word)
+        if switch:
+            return '-c' if switch[1] == 'c' else None
+    return None
 
 
 # pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1),
@@ -902,7 +927,7 @@ def classify_interpreter_call(segment, command, preloads=None):
     no list.
     """
     language = LANGUAGES[command]
-    options = _INTERPRETER_OPTIONS[language]
+    options = _LANGUAGE_RECORDS[language]
     words = command_words(segment)
     if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
         return 'unknown', None
@@ -1077,10 +1102,6 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
 # leave that folder.
 _PLUGIN_CACHE_TAIL = (r'(/(?:\.claude|' + re.escape(ALT_CONFIG_DIR_PREFIX) + r'[\w.-]+)'
                       r'/plugins/cache(?:/[\w*-][\w.*-]*)+)')
-# The interpreters a plugin's own script may be run from a cache with.
-PLUGIN_CACHE_INTERPRETERS = INTERPRETERS
-
-
 def _plugin_cache_script_match(seg, home):
     """Match an interpreter followed by a script under a plugin cache
     (_PLUGIN_CACHE_TAIL), written from `~` or from the home folder itself. The path is read as bash reads it
@@ -1090,7 +1111,7 @@ def _plugin_cache_script_match(seg, home):
     Returns (start, tail, end): the text before the path, the path from
     `/.claude` on with its unquoted wildcards, and where the path ends in `seg`.
     None for any other segment."""
-    interpreter = re.match(r'^\s*(?:' + '|'.join(PLUGIN_CACHE_INTERPRETERS) + r')\s+', seg, re.IGNORECASE)
+    interpreter = re.match(r'^\s*(?:' + '|'.join(INTERPRETERS) + r')\s+', seg, re.IGNORECASE)
     if not interpreter:
         return None
     span = next((s for s in raw_words(seg) if s[0] == interpreter.end()), None)
@@ -1219,14 +1240,6 @@ def check_interpreter_segment(seg, command):
         return True
     log_debug(f"{language} call runs code the hook can't read")
     return False
-
-
-def check_node_segment(seg):
-    return check_interpreter_segment(seg, 'node')
-
-
-def check_python_segment(seg, command):
-    return check_interpreter_segment(seg, command)
 
 
 def check_direct_script_segment(seg, language):
