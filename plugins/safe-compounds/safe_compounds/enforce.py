@@ -1631,8 +1631,8 @@ def _hooks_python_modules(command):
     hook itself runs as, so a module that Python can't import is missing for the
     command too. Empty when the command may find its modules elsewhere: it is for
     another computer, or it activates an environment, sets where Python looks,
-    installs something, or runs a tool that can do any of these. An interpreter
-    under another name or a path is left out."""
+    installs something, or runs a tool that can do any of these. Modules run by
+    an interpreter under another name or a path are not listed."""
     if on_another_computer() or re.search(r'activate|install|PATH=|PYTHONHOME=', command):
         return []
     runs = list(_program_runs(command))
@@ -1643,9 +1643,9 @@ def _hooks_python_modules(command):
 
 
 def detect_missing_flake8(command):
-    """True when `command` runs `python -m flake8` (_hooks_python_modules),
-    flake8 isn't there to run (_has_module) and pyflakes, which the hook
-    approves, is."""
+    """True when `command` runs `python -m flake8` with the hook's own `python`
+    (_hooks_python_modules), flake8 isn't there to run (_has_module) and
+    pyflakes, which the hook approves, is."""
     return ('flake8' in _hooks_python_modules(command)
             and not _has_module('flake8') and _has_module('pyflakes'))
 
