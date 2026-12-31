@@ -138,7 +138,7 @@ These launches go ahead without the test: a `--max-launches` run, which opens at
 
 ## Workers on another computer
 
-The config's `computers:` block names other computers this poller may open workers on; with no block, every worker opens here.
+The config's `computers:` block names the computers Russell's sessions run on, and this poller may open workers on each other one that isn't marked `runs_drainer: true`; with no block, every worker opens here.
 One poller decides everything: this one.
 It asks another computer over SSH to run the same drainer code at this computer's plugin versions or newer ones (`scripts/computers.py`, `launch-drainer.py --at-version`), and that computer keeps no schedule of its own.
 
@@ -161,6 +161,7 @@ It asks another computer over SSH to run the same drainer code at this computer'
 - **A finished worker over there** ("Close a parked worker whose item already finished") is found here and stopped there, by the same test.
 - **Digest entries queued over there** move to this computer's queue.
 - **Taking a computer out of the block** forgets it, and puts the items it held on the digest queue.
+- **The computer that runs the drainer** has the entry marked `runs_drainer: true`, so a past-session search on another computer covers its sessions (`scripts/search_around.py`).
 
 ## Keeping every computer's plugins current
 
