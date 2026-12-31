@@ -1948,6 +1948,12 @@ CASES = [
     {"id": 'ssh_keygen_fed_yes', "tool": "Bash", "command": 'yes | ssh-keygen -t ed25519 -N "" -f .tmp/new_key', "expect": "PROMPT"},
     {"id": 'ssh_keygen_after_another_segment', "tool": "Bash", "command": 'cp notes.txt .tmp/new_key && ssh-keygen -N "" -f .tmp/new_key', "expect": "BLOCK"},
     {"id": 'ssh_keygen_twice', "tool": "Bash", "command": 'ssh-keygen -N "" -f .tmp/new_key && echo y | ssh-keygen -N "" -f .tmp/new_key', "expect": "PROMPT"},
+    # A file check may come ahead of a call that must lead.
+    {"id": 'ssh_keygen_if_absent', "tool": "Bash", "command": 'test -e .tmp/new_key || ssh-keygen -t ed25519 -N "" -f .tmp/new_key; cat .tmp/new_key.pub', "expect": "ALLOW"},
+    {"id": 'ssh_keygen_if_absent_brackets', "tool": "Bash", "command": '! [ -f .tmp/new_key ] && ssh-keygen -t ed25519 -N "" -f .tmp/new_key', "expect": "ALLOW"},
+    {"id": 'ssh_keygen_if_absent_inner_not', "tool": "Bash", "command": '[ ! -f .tmp/new_key ] && ssh-keygen -t ed25519 -N "" -f .tmp/new_key', "expect": "ALLOW"},
+    {"id": 'ssh_keygen_after_redirected_check', "tool": "Bash", "command": 'test -e .tmp/other > .tmp/new_key || ssh-keygen -N "" -f .tmp/new_key', "expect": "BLOCK"},
+    {"id": 'ssh_keygen_after_variable_check', "tool": "Bash", "command": "test -v 'a[0]' || ssh-keygen -N \"\" -f .tmp/new_key", "expect": "PROMPT"},
     {"id": 'ssh_keygen_fingerprint', "tool": "Bash", "command": 'ssh-keygen -lf ~/.ssh/id_ed25519.pub', "expect": "ALLOW"},
     {"id": 'ssh_keygen_find_host', "tool": "Bash", "command": 'ssh-keygen -F github.com', "expect": "ALLOW"},
     {"id": 'ssh_keygen_public_from_private', "tool": "Bash", "command": 'ssh-keygen -y -f ~/.ssh/id_ed25519', "expect": "ALLOW"},
