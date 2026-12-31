@@ -283,7 +283,7 @@ for name, change, room in (
     dispatch(cfg)
     check(f"{name}: {'here' if room else 'there'}", where(), (["a"], []) if room else ([], ["a"]))
 for name, change, room in (
-        ("too close to its own limit", {"cpu": 55.1}, False), ("just within its own limit", {"cpu": 55}, True),
+        ("too close to its own limit", {"cpu": 80.1}, False), ("just within its own limit", {"cpu": 80}, True),
         ("not measured yet", {"cpu": None}, False), ("short of physical memory", {"free_physical_gb": 3.9}, False),
         ("short of commit memory", {"free_commit_gb": 1.3}, False)):
     cfg = setup([item("a"), item("b", _bucket="auto-handle")], full=True)
@@ -308,7 +308,7 @@ cfg = setup([item("a")], target=0, full=True)
 dispatch(cfg)
 check("a full waiting pile holds it on both", (where(), left()), (([], []), ["a"]))
 cfg = setup([item(i) for i in "abcdef"], target=9)
-laptop_load["cpu"], load["cpu"] = 70, 49
+laptop_load["cpu"], load["cpu"] = 70, 74
 line = dispatch(cfg)
 check("three fit here and two there, all in one pass, and the sixth waits",
       (len(laptop.spawned), len(other.spawned), len(left())), (3, 2, 1))
@@ -389,7 +389,7 @@ dispatch(cfg, channel="C", now=True, launcher_id="x", on_demand=[])
 check("a run that resumes its launcher opens here", where(), (["a"], []))
 cfg = setup([item("k1", "sheet|k", received="2026-12-01T10:00Z"), item("k2", "sheet|k"),
              item("k3")], full=True)
-load["cpu"] = 55
+load["cpu"] = 80
 dispatch(cfg)
 check("one conversation's items go along as one worker, and the next waits for room",
       (where(), other.spawned[0].batch, sorted(seen), left()), (([], ["k1"]), ["k2"], ["k1", "k2"], ["k3"]))
@@ -1026,7 +1026,7 @@ measured_afresh.clear()
 dispatch(cfg)
 check("nor on an account that is stopped there", (resumed, still_crashed(), other.rt in measured_afresh), ([], ["c1"], False))
 pending.put(laptop.rt, item("a"))
-laptop_load["cpu"], load["cpu"] = 95, 55
+laptop_load["cpu"], load["cpu"] = 95, 80
 dispatch(cfg)
 check("which leaves that computer open to other work", where(), ([], ["a"]))
 real_states, there.headless.account_states = there.headless.account_states, lambda rt: ([], {"work": "usage-limit"})
@@ -1041,11 +1041,11 @@ provider_base.account_names, there.headless.can_serve = real_names, real_serve
 there.headless.account_names = real_names
 
 cfg = crash_setup([item("a"), item("b")], full=True)
-load["cpu"] = 49
+load["cpu"] = 74
 dispatch(cfg)
 check("they take that computer's openings ahead of new work", (len(resumed), where(), left()), (2, ([], []), ["a", "b"]))
 cfg = crash_setup([item("a")], ids=("c1", "c2", "c3"), full=True)
-load["cpu"] = 49
+load["cpu"] = 74
 dispatch(cfg)
 check("as many as fit there", (len(resumed), len(still_crashed())), (2, 1))
 cfg = crash_setup([item("a")], target=2)
@@ -1056,7 +1056,7 @@ dispatch(cfg)
 check("new work takes what is left", (len(resumed), where()), (2, (["a"], [])))
 cfg = crash_setup([item("a")], ids=())
 crash("old", ended=OLD)
-load["cpu"] = 55
+load["cpu"] = 80
 laptop_load["cpu"] = 95
 dispatch(cfg)
 check("one that crashed over a week ago goes behind new work", (resumed, where()), ([], ([], ["a"])))
@@ -1095,10 +1095,10 @@ check("nor one that a mode on there holds", resumed, ["c2"])
 
 cfg = crash_setup([item("a")], full=True)
 unresumable.add("c1")
-load["cpu"] = 49
+load["cpu"] = 74
 dispatch(cfg)
 check("one that doesn't come back stays on the list there, and no longer in flight", (still_crashed(), holds()), (["c1"], {}))
-load["cpu"] = 55
+load["cpu"] = 80
 dispatch(cfg)
 check("and that computer gets nothing more for a while", (len(resumed), where()), (2, ([], [])))
 computers.save(laptop.rt, PC, failed=(datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat())
@@ -1106,7 +1106,7 @@ dispatch(cfg)
 check("and then new work goes ahead of it", (len(resumed), where()), (2, ([], ["a"])))
 cfg = crash_setup([item("a")], full=True, ids=())
 crash("c1", cwd=os.path.join(HERE, "gone"))
-load["cpu"] = 55
+load["cpu"] = 80
 dispatch(cfg)
 dispatch(cfg)
 check("one whose folder is gone isn't tried, and other work opens there", (resumed, where()), ([], ([], ["a"])))
@@ -1125,7 +1125,7 @@ check("one that resumed counts as resumed though recording it there failed",
       (resumed, "launched 1 worker(s)" in line), (["c1"], True))
 
 cfg = crash_setup([item("a")], full=True, ids=("c1",))
-link["lose"], load["cpu"] = {"--open"}, 55
+link["lose"], load["cpu"] = {"--open"}, 80
 dispatch(cfg)
 link["lose"] = set()
 crash("newer")
