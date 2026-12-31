@@ -14,6 +14,11 @@ entry, keyed by its shape, holds:
 
     program              a Bash entry: the program, run by its bare name
     words                the subcommand words that follow it, exactly
+    slash_switches       true for a Windows program whose switches start `/`:
+                         the program's case and `.exe` don't matter, and the
+                         subcommand word and each listed switch may be spelled
+                         `/x`, `//x` or `-x` in any case (`_slash_words`);
+                         `words` and `options` list them as lowercase `/x`
     global_options       options that may come before `words`, each taking a
                          value (gh's `-R owner/repo pr comment`); also listed
                          in `options`
@@ -305,23 +310,43 @@ def _parse_bash(segment):
     if not words:
         return None
     for shape, entry in load_entries().items():
-        if 'program' not in entry or words[0] != entry['program']:
+        spelled = _slash_words(words, entry)
+        if 'program' not in entry or spelled[0] != entry['program']:
             continue
         read = (_read_api if 'api' in entry else _read_post if 'post_url_path' in entry
                 else _read_spec_form if 'spec_form' in entry else None)
         if read:
-            parsed = read(words, entry)
+            parsed = read(spelled, entry)
             if parsed is not None:
                 return shape, entry, parsed
             continue
-        end = _after_words(words, entry)
+        end = _after_words(spelled, entry)
         if end is None:
             continue
-        before = words[1:end - len(entry['words'])]
-        parsed = _read_args(before + words[end:], entry)
+        before = spelled[1:end - len(entry['words'])]
+        parsed = _read_args(before + spelled[end:], entry)
         if parsed is not None:
             return shape, entry, parsed
     return None
+
+
+def _slash_words(words, entry):
+    """`words` with a `slash_switches` entry's program, subcommand, and switch
+    names in the entry's spelling; a switch's value stays as written. Any other
+    entry's words come back unchanged."""
+    if not entry.get('slash_switches') or not words:
+        return words
+    options = entry['options']
+    read, is_value = [words[0].lower().removesuffix('.exe')], False
+    for word in words[1:]:
+        name = '/' + word.lstrip('/-').lower() if word.startswith(('/', '-')) else None
+        if not is_value and (name in entry['words'] or name in options):
+            read.append(name)
+            is_value = options.get(name) == 'value'
+        else:
+            read.append(word)
+            is_value = False
+    return read
 
 
 def _read_spec_form(words, entry):
@@ -364,7 +389,7 @@ def _read_args(args, entry):
         if arg == '--':
             positionals += args[i:]
             break
-        if arg.startswith('-') and arg != '-':
+        if arg in options or (arg.startswith('-') and arg != '-'):
             name, eq, value = arg.partition('=') if arg.startswith('--') else (arg, '', '')
             kind = options.get(name)
             if kind is None or (kind == 'switch' and eq):
@@ -536,7 +561,7 @@ def matches_segment(segment):
         return True
     _, rest = split_leading_assignments(segment)
     words = strip_command_prefixes(shell_tokenize(strip_redirections(rest).strip()))
-    return any(_after_words(words, entry) is not None for entry in load_entries().values())
+    return any(_after_words(_slash_words(words, entry), entry) is not None for entry in load_entries().values())
 
 
 def _mcp_call(tool, tool_input):

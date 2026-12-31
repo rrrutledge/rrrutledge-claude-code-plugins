@@ -35,7 +35,7 @@ bg_session = sys.modules["bg_session"]  # session-mgr's launcher, loaded by prov
 GUID = "abc123ef-1111-2222-3333-444455556666"
 
 
-def spawn(triage, config_repo, bg_id="abc123ef", agents=(), kind=None):
+def spawn(triage, config_repo, sent_back=None, bg_id="abc123ef", agents=(), kind=None):
     """Run spawn_worker against a temp runtime dir with spawn_bg captured and `claude agents` stubbed
     to `agents` (so the receipt is deterministic and no real claude runs); return
     (error, prompt, summary_exists, calls, receipt)."""
@@ -57,7 +57,7 @@ def spawn(triage, config_repo, bg_id="abc123ef", agents=(), kind=None):
         error = None
         try:
             poller.launching.spawn_worker("item-x1", json_file, tmp, runtime, "sonnet", local_dir, config_repo,
-                                {"_source": "trello", "subject": "Jordan Avery"})
+                                {"_source": "trello", "subject": "Jordan Avery", "_sentBack": sent_back})
         except Exception as e:  # the regression under test: any exception here aborts the whole dispatch pass
             error = e
         prompt_file = os.path.join(runtime, "seeds", "item-x1.prompt.txt")
@@ -94,6 +94,10 @@ error, prompt, summary_exists, calls, receipt = spawn(
     "needs-you", "C:/cfg/repo", agents=[{"kind": "background", "id": "abc123ef", "sessionId": GUID}])
 check("does not raise", error, None)
 check("receipt holds the full guid", receipt, GUID)
+
+print("\nspawn_worker points a worker at the notes only on an item sent back from another computer")
+check("sent back", "`sentBack`" in spawn("needs-you", "C:/cfg/repo", sent_back="notes")[1], True)
+check("any other", "`sentBack`" in prompt, False)
 
 print("\nspawn_worker tells a work-then-reply worker to do the ask before drafting")
 error, prompt, summary_exists, calls, receipt = spawn("needs-you", "C:/cfg/repo", kind="work-then-reply")
