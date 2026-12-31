@@ -172,10 +172,12 @@ def _only_reads_and_rms():
 
 
 def _rm_ok(args):
-    """Delete only inside _deletable, or, with no flag but -f or -v (or
-    --force, --verbose; without -r rm removes no folder), inside a folder whose
-    deletes can be undone (paths.is_in_recoverable_delete_dir). With those
-    flags, a file anywhere also passes, named without a wildcard, when it
+    """Delete only inside _deletable, or inside a folder whose deletes can be
+    undone (paths.is_in_recoverable_delete_dir). The plain flags are -f, -v,
+    --force and --verbose. There, any other flag, such as -r, passes only for
+    a target with no repo in it and small enough to check (_repos_under). With
+    only plain flags (without -r rm removes no folder), a file anywhere also
+    passes, named without a wildcard, when it
     holds exactly what this session's Write put there
     (paths.session_wrote_these_bytes) and nothing in the command could change
     it first (_only_reads_and_rms), since the hook reads it before the command
@@ -219,7 +221,9 @@ def _rm_ok(args):
             target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
-        if not (_deletable(target, leads) or (no_recurse and is_in_recoverable_delete_dir(target))
+        if not (_deletable(target, leads)
+                or (is_in_recoverable_delete_dir(target)
+                    and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
                 or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
