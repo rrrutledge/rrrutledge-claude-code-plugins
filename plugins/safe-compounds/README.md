@@ -63,7 +63,7 @@ A trusted location is a folder where a command may run, write, edit, or delete w
 - **Any Git work tree**, outside its `.git` folder: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
 
 Checks that decide by where a path sits, other than the `icacls` permission change, start from this one definition, `is_in_trusted_location` in `paths.py`, then add or remove places by their own rules.
-The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches.
+The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches unless its fixed start settles how the program reads it.
 The `icacls` permission change is judged by the home folder alone (`_icacls_ok` in `program_forms.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
@@ -320,7 +320,7 @@ safe_compounds/
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
-  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones and `node --test`'s negated classes
+  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones, the values of pytest's drop-only options and `node --test`'s negated classes
   unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
   procs.py               live Windows process-ancestry walk behind the taskkill and kill rules
   process_prompt.py      names what a refused taskkill would stop, for its prompt
