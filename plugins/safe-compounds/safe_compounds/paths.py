@@ -1124,21 +1124,22 @@ TMP_PROGRAM = re.compile(
     r'''|(?P<bare>(?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?))(?=[ \t]|$)''')
 
 
-def is_trusted_location_program(seg):
+def is_trusted_location_program(seg, folder=None):
     """True if a segment starts with a TMP_PROGRAM path into a trusted location
     (is_in_trusted_location). The match reads the segment's own text and takes
     only characters bash leaves as they are, so the path the hook judges is the
     one the shell runs. A program there is
     trusted, a downloaded one included; is_segment_trusted still judges a name
     with a checker or rule of its own by that. A `..` never qualifies, for the
-    reason the is_full_local_path docstring gives."""
+    reason the is_full_local_path docstring gives. A relative path is read from
+    `folder` when one is given."""
     match = TMP_PROGRAM.match(seg)
     if not match:
         return False
     program = match['quoted'] or match['bare']
     if '..' in program.split('/'):
         return False
-    local = local_script_path(program)
+    local = local_script_path(program if folder is None else from_folder(program, folder))
     return local is not None and is_in_trusted_location(local)
 
 
