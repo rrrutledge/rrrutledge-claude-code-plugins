@@ -97,20 +97,24 @@ Hand him both links in the same reply, refactor first.
 
 When Russell asks for a further review on a PR that is already open, run `pr-code-review` on its branch and push the fixes as that round's one commit to the same branch.
 
-**Always branch new work from main.**
-Before creating a branch, check `git status` - if HEAD is not on main, create a worktree from main.
+**Always branch new work from main, in a linked worktree of its own.**
+This holds in every repo: the main checkout stays on `main`, so sessions sharing it can't switch or overwrite each other's branch work.
+A new worktree that EnterWorktree made for this work, on its own new branch, meets this.
+An existing branch gets a linked worktree too: run the command below with the branch name in place of `-b <branch-name> main`.
+Create the worktree before the first file edit.
+Move edits already made in the main checkout by making them again in the worktree, then restoring just your own files in the main checkout.
 Branching from a feature branch silently inherits its unmerged commits into the new PR.
 The behavior PR of a refactor stack (above) is the one branch cut from a feature branch, since the refactor's commits are the base it builds on.
 
 ```bash
-git worktree add .claude/worktrees/<name> -b <branch-name> main
+git -C <main checkout> worktree add .claude/worktrees/<name> -b <branch-name> main
 ```
 
 **At the end of every turn where you've made file changes, proactively check for uncommitted work:**
 
 1. Run `git status` to check for uncommitted changes
 2. If changes exist and you've completed the user's request:
-   - **High confidence** → Immediately create branch, commit, push, and PR **without asking**
+   - **High confidence** → Immediately branch per "Always branch new work from main" above, commit, push, and PR **without asking**
    - **Lower confidence** → Say "Ready to create a PR for these changes?"
 
 **High confidence criteria (all must be true):**
