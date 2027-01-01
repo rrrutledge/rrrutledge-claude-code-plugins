@@ -444,6 +444,31 @@ def run_asked_judge(_ctx, text, system, api_key):
     return (None, error) if error else (parsed, None)
 
 
+def view_pr(scored):
+    """(The PR as GitHub shows it now, its `later_commits`)."""
+    pr = json.loads(_gh(["pr", "view", scored["url"], "--json",
+                         "state,title,body,commits,createdAt,closedAt,mergedAt,author,comments,reviews"]))
+    if pr.get("reviews"):  # a review doesn't carry the words of its inline comments
+        pr["comments"] = (pr.get("comments") or []) + [json.loads(line) for line in _pr_list(
+            scored["url"], "comments", ".[] | {author: {login: .user.login}, body, createdAt: .created_at}")]
+    return pr, later_commits(pr.get("commits") or [], scored.get("head"), sc._parse_ts(pr["createdAt"]), scored.get("base"))
+
+
+def said_since_open(scored, pr):
+    """[(time, who, words)] said in the PR's session and on the PR since it opened."""
+    session_id, opened = scored.get("session_id"), sc._parse_ts(pr["createdAt"])
+    said = sc.conversation(session_id)
+    said += [(at, "COMMENT ON THE PULL REQUEST UNDER RUSSELL'S LOGIN", text) for at, text in said_on_pr(pr, session_id)]
+    return [s for s in said if s[0] > opened]
+
+
+def conversation_with_commits(said, later):
+    """What was said, with the PR's later commits among it in time order, as text."""
+    commits = [(sc._parse_ts(c["committedDate"]), "COMMIT TO THE PULL REQUEST",
+                f"{c.get('messageHeadline')}\n{c.get('messageBody') or ''}") for c in later]
+    return sc.conversation_text(sorted(said + commits, key=lambda s: s[0]))
+
+
 def asked_for_change(scored, pr, later):
     """(Whether Russell's words, from the PR's opening to its merge or CLOSE_STANDS after its close, asked for it to
     be different or turned it down, a judge's line saying why or None). When that can't be told: (None,
@@ -451,21 +476,16 @@ def asked_for_change(scored, pr, later):
     merged = pr["state"] == "MERGED"
     if merged and not later:
         return False, None
-    session_id, opened = scored.get("session_id"), sc._parse_ts(pr["createdAt"])
     ended = sc._parse_ts(pr["closedAt"]) + (datetime.timedelta() if merged else CLOSE_STANDS)
-    if not sc.session_transcripts(session_id):
+    if not sc.session_transcripts(scored.get("session_id")):
         return None, "no-transcript"
     quoted = any(ASKED_RE.search(c.get("messageBody") or "") for c in later)
-    said = sc.conversation(session_id)
-    said += [(at, "COMMENT ON THE PULL REQUEST UNDER RUSSELL'S LOGIN", text) for at, text in said_on_pr(pr, session_id)]
-    said = [s for s in said if opened < s[0] <= ended]
+    said = [s for s in said_since_open(scored, pr) if s[0] <= ended]
     spoke = min((at for at, who, _ in said if who != "SESSION"), default=None)
     if not quoted and (not spoke or merged and not any(sc._parse_ts(c["committedDate"]) > spoke for c in later)):
         return False, None
-    said += [(sc._parse_ts(c["committedDate"]), "COMMIT TO THE PULL REQUEST",
-              f"{c.get('messageHeadline')}\n{c.get('messageBody') or ''}") for c in later]
     text = (f"PULL REQUEST ({pr['state'].lower()}): {pr['title']}\n\n{pr['body']}\n\nTHE CONVERSATION SINCE IT "
-            f"OPENED:\n{sc.conversation_text(sorted(said, key=lambda s: s[0]))}")
+            f"OPENED:\n{conversation_with_commits(said, later)}")
     readings, _ = sc.run_judges(None, text, ASKED_SYSTEM, sc._anthropic_api_key(), judge=run_asked_judge)
     for asked in (True, False):
         reasons = [r.get("reason") for r in readings if r["asked"] is asked]
@@ -477,17 +497,12 @@ def asked_for_change(scored, pr, later):
 def read_outcome(scored):
     """The PR's outcome as GitHub and its session's transcript show it now. Returns (status, fields): `ended` with
     the outcome event's own fields, else None with `open`, `just-closed`, or why `asked_for_change` can't tell."""
-    pr = json.loads(_gh(["pr", "view", scored["url"], "--json",
-                         "state,title,body,commits,createdAt,closedAt,mergedAt,author,comments,reviews"]))
+    pr, later = view_pr(scored)
     if pr["state"] == "OPEN":
         return "open", None
     if pr["state"] == "CLOSED" and _now() - sc._parse_ts(pr["closedAt"]) < CLOSE_STANDS:
         return "just-closed", None
-    if pr.get("reviews"):  # a review doesn't carry the words of its inline comments
-        pr["comments"] = (pr.get("comments") or []) + [json.loads(line) for line in _pr_list(
-            scored["url"], "comments", ".[] | {author: {login: .user.login}, body, createdAt: .created_at}")]
-    asked, reason = asked_for_change(scored, pr, later_commits(
-        pr.get("commits") or [], scored.get("head"), sc._parse_ts(pr["createdAt"]), scored.get("base")))
+    asked, reason = asked_for_change(scored, pr, later)
     if asked is None:
         return reason, None
     if pr["state"] == "MERGED":
