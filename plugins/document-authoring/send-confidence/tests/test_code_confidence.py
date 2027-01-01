@@ -622,11 +622,35 @@ def test_an_accepted_rule_is_scored_on_its_record_when_it_opens(monkeypatch, rec
     assert (model["record"], model["support"], model["auto_send"]) == ("accepted rule", 50, True)
 
 
-def test_any_other_pr_has_no_score(monkeypatch, record):
+def test_any_other_pr_has_no_score_until_a_pull_request_model_ships(monkeypatch, record):
     assert _score_rule(monkeypatch, paths=[f"{AREA}/x.py", "docs/x.md"])["model"] is None
 
 
-def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, scored=DIFF, **view):
+def _ship_pr_model(text):
+    with open(sc.model_path("code"), "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+SURE_MODEL = {"version": 7, "binary_terms": [["accepted"]], "value_terms": [], "values": {}, "intercept": [6.0],
+              "beta": [[0.0]], "clear_binary": [0], "support_rows": [[0]] * 25}
+
+
+def test_any_other_pr_is_scored_by_the_pull_request_model_and_still_waits(monkeypatch, record):
+    _ship_pr_model(json.dumps(SURE_MODEL))
+    scored = _score_rule(monkeypatch, paths=[f"{AREA}/x.py", "docs/x.md"])
+    model = scored["model"]
+    assert (model["version"], model["record"], model["support"], model["auto_send"]) == (7, None, 25, True)
+    assert sc.why_not(scored) == "it matches no record in send_confidence_model.RECORDS"
+
+
+def test_an_accepted_rule_never_reads_the_pull_request_model(monkeypatch, record):
+    _ship_pr_model("not json")
+    scored = _score_rule(monkeypatch)
+    assert scored["model"]["record"] == "accepted rule" and sc.why_not(scored) is None
+
+
+def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, scored=DIFF,
+                **view):
     """`auto-merge` on a scored PR as GitHub shows it: (its exit code, the flags of each ship.py run)."""
     _score_rule(monkeypatch, scored)
     pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "baseRefName": "main",

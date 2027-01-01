@@ -40,6 +40,26 @@ class TestHeadlessBrowser:
     def test_localhost_page(self):
         assert is_headless_browser_safe(f'{EDGE} --headless --screenshot="{OUT}" http://localhost:3000/') is True
 
+    def test_page_with_an_escaped_space(self):
+        page = PAGE.replace('page.html', 'my%20page.html')
+        assert is_headless_browser_safe(f'{EDGE} --headless --screenshot="{OUT}" "{page}"') is True
+
+    def test_escaped_name_of_a_credential_store_prompts(self):
+        home = os.path.expanduser('~').replace('\\', '/').lstrip('/')
+        seg = f'{EDGE} --headless --screenshot="{OUT}" "file:///{home}/%2Essh/id_rsa"'
+        assert is_headless_browser_safe(seg) is False
+
+    def test_two_slash_address_names_a_host_and_prompts(self):
+        assert is_headless_browser_safe(f'{EDGE} --headless --screenshot="{OUT}" file://tmp/page.html') is False
+
+    def test_page_on_a_network_share_prompts(self):
+        seg = f'{EDGE} --headless --screenshot="{OUT}" file:////server/share/.tmp/p.html'
+        assert is_headless_browser_safe(seg) is False
+
+    def test_tab_inside_an_address_prompts(self):
+        page = PAGE.replace('page.html', 'pa\tge.html')
+        assert is_headless_browser_safe(f'{EDGE} --headless --screenshot="{OUT}" "{page}"') is False
+
     def test_not_headless_prompts(self):
         assert is_headless_browser_safe(f'{EDGE} --screenshot="{OUT}" "{PAGE}"') is False
 

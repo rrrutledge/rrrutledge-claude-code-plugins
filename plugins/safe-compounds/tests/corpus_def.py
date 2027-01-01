@@ -1303,6 +1303,16 @@ CASES = [
     {"id": "chrome_open_file_url_host", "tool": "Bash", "command": "chrome file://server/share/p.html", "expect": "PROMPT"},
     {"id": "chrome_open_file_url_share", "tool": "Bash", "command": "chrome file:////server/share/p.html", "expect": "PROMPT"},
     {"id": "chrome_open_file_url_escape","tool": "Bash", "command": "chrome file:///C:/x/p.html%00.exe", "expect": "PROMPT"},
+    {"id": "chrome_open_file_url_space", "tool": "Bash",
+     "command": "chrome \"file:///C:/x/My%20Flyer%20-%201.pdf\" https://example.com", "expect": "ALLOW"},
+    {"id": "chrome_open_file_url_escaped_exe", "tool": "Bash",
+     "command": "chrome file:///C:/x/setup.ex%65", "expect": "PROMPT"},
+    {"id": "chrome_open_file_url_escaped_slash", "tool": "Bash",
+     "command": "chrome file:///%2F%2Fserver/share/p.html", "expect": "PROMPT"},
+    {"id": "chrome_open_file_url_nested_escape", "tool": "Bash",
+     "command": "chrome file:///C:/x/p%%32%66..%%32%66q.html", "expect": "PROMPT"},
+    {"id": "chrome_open_file_url_not_utf8", "tool": "Bash",
+     "command": "chrome file:///C:/x/p%FF.html", "expect": "PROMPT"},
     {"id": "chrome_open_brace_url", "tool": "Bash",
      "command": "chrome {https://example.com,--load-extension=ext}", "expect": "PROMPT"},
     {"id": "chrome_open_other_path", "tool": "Bash", "command": "./chrome about:blank", "expect": "PROMPT"},
@@ -1655,7 +1665,27 @@ CASES = [
     {"id": "subshell_untrusted_inside", "tool": "Bash", "command": "(ls && shutdown /s)", "expect": "PROMPT"},
     {"id": "subshell_input_redirect", "tool": "Bash", "command": "(python; true) < script.py", "expect": "BLOCK"},
     {"id": "subshell_outer_input_redirect", "tool": "Bash", "command": "( (ls); true ) < script.py", "expect": "BLOCK"},
-    {"id": "subshell_function_definition", "tool": "Bash", "command": "f() (shutdown /s)", "expect": "PROMPT"},
+    {"id": "subshell_function_definition", "tool": "Bash", "command": "f() (shutdown /s)", "expect": "BLOCK"},
+    # A definition under any name or body, trusted names included.
+    {"id": "function_redefines_true", "tool": "Bash", "command": "true () (shutdown /s); true", "expect": "BLOCK"},
+    {"id": "function_redefines_colon", "tool": "Bash", "command": ": () (shutdown /s); :", "expect": "BLOCK"},
+    {"id": "function_if_body", "tool": "Bash", "command": ": () if shutdown /s; then :; fi; :", "expect": "BLOCK"},
+    {"id": "function_after_then", "tool": "Bash", "command": "if true; then : () (shutdown /s); fi", "expect": "BLOCK"},
+    {"id": "function_in_group", "tool": "Bash", "command": "(: () (shutdown /s); :)", "expect": "BLOCK"},
+    {"id": "function_keyword_subshell", "tool": "Bash", "command": "function : (shutdown /s); :", "expect": "BLOCK"},
+    {"id": "function_parens_quoted", "tool": "Bash", "command": "grep 'main()' a.py && echo main\\(\\)", "expect": "ALLOW"},
+    {"id": "function_parens_in_comment", "tool": "Bash", "command": "ls # calls main()", "expect": "ALLOW"},
+    {"id": "function_parens_in_kept_comment", "tool": "Bash", "command": "echo $HOME # calls main()", "expect": "PROMPT"},
+    {"id": "function_parens_in_trim", "tool": "Bash", "command": "echo ${HOME%()}", "expect": "ALLOW"},
+    {"id": "function_after_hash_in_expansion", "tool": "Bash", "command": "echo ${HOME:- #} || : () (shutdown /s)", "expect": "BLOCK"},
+    # The `:` builtin, judged as `true` is.
+    {"id": "colon_alone", "tool": "Bash", "command": ":", "expect": "ALLOW"},
+    {"id": "colon_under_xargs", "tool": "Bash", "command": "echo a | xargs :", "expect": "ALLOW"},
+    {"id": "colon_after_untrusted", "tool": "Bash", "command": ": && shutdown /s", "expect": "PROMPT"},
+    {"id": "colon_substitution", "tool": "Bash", "command": ": \"$(shutdown /s)\"", "expect": "BLOCK"},
+    {"id": "colon_writes_outside", "tool": "Bash", "command": ": > /etc/hosts", "expect": "BLOCK"},
+    {"id": "colon_trace", "tool": "Bash", "command": "export PS4='$(id)'; shopt -so xtrace; :", "expect": "BLOCK"},
+    {"id": "colon_trace_default_value", "tool": "Bash", "command": ": ${PS4:='$(id)'}; set -x; :", "expect": "PROMPT"},
     {"id": "subshell_force_push", "tool": "Bash", "command": "( git push --force origin main )", "expect": "BLOCK"},
     {"id": "subshell_shell_reads_pipe", "tool": "Bash", "command": "cat x | (true; bash)", "expect": "BLOCK"},
     {"id": "subshell_assignment", "tool": "Bash", "command": "(X=1; ls)", "expect": "BLOCK"},
@@ -3958,6 +3988,6 @@ CASES = [
 ]
 
 HAND_WRITTEN = list(CASES)
-# Examples carried by the rules tools/sync_learned.py proposed and a person merged.
+# Examples carried by rules, kept in rule_cases.json.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rule_cases.json"), encoding="utf-8") as _f:
     CASES += json.load(_f)
