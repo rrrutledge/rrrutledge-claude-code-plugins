@@ -74,8 +74,9 @@ Bash on Windows, whose own default is cmd), since the hook reads them as bash,
 and when it keeps its repos at the same paths as this one.
 
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
-investigations of the calls the hook defers to a prompt (prompts.py says how);
-it needs the session-mgr plugin.
+investigations of the calls the hook defers to a prompt (prompts.py says how)
+and the sessions that review proposed rules (tools/sync_learned.py); both need
+the session-mgr plugin.
 
 `transcript_approval_general` is "off", "shadow", or "on": whether a call
 about to prompt that no `transcript_approvable.json` entry covers may run

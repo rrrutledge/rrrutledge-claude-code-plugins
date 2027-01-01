@@ -1,4 +1,4 @@
-"""Propose command rules from the commands the AI judged, in one rolling PR for review.
+"""Propose command rules from the commands the AI judged, each in a PR of its own.
 
 During a session the hook asks the AI about each command no rule covers, lets
 that verdict decide only that one call, and appends the command, the verdict,
@@ -9,7 +9,7 @@ after a SAFE verdict (journal.start_proposer), and
 
 Each run:
 1. Claims the journal by renaming it, unless another run on this machine holds
-   a claim, since each would move the branch under the other. It picks up the subcommands and program names that earlier versions
+   a claim. It picks up the subcommands and program names that earlier versions
    remembered in the learned store, once.
 2. Groups the commands by program and keeps a program only when the AI judged
    at least one of its commands SAFE, it isn't private (`share_exclusions`),
@@ -30,26 +30,29 @@ Each run:
    program that has no flag check going into NOT_CHECKED (unknown_flags.py),
    and the proposal's examples into tests/rule_cases.json, which the
    characterization test runs.
-6. Commits the batch on top of the rolling BRANCH and has GitHub run
-   TEST_WORKFLOW, the check the PR must pass, on that commit under a short-lived
-   branch name. When a test fails, BRANCH stays as it was and the batch is
-   dropped; a program comes up again the next time the AI judges one of its
-   commands safe.
-7. Moves BRANCH to the commit that passed and opens its PR when none is
-   open, or comments the batch on the open one when it wrote a rule, so batches
-   from several runs and machines build up in one PR; `prepare_branch` says when
-   the branch starts again from main.
+6. Opens a PR for each rule at once (`open_rule_pr`), from a branch under
+   RULE_BRANCH_PREFIX named for the program. The plugin's tests run as that
+   PR's own check. While the branch exists, its program gets no other
+   proposal, from this computer or another, even once its PR is closed; a command of it that the merged
+   rule doesn't cover is journaled again the next time it runs.
+7. Starts a session for each rule (`launch_reviews`) that checks it, brings it
+   to Russell, and merges it on his word, as
+   plugins/safe-compounds/review-proposed-rule.md says. A session that did not
+   start is started by the next run. It needs `auto_explain_repo` in the
+   config, the checkout the session works in.
 
 The repo is public, so the PR carries only the rule, a one-line reason, and
 example commands the AI writes itself; a command from the journal never
-leaves this machine except in the AI call.
+leaves this machine except in the AI call. The session's brief, in the
+checkout's gitignored `.tmp/`, is where it reads the commands themselves.
 
-Best-effort: when anything other than a failing test stops a run (no `gh`, no AI credentials, offline, the
-branch moved underneath, a test run that never finishes) the batch goes back into the journal for the next run.
+Best-effort: when anything stops a rule from reaching its branch (no `gh`, no AI
+credentials, offline) the batch goes back into the journal for the next run,
+which skips the rules that did.
 An account that can't push to the repo drops the batch before the AI call, so the
 run spends no AI tokens on rules it can't propose, and the journal keeps only its
 newest MAX_JOURNAL_ENTRIES, so it stays bounded while proposals keep failing.
-Each run prints its outcome: the rules it proposed and the PR link, or why it
+Each run prints its outcome: each rule it proposed with its PR link, or why it
 proposed none.
 """
 import glob
@@ -58,23 +61,22 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 import time
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLUGIN_DIR)
 
-from safe_compounds import ai, rules  # noqa: E402
+from safe_compounds import ai, config, rules, session_mgr  # noqa: E402
 from safe_compounds.approve import has_own_checker  # noqa: E402
 from safe_compounds.commands import GH_SPECIALS, GH_TRUSTED_SUBCOMMANDS, SUBCOMMAND_SPECS  # noqa: E402
-from safe_compounds.journal import journal_path  # noqa: E402
+from safe_compounds.journal import RULE_BRANCH_PREFIX, journal_path  # noqa: E402
 from safe_compounds.learned import load_learned, save_learned  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.standard import standard  # noqa: E402
 from safe_compounds.unknown_flags import _CHECKS as FLAG_CHECKS  # noqa: E402
 
 REPO = "rrrutledge/rrrutledge-claude-code-plugins"
-BRANCH = "safe-compounds-learned"
-TEST_WORKFLOW = "safe-compounds-test.yml"
 SRC = "plugins/safe-compounds"
 TRUST_PATH = f"{SRC}/safe_compounds/trust.py"
 COMMANDS_PATH = f"{SRC}/safe_compounds/commands.py"
@@ -94,10 +96,10 @@ GH_OWN_GROUPS = {"search", "status", "browse", "auth", "api"}
 
 MODEL = "claude-sonnet-5-6"
 STALE_CLAIM_SECONDS = 3600
-TEST_SECONDS = 1800
 MAX_COMMANDS_PER_PROGRAM = 12
 MAX_JOURNAL_ENTRIES = 2000
 MAX_EXAMPLE_CHARS = 200
+BRIEF_DIR = os.path.join(".tmp", "safe-compounds-rules")
 
 # Where the `paths_inside_repo` key of a rule lets a path sit (rules.py).
 ALLOWED_FOLDERS = "the working directory, another Git work tree, a .tmp folder, or the system temp folder"
@@ -152,12 +154,12 @@ def claim_journal():
     left behind; a rename is atomic, so two runs never own the same file.
     Each claimed file's time is set to the claim, so its age measures how long
     the run that owns it has held it. Returns (entries, claimed file paths),
-    keeping the newest MAX_JOURNAL_ENTRIES, or nothing while another run holds a
-    claim, so the journal waits for the next run."""
+    keeping the newest MAX_JOURNAL_ENTRIES. The entries are None while another
+    run holds a claim, and the journal waits for the next run."""
     path = journal_path()
     claims = sorted(glob.glob(f"{glob.escape(path)}.*.claimed"))
     if any(_held_by_a_run(c) for c in claims):
-        return [], []
+        return None, []
     claimed = []
     # Older claims first, so the cap below keeps the live journal's newest entries.
     for n, source in enumerate(claims + [path]):
@@ -295,7 +297,7 @@ def insert_name(text, set_name, name):
 
 
 def coverage(key, files):
-    """What the source on the branch already allows for this program, for the AI
+    """What the source on main already allows for this program, for the AI
     to extend; None when the program is trusted in every form already."""
     if key in SUBCOMMAND_SETS:
         cov = {"kind": "subcommand tool",
@@ -311,7 +313,7 @@ def coverage(key, files):
 
 def must_prompt(key, files):
     """The program's commands that the installed plugin's hand-written cases, or
-    the branch's rule_cases.json, say must prompt."""
+    main's rule_cases.json, say must prompt."""
     sys.path.insert(0, os.path.join(PLUGIN_DIR, "tests"))
     from corpus_def import HAND_WRITTEN
     commands = [c["command"] for c in HAND_WRITTEN + json.loads(files[CASES_PATH])
@@ -509,7 +511,7 @@ def validate(raw, programs, exclude=frozenset()):
             return None
         proposal["subcommands"] = sorted(set(names))
         # What else a subcommand tool allows lives in code this can't run against
-        # the branch, so a prompt example can't be checked and is left out.
+        # main, so a prompt example can't be checked and is left out.
         proposal["allow"] = [c for c in allow if _approves(proposal, c)]
         proposal["prompt"] = []
         return proposal
@@ -605,28 +607,38 @@ def drop_unsafe(proposals, programs):
 
 
 # ------------------------------------------------------------ apply edits ---
-def describe(p):
+def scope_text(p):
     if p["scope"] == "program":
-        what = "whole program"
-    elif p["scope"] == "subcommands":
-        what = "subcommands " + ", ".join(_subcommand_words(p))
-    else:
-        r = p["rule"]
-        parts = []
-        if "subcommands" in r:
-            parts.append("subcommands " + ", ".join(r["subcommands"]))
-        if "unless_flags" in r:
-            parts.append("unless " + ", ".join(r["unless_flags"]))
-        if r.get("paths_inside_repo"):
-            parts.append("paths inside the repo or .tmp/")
-        what = "; ".join(parts)
-    return f"- `{p['program']}`: {what} - {p['reason']}"
+        return "in every form"
+    if p["scope"] == "subcommands":
+        return "subcommands " + ", ".join(_subcommand_words(p))
+    r = p["rule"]
+    parts = []
+    if "subcommands" in r:
+        parts.append("subcommands " + ", ".join(r["subcommands"]))
+    if "unless_flags" in r:
+        parts.append("unless " + ", ".join(r["unless_flags"]))
+    if r.get("paths_inside_repo"):
+        parts.append("paths inside the repo or .tmp/")
+    return "; ".join(parts)
+
+
+def describe(p):
+    return f"- `{p['program']}`: {scope_text(p)} - {p['reason']}"
+
+
+def commit_title(p):
+    return textwrap.shorten(f"safe-compounds: allow `{p['program']}` {scope_text(p)}", 120, placeholder="...")
+
+
+def _slug(program):
+    return re.sub(r"[^a-z0-9]+", "_", program.lower())
 
 
 def _add_cases(cases, p):
     ids = {c["id"] for c in cases}
     present = {(c.get("command"), c["expect"]) for c in cases}
-    slug = re.sub(r"[^a-z0-9]+", "_", p["program"].lower())
+    slug = _slug(p["program"])
     for expect, commands in (("ALLOW", p.get("allow", [])), ("PROMPT", p.get("prompt", []))):
         for command in commands:
             if (command, expect) in present:
@@ -661,7 +673,7 @@ def apply_proposals(proposals, files):
                 files[COMMANDS_PATH], added = insert_name(files[COMMANDS_PATH], SUBCOMMAND_SETS[p["program"]], name)
                 changed = changed or added
         elif tool_rules.get(p["program"]) != p["rule"]:
-            # A program with a rule on the branch has its flag-check decision there.
+            # A program with a rule already has its flag-check decision.
             if p["program"] not in tool_rules and p["program"] not in FLAG_CHECKS:
                 files[FLAGS_PATH], _ = insert_name(files[FLAGS_PATH], "NOT_CHECKED", p["program"])
             tool_rules[p["program"]] = p["rule"]
@@ -687,8 +699,8 @@ def gh_api(*args, payload=None):
     return json.loads(proc.stdout) if proc.stdout.strip() else {}
 
 
-def gh_cli(*args, timeout=None):
-    proc = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+def gh_cli(*args):
+    proc = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip())
     return proc.stdout
@@ -698,69 +710,14 @@ def can_push():
     return bool(gh_api(f"repos/{REPO}").get("permissions", {}).get("push"))
 
 
-def open_pr():
-    owner = REPO.split("/")[0]
-    prs = gh_api(f"repos/{REPO}/pulls?head={owner}:{BRANCH}&state=open")
-    return prs[0]["number"] if prs else None
+def rule_branch(program):
+    return RULE_BRANCH_PREFIX + _slug(program)
 
 
-def keep_aside(tip):
-    """Give the branch's commits a branch name of their own, so BRANCH can start
-    again from main with nothing lost. Returns that name."""
-    name = f"{BRANCH}-conflicted-{tip[:12]}"
-    try:
-        gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{name}", "sha": tip})
-    except RuntimeError as e:
-        # A run that stopped after this step left the name behind.
-        if "already exists" not in str(e):
-            raise
-    log_debug(f"sync_learned: {BRANCH} conflicts with main and has no open PR; its commits are kept on {name}")
-    return name
-
-
-def branch_prs():
-    return gh_api(f"repos/{REPO}/pulls?head={REPO.split('/')[0]}:{BRANCH}&state=all")
-
-
-def is_finished(prs, tip):
-    """True when `tip` is the head of a PR already merged or closed."""
-    return any(p["state"] != "open" and p["head"]["sha"] == tip for p in prs)
-
-
-def prepare_branch():
-    """Return (tip sha, name its old commits were set aside under or None).
-
-    The branch starts again from main when it is missing, when its tip is the
-    head of a PR already merged or closed, or when it has no open PR and main
-    conflicts with it, in which case `keep_aside` keeps its commits. Otherwise
-    it is reused, main merged in, so a batch another machine committed before
-    opening its PR stays on it."""
-    try:
-        tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
-    except RuntimeError:
-        tip = None
-    aside = None
-    if tip:
-        prs = branch_prs()
-        if not is_finished(prs, tip):
-            conflicted = False
-            try:
-                gh_api("-X", "POST", f"repos/{REPO}/merges",
-                       payload={"base": BRANCH, "head": "main", "commit_message": "Merge main"})
-            except RuntimeError as e:
-                log_debug(f"sync_learned: main not merged into {BRANCH}: {e}")
-                conflicted = "HTTP 409" in str(e)
-            if any(p["state"] == "open" for p in prs) or not conflicted:
-                tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
-                return tip, None
-            aside = keep_aside(tip)
-        # A commit another run or machine added since the first read would be deleted with the branch.
-        if gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"] != tip:
-            raise RuntimeError(f"{BRANCH} moved while it was being replaced")
-        gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{BRANCH}")
-    main_sha = gh_api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
-    gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{BRANCH}", "sha": main_sha})
-    return main_sha, aside
+def rule_branches():
+    """{branch: its commit} for each branch that holds a proposed rule. GitHub deletes one when its PR merges."""
+    refs = gh_api(f"repos/{REPO}/git/matching-refs/heads/{RULE_BRANCH_PREFIX}")
+    return {r["ref"].removeprefix("refs/heads/"): r["object"]["sha"] for r in refs}
 
 
 def read_file(sha, path):
@@ -778,76 +735,101 @@ def commit_files(tip, original, files, message):
     return commit["sha"]
 
 
-def failing_tests(sha):
-    """Have GitHub run the plugin's tests on this commit. Returns the tests that
-    failed and the run's address, or [] when all pass; raises when the run gives
-    no answer."""
-    # Copies from before `-test-` read the run's conclusion, so their `-check-` runs must stay red.
-    branch = f"{BRANCH}-test-{sha[:12]}"
-    gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{branch}", "sha": sha})
+def pr_body(p):
+    examples = [f"{heading}\n\n" + "\n".join(f"- `{c}`" for c in p[key]) for heading, key in
+                (("Runs without a prompt:", "allow"), ("Still prompts:", "prompt")) if p.get(key)]
+    return "\n\n".join([
+        describe(p).removeprefix("- "), *examples,
+        "Proposed from commands the AI judged safe during sessions. A second AI check looked for a dangerous "
+        "command this rule would approve and found none.",
+        "🤖 Generated with [Claude Code](https://claude.com/claude-code)"])
+
+
+def open_rule_pr(p, commit, observed):
+    """Put the rule's commit on its branch and open its PR. Returns the PR's link, or what happened instead.
+
+    The session's brief is written before the branch, so a run that stops anywhere after that leaves a brief
+    for the next run to start a session on. Creating the branch claims the program: when another computer made
+    it first, the rule and its session are that computer's."""
+    branch = rule_branch(p["program"])
+    brief = write_brief(p, branch, commit, observed)
     try:
-        url = gh_cli("workflow", "run", TEST_WORKFLOW, "--repo", REPO, "--ref", branch).strip()
-        run = url.rsplit("/", 1)[-1]
-        gh_cli("run", "watch", run, "--repo", REPO, timeout=TEST_SECONDS)
-    finally:
-        try:
+        gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{branch}", "sha": commit})
+    except Exception:
+        # A lost reply can leave the branch made, so ask GitHub what it holds.
+        holds = rule_branches().get(branch)
+        if holds != commit:
+            if brief:
+                os.remove(brief)
+            if holds:
+                return f"another run proposed a rule on {branch} first"
+            raise
+    try:
+        return gh_cli("pr", "create", "--repo", REPO, "--head", branch, "--base", "main",
+                      "--title", commit_title(p), "--body", pr_body(p)).strip() + "/changes"
+    except RuntimeError as e:
+        if not brief:
             gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{branch}")
-        except RuntimeError as e:
-            log_debug(f"sync_learned: {branch} not deleted: {e}")
-    # The workflow counts a test branch's run as passed even when its job fails, so ask the job.
-    jobs = json.loads(gh_cli("run", "view", run, "--repo", REPO, "--json", "jobs"))["jobs"]
-    results = {job["conclusion"] for job in jobs}
-    if results == {"success"}:
-        return []
-    log = gh_cli("run", "view", run, "--repo", REPO, "--log-failed") if "failure" in results else ""
-    failed = re.findall(r"Z ((?:FAILED|ERROR) .*)", log)
-    if not failed:
-        ended = ", ".join(sorted(results)) or "no job"
-        raise RuntimeError(f"the test job ended as {ended} with no failed test: {url}")
-    return [*failed, url]
+            raise
+        log_debug(f"sync_learned: no PR opened for {branch}: {e}")
+        return f"the PR did not open, so its session opens it from {branch}"
 
 
-def publish(commit, summary, notes, aside):
-    """Move the branch to the batch's commit, when it has one, and open or update the PR.
-    Returns (lines to print, PR URL or None)."""
-    batch = "\n".join(summary + notes)
-    if commit:
-        gh_api("-X", "PATCH", f"repos/{REPO}/git/refs/heads/{BRANCH}", payload={"sha": commit, "force": False})
-    pr = open_pr()
-    if pr is None:
-        # A commit from a run that stopped before opening its PR still gets one here.
-        if not summary and not gh_api(f"repos/{REPO}/compare/main...{BRANCH}").get("ahead_by"):
-            return notes, None
-        body = ("Rules proposed from commands the AI judged safe during sessions, one commit per batch. "
-                "Each batch passed the plugin's tests before it was pushed, and each rule's examples are in "
-                f"`tests/rule_cases.json`. The [README](https://github.com/{REPO}/blob/main/{SRC}/README.md#proposed-rules) "
-                "says how to drop a rule for good.\n\n"
-                + (batch or "See the commits.")
-                + (f"\n\nEarlier commits that conflicted with main, with no open PR, are kept on `{aside}`."
-                   if aside else "")
-                + "\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
+# ---------------------------------------------------------------- sessions ---
+def write_brief(p, branch, commit, observed):
+    """Write the review session's brief. Returns its path, or None with no checkout set."""
+    repo = config.checkout()
+    if not repo:
+        return None
+    lines = [f"# safe-compounds: review the proposed `{p['program']}` rule", "",
+             "Follow `plugins/safe-compounds/review-proposed-rule.md` in this repo for the rule below.",
+             f"Branch: `{branch}`", f"Commit: `{commit}`", f"Shape (pass it exactly to `explain.py record --shape`): `{p['program']}`",
+             "", "## The rule", "", describe(p), "", "## The commands that led to it", ""]
+    for o in observed:
+        lines += [f"{o['verdict']} - {o.get('reason') or o.get('note') or 'no reason recorded'}:", "",
+                  textwrap.indent(o["command"] or "(not recorded)", "    "), ""]
+    folder = os.path.join(repo, BRIEF_DIR)
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"{_slug(p['program'])}-{commit[:12]}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return path
+
+
+def launch_reviews():
+    """Start a session on each brief that has none yet: session-mgr leaves a `<brief>.session` receipt when one starts."""
+    repo = config.checkout()
+    for brief in sorted(glob.glob(os.path.join(glob.escape(repo), BRIEF_DIR, "*.md"))) if repo else []:
+        if os.path.exists(f"{brief}.session"):
+            continue
+        slug = os.path.basename(brief).rsplit("-", 1)[0]
         try:
-            url = gh_cli("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
-                         "--title", "safe-compounds: proposed command rules", "--body", body).strip()
-            return summary + notes or ["Opened the PR for rules already on the branch."], url
-        except RuntimeError:
-            # Another run opened it first; this batch is still announced on it below.
-            pr = open_pr()
-            if pr is None:
-                raise
-    # A note is recorded nowhere on the branch, so alone it would be posted again on every run.
-    if summary:
-        gh_cli("pr", "comment", str(pr), "--repo", REPO, "--body", "New batch:\n\n" + batch)
-    return summary + notes, f"https://github.com/{REPO}/pull/{pr}"
+            with open(brief, encoding="utf-8") as f:
+                title = f.readline().strip("# \n")
+            session_mgr.start_session(title, repo, brief, work=RULE_BRANCH_PREFIX + slug,
+                                      note=f"Your rule has a newer brief: `{brief}`. Take it into your review.")
+        except Exception as e:  # the next run tries this one again
+            log_debug(f"sync_learned: no session started on {brief}: {type(e).__name__}: {e}")
 
 
 # ---------------------------------------------------------------------- main --
+def already_allowed(key, cov, command):
+    """True when main's rule for the program approves this command, as when another computer's older copy of
+    the plugin journals it. One with quotes, an escape, or a leading assignment isn't read, so it counts as new."""
+    if re.search(r"""['"\\]|^\w+=""", command):
+        return False
+    main = ({"scope": "subcommands", "subcommands": cov["allowed_subcommands"]} if cov["kind"] == "subcommand tool"
+            else {"scope": "rule", "rule": cov["current_rule"]})
+    return _approves({"program": key, **main}, command)
+
+
 def find_programs(groups, files):
-    """The programs that still need a proposal, with what the branch already allows."""
+    """The programs that still need a proposal, with what main already allows."""
     programs = {}
     for key, observed in groups.items():
         cov = coverage(key, files)
-        if cov is not None:
+        if cov is not None and any(o["verdict"] == "SAFE" and not (o["command"] and already_allowed(key, cov, o["command"]))
+                                   for o in observed):
             programs[key] = {**cov, "program": key, "observed": observed, "must_prompt": must_prompt(key, files)}
     return programs
 
@@ -861,9 +843,10 @@ def propose(groups, exclude):
         return False, "gh is not installed; the batch waits for the next run."
     if not can_push():
         return True, f"This account can't push to {REPO}, so no rules are proposed; the batch is dropped."
-    tip, aside = prepare_branch()
-    original = {p: read_file(tip, p) for p in (TRUST_PATH, COMMANDS_PATH, RULES_PATH, FLAGS_PATH, CASES_PATH)}
-    programs = find_programs(groups, original)
+    taken = rule_branches()
+    main = gh_api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
+    original = {p: read_file(main, p) for p in (TRUST_PATH, COMMANDS_PATH, RULES_PATH, FLAGS_PATH, CASES_PATH)}
+    programs = find_programs({k: v for k, v in groups.items() if rule_branch(k) not in taken}, original)
     if not programs:
         return True, "Nothing new to propose."
     proposals = ask_for_proposals(programs, exclude)
@@ -871,47 +854,54 @@ def propose(groups, exclude):
     if checked is None:
         return False, "The AI call failed; the batch waits for the next run."
     kept, unsafe = checked
-    files, summary, by_hand = apply_proposals(kept, original)
+    edits = [(p, *apply_proposals([p], original)) for p in kept]
+    by_hand = [note for *_, notes in edits for note in notes]
     notes = []
     if by_hand:
         notes += ["", "Needs a hand-written checker (nothing written):", *by_hand]
     if unsafe:
         notes += ["", "Left out as unsafe:", *unsafe]
-    commit = None
-    if summary:
-        commit = commit_files(tip, original, files, "\n".join(
-            ["safe-compounds: propose rules from judged commands", "", *summary, *notes]))
-        failed = failing_tests(commit)
-        if failed:
-            kept_aside = ["", f"Earlier commits that conflicted with main are kept on {aside}."] if aside else []
-            return True, "\n".join(["Nothing pushed, since the tests fail with this batch:", *summary, *notes,
-                                    "", "What failed:", *failed, *kept_aside])
-        if is_finished(branch_prs(), tip):
-            return False, "The PR closed while the batch was tested; the batch waits for the next run."
-    lines, url = publish(commit, summary, notes, aside)
-    if not lines:
-        return True, "The AI proposed no rule for this batch."
-    return True, (("Proposed:\n" if summary else "No rule written.\n") + "\n".join(lines)
-                  + (f"\n\nPR: {url}/changes" if url else ""))
+    lines, failed = [], False
+    for p, files, summary, _ in edits:
+        if not summary:
+            continue
+        try:
+            commit = commit_files(main, original, files, f"{commit_title(p)}\n\n{summary[0]}")
+            outcome = open_rule_pr(p, commit, programs[p["program"]]["observed"])
+        except Exception as e:
+            failed = True
+            outcome = f"failed ({type(e).__name__}: {e})"
+        lines += [summary[0], f"  {outcome}"]
+    if failed:
+        lines += ["", "The batch waits for the next run, which skips the rules that reached their branch."]
+    return not failed, "\n".join((["Proposed:", *lines] if lines else ["No rule written."]) + notes)
 
 
 def run():
+    # A relative path in a command stands for one in a project. The hook starts this run from the home
+    # folder, where a `paths_inside_repo` rule refuses every relative path.
+    os.environ["CLAUDE_CWD"] = os.path.join(os.path.expanduser("~"), "project")
     entries, claimed = claim_journal()
+    if entries is None:
+        print("Another run is under way.")
+        return
     store = load_learned()
     old = has_old_entries(store)
     done = False
     try:
-        exclude = share_exclusions()
-        groups = group_by_program(entries + (old_store_entries(store) if old else []), exclude)
-        if groups:
-            done, message = propose(groups, exclude)
-        else:
-            done, message = True, "Nothing new to propose."
-        log_debug(f"sync_learned: {message}")  # a background run's output goes nowhere
-        print(message)
-    except Exception as e:
-        print(f"Failed ({type(e).__name__}: {e}); the batch waits for the next run.")
-        log_debug(f"sync_learned failed: {type(e).__name__}: {e}")
+        try:
+            exclude = share_exclusions()
+            groups = group_by_program(entries + (old_store_entries(store) if old else []), exclude)
+            if groups:
+                done, message = propose(groups, exclude)
+            else:
+                done, message = True, "Nothing new to propose."
+            log_debug(f"sync_learned: {message}")  # a background run's output goes nowhere
+            print(message)
+        except Exception as e:
+            print(f"Failed ({type(e).__name__}: {e}); the batch waits for the next run.")
+            log_debug(f"sync_learned failed: {type(e).__name__}: {e}")
+        launch_reviews()
     finally:
         release_claim(claimed, entries, done)
         if done and old:

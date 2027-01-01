@@ -46,6 +46,7 @@ A call is handled when either of these holds:
 - **Main already covers it**: step 2's second result.
 - **A waiting branch covers it**: `trace-waiting` shows the branch of an open PR giving the decision that one of the recorded rule verdicts listed under that branch intends.
   A branch from another command shape counts.
+  So does a `safe-compounds-rule/` branch that allows the call, with or without a recorded verdict: it holds a rule the proposer wrote, and a session of its own brings that rule to Russell.
 - **An earlier investigation of this shape covers it**: `trace-waiting` lists a branch headed "Earlier investigation of this shape, unfinished" and its replay allows or denies the call.
   What you do depends on the state it prints for that session:
   - **live**: that session keeps the work, per the duplicate-sessions rule from "Before you start".

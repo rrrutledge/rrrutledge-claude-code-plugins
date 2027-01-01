@@ -492,9 +492,9 @@ def test_a_hand_over_stays_out_of_the_next_brief(env, monkeypatch):
 
 
 # ----------------------------------------------------------- trace-waiting ---
-def test_waiting_branches_are_the_unmerged_lesson_branches_with_an_open_pr(monkeypatch):
+def test_waiting_branches_are_the_unmerged_rule_branches_with_an_open_pr(monkeypatch):
     on_origin = {'origin/safe-compounds-lesson/open', 'origin/safe-compounds-lesson/merged',
-                 'origin/safe-compounds-lesson/no-pr', 'origin/some-feature'}
+                 'origin/safe-compounds-lesson/no-pr', 'origin/some-feature', 'origin/safe-compounds-rule/foo'}
 
     def git(repo, *args):
         if args[0] == 'rev-parse':
@@ -504,8 +504,8 @@ def test_waiting_branches_are_the_unmerged_lesson_branches_with_an_open_pr(monke
         return type('R', (), {'returncode': code})()
     monkeypatch.setattr(explain, 'git', git)
     heads = {'safe-compounds-lesson/open', 'safe-compounds-lesson/merged', 'safe-compounds-lesson/gone',
-             'some-feature'}
-    assert explain.waiting_branches('repo', heads) == ['safe-compounds-lesson/open']
+             'some-feature', 'safe-compounds-rule/foo'}
+    assert explain.waiting_branches('repo', heads) == ['safe-compounds-lesson/open', 'safe-compounds-rule/foo']
     assert explain.waiting_branches('repo', None) == []
 
 

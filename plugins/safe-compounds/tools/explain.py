@@ -35,8 +35,8 @@ trace CALL_FILE
     journal, so a trace proposes no rules.
 
 trace-waiting CALL_FILE
-    Traces the call through the rules waiting to reach main: on each lesson
-    branch with an open PR (`waiting_branches`), it runs this plugin as
+    Traces the call through the rules waiting to reach main: on each lesson or
+    proposed-rule branch with an open PR (`waiting_branches`), it runs this plugin as
     origin/main would hold it with that branch merged, with the AI off, so only
     code can decide. Prints each branch's decision, and for a branch that
     decides, its hook log and the rule verdicts recorded on it. With
@@ -68,6 +68,7 @@ PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds import config, paths, session_mgr  # noqa: E402
+from safe_compounds.journal import RULE_BRANCH_PREFIX  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.wrappers import wrapper_options  # noqa: E402
 from safe_compounds.prompts import (  # noqa: E402
@@ -599,12 +600,13 @@ def trace(args):
 
 
 def waiting_branches(repo, heads):
-    """The lesson branches whose rule is waiting to reach main: each head of an
-    open PR (`heads`) that is a lesson branch holding work main lacks. An
-    investigation opens that PR once Russell picks the rule, and a PR he closes
-    stops counting. With the open PRs unreadable (`heads` None) no branch
+    """The branches whose rule is waiting to reach main: each head of an open PR
+    (`heads`) that holds work main lacks and is a lesson branch or a proposed
+    rule's (sync_learned.py). An investigation opens its PR once Russell picks
+    the rule, a proposed rule's opens before he sees it, and a PR he closes stops
+    counting. With the open PRs unreadable (`heads` None) no branch
     counts, so the call reaches Russell."""
-    return sorted(h for h in heads or () if h.startswith(LESSON_PREFIX) and unmerged(repo, f'origin/{h}'))
+    return sorted(h for h in heads or () if h.startswith((LESSON_PREFIX, RULE_BRANCH_PREFIX)) and unmerged(repo, f'origin/{h}'))
 
 
 def earlier_branches(repo, ledger, shape, live):
