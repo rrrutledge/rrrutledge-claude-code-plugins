@@ -24,7 +24,7 @@ PowerShell, which enforce.py BLOCKs.
 import re
 
 from .paths import is_full_local_path, is_in_trusted_location
-from .scripts import TAB_INTERPRETERS, _runs_unread, command_words, language_of
+from .scripts import TAB_INTERPRETERS, command_words, is_unread_named_script, language_of
 
 _SESSION_ID = re.compile(r'[0-9a-f]{8}')
 _POWERSHELL = re.compile(r'(?<![\w-])(powershell|pwsh)(?![\w-])', re.IGNORECASE)
@@ -89,4 +89,4 @@ def is_terminal_tab_safe(seg):
     if command[0] not in TAB_INTERPRETERS or len(command) < 2:
         return False
     script = command[1]
-    return is_full_local_path(script) and script.endswith(language_of(command[0])['direct_suffixes']) and _runs_unread(script)
+    return is_unread_named_script(script, language_of(command[0])['direct_suffixes'])

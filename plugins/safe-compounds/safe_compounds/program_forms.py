@@ -881,7 +881,8 @@ def _leads_command(program, args, once, after_sleeps=False):
     never read. Case is ignored, as it is for the program name, and a segment
     whose words can't be read is searched as written.
 
-    Only segments that print nothing and change nothing may come first: file
+    Only segments that change nothing and print nothing, a `time` report on
+    stderr aside, may come first: file
     checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
     times. A wrapper in wrappers.LEAD_WRAPPERS around the call is read past.
     On another computer the hook reads none of the files, so no call leads."""
