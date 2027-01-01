@@ -1008,22 +1008,10 @@
   "expect": "PROMPT"
  },
  {
-  "id": "rule_nm_allow_1",
+  "id": "rule_nm_prompt_1",
   "tool": "Bash",
-  "command": "nm --version",
-  "expect": "ALLOW"
- },
- {
-  "id": "rule_nm_allow_2",
-  "tool": "Bash",
-  "command": "nm libfoo.a",
-  "expect": "ALLOW"
- },
- {
-  "id": "rule_nm_allow_3",
-  "tool": "Bash",
-  "command": "nm -C build/app.o",
-  "expect": "ALLOW"
+  "command": "nm --plugin ./plugin.so in.o",
+  "expect": "PROMPT"
  },
  {
   "id": "rule_fltmc_allow_1",
