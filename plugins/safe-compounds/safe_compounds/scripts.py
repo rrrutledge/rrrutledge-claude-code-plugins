@@ -538,6 +538,18 @@ def _is_pytest_test_path(word, folder):
     return _is_pytest_code_path(word.split('::', 1)[0], folder)
 
 
+def _pytest_written_path(value, folder):
+    """The path a run in `folder` writes for option value `value`, or None when
+    that can't be told: an empty value, one holding `$` or `%` or starting with
+    `~`, or a path local_script_path can't map. pytest expands `$`, `%` and `~`
+    in a --junitxml path, so such a name is not the file it writes. Every write
+    option gets this same test."""
+    if not value or re.search(r'[$%]|^~', value):
+        return None
+    path = _from_folder(value, folder)
+    return path if local_script_path(path) is not None else None
+
+
 def _pytest_value_passes(name, value, folder):
     """True when pytest option `name` is safe with `value`, in a run in `folder`."""
     if name in _PYTEST_SELECT_FILES and is_null_device(value):
@@ -548,15 +560,11 @@ def _pytest_value_passes(name, value, folder):
         return bool(value) and _is_pytest_code_path(value, folder)
     if name in _PYTEST_WRITE_PATHS:
         from . import commands
-        # pytest expands `$`, `%` and `~` in a --junitxml path, so such a name is not
-        # the file it writes. Every write option gets the same test.
         # Git Bash's /dev/null names no folder on Windows, so it is matched as written.
         if is_null_device(value):
             return True
-        if not value or re.search(r'[$%]|^~', value):
-            return False
-        path = _from_folder(value, folder)
-        return local_script_path(path) is not None and commands._dest_allowed(path)
+        path = _pytest_written_path(value, folder)
+        return path is not None and commands._dest_allowed(path)
     if name not in _PYTEST_VALUED:
         return False
     check = _PYTEST_VALUED[name]
