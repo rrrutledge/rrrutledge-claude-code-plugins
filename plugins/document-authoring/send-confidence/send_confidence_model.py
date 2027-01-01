@@ -96,7 +96,8 @@ MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge",
 # What can go out without Russell: each record's name, and the attribute values an artifact needs to be judged
 # on it. The first row that matches is the one, and a tuple lists the values that match. A new row turns
 # auto-send on for the work it describes, once that work's past outcomes pass the test, whatever type of
-# artifact it is; the type needs a releaser (`send_confidence.release`).
+# artifact it is; the type needs a releaser (`send_confidence.release`). A regular process has no row here:
+# `processes.py` keeps its record and says what turning it on takes.
 # - Each reaction channel keeps its own record: a Gmail reaction is an email, which can't be taken back, and
 #   Russell turns it down more often than a Slack one.
 # - An accepted rule is a safe-compounds PR that still makes the rule he accepted as recommended

@@ -42,7 +42,7 @@ CLI:
         --sent-file <file> [--edit-nature a,b]
     python send_confidence.py outcome (--draft-id <id> | --body-file <staged body>) \
         --discarded [--reason "<text>"] [--moot]
-    python send_confidence.py sweep [--dry-run] [--json]
+    python send_confidence.py sweep [--dry-run] [--json]   (also labels drafts with their process, `processes.py`)
     python send_confidence.py judge-past [--dry-run]   (a one-time backfill; rerun it to retry failed calls)
     python send_confidence.py measure-past [--dry-run]   (fills in the exchange attributes past drafts lack)
     python send_confidence.py weights-suggest
@@ -598,12 +598,12 @@ def fold_drafts(events=None):
     that no outcome followed, so the draft may have gone out. An id is read without the
     whitespace around it, since a seen mark's id can carry a trailing carriage return."""
     events = events if events is not None else load_events()
-    drafts, measured = {}, {}
+    drafts, measured = {}, []
     for e in events:
         did = (e.get("draft_id") or "").strip()
         kind = e.get("event")
         if kind == "measured":
-            measured.setdefault(did, {}).update(e["attributes"])
+            measured.append((did, e))
         if not did or kind not in ("scored", "outcome", "seen", "release"):
             continue
         d = drafts.setdefault(did, {"scored": None, "outcome": None, "seen": False, "unsettled": None})
@@ -615,10 +615,11 @@ def fold_drafts(events=None):
             d["scored"] = {**e, "factors": _normalize_factors(e.get("factors"))}
         elif d["outcome"] is None or e.get("ts", "") >= d["outcome"].get("ts", ""):
             d["outcome"] = e
-    for did, found in measured.items():
+    # By time, since each machine's log is read whole and a later measure replaces an earlier one.
+    for did, e in sorted(measured, key=lambda m: _parse_ts(m[1].get("ts")) or EPOCH):
         if did in drafts and drafts[did]["scored"]:
             scored = drafts[did]["scored"]
-            scored["attributes"] = {**(scored.get("attributes") or {}), **found}
+            scored["attributes"] = {**(scored.get("attributes") or {}), **e["attributes"]}
     for d in drafts.values():
         if d["outcome"]:
             d["unsettled"] = None
@@ -843,13 +844,13 @@ def _transcript_lines(path, upto):
             yield raw
 
 
-def transcript_context(path, upto=None):
+def transcript_context(path, upto=None, before=None):
     """The ask, the inputs, and the turn count, read from the session transcript the hook
     payload points at. The ask is what Russell (or a background session's seed) typed: every
     human message, harness-injected tags stripped, its most recent part kept. The inputs are
     the tool results the session saw, most recent kept. turns_before_draft counts the human
     messages after the first. `upto` reads only the transcript's first `upto` bytes, its size
-    when the draft was staged. Returns all-None fields when the transcript can't be read."""
+    when the draft was staged, and `before` only what came before that moment. Returns all-None fields when the transcript can't be read."""
     out = {"ask": None, "inputs": None, "turns_before_draft": None, "session_kind": None}
     if not path or not os.path.isfile(path):
         return out
@@ -859,6 +860,8 @@ def transcript_context(path, upto=None):
             e = json.loads(line.decode("utf-8", errors="replace"))
         except Exception:
             continue
+        if before and (_parse_ts(e.get("timestamp")) or EPOCH) > before:
+            break
         if e.get("sessionKind") and not out["session_kind"]:
             out["session_kind"] = "background" if e["sessionKind"] == "bg" else e["sessionKind"]
         if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain") or e.get("isCompactSummary"):
@@ -2038,6 +2041,12 @@ def cmd_outcome(argv):
 def cmd_sweep(argv):
     dry_run = "--dry-run" in argv
     result = sweep_outcomes(dry_run=dry_run)
+    if not dry_run:
+        try:
+            import processes
+            result["labeled"], result["unlabeled"] = processes.label_missing()
+        except Exception as e:  # the outcomes above are already logged, so their report still prints
+            result["labeled"], result["unlabeled"] = 0, [f"{type(e).__name__}: {e}"]
     if "--json" in argv:
         print(json.dumps(result, indent=2, default=str))
         return 0
@@ -2055,6 +2064,11 @@ def cmd_sweep(argv):
     for m in result["matched"]:
         print(f"  {m['draft_id']} -> {m['sent_ref']} (edit_distance {m['edit_distance']}"
               f"{'' if m['confirmed'] else ', unconfirmed conversation'})")
+    if not dry_run:
+        print(f"processes: {result['labeled']} drafts labeled")
+        if result["unlabeled"]:
+            print(f"could not read the process of every draft ({len(result['unlabeled'])} failed), retried next sweep: "
+                  f"{result['unlabeled'][0]}")
     return 0
 
 
