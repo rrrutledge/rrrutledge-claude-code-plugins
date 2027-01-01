@@ -1674,7 +1674,7 @@ CASES = [
     {"id": "colon_after_untrusted", "tool": "Bash", "command": ": && shutdown /s", "expect": "PROMPT"},
     {"id": "colon_substitution", "tool": "Bash", "command": ": \"$(shutdown /s)\"", "expect": "BLOCK"},
     {"id": "colon_writes_outside", "tool": "Bash", "command": ": > /etc/hosts", "expect": "BLOCK"},
-    {"id": "colon_trace", "tool": "Bash", "command": "export PS4='$(id)'; shopt -so xtrace; :", "expect": "PROMPT"},
+    {"id": "colon_trace", "tool": "Bash", "command": "export PS4='$(id)'; shopt -so xtrace; :", "expect": "BLOCK"},
     {"id": "colon_trace_default_value", "tool": "Bash", "command": ": ${PS4:='$(id)'}; set -x; :", "expect": "PROMPT"},
     {"id": "subshell_force_push", "tool": "Bash", "command": "( git push --force origin main )", "expect": "BLOCK"},
     {"id": "subshell_shell_reads_pipe", "tool": "Bash", "command": "cat x | (true; bash)", "expect": "BLOCK"},
