@@ -110,10 +110,9 @@ def _untimed(words):
     return words[2:] if words[1:2] == ['-p'] else words[1:]
 
 
-def _pipelines(command):
-    """The pipelines of `command` in order, comments and blank parts left out,
-    each a list of the words of its segments, redirections and a leading `time`
-    dropped. A segment bash_words can't read is None or empty."""
+def command_parts(command):
+    """The text of each pipeline of `command` in order, comments and blank
+    parts left out."""
     boundaries = []
     split_segments(command, boundaries=boundaries)
     starts = [0] + [end for _, end, _ in boundaries]
@@ -121,8 +120,16 @@ def _pipelines(command):
     for start, end in zip(starts, ends):
         part = command[start:end].strip()
         if part and not part.startswith('#'):
-            stages = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
-            yield [_untimed(stages[0]), *stages[1:]] if stages else stages
+            yield part
+
+
+def _pipelines(command):
+    """The pipelines of `command` (command_parts), each a list of the words of
+    its segments, redirections and a leading `time` dropped. A segment
+    bash_words can't read is None or empty."""
+    for part in command_parts(command):
+        stages = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(part)]
+        yield [_untimed(stages[0]), *stages[1:]] if stages else stages
 
 
 def is_destination(word):
