@@ -18,7 +18,7 @@ import re
 import shlex
 import tempfile
 
-from . import procs, ssh_hosts
+from . import procs, ssh_hosts, tasks
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import LOOPBACK_HOSTS, _dest_allowed, check_cwd_file_command, is_runner_package_safe
@@ -881,7 +881,8 @@ def _leads_command(program, args, once, after_sleeps=False):
     never read. Case is ignored, as it is for the program name, and a segment
     whose words can't be read is searched as written.
 
-    Only segments that print nothing and change nothing may come first: file
+    Only segments that change nothing and print nothing, a `time` report on
+    stderr aside, may come first: file
     checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
     times. A wrapper in wrappers.LEAD_WRAPPERS around the call is read past.
     On another computer the hook reads none of the files, so no call leads."""
@@ -1313,7 +1314,8 @@ def _reg_ok(args):
 
 # ------------------------------------------------------------- schtasks ------
 def _schtasks_ok(args):
-    """Approve `schtasks /query` and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
+    """Approve `schtasks /query`, a `/run` that tasks.is_task_run_safe passes,
+    and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
     one is kept nowhere. Such a `/change` runs without a prompt when Russell asks
     for it (the `schtasks /change /tr` entry in `transcript_approvable.json`).
 
@@ -1321,6 +1323,8 @@ def _schtasks_ok(args):
     is repeated here for the other spellings (`schtasks.exe`)."""
     verb = next((arg for arg in args if not arg.startswith('-')), '').lower()
     if verb in ('/query', '//query'):
+        return True
+    if tasks.is_task_run_safe(args):
         return True
     return verb in ('/change', '//change') and not any(
         arg.startswith(('/', '-')) and arg.lstrip('/-').lower() == 'tr' for arg in args)

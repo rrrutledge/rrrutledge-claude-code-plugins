@@ -63,7 +63,7 @@ FIND_VALUE_TESTS = frozenset({'-maxdepth', '-mindepth', '-type', '-name', '-inam
 INPUT_REPLACE_BARE = _flags('-0 --null -r --no-run-if-empty -t --verbose')
 _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
 # The wrappers read past to find which call runs first and what a segment does.
-LEAD_WRAPPERS = ('timeout',)
+LEAD_WRAPPERS = ('time', 'timeout')
 
 # Shells and `source` run a script string, file or stdin the hook can't read,
 # and the other runners here launch a command through options not listed in

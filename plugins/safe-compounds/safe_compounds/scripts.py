@@ -33,7 +33,8 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
+    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_full_local_path, is_in_trusted_script_dir, is_null_device, is_on_inherited_path,
+    is_per_user_python_folder, is_per_user_python_install,
     is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, on_another_computer, overlaps_sensitive_read_path,
     read_script_file, stray_root_entry, MODULE_PATH_VARIABLES,
 )
@@ -577,6 +578,30 @@ def _runs_unread(target):
     left in it is literal; is_in_trusted_script_dir would expand it again and
     judge a different path, so such a name gets no trust from its folder."""
     return not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target)
+
+
+def is_unread_named_script(script, suffixes):
+    """True when `script`, named to an interpreter that takes `suffixes`, is a
+    full path to a file that runs unread."""
+    return is_full_local_path(script) and script.endswith(suffixes) and _runs_unread(script)
+
+
+def is_unread_python_run(program, script):
+    """True when Windows running `program` on `script`, with no shell between,
+    runs a python script the hook runs unread.
+
+    `program` is a python, `pythonw` included: a bare name, or a full path in a
+    folder PATH names, in the per-user Python folder, or in one of the Python
+    installs beside that folder, which a task names outright. `script`, and
+    `program` when it is a path, start at a drive, since Windows and Git Bash
+    read a leading `/` differently."""
+    folder, name = os.path.split(program)
+    if folder and not (re.match(r'[A-Za-z]:', program) and is_full_local_path(program)
+                       and (is_on_inherited_path(folder) or is_per_user_python_folder(folder)
+                            or is_per_user_python_install(folder))):
+        return False
+    return (name.lower().removesuffix('.exe') in (*PYTHONS, 'pythonw') and re.match(r'[A-Za-z]:', script) is not None
+            and is_unread_named_script(script, _LANGUAGE_RECORDS['python']['direct_suffixes']))
 
 
 def is_env_chdir_safe(seg):
