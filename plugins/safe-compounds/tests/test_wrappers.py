@@ -159,6 +159,13 @@ def test_env_chdir_any_other_pytest_run_prompts(command, cwd):
     assert is_segment_trusted(command.format(cwd=cwd.as_posix()), TRUSTED) is False
 
 
+def test_env_chdir_program_path_is_read_from_the_folder(cwd, monkeypatch):
+    # From this session folder the program would be trusted. From C:/Windows it isn't.
+    monkeypatch.setenv('CLAUDE_CWD', str(cwd / '.tmp'))
+    command = f'env -C C:/Windows venv/bin/python {cwd.as_posix()}/.tmp/step.py'
+    assert is_segment_trusted(command, TRUSTED) is False
+
+
 @pytest.mark.parametrize('command', [
     'env -C /etc node step.js',
     'env -C .tmp node /etc/step.js',

@@ -21,8 +21,8 @@ coverage is the writing reviewer's one rating, carried on the receipt;
 turn count, familiarity, word count, an unfilled placeholder, voice, channel, and the three attributes of
 the exchange around the draft (`exchange.py`) come from plain code and are exact.
 
-The scored event's `model` block is the draft's score under the live coefficient file the weekly
-refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
+The scored event's `model` block is the draft's score under the messages' live coefficient file, which the
+weekly refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
 for a draft with a slot left to fill, and until a first model ships. An artifact judged by its own
 record (`send_confidence_model.RECORDS`) is scored from every artifact's log instead, as they stand at
 that moment.
@@ -42,7 +42,7 @@ CLI:
         --sent-file <file> [--edit-nature a,b]
     python send_confidence.py outcome (--draft-id <id> | --body-file <staged body>) \
         --discarded [--reason "<text>"] [--moot]
-    python send_confidence.py sweep [--dry-run] [--json]
+    python send_confidence.py sweep [--dry-run] [--json]   (also labels drafts with their process, `processes.py`)
     python send_confidence.py judge-past [--dry-run]   (a one-time backfill; rerun it to retry failed calls)
     python send_confidence.py measure-past [--dry-run]   (fills in the exchange attributes past drafts lack)
     python send_confidence.py weights-suggest
@@ -598,12 +598,12 @@ def fold_drafts(events=None):
     that no outcome followed, so the draft may have gone out. An id is read without the
     whitespace around it, since a seen mark's id can carry a trailing carriage return."""
     events = events if events is not None else load_events()
-    drafts, measured = {}, {}
+    drafts, measured = {}, []
     for e in events:
         did = (e.get("draft_id") or "").strip()
         kind = e.get("event")
         if kind == "measured":
-            measured.setdefault(did, {}).update(e["attributes"])
+            measured.append((did, e))
         if not did or kind not in ("scored", "outcome", "seen", "release"):
             continue
         d = drafts.setdefault(did, {"scored": None, "outcome": None, "seen": False, "unsettled": None})
@@ -615,10 +615,11 @@ def fold_drafts(events=None):
             d["scored"] = {**e, "factors": _normalize_factors(e.get("factors"))}
         elif d["outcome"] is None or e.get("ts", "") >= d["outcome"].get("ts", ""):
             d["outcome"] = e
-    for did, found in measured.items():
+    # By time, since each machine's log is read whole and a later measure replaces an earlier one.
+    for did, e in sorted(measured, key=lambda m: _parse_ts(m[1].get("ts")) or EPOCH):
         if did in drafts and drafts[did]["scored"]:
             scored = drafts[did]["scored"]
-            scored["attributes"] = {**(scored.get("attributes") or {}), **found}
+            scored["attributes"] = {**(scored.get("attributes") or {}), **e["attributes"]}
     for d in drafts.values():
         if d["outcome"]:
             d["unsettled"] = None
@@ -732,17 +733,21 @@ def _superseded_event(draft_id, ts):
     }
 
 
-def model_path():
-    """The live coefficient file the weekly refit (refit.py) writes."""
-    return os.path.join(data_dir(), "model", "model.json")
+def model_path(message_type=None):
+    """The live coefficient file the weekly refit (refit.py) writes: the pull requests' for message type CODE,
+    else the messages'."""
+    return os.path.join(data_dir(), "model", "pr-model.json" if message_type == CODE else "model.json")
 
 
-def model_score(attributes, seed):
-    """The draft's score under the live coefficient file, or for one judged by its own record, under
+def model_score(attributes, seed, message_type=None):
+    """The draft's score under its message type's live coefficient file, or for one judged by its own record, under
     that record as every artifact's log has it now - see send_confidence_model.score - or
-    None when no model has shipped yet. A failure comes back as {"error": ...}, never raised."""
+    None when no model has shipped yet. A record's verdict needs no pull request model, so it reads the messages'
+    file whatever the type. A failure comes back as {"error": ...}, never raised."""
+    import send_confidence_model as scm
+    path = model_path(None if scm.record_name(attributes) else message_type)
     try:
-        with open(model_path(), "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8") as fh:
             model = json.load(fh)
     except FileNotFoundError:
         return None
@@ -751,7 +756,6 @@ def model_score(attributes, seed):
     if not isinstance(model, dict):
         return {"error": "model file is not a JSON object"}
     try:
-        import send_confidence_model as scm
         if scm.record_name(attributes):
             model["records"] = scm.records(scm.record_rows(fold_drafts(load_events(EVERY_LOG))))
         return scm.score(attributes, model, seed=seed)
@@ -843,13 +847,13 @@ def _transcript_lines(path, upto):
             yield raw
 
 
-def transcript_context(path, upto=None):
+def transcript_context(path, upto=None, before=None):
     """The ask, the inputs, and the turn count, read from the session transcript the hook
     payload points at. The ask is what Russell (or a background session's seed) typed: every
     human message, harness-injected tags stripped, its most recent part kept. The inputs are
     the tool results the session saw, most recent kept. turns_before_draft counts the human
     messages after the first. `upto` reads only the transcript's first `upto` bytes, its size
-    when the draft was staged. Returns all-None fields when the transcript can't be read."""
+    when the draft was staged, and `before` only what came before that moment. Returns all-None fields when the transcript can't be read."""
     out = {"ask": None, "inputs": None, "turns_before_draft": None, "session_kind": None}
     if not path or not os.path.isfile(path):
         return out
@@ -859,6 +863,8 @@ def transcript_context(path, upto=None):
             e = json.loads(line.decode("utf-8", errors="replace"))
         except Exception:
             continue
+        if before and (_parse_ts(e.get("timestamp")) or EPOCH) > before:
+            break
         if e.get("sessionKind") and not out["session_kind"]:
             out["session_kind"] = "background" if e["sessionKind"] == "bg" else e["sessionKind"]
         if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain") or e.get("isCompactSummary"):
@@ -2038,6 +2044,12 @@ def cmd_outcome(argv):
 def cmd_sweep(argv):
     dry_run = "--dry-run" in argv
     result = sweep_outcomes(dry_run=dry_run)
+    if not dry_run:
+        try:
+            import processes
+            result["labeled"], result["unlabeled"] = processes.label_missing()
+        except Exception as e:  # the outcomes above are already logged, so their report still prints
+            result["labeled"], result["unlabeled"] = 0, [f"{type(e).__name__}: {e}"]
     if "--json" in argv:
         print(json.dumps(result, indent=2, default=str))
         return 0
@@ -2055,6 +2067,11 @@ def cmd_sweep(argv):
     for m in result["matched"]:
         print(f"  {m['draft_id']} -> {m['sent_ref']} (edit_distance {m['edit_distance']}"
               f"{'' if m['confirmed'] else ', unconfirmed conversation'})")
+    if not dry_run:
+        print(f"processes: {result['labeled']} drafts labeled")
+        if result["unlabeled"]:
+            print(f"could not read the process of every draft ({len(result['unlabeled'])} failed), retried next sweep: "
+                  f"{result['unlabeled'][0]}")
     return 0
 
 

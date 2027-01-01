@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The weekly send-confidence refit - plain code, no AI judgment.
+"""The weekly send-confidence refit - plain code, no AI judgment: the messages' model, then the pull
+requests' (below).
 
-It fits a Bayesian logistic regression (PyMC, regularized horseshoe prior, non-centered) on the
+For the messages, it fits a Bayesian logistic regression (PyMC, regularized horseshoe prior, non-centered) on the
 resolved drafts step 1 gathers, gates the new fit on held-out drafts and a back-test, and when it
-passes both writes the coefficient file the scorer reads (`send_confidence_model.py` holds the
+passes both writes their coefficient file, which the scorer reads (`send_confidence_model.py` holds the
 terms and the scoring arithmetic both sides share).
 
 One run:
@@ -12,11 +13,11 @@ One run:
    row per draft body, so two stages of one draft count once.
    A scored event from before the `attributes` block (event v2 and v3) contributes what its
    `features` held - one judge reading per attribute, word count from the draft snapshot, no kind.
-   Event v1 rated phrasing complexity and task ambiguity rather than stakes and latitude, so it
+   A message's event v1 rated phrasing complexity and task ambiguity rather than stakes and latitude, so it
    stays out.
    Any draft whose scored event has no voice takes it from its channel and account.
-   A draft that held a slot for Russell to fill stays out, and so does one judged by its own
-   record (`send_confidence_model.RECORDS`), which needs no fit.
+   A draft that held a slot for Russell to fill stays out, and so does a message or reaction judged by
+   its own record (`send_confidence_model.RECORDS`), which needs no fit.
    Only drafts the current judge (`send_confidence.JUDGE_MODEL`) scored count, since another
    judge's readings sit on a scale of their own.
    While a live model exists and the current judge has scored fewer than GENERATION_MIN_DRAFTS
@@ -47,15 +48,25 @@ One run:
    over the flags propose new clusters from the training split, so next week's held-out drafts
    test them on drafts they weren't chosen from.
 
-Every run builds a record for the weekly report, and every run but a dry run appends it to
+Every run builds the messages' record for the weekly report, and every run but a dry run appends it to
 `refit-runs.jsonl`. The record holds the split, both log losses, the verdict and why a fit was
 held back, the back-test (fields in `backtest`'s docstring), passing and kept counts per kind
 and cluster under the model live after the run (in a dry run, the one that would be), every artifact
 judged by its own record, a pull request included, counted under that record, each cluster's verdict, the noise figures, and
 the new fit's clearly nonzero effects.
 
+**Pull requests.** `run_pull_requests` then fits the same kind of model on the pull requests in the code log
+(`code_confidence.py`), with their own terms (`send_confidence_model.PR_VALUES`, `pr_binary_terms`). It gathers,
+splits, and gates as steps 1 to 3 do, skips until GATE_MIN_FRESH held-out PRs have no record, and a fit that passes is refitted on every PR and written as `pr-model.json`.
+PRs on a record train too, so a drifted rule PR has ones that kept to the rule to be compared with; the held-out
+PRs and the base rate are the ones with no record, which are all this model scores. It has no clusters and
+no back-test, since a PR merges without Russell only on its record.
+It runs once the messages' model and record are on disk, so a PR fit that fails or hangs leaves both in place, and
+its own record goes to `pr-refit-runs.jsonl`. That record (fields in `run_pull_requests`' docstring) lets
+the estimates be compared with what happened.
+
 CLI:
-    python refit.py [--dry-run] [--json]
+    python refit.py [--dry-run] [--json]   (--json prints the messages' record, with the PRs' under `pull_requests`)
 """
 
 import datetime
@@ -70,6 +81,7 @@ import traceback
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
+import code_confidence as cc  # noqa: E402
 import send_confidence as sc  # noqa: E402
 import send_confidence_model as scm  # noqa: E402
 
@@ -85,6 +97,8 @@ TREE_DEPTH = 3
 TREE_MIN_LEAF = 5
 MAX_PROPOSALS = 5
 MAX_SETS = 2000
+# The probability bands a run record counts held-out pull requests in.
+BANDS = ((0, 0.5), (0.5, 0.75), (0.75, 0.9), (0.9, 1))
 # Horseshoe settings after Piironen and Vehtari (2017): the prior guess at how many terms carry
 # real signal sets the global scale, and a slab caps how large any one effect can grow.
 EXPECTED_NONZERO = 3
@@ -105,8 +119,8 @@ def proposals_path():
     return os.path.join(model_dir(), "clusters.json")
 
 
-def runs_path():
-    return os.path.join(sc.data_dir(), "refit-runs.jsonl")
+def runs_path(message_type=None):
+    return os.path.join(sc.data_dir(), "pr-refit-runs.jsonl" if message_type == cc.CODE else "refit-runs.jsonl")
 
 
 def _read_json(path, default=None):
@@ -117,17 +131,17 @@ def _read_json(path, default=None):
         return default
 
 
-def _append_run(record):
+def _append_run(record, message_type=None):
     os.makedirs(sc.data_dir(), exist_ok=True)
-    with open(runs_path(), "a", encoding="utf-8") as fh:
+    with open(runs_path(message_type), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
 
 
-def _live_model():
+def _live_model(message_type=None):
     """The live model, or None while there is none. A file that exists but can't be read fails the run, so no fit
     replaces a model it wasn't compared with."""
     try:
-        with open(sc.model_path(), "r", encoding="utf-8") as fh:
+        with open(sc.model_path(message_type), "r", encoding="utf-8") as fh:
             live = json.load(fh)
     except FileNotFoundError:
         return None
@@ -178,10 +192,10 @@ def judge_model(scored):
     return scored.get("judge_model") or sc.LEGACY_JUDGE_MODEL
 
 
-def gather(drafts):
+def gather(drafts, *, on_a_record=False):
     """[{"draft_id", "ts", "attrs", "y", "sha256"}], oldest first: the rows the model fits on and the
     back-test scores. Every resolved draft the current judge scored that has a target, keeping the
-    earliest scored row of each draft body."""
+    earliest scored row of each draft body. Drafts judged by their own record stay out unless `on_a_record`."""
     rows = []
     for draft_id, d in drafts.items():
         scored = d["scored"]
@@ -193,7 +207,7 @@ def gather(drafts):
         if ts is None or y is None:
             continue
         attrs = scored.get("attributes") or legacy_attributes(scored, _draft_text(draft_id))
-        if sc.left_a_slot(scored) or scm.record_name(attrs):
+        if sc.left_a_slot(scored) or (scm.record_name(attrs) and not on_a_record):
             continue
         if "voice" not in attrs:
             attrs = {**attrs, "voice": sc.voice(scored.get("channel"), scored.get("account"))}
@@ -637,10 +651,83 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     return record
 
 
+# --- pull requests ---
+
+def bands(ps, ys):
+    """[{"from", "to", "n", "predicted", "merged"}]: for each of BANDS, how many pull requests the model put in it,
+    the mean of what it predicted for them, and how many merged as they were."""
+    out = []
+    for lo, hi in BANDS:
+        inside = [(p, y) for p, y in zip(ps, ys) if lo <= p < hi or p == hi == 1]
+        out.append({"from": lo, "to": hi, "n": len(inside), "merged": sum(y for _, y in inside),
+                    "predicted": round(sum(p for p, _ in inside) / len(inside), 4) if inside else None})
+    return out
+
+
+def _fit_pull_requests(now, dry_run, fit_fn, sampler):
+    # The digest marks a pull request seen in the messages' log.
+    events = cc.load_events() + [e for e in sc.load_events() if e.get("event") == "seen"]
+    rows = gather({d["scored"]["draft_id"]: d for d in cc.scored_prs(events).values()}, on_a_record=True)
+    live = _live_model(cc.CODE)
+    train, newer = split(rows, now)
+
+    def unrecorded(members):
+        return [r for r in members if not scm.record_name(r["attrs"])]
+
+    base, hold = unrecorded(train), unrecorded(newer)
+    record = {"n": len(rows), "merged_as_is": sum(r["y"] for r in rows), "judge_model": sc.JUDGE_MODEL,
+              "live_version": (live or {}).get("version"), "n_train": len(train), "n_holdout": len(hold),
+              "holdout_from": hold[0]["ts"].isoformat() if hold else None, "shipped": False}
+    skipped = why_no_fit(rows, base, hold, live)
+    if not skipped and len(hold) < GATE_MIN_FRESH:
+        skipped = f"{len(hold)} held-out pull requests have no record, and the gate needs {GATE_MIN_FRESH}"
+    if skipped:
+        return {**record, "skipped": skipped}
+
+    terms, noise = scm.pr_binary_terms(rows, cc.CODE_KINDS), pooled_noise(events)
+    shape = {"values": scm.PR_VALUES, "support_flags": [t[0] for t in terms], "sampler": sampler}
+    gate, against = comparison(live, base, hold)
+    model = fit_fn(train, terms, noise, **shape)
+    scores, ys = verdicts(model, hold), [r["y"] for r in hold]
+    ps, passed = [v["probability"] for v in scores], [y for v, y in zip(scores, ys) if v["auto_send"]]
+    record.update(against, candidate_divergences=model["divergences"], bands=bands(ps, ys),
+                  passes={"passed": len(passed), "kept": sum(passed)})
+    record.update(gate_result(log_loss([ps[i] for i in gate], [ys[i] for i in gate]), record["live_loss"]))
+    if record["shipped"]:
+        model = fit_fn(rows, terms, noise, **shape)
+        model.update(version=(record["live_version"] or 0) + 1, judge_model=sc.JUDGE_MODEL)
+        record["version"] = model["version"]
+        if not dry_run:
+            _write_json(sc.model_path(cc.CODE), model)
+    record["drift"] = next((e for e in model["effects"] if e["term"] == "drifted"), None)
+    record["effects"] = [e for e in model["effects"] if e["clear"]]
+    return record
+
+
+def run_pull_requests(*, now=None, dry_run=False, fit_fn=None, sampler=None):
+    """The pull requests' half of a weekly refit (module docstring). Returns its run record, which it also appends
+    to pr-refit-runs.jsonl unless `dry_run`. The record follows the messages' field names, with `merged_as_is` for
+    `positives`, and adds, over the held-out PRs: `bands`, and `passes`, how many the auto-send test would pass and how many of those merged as they
+    were. `drift` is the effect of no longer making the accepted rule, clear or not, null while no PR it was
+    fitted on drifted. `effects` and `drift` come from the fit on every PR when that fit shipped, else from the training
+    split's. A failure is the record's `error`."""
+    now = now or datetime.datetime.now().astimezone()
+    record = {"ts": now.isoformat(), "dry_run": dry_run}
+    try:
+        record.update(_fit_pull_requests(now, dry_run, fit_fn or fit, sampler))
+    except Exception as e:
+        traceback.print_exc()
+        record.update(shipped=False, error=f"{type(e).__name__}: {e}")
+    if not dry_run:
+        _append_run(record, cc.CODE)
+    return record
+
+
 def main():
     argv = sys.argv[1:]
+    dry_run = "--dry-run" in argv
     try:
-        record = run(dry_run="--dry-run" in argv)
+        record = run(dry_run=dry_run)
     except Exception as e:
         # The weekly report shows the last line a failed refit printed, and PyMC's warnings can
         # land after a traceback, so the cause is printed last.
@@ -648,7 +735,7 @@ def main():
         print(f"send-confidence refit failed: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     if "--json" in argv:
-        print(json.dumps(record, indent=2))
+        print(json.dumps({**record, "pull_requests": run_pull_requests(dry_run=dry_run)}, indent=2))
         return 0
     print(f"send-confidence refit{' (dry run - nothing written)' if record['dry_run'] else ''}: "
           f"{record['n']} resolved drafts, {record['positives']} good outcomes; "
@@ -675,6 +762,8 @@ def main():
             print(f"  clear effect {e['term']}: {e['mean']:+.2f} [{e['lo']:+.2f}, {e['hi']:+.2f}]")
     for name in record["proposed"]:
         print(f"  proposed for next week: {name}")
+    sys.stdout.flush()
+    print(f"pull requests: {json.dumps(run_pull_requests(dry_run=dry_run))}")
     return 0
 
 

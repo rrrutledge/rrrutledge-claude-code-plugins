@@ -63,7 +63,7 @@ A trusted location is a folder where a command may run, write, edit, or delete w
 - **Any Git work tree**, outside its `.git` folder: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
 
 Checks that decide by where a path sits, other than the `icacls` permission change, start from this one definition, `is_in_trusted_location` in `paths.py`, then add or remove places by their own rules.
-The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches.
+The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches unless its fixed start settles how the program reads it.
 The `icacls` permission change is judged by the home folder alone (`_icacls_ok` in `program_forms.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
@@ -100,6 +100,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
 | A builtin or `${...}` that reads quoted text a second time, as code (`test -v`, `printf -v`, `[[ ... -eq ... ]]`) | Approves text known to be inert | `evaluated.py` |
+| A command that sets a variable which changes the code a later one loads or the server it reaches (`PATH`, `BASH_ENV`, `GH_HOST`) | Approves values known to be harmless | `sets_code_loading_variable` in `approve.py` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
 | `python`, `node`, `perl`, and batch files, and `prove` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
@@ -149,18 +150,18 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 
 | Key | Purpose |
 |-----|---------|
-| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule stays under that rule) |
+| `trusted_commands` | Private commands, trusted on this machine and never proposed to the public repo (a program with a rule stays under that rule) |
 | `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python, JavaScript, Perl, and batch scripts run without the AI check of their contents, which `NODE_PATH` and `PERL5LIB` may name, and where Write/Edit may create folders |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, an `scp` to or from your own computer, `curl`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
-| `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
+| `learned_sync_exclude` | Program and subcommand names never proposed to the public repo |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `trusted_marketplaces` | Plugin marketplaces, by name, whose installs and updates are approved (the `plugin_marketplace_call` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
 | `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision a session there would get, and that computer's own copy of this plugin settles what this one can't (the `ssh_hosts.py` docstring says how), and `scp` may copy files between that computer and this one (the `_scp_ok` docstring in `program_forms.py`); the `config.py` docstring says when to list one |
-| `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
+| `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt, and the sessions that carry out [proposed rules](#proposed-rules) |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
 ### Environment variables
@@ -191,10 +192,10 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 When no rule covers a command - a program the hook doesn't recognize, run from outside a [trusted location](#trusted-locations), or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
 The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
-`tools/sync_learned.py` turns the journal into proposed rules in one rolling PR from the `safe-compounds-learned` branch.
-You decide every rule by reviewing that PR, and merge to accept.
-To drop a rule for good, remove it on that branch, delete its `ALLOW` examples from `tests/rule_cases.json`, and add a `PROMPT` case there for each form you don't want approved.
-The script's docstring gives its steps, and what it does when a run fails.
+`tools/sync_learned.py` turns the journal into proposed rules, and a second AI call looks for a dangerous command each one would approve.
+A rule that passes counts as approved: the script starts a background Sonnet session for it, which follows [`carry-out-rule.md`](carry-out-rule.md) to a PR, as an investigation does with a rule you pick.
+A rule you drop stays dropped.
+The script needs `auto_explain_repo` in your config, and the script's docstring gives its steps, and what it does when a run fails.
 As soon as the AI judges a command safe, the hook starts the script in the background through the `session-mgr` plugin.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
@@ -319,7 +320,7 @@ safe_compounds/
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
-  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones and `node --test`'s negated classes
+  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones, the values of pytest's drop-only options and `node --test`'s negated classes
   unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
   procs.py               live Windows process-ancestry walk behind the taskkill and kill rules
   process_prompt.py      names what a refused taskkill would stop, for its prompt
@@ -331,7 +332,7 @@ safe_compounds/
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
   approve.py             per-segment trust decision
-  evaluated.py           refuses text bash would run as code after reading the words
+  evaluated.py           refuses text bash would run as code after reading the words, and lists the variables a command sets
   go_tests.py            go test/vet checker: which folders, options, and packages pass
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling
@@ -340,11 +341,12 @@ safe_compounds/
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
-tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journal -> commits in a rolling PR
+tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journal -> a session per approved rule
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
 investigate-prompt.md    what an investigation session does
+carry-out-rule.md        what a session does with an approved rule
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
