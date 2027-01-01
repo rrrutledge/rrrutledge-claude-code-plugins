@@ -291,8 +291,8 @@ PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show',
 PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune', 'run', 'start', 'test'}
 BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test', 'run'}
 # Each entry approves a call by its first word alone, so only a verb that reads
-# belongs here. `_schtasks_ok` in program_forms.py judges `/change` by its
-# switches.
+# belongs here. `_schtasks_ok` in program_forms.py judges `/change` and
+# `/run`.
 SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query'}
 # Read-only verbs only: qe/el/gl/gli/ep/gp just read the event log or its
 # metadata. sl/im/um mutate log config or publishers, and cl/epl/al clear,
