@@ -221,6 +221,11 @@
   "pdfunite": {
     "paths_inside_repo": true
   },
+  "pngcheck": {
+    "unless_flags": [
+      "-x"
+    ]
+  },
   "prettier": {
     "paths_inside_repo": true,
     "unless_flags": [

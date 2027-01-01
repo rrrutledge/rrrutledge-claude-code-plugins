@@ -530,7 +530,7 @@ NOT_CHECKED = {
     'magick', 'mise', 'mypy',
     'nbtstat', 'notepad', 'npm', 'npx',
     'onedrive',
-    'pip', 'pnpm', 'powercfg', 'prettier', 'psql', 'py-spy',
+    'pip', 'pngcheck', 'pnpm', 'powercfg', 'prettier', 'psql', 'py-spy',
     'reg', 'rg', 'ruff',
     'sc', 'schtasks', 'setx', 'shellcheck', 'snyk', 'soffice',
     'tailscale', 'trivy', 'typeperf',
