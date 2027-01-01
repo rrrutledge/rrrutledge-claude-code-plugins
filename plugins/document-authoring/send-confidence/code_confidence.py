@@ -26,19 +26,21 @@ Its `model` block is the PR's score on its record, null for a PR that matches no
 `auto-merge` ships a PR whose record passes: it runs `send_confidence.release` with `PullRequest` below, which
 holds the PR when anything about it changed since the scored row, and otherwise runs `ship.py` on it.
 
-`ship.py` records each scored PR's `outcome` event right after merging it, keyed by its `url` and
-its scored row's `draft_id`: `merged-as-is` or `changed`, or `auto-sent` for one that merged without
-Russell. `undo` turns any of them into `discarded`, a miss. Only a change Russell asked for makes a PR
-`changed`. `later_commits` counts the commits after the scored head or made after the PR opened (the
-scorer reads the head a moment after the open), leaving out merges of the base branch, which
-sessions and `ship.py` make to a branch that is behind. `asked_commits` counts those made after Russell
-first spoke once the PR was open: the earliest message he typed in the session that opened it, or
-answer he gave to one of its question dialogs, or comment or review he left on it. A commit whose
-message quotes him on a `Russell asked:` line counts too, which is how a change he asked for in
-another session is seen. One or more makes it `changed`. What he said isn't judged, so a
-question that a commit follows counts as asking. A PR closed unmerged gets an outcome
-only when Russell dropped it and `undo` recorded that, and a PR with later commits whose session transcript
-is gone gets none. A PR with no outcome stays out of the fit.
+Each scored PR gets one `outcome` event once it merges or closes, keyed by its `url` and its scored row's
+`draft_id`:
+- `merged-as-is`, or `changed` for a merged PR that his words had the session change;
+- `discarded` for one closed unmerged, with `moot` false when his words turned it down or sent it back, and
+  `moot` true when they did neither or he said nothing;
+- `auto-sent` for one that merged without Russell. `undo` turns any of these into `discarded`.
+`asked_for_change` decides whether his words asked for the PR to be different or turned it down, from plain code
+where that settles it and else from a cold judge's majority over JUDGE_RUNS readings of the conversation; the
+event's `reason` is a line from the judge. A change the session made on its own, even after he spoke, is not one he
+asked for.
+`ship.py` records the outcome of a PR it merges. Every other way a PR ends (closed, or merged on GitHub) and any
+reading that failed is picked up by `settle`, which each scorer runs for this computer's PRs, since only the
+computer that ran a PR's session can read what was said in it. A PR closed less than CLOSE_STANDS ago may still be
+reopened, so it has no outcome yet. A PR whose transcript is gone may get no outcome, and a PR with none stays out of the
+fit.
 
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
 send-confidence folder, so the message readers' `log-*.jsonl` pattern never picks up a PR. The
@@ -78,12 +80,16 @@ PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
 # How soon after a release's start a merge is taken to be that release's, when its run died before saying so.
 RELEASE_SPAN = datetime.timedelta(minutes=10)
+CLOSE_STANDS = datetime.timedelta(days=1)
+# How long after a PR was scored `settle` keeps trying to read its outcome.
+SETTLE_WINDOW = datetime.timedelta(days=30)
 SCORE_TIMEOUT, CHECKS_TIMEOUT = 2 * 60, 30 * 60
 WAITS = 4
 # A command that writes a comment or review to a PR, and how soon after it the post appears.
-POSTS_ON_PR = re.compile(r"\bgh (pr (comment|review)\b|api\b.*(comments|reviews|replies))")
+POSTS_ON_PR = re.compile(r"\bgh (pr (comment|review)\b|pr close\b[^&|;]*\s(--comment|-c)\b|api\b.*(comments|reviews|replies))")
 POST_LAG = datetime.timedelta(minutes=2)
-# A commit message line carrying what Russell said, in another session, to ask for the commit.
+# A commit message line quoting what Russell said, often in another session, that led to the commit. It can quote
+# a plain approval, so it is his words to judge and no proof that he asked.
 ASKED_RE = re.compile(r'^Russell asked: "(.*?)"[ \t\r]*$', re.M | re.S)
 
 JUDGE_SYSTEM = """You are estimating, for Russell's ship-confidence system, how likely it is \
@@ -100,6 +106,30 @@ list names the changed files, including any the diff was cut before reaching.
 Respond with ONLY this JSON, no other text:
 {{"content_latitude": {{"rating": 1-5, "rationale": "..."}}, "stakes": {{"rating": 1-5, \
 "rationale": "..."}}, "kind": "{kinds}"}}"""
+
+ASKED_SYSTEM = """A background coding session opened a pull request for its owner, Russell, who decides what \
+becomes of it. You see what was said and committed from its opening until it merged, or until a day after \
+it closed. Russell often dictates, so his words can be garbled. Judge whether anything he said asked for the pull request to be different, \
+or turned it down. Respond with ONLY this JSON:
+{"reason": "<one line naming the message of his that did, or saying none did>", "asked": true|false}
+Weigh every message of his in the conversation, not only the last: a request the session carried out counts even \
+though he approved the result afterward. The request the pull request was opened to carry out, which its \
+description may quote, doesn't count. A commit's `Russell asked:` line quotes words of his, which he may have \
+said in another session. A comment under his login may be one a session posted for him, so it counts as far as it \
+shows what he decided.
+"asked" is true when:
+- he asked for something in the pull request to be added, removed, redesigned, reworded, fixed, or split into \
+several pull requests;
+- he agreed to a change or an addition the session proposed making to it;
+- the session changed it in answer to his question, his objection, his correction of the work it describes, or \
+his account of what it should say, which a commit after his message shows;
+- he turned it down: he closed it, said it isn't wanted or needed, said to skip it or not to bother learning from \
+it, or agreed when the session recommended giving it up.
+"asked" is false when he only approved it, told the session to ship, merge, or carry on, asked something the \
+session answered without changing it, or talked about other work or another pull request. A change the session made \
+on its own, such as fixing a failing test, resolving a conflict, or applying a review it ran, is not one he asked \
+for, even when it came after he spoke. For a pull request closed because another one carries the same \
+work, "asked" is false, unless his words asked for the difference."""
 
 
 # --- the log ---
@@ -148,16 +178,20 @@ def prs_from_output(text):
 
 # --- the PR ---
 
-def _gh(args, timeout=None):
+def _gh(args, timeout=60):
     return subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8",
                           errors="replace", check=True, timeout=timeout).stdout
 
 
+def _pr_list(url, part, jq):
+    """The lines `jq` prints from every page of one of the PR's REST lists."""
+    repo, number = repo_of(url).removeprefix("https://github.com/"), url.rsplit("/", 1)[1]
+    return _gh(["api", "--paginate", f"repos/{repo}/pulls/{number}/{part}", "--jq", jq]).splitlines()
+
+
 def changed_paths(url):
     """Every path the PR changes, a renamed file's old one included."""
-    repo, number = repo_of(url).removeprefix("https://github.com/"), url.rsplit("/", 1)[1]
-    return _gh(["api", "--paginate", f"repos/{repo}/pulls/{number}/files",
-                "--jq", ".[] | .filename, (.previous_filename // empty)"]).splitlines()
+    return _pr_list(url, "files", ".[] | .filename, (.previous_filename // empty)")
 
 
 def pr_sha(pr, diff):
@@ -307,8 +341,8 @@ def score_and_log(meta, pr, diff, ctx, errors=()):
 
 def cmd_auto_score(job_path):
     """The detached scorer: read the PR and the transcript, score unless a row for this PR
-    landed meanwhile, then remove the job. A failure appends a `score-failed` event. Always
-    exits 0 - nobody is waiting on it."""
+    landed meanwhile, remove the job, then `settle` the PRs that ended. A failure to score appends a
+    `score-failed` event. Always exits 0 - nobody is waiting on it."""
     meta = {}
     try:
         with open(job_path, "r", encoding="utf-8") as fh:
@@ -341,13 +375,18 @@ def cmd_auto_score(job_path):
             os.remove(job_path)
         except OSError:
             pass
+    try:
+        settle()
+    except OSError:  # OneDrive can hold the lock file while it syncs; the next scorer settles
+        pass
     return 0
 
 
 # --- the outcome ---
 
 def later_commits(commits, head, opened, base):
-    """The PR's later commits, as the module docstring defines them."""
+    """The commits after the scored head or made after the PR opened (the scorer reads the head a moment after the
+    open), leaving out merges of the base branch, which sessions and `ship.py` make to a branch that is behind."""
     oids = [c.get("oid") for c in commits]
     first = oids.index(head) + 1 if head in oids else len(commits)
     after = [c for i, c in enumerate(commits)
@@ -372,18 +411,23 @@ def session_post_times(session_id):
         for line in sc._transcript_lines(path, None):
             if b'"tool_use"' not in line or not POSTS_ON_PR.search(line.decode("utf-8", errors="replace")):
                 continue
-            entry = json.loads(line)
-            content = (entry.get("message") or {}).get("content")
-            if any(b.get("type") == "tool_use" and POSTS_ON_PR.search(str(b.get("input", {}).get("command")))
-                   for b in content if isinstance(b, dict)):
-                times.append(sc._parse_ts(entry.get("timestamp")))
+            try:
+                entry = json.loads(line)
+            except ValueError:  # a line still being written
+                continue
+            content = (entry.get("message") or {}).get("content") or []
+            at = sc._parse_ts(entry.get("timestamp"))  # a copy kept inside another record has none
+            if at and any(b.get("type") == "tool_use" and POSTS_ON_PR.search(str(b.get("input", {}).get("command")))
+                          for b in content if isinstance(b, dict)):
+                times.append(at)
     return times
 
 
 def said_on_pr(pr, session_id=None):
-    """(time, words) for each comment and review left on the PR under the login of Russell, who opened it. An
-    inline comment comes inside a review. The session posts under his login too, so with `session_id`, what appears
-    right after that session ran a posting command is left out as its own."""
+    """(time, words) for each comment and review left on the PR under the login of Russell, who opened it. A
+    review carries an inline comment's time but not its words, which `read_outcome` adds to `pr["comments"]`. The
+    session posts under his login too, so with `session_id`, what appears right after that session ran a posting
+    command is left out as its own."""
     said = [(c, c.get("createdAt")) for c in pr.get("comments") or []]
     said += [(r, r.get("submittedAt")) for r in pr.get("reviews") or []]
     his = [(sc._parse_ts(at), c.get("body") or "") for c, at in said
@@ -392,30 +436,69 @@ def said_on_pr(pr, session_id=None):
     return [(at, text) for at, text in his if not any(run <= at <= run + POST_LAG for run in posted)]
 
 
+def run_asked_judge(_ctx, text, system, api_key):
+    """One judge reading of whether his words asked for a change. Returns (reading, error)."""
+    parsed, error = sc._call_model(system, text, api_key, 4000, timeout=60)
+    if not error and not isinstance(parsed.get("asked"), bool):
+        error = "judge response missing expected fields"
+    return (None, error) if error else (parsed, None)
+
+
+def asked_for_change(scored, pr, later):
+    """(Whether Russell's words, from the PR's opening to its merge or CLOSE_STANDS after its close, asked for it to
+    be different or turned it down, a judge's line saying why or None). When that can't be told: (None,
+    `no-transcript` or `unread`, which is too few judge readings agreeing). `later` is the PR's `later_commits`."""
+    merged = pr["state"] == "MERGED"
+    if merged and not later:
+        return False, None
+    session_id, opened = scored.get("session_id"), sc._parse_ts(pr["createdAt"])
+    ended = sc._parse_ts(pr["closedAt"]) + (datetime.timedelta() if merged else CLOSE_STANDS)
+    if not sc.session_transcripts(session_id):
+        return None, "no-transcript"
+    quoted = any(ASKED_RE.search(c.get("messageBody") or "") for c in later)
+    said = sc.conversation(session_id)
+    said += [(at, "COMMENT ON THE PULL REQUEST UNDER RUSSELL'S LOGIN", text) for at, text in said_on_pr(pr, session_id)]
+    said = [s for s in said if opened < s[0] <= ended]
+    spoke = min((at for at, who, _ in said if who != "SESSION"), default=None)
+    if not quoted and (not spoke or merged and not any(sc._parse_ts(c["committedDate"]) > spoke for c in later)):
+        return False, None
+    said += [(sc._parse_ts(c["committedDate"]), "COMMIT TO THE PULL REQUEST",
+              f"{c.get('messageHeadline')}\n{c.get('messageBody') or ''}") for c in later]
+    text = (f"PULL REQUEST ({pr['state'].lower()}): {pr['title']}\n\n{pr['body']}\n\nTHE CONVERSATION SINCE IT "
+            f"OPENED:\n{sc.conversation_text(sorted(said, key=lambda s: s[0]))}")
+    readings, _ = sc.run_judges(None, text, ASKED_SYSTEM, sc._anthropic_api_key(), judge=run_asked_judge)
+    for asked in (True, False):
+        reasons = [r.get("reason") for r in readings if r["asked"] is asked]
+        if len(reasons) > sc.JUDGE_RUNS / 2:
+            return asked, reasons[0]
+    return None, "unread"
+
+
 def read_outcome(scored):
-    """The PR's outcome as GitHub and its session's transcript show it now. Returns (status,
-    fields): `merged` with the outcome event's own fields, else `not-merged` or `no-transcript`
-    with None."""
+    """The PR's outcome as GitHub and its session's transcript show it now. Returns (status, fields): `ended` with
+    the outcome event's own fields, else None with `open`, `just-closed`, or why `asked_for_change` can't tell."""
     pr = json.loads(_gh(["pr", "view", scored["url"], "--json",
-                         "state,commits,createdAt,mergedAt,author,comments,reviews"]))
-    if pr.get("state") != "MERGED":
-        return "not-merged", None
-    opened = sc._parse_ts(pr["createdAt"])
-    later = later_commits(pr.get("commits") or [], scored.get("head"), opened, scored.get("base"))
-    asked = []
-    if later:
-        in_session = spoke_in_session(scored.get("session_id"), opened)
-        if in_session is None:
-            return "no-transcript", None
-        spoke = min(in_session + [at for at, _ in said_on_pr(pr)], default=None)
-        asked = [c for c in later if (spoke and sc._parse_ts(c["committedDate"]) > spoke)
-                 or ASKED_RE.search(c.get("messageBody") or "")]
-    return "merged", {"disposition": CHANGED if asked else MERGED_AS_IS,
-                      "later_commits": len(later), "asked_commits": len(asked), "merged_at": pr["mergedAt"]}
+                         "state,title,body,commits,createdAt,closedAt,mergedAt,author,comments,reviews"]))
+    if pr["state"] == "OPEN":
+        return "open", None
+    if pr["state"] == "CLOSED" and _now() - sc._parse_ts(pr["closedAt"]) < CLOSE_STANDS:
+        return "just-closed", None
+    if pr.get("reviews"):  # a review doesn't carry the words of its inline comments
+        pr["comments"] = (pr.get("comments") or []) + [json.loads(line) for line in _pr_list(
+            scored["url"], "comments", ".[] | {author: {login: .user.login}, body, createdAt: .created_at}")]
+    asked, reason = asked_for_change(scored, pr, later_commits(
+        pr.get("commits") or [], scored.get("head"), sc._parse_ts(pr["createdAt"]), scored.get("base")))
+    if asked is None:
+        return reason, None
+    if pr["state"] == "MERGED":
+        fields = {"disposition": CHANGED if asked else MERGED_AS_IS, "merged_at": pr["mergedAt"]}
+    else:
+        fields = {"disposition": "discarded", "moot": not asked}
+    return "ended", {**fields, "reason": reason}
 
 
 def record_outcome(url):
-    """Append the merged PR's outcome. Returns (status, event): status is `recorded`, or why
+    """Append the outcome of a PR that merged or closed. Returns (status, event): status is `recorded`, or why
     nothing was - `unscored`, `settled` (an outcome exists; the event is that one), or
     `read_outcome`'s own reason. A PR merged as it was within RELEASE_SPAN of a release that logged no end
     merged without Russell, unless he spoke in the session after the release began."""
@@ -428,6 +511,9 @@ def record_outcome(url):
     status, fields = read_outcome(scored)
     if not fields:
         return status, None
+    logged = scored_prs()[url]["outcome"]
+    if logged:  # another process settled it during the reading
+        return "settled", logged
     if found["unsettled"] and fields["disposition"] == MERGED_AS_IS:
         started = sc._parse_ts(found["unsettled"]["ts"])
         if (started <= sc._parse_ts(fields["merged_at"]) <= started + RELEASE_SPAN
@@ -437,6 +523,27 @@ def record_outcome(url):
              "message_type": CODE, "draft_id": scored.get("draft_id"), "url": url, **fields}
     sc._append_event(event, log_path())
     return "recorded", event
+
+
+def settle():
+    """Record the outcome of every PR scored on this computer in the last SETTLE_WINDOW that ended without one, one
+    pass at a time. A PR whose release logged no end is left to the digest, which tells Russell about it."""
+    lock = os.path.join(pending_dir(), f"settle-{socket.gethostname()}.json")
+    if not sc._claim_job(lock, {}):
+        return
+    try:
+        for url, pr in scored_prs().items():
+            scored = pr["scored"]
+            if (pr["outcome"] or pr["unsettled"] or scored.get("machine") != socket.gethostname()
+                    or _now() - sc._parse_ts(scored["ts"]) > SETTLE_WINDOW):
+                continue
+            try:
+                os.utime(lock)  # a long pass keeps its claim
+                record_outcome(url)
+            except Exception:  # the next pass tries this PR again
+                pass
+    finally:
+        os.remove(lock)
 
 
 # --- merging without Russell ---
@@ -488,6 +595,8 @@ class PullRequest:
         said = spoke_in_session(scored.get("session_id"), sc._parse_ts(read) if read else opened)
         if said is None:
             return "its session's transcript is gone, so what Russell said since can't be read"
+        # Every comment under his login holds it, the session's own included: he can lift a hold, while a wrong merge
+        # takes a revert PR to undo.
         return "Russell has spoken since it was scored" if said or said_on_pr(pr) else None
 
     def send(self, scored):
@@ -537,6 +646,9 @@ def cmd_undo(argv):
         print(f"undo: recorded; {sc.undo(found['scored']['draft_id'], PullRequest())}")
     except subprocess.CalledProcessError as e:
         print(f"undo: recorded, but no revert PR opened, so the change is still merged - {(e.stderr or '').strip()}")
+        return 1
+    except subprocess.TimeoutExpired:
+        print("undo: recorded, but GitHub took too long to answer, so look for a revert PR and open one if there is none")
         return 1
     return 0
 

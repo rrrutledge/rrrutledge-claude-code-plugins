@@ -139,7 +139,7 @@ def target(outcome):
     judgment as `material`; one without it (logged before the judgment, or whose judging call
     failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
     A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
-    A pull request is good when it merged as opened, and a miss when it changed because Russell asked.
+    A pull request is good when `merged-as-is`, and a miss when `changed`, or `discarded` and not `moot`.
     Routing discards, a draft the worker restaged on its own or whose restage the log can't
     attribute, an outcome with no measured distance, and a draft the model sent on its own,
     which Russell never ruled on, leave the target; `record_rows` counts that last one once he has seen it."""
