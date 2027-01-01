@@ -16,8 +16,8 @@ checkout reads the default branch, and the refusal sends it back to the worktree
 
 A stack's one design review (`design-review`'s "How to run it") can sit in another branch's log. So
 a GitHub PR's record is its own branch's log plus the design notes and design reviews of every other branch in its stack:
-each base the PR has had, the head of each PR now based on its branch, and the head of each PR that
-holds its first commit.
+each base branch the PR has had, the head branch of each PR now based on its branch, and the head
+branch of each PR that holds its first commit.
 
 `miss` appends one diagnosed miss to the branch log that holds the review. `--review` is the time of
 the logged review that passed the problem, as the brief prints it, and the miss takes that review's
@@ -86,9 +86,10 @@ def current_repo():
 def stack_branches(repo_url, number, branch, commits):
     """The other branches of the PR's stack.
 
-    GitHub moves a stacked PR's base to the default branch once the base merges, so its earlier bases
-    count too. A PR stacked on this one names this branch as its base while the base is open, with
-    none of the base's commits in its own list; once moved to the default branch, it lists them.
+    GitHub moves a stacked PR's base to the default branch once the PR below it merges, so its
+    earlier bases count too. A PR stacked on this one names this branch as its base while this PR is
+    open, with none of this PR's commits in its own list; once moved to the default branch, it lists
+    them.
     """
     host, owner, name = repo_url.split("/")[-3:]
     repo = json.loads(run(["gh", "api", "graphql", "--hostname", host, "-f", f"query={BASES_QUERY}",
