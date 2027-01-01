@@ -40,7 +40,9 @@ TRUSTED_COMMANDS = {
     'pyflakes',
     'Read', 'readlink', 'realpath', 'rev', 'rmdir',
     'seq', 'set', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'stat', 'strings', 'systeminfo',
-    'tac', 'tail', 'tasklist', 'test', 'touch', 'tr', 'tree', 'tty', 'type',
+    'tac', 'tail', 'tasklist', 'test', 'touch', 'tr', 'tree',
+    # tsort (GNU and BSD) reads its input and prints an ordering; no option writes a file or runs a program.
+    'tsort', 'tty', 'type',
     'uname', 'unexpand', 'uptime', 'users',
     'ver',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',

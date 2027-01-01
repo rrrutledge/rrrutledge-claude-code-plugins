@@ -2910,6 +2910,7 @@ CASES = [
      "command": "python -m pyflakes src/run.py tools/check.py", "expect": "ALLOW"},
     {"id": "pyflakes_module_help", "tool": "Bash", "command": "python -m pyflakes --help", "expect": "ALLOW"},
     {"id": "pyflakes_command", "tool": "Bash", "command": "pyflakes src/run.py", "expect": "ALLOW"},
+    {"id": "tsort_file", "tool": "Bash", "command": "tsort deps.txt", "expect": "ALLOW"},
     {"id": "pytest_command", "tool": "Bash", "command": "pytest tests -q", "files": {"tests/test_a.py": ""},
      "expect": "ALLOW"},
     {"id": "pytest_command_pastebin_prompts", "tool": "Bash", "command": "pytest --pastebin=all",
