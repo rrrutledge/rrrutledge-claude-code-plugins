@@ -11,8 +11,10 @@ What happens once he sends or discards a written draft is `learn-from-send.md`.
 ## Which sends go out on their own
 
 `RECORDS` in `send-confidence/send_confidence_model.py` is the one list of what send-confidence may release without Russell.
-An artifact on a record goes out when it still is what was scored and passes the auto-send test (**The model and its weekly refit**, below).
+An artifact on a `RECORDS` row goes out when it still is what was scored and passes the auto-send test (**The model and its weekly refit**, below).
 The comment above the table says how to add work to it, and the `going out without Russell` comment in `send-confidence/send_confidence.py` holds the path every type of artifact takes.
+
+`send-confidence/processes.py` holds the track record of each regular process: how a draft gets its process (the module docstring) and what the record counts (`counted` and `records`).
 
 ## How the gate scores a draft
 
@@ -39,8 +41,8 @@ The same docstring holds what each PR outcome means, how it is decided, and what
 
 ## The model and its weekly refit
 
-`score` in `send-confidence/send_confidence_model.py` defines the fields of a scored row's `model` block and the auto-send test.
-The coefficient file that scores every message with no record of its own comes from the weekly refit, a plain-code job:
+`score` in `send-confidence/send_confidence_model.py` defines the fields of a scored row's `model` block, and `verdict` there holds the auto-send test.
+The coefficient file that scores every message with no `RECORDS` row of its own comes from the weekly refit, a plain-code job:
 
 ```
 python "<this doc's folder>/../../send-confidence/refit.py" [--dry-run] [--json]

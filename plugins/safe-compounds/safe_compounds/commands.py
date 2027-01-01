@@ -170,9 +170,9 @@ def is_sed_command_safe(seg):
 # A spec is a dict with the keys below, except a `nested` spec, whose keys the
 # cloud.py docstring describes:
 #   trusted       - set of always-allowed subcommand names
-#   category      - the name of the `trusted` set, where tools/sync_learned.py adds a
-#                   proposed subcommand; None makes an unknown subcommand prompt with
-#                   no AI judgment
+#   category      - the name of the `trusted` set, where a subcommand rule
+#                   tools/sync_learned.py proposes goes; None makes an unknown
+#                   subcommand prompt with no AI judgment
 #   cache_clean   - allow "<tool> cache clean"
 #   flag_style    - 'simple' or 'yarn' (yarn's long flags consume a value)
 #   global_opts   - flags that take a value before the subcommand (npm --prefix <dir>)
@@ -191,9 +191,8 @@ def judge_command(program, full_segment):
     The verdict covers this exact command: a command's safety can turn on its
     arguments, so one approved call says nothing about the next. The verdict
     goes into the journal with the judge's one-line reason, from which
-    tools/sync_learned.py proposes rules in its rolling PR for a person
-    to review. The judge applies the README's Philosophy as standard.py states
-    it.
+    tools/sync_learned.py proposes rules. The judge applies
+    the README's Philosophy as standard.py states it.
 
     A shape transcript_approval.py may approve skips the judge and is refused
     without an AI call, so it always reaches that check, whatever the judge
