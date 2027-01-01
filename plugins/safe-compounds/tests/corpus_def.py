@@ -3978,6 +3978,6 @@ CASES = [
 ]
 
 HAND_WRITTEN = list(CASES)
-# Examples carried by the rules tools/sync_learned.py proposed and a person merged.
+# Examples carried by rules, kept in rule_cases.json.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rule_cases.json"), encoding="utf-8") as _f:
     CASES += json.load(_f)
