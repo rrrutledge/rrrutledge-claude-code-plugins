@@ -34,8 +34,28 @@ Code that waits on something outside itself waits with a call that returns the m
 A sleep, or a loop that sleeps between checks, is a finding whenever the library or system offers such a call, or a race of such calls for a wait with more than one outcome.
 A short timed poll with a deadline is the wait where no such call can observe the event.
 
+## Check 5 - each act fits the facts at the moment it happens
+
+List every act the diff adds or changes the path to: each write, send, launch, merge, delete, and outside request, and each place the code or an instruction skips, holds, or refuses something.
+Trace each one through the code:
+
+- **What it was decided on.** For each value the decision reads, list what runs between that read and the act: a network, model, or subprocess call, a wait for a lock, a loop over other items.
+  A value someone or something else can change in that time is read again right before the act, or checked by the act itself.
+- **What a harmless run reaches.** Follow every path that the docs, a flag, or a name calls read-only, a preview, or a dry run through each shared function to its end.
+  The one thing it may write is its own log.
+- **What the decision never sees.** For each query, list, filter, and parser that feeds the decision, name the kinds of record its source holds, its default scope included, and the kinds that are left out.
+  A kind that would change the decision reaches it.
+- **What a key stands for.** For each id, key, or saved mark that means seen, done, or the same, follow the thing it names through being finished, changed, and due again.
+  When new work comes round, it gets a new key or the mark is cleared.
+- **Where a request lands.** A check on an address is a check on every address the request reaches, each redirect included, before anything is sent there or read from it.
+- **When a rule fires.** For each rule or guard the diff adds, list the states the thing can be in when it fires, the later ones included, and every other rule that acts on that thing.
+  It fires in the states it was written for, and leaves room for what the other rules require.
+
+Report a break when you can give the sequence of ordinary events that leads to the wrong result, each step shown in the code.
+
 ## Output
 
 For each finding: `file:line`, the check and the principle or rule by name, what to cut or replace and with what, and roughly how many lines that saves.
-Order findings by lines saved, largest first, then the ones that save none.
+For a Check 5 finding, give the sequence of events and its wrong result in place of the lines saved.
+Order findings with Check 5's first, then by lines saved, largest first, then the ones that save none.
 When every check passes, reply `CLEAN` alone.
