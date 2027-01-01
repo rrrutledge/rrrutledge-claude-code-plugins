@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """Merge a PR in any GitHub repo and sync that repo's main checkout; or, with `--sync-only`, update a
-computer's Claude Code plugins.
+computer's Claude config and Claude Code plugins.
 
 This is the whole ship-plugin chain; its SKILL.md covers the two calls a script can't make for itself.
 Every step checks the PR's current state first, so rerunning after any stop resumes where it left off.
@@ -30,18 +30,31 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      holds commits the merged PR lacks. Steps 4 and 7 delete
      branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
      match an unrelated branch here.
+  8. After a PR into `main` that changes a plugin or the live Claude config (below), run `--sync-only` here and
+     on each other computer in the config repo's `computers:` block, so the change is live on all of them. A
+     plugin change first waits for the version-bump run on the merge commit, since an update installs only a
+     version that moved. A computer that can't be reached gets a `note:`, and its next background update
+     brings the change.
 
-A merged plugin change goes live through `--sync-only`, which the drainer runs in the background on each of
-its computers. For every Claude account on the computer (the main one and each CLAUDE_CONFIG_DIR one
+In the live config checkout itself, `--sync-only` does the work of steps 6 and 7 for `main` and the edit branches,
+since a plain pull there refuses any merge that touches a file with a live edit. When that checkout is on another
+branch, step 6 puts it back on `main` first.
+
+The drainer also runs `--sync-only` in the background on each of its computers, which covers a PR merged on
+GitHub and a computer that was off. For every Claude account on the computer (the main one and each CLAUDE_CONFIG_DIR one
 session-mgr knows), it refreshes the marketplace and runs `claude plugin update` on each plugin that account
 has installed at a version other than the marketplace's, at its recorded scope and from its project's folder,
 then the plugin-specific post-steps (Node deps, browser-chauffeur shim, drainer launcher). It also pulls the
 computer's clone of the plugins repo, where the drainer hands workers their skill paths, and installs Node
 dependencies there; a clone on another branch is an `ERR`. One runs at a time on a computer; another waits.
 
+On a computer with a CONFIG_CHECKOUT, the clone whose `global/` folder ~/.claude links into, `--sync-only` first
+brings it to origin's main, and turns an edit made straight to a live file into a PR (config_sync.py). An SSH login
+can't read the GitHub sign-in that needs, so a run started from one hands itself to the signed-in desktop there.
+
 Usage:
   python ship.py [--pr <n>] [--repo <path>] [--admin]   the whole chain
-  python ship.py --sync-only                             update this computer's plugins and its clone
+  python ship.py --sync-only                             update this computer's Claude config, plugins and clone
   python ship.py --sync-only --host <host>               the same on another computer, over ssh
 
 `--admin` passes through to `gh pr merge` to override branch protection, and skips the wait for a required
@@ -52,7 +65,8 @@ directory's repo.
 `--sync-only` finds the clone itself, so it runs from any directory. It leaves its errors, or nothing, in
 `~/.claude/plugin-update-errors.log`, for a caller that runs it in the background.
 `--host` takes any name `ssh` accepts for a computer whose ssh login runs bash; a key or port it needs
-goes in `~/.ssh/config`. This script's own source is what runs there, so that computer needs no copy of it.
+goes in `~/.ssh/config`. This script's own source is what runs there, so that computer needs no copy of it; a run
+handed to the desktop there uses the copy in its marketplace clone.
 
 Exit codes: 0 shipped, 1 a line starting `ERR` needs attention, 3 `EXIT_WORKTREE` (see step 5).
 """
@@ -70,6 +84,11 @@ import threading
 import time
 from pathlib import Path
 
+try:
+    import config_sync
+except ImportError:  # piped over ssh, with no file beside it
+    config_sync = None
+
 MARKETPLACE = 'rrrutledge-claude-code-plugins'
 PLUGINS_REPO = 'rrrutledge/rrrutledge-claude-code-plugins'
 GH_REPO = PLUGINS_REPO  # the PR's repo; ship() sets it from the checkout's origin
@@ -77,6 +96,9 @@ HOME = Path.home()
 PLUGINS_HOME = HOME / '.claude' / 'plugins'
 INSTALLED = PLUGINS_HOME / 'installed_plugins.json'
 CACHE = PLUGINS_HOME / 'cache' / MARKETPLACE
+# This script in the marketplace clone, which every computer that updates its plugins has.
+MARKETPLACE_SHIP = PLUGINS_HOME / 'marketplaces' / MARKETPLACE / 'plugins/ship-plugin/skills/ship-plugin/scripts/ship.py'
+CONFIG_CHECKOUT = HOME / 'claude-config'
 POLL_SECONDS = 10
 CHECKS_TIMEOUT = 30 * 60
 # Runs a script piped to it. An ssh login's PATH can lack the folder Python's install manager uses on Windows;
@@ -84,6 +106,8 @@ CHECKS_TIMEOUT = 30 * 60
 REMOTE_PYTHON = ('PATH="$HOME/AppData/Local/Python/bin:$PATH"; '
                  '"$(command -v python || command -v python3)" -')
 MERGE_TIMEOUT = 30 * 60
+BUMP_WORKFLOW = 'version-bump.yml'
+BUMP_TIMEOUT = 10 * 60
 OUTCOME_TIMEOUT = 3 * 60
 SYNC_TIMEOUT = 15 * 60
 EXIT_WORKTREE = 3
@@ -663,6 +687,40 @@ def sync_account(config_dir):
     return rows, updated, cache
 
 
+def sync_config():
+    """Bring this computer's CONFIG_CHECKOUT up to date (config_sync.py). Returns sync()'s kind of rows."""
+    if not CONFIG_CHECKOUT.is_dir():
+        return []
+    if not config_sync:  # the desktop didn't take the run
+        return [('config', '-', 'ERR: needs the signed-in desktop, where the GitHub sign-in can be read')]
+    try:
+        return config_sync.sync(CONFIG_CHECKOUT)
+    except Exception as e:  # the plugins still update
+        kind = '' if isinstance(e, config_sync.SyncError) else f'{type(e).__name__}: '
+        return [('config', '-', f'ERR: {kind}{e}')]
+
+
+def sync_in_desktop():
+    """When this process is outside the signed-in Windows desktop, as an ssh login is, and there is a CONFIG_CHECKOUT
+    to sync, run `--sync-only` in the desktop and return its exit code. None when this process should run it."""
+    script = newest_cached_file('session-mgr', 'skills/resume-sessions/scripts/desktop_launch.py')
+    if os.name != 'nt' or not script or not CONFIG_CHECKOUT.is_dir():
+        return None
+    try:
+        desktop = load_cached_module(script)
+        if not desktop._outside_desktop(os.getpid()):
+            return None
+        code, output = desktop.submit(['--sync-only'], str(MARKETPLACE_SHIP))
+    except Exception as e:  # the plugins still update, session-mgr's own launcher among them
+        print(f'note: not run in the desktop ({type(e).__name__}: {e})')
+        return None
+    if code == desktop.NOTHING_LAUNCHED and output.startswith('desktop_launch:'):
+        print(f'note: {output}')
+        return None
+    print(output)
+    return code
+
+
 def lock_file(fh):
     """Probe: True once this process holds the lock on `fh`. The system frees it when the process ends."""
     try:
@@ -690,7 +748,10 @@ def one_sync_at_a_time():
 
 def give_up():
     """End this process and everything it started, which frees the lock a hung command would hold for good."""
-    write_errors([f'ERR: stopped after {SYNC_TIMEOUT // 60} min'])
+    error = f'ERR: stopped after {SYNC_TIMEOUT // 60} min'
+    write_errors([error])
+    with contextlib.suppress(OSError, ValueError):  # whoever read this output may be gone
+        print(error, flush=True)
     if os.name == 'nt':
         run(['taskkill', '/F', '/T', '/PID', str(os.getpid())])
     os._exit(1)
@@ -701,7 +762,10 @@ def write_errors(errors):
 
 
 def sync_only():
-    """Update this computer's plugins and clone, within SYNC_TIMEOUT, and leave the errors in the log."""
+    """Update this computer's Claude config, plugins and clone, within SYNC_TIMEOUT, and leave the errors in the log."""
+    code = sync_in_desktop()
+    if code is not None:
+        return code
     # Nobody is there to answer a sign-in prompt in the background.
     os.environ.update(GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
     limit = threading.Timer(SYNC_TIMEOUT, give_up)
@@ -709,7 +773,7 @@ def sync_only():
     try:
         with one_sync_at_a_time():
             limit.start()
-            rows = sync() + sync_clone()
+            rows = sync_config() + sync() + sync_clone()
     except Exception as e:  # a background run's traceback goes nowhere
         rows = [('-', '-', f'ERR: {type(e).__name__}: {e}')]
     limit.cancel()
@@ -762,6 +826,43 @@ def sync_host(host):
     return r.returncode
 
 
+def changes_config(pr, slug):
+    """Whether the merged PR changed the live Claude config: its live files on main, in CONFIG_CHECKOUT's repo."""
+    return (CONFIG_CHECKOUT.is_dir() and pr['baseRefName'] == 'main'
+            and any(f['path'].startswith(f'{config_sync.LIVE}/') for f in pr.get('files', []))
+            and url_slug(git('remote', 'get-url', 'origin', cwd=str(CONFIG_CHECKOUT)) or '') == slug)
+
+
+def bump_run(sha):
+    """Probe: the version-bump run's conclusion for the push of `sha`, once it has completed."""
+    r = run(['gh', 'run', 'list', '--repo', GH_REPO, '--workflow', BUMP_WORKFLOW, '--commit', sha,
+             '--json', 'status,conclusion'])
+    runs = json.loads(r.stdout or '[]') if r.returncode == 0 else []
+    return runs[0]['conclusion'] if runs and runs[0]['status'] == 'completed' else None
+
+
+def sync_every_computer():
+    """Run the background update now, on each other computer the config repo's `computers:` block names and then here,
+    last because a hung update ends this process. Returns 1 when one reported an error."""
+    code, others = 0, {}
+    script = newest_cached_file('drainer', 'skills/drainer/scripts/drainer_config.py')
+    config = CONFIG_CHECKOUT / 'drainer-local' / 'config.md'
+    if script and config.exists():
+        others = load_cached_module(script).parse_computers(config.read_text(encoding='utf-8'))
+    else:
+        print(f'note: only this computer is updated now, since the list of the others ({config}) or the drainer that '
+              'reads it is missing here. Their next background update brings the change.')
+    for name, computer in others.items():
+        if computer['host']:
+            print(f'on {name}:')
+            try:
+                code = sync_host(computer['host']) or code
+            except ShipError as e:
+                print(f'note: {e}. Its next background update brings the change.')
+    print('on this computer:')
+    return sync_only() or code
+
+
 # --- entry point ------------------------------------------------------------------------------------
 
 def ship(number, repo_arg, admin):
@@ -777,8 +878,10 @@ def ship(number, repo_arg, admin):
     if is_plugins:
         print(f'plugins: {", ".join(touched) or "none"}')
     in_worktree = linked_worktree_branch(repo)
-    # A fork PR's head branch lives in the fork, so a same-named branch here is someone else's.
-    own_branch = not pr.get('isCrossRepository')
+    in_live = same_folder(repo, CONFIG_CHECKOUT)
+    # A fork PR's head branch lives in the fork, so a same-named branch here is someone else's. An edit branch in the
+    # live checkout is config_sync's, which needs it to tell what the PR settled.
+    own_branch = not pr.get('isCrossRepository') and not (in_live and pr['headRefName'].startswith(config_sync.BRANCHES))
 
     if pr['state'] == 'OPEN':
         if in_worktree == pr['headRefName']:
@@ -807,14 +910,22 @@ def ship(number, repo_arg, admin):
         return EXIT_WORKTREE
 
     base = pr['baseRefName']
-    with one_sync_at_a_time() if is_plugins else contextlib.nullcontext():
-        sync_base(repo, base, remote, pr['headRefName'] if own_branch else None)
+    if not (in_live and base == 'main' and git('symbolic-ref', '--short', 'HEAD', cwd=str(repo)) == 'main'):
+        with one_sync_at_a_time() if is_plugins else contextlib.nullcontext():
+            sync_base(repo, base, remote, pr['headRefName'] if own_branch else None)
     if own_branch:
         clean_up_local(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'], base)
     if touched and base == 'main':
-        print("live: once the drainer next updates each computer's plugins, after a restart of Claude Code "
-              'or /reload-plugins')
-    return 0
+        conclusion = wait_for(lambda: bump_run(pr['mergeCommit']['oid']), BUMP_TIMEOUT, 'the version-bump run')
+        if conclusion != 'success':
+            print(f'note: the version-bump run ended as {conclusion}. Without a new version this update skips the '
+                  "change, and the next merge's bump brings it.")
+        code = sync_every_computer()
+        print('live: on each computer updated above, after a restart of Claude Code or /reload-plugins')
+        return code
+    if changes_config(pr, slug):
+        return sync_every_computer()
+    return sync_only() if in_live and base == 'main' else 0
 
 
 def utf8_output():
@@ -831,7 +942,7 @@ def main(argv=None):
     p.add_argument('--pr', type=int, help='PR number (default: the open PR for the current branch)')
     p.add_argument('--repo', help="path to a checkout of the PR's repo (default: from cwd)")
     p.add_argument('--admin', action='store_true', help='override branch protection when merging')
-    p.add_argument('--sync-only', action='store_true', help="only update a computer's plugins and its clone of the plugins repo")
+    p.add_argument('--sync-only', action='store_true', help="only update a computer's Claude config, plugins and clone of the plugins repo")
     p.add_argument('--host', help='with --sync-only: the computer to update, over ssh (its login runs bash; ~/.ssh/config holds any key or port)')
     args = p.parse_args(argv)
     if args.sync_only and args.repo:
