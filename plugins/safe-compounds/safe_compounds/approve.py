@@ -44,7 +44,7 @@ from .wildcards import write_out_wildcards
 # `ls` is gh's own alias of `list`. Unseen input can reach the server as a search
 # term or a `-R` repository, an exposure accepted for these reads.
 READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
-    'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
+    ':', 'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
     'grep', 'head', 'hexdump', 'jq', 'ls', 'md5sum', 'nl', 'od', 'printf', 'readlink',
     'realpath', 'rev', 'sha1sum', 'sha256sum', 'sha512sum', 'stat', 'strings', 'tac',
     'tail', 'test', 'true', 'wc',
