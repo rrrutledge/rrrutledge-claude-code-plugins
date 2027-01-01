@@ -939,6 +939,11 @@ class ConfigCheckout(Base):
         self.assertEqual(code, 0, out)
         self.assertIn('on this computer:\nok: here\non BOX:\nok: there\n', out)
 
+    def test_an_update_here_with_no_result_fails_the_ship(self):
+        code, out, _, _ = self.ship_pr('global/CLAUDE.md', here=done(returncode=4))
+        self.assertEqual(code, 1, out)
+        self.assertIn('ERR: no result from the sync on this computer', out)
+
     def test_a_hung_update_here_leaves_the_other_computers_result(self):
         code, out, _, _ = self.ship_pr('global/CLAUDE.md', here=done('ERR: stopped after 15 min\n', returncode=1))
         self.assertEqual(code, 1, out)

@@ -4,7 +4,7 @@ for that computer: the fake ssh runs the real answer.py in it, so no test opens
 a connection."""
 import json
 import os
-import re
+import runpy
 import subprocess
 import sys
 
@@ -245,18 +245,12 @@ def test_a_file_an_scp_may_rewrite_is_no_known_feed():
     assert not ssh_hosts._ssh_alone
 
 
-def ship_source():
-    with open(os.path.join(PLUGIN, '..', 'ship-plugin', 'skills', 'ship-plugin', 'scripts', 'ship.py'), encoding='utf-8') as f:
-        return f.read()
+SHIP = os.path.join(PLUGIN, '..', 'ship-plugin', 'skills', 'ship-plugin', 'scripts', 'ship.py')
 
 
 def test_python_is_found_there_as_the_ship_script_finds_it():
-    parts = re.search(r"^REMOTE_PYTHON = \((.*?)\)\nMERGE", ship_source(), re.M | re.S)[1]
-    assert ''.join(re.findall(r"'(.*)'", parts)) == ssh_hosts._PYTHON_THERE + ' -'
+    assert runpy.run_path(SHIP)['REMOTE_PYTHON'] == ssh_hosts._PYTHON_THERE + ' -'
 
 
 def test_the_marketplaces_sent_to_the_ship_script_are_the_ones_it_updates():
-    first = re.search(r"^MARKETPLACE = '(.*)'", ship_source(), re.M)[1]
-    table = re.search(r"^MARKETPLACES = \{(.*)\}", ship_source(), re.M)[1]
-    keys = [pair.split(':')[0].strip(" '") for pair in table.split(',')]
-    assert tuple(first if key == 'MARKETPLACE' else key for key in keys) == enforce._OWN_MARKETPLACES
+    assert tuple(runpy.run_path(SHIP)['MARKETPLACES']) == enforce._OWN_MARKETPLACES

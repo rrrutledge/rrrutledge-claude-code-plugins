@@ -876,7 +876,11 @@ def sync_every_computer():
                 print(output, end='')
                 code = code or result
             except ShipError as e:
-                print(f'note: {e}. Its next background update brings the change.')
+                if name in others:
+                    print(f'note: {e}. Its next background update brings the change.')
+                else:
+                    print(f'ERR: {e}')
+                    code = 1
     return code
 
 
