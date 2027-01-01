@@ -41,6 +41,7 @@ These add to the books, and win where the two differ.
   When joining needs a broader concept, or an edit falls on several copies of one job, the refactor that brings every existing use onto one path is part of the change.
 - **One path for things meant to behave alike.** They join one path at the earliest point the code can bring them together, today's kind included, and only a difference the things themselves force sits behind the shared interface.
   A kind the person is meant to see is a value the thing carries.
+  Where Russell controls the code that reads the data and everything that writes it, the data is kept in one standard form and the code has one path that reads that form: the design converts the data already there and has everything that writes it write that form.
 - **One source, asked rather than predicted.** When a system the code runs on or calls settles something and can be asked, the code asks it and uses the answer as given.
   A decision the project's own code makes has one source too: every part that needs it reads one result, worked out from one set of inputs.
   A value that could come out differently next time is saved once and read from there.
@@ -68,6 +69,7 @@ These add to the books, and win where the two differ.
 
 **Which design wins.** Among designs that meet the rules above and leave the person equally few steps, the simplest wins: the one that leaves the least to know, counted over the whole program both ways, how much each place has to know and how many places have to know each thing.
 Between equally simple designs, the one with fewer net lines, lines added minus lines removed, wins.
+An edit to a setting or to data, with the code left as it is, beats a code change when it solves the problem in every real case.
 A call added at the point Russell named usually beats new state.
 A refactor that adds net lines has to make the program simpler.
 
@@ -84,7 +86,11 @@ Then sketch the design that wins by the rules above, with a rough count of its n
 
 Read the note, then work out each of these from the code itself:
 
+- **Without code.** Look for an edit to a setting or to data, in the project or in any system it runs on or connects to, that solves the problem with the code left as it is.
+  List each reason the note or your sketch has for passing that edit over, with the case the reason rests on, and strike each reason whose case isn't real by **Generalize from the first case**.
+  When no reason is left, report the code change as a finding by **Which design wins**, with the edit as the design to use.
 - **Kinds.** Follow each operation the change touches from the person's screen down, and list every place that treats one kind of thing apart from another, by a condition, a separate path, or a special case, whatever the note calls it.
+  For each place that does so because its data comes in more than one form, name everything that writes that data, and judge the extra path by **One path for things meant to behave alike**.
 - **Real cases.** For each question, setting, stored list, and free-text field the design or your sketch has, list every value it is there to hold, each with what makes it a real case by **Generalize from the first case**.
   A proposal his words agree to, and the note's own list of cases, are the session's inference and show nothing real.
   Strike the values that aren't real, take the mechanism that only they need out of your sketch, and report that mechanism as **A constraint Russell never stated**, with the struck values as the cases to ask him about.
