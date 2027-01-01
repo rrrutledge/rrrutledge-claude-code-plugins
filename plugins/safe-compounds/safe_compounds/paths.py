@@ -870,7 +870,7 @@ def is_in_temp_location(path, keep_last=False):
 
 def _git_file_target(folder):
     """What follows `gitdir: ` in the `.git` file of `folder`, or None when
-    there is no such file."""
+    `folder` has no readable `.git` file starting with `gitdir: `."""
     try:
         with open(os.path.join(folder, '.git'), encoding='utf-8', errors='replace') as f:
             text = f.read(65536)
@@ -888,6 +888,31 @@ def _holds_repo_marker(folder):
     if os.path.isdir(dot_git):
         return os.path.isfile(os.path.join(dot_git, 'HEAD'))
     return _git_file_target(folder) is not None
+
+
+def is_dead_worktree_leftover(path):
+    """True if `path` is a folder whose only entry is a `.git` file naming a
+    linked worktree's git dir, in a repo that is there and no longer holds that
+    git dir. Deleting such a folder loses nothing."""
+    real = one_place(path, keep_last=True)
+    # A link or junction to a leftover is another thing to delete than the folder.
+    if not real or is_link(real):
+        return False
+    try:
+        if os.listdir(real) != ['.git']:
+            return False
+    except OSError:
+        return False
+    target = (_git_file_target(real) or '').rstrip('\r\n')
+    if not target or '\n' in target:
+        return False
+    # Looking up a network path would contact a server a file named.
+    if is_network_path(target):
+        return False
+    git_dir = os.path.normpath(os.path.join(real, target))
+    dot_git = os.path.dirname(os.path.dirname(git_dir))
+    return (os.path.basename(os.path.dirname(git_dir)) == 'worktrees' and os.path.basename(dot_git) == '.git'
+            and os.path.isfile(os.path.join(dot_git, 'HEAD')) and not os.path.lexists(git_dir))
 
 
 def git_work_tree_top(path, keep_last=False):

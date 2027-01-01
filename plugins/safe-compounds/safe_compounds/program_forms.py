@@ -23,9 +23,9 @@ from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import LOOPBACK_HOSTS, _dest_allowed, check_cwd_file_command, is_runner_package_safe
 from .paths import (
-    claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, is_same_folder, on_another_computer, one_place,
-    path_under, session_wrote_these_bytes, system_temp_roots,
+    claude_temp_dirs, could_hold, final_places, from_folder, is_dead_worktree_leftover, is_in_git_work_tree, is_in_recoverable_delete_dir,
+    is_in_temp_location, is_in_trusted_location, is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins,
+    is_path_within_cwd, is_same_folder, on_another_computer, one_place, path_under, session_wrote_these_bytes, system_temp_roots,
 )
 from .process_prompt import _claude_dir
 from .rules import names_protocol, value_paths_ok
@@ -222,6 +222,10 @@ def _rm_ok(args, leads=None):
     A resume request's lock file (_is_resume_lock), named the same way, also
     passes, whether or not its folder is one `rm` may otherwise delete from.
     Folder names are matched without case, as Windows matches them.
+    A leftover of a removed worktree (paths.is_dead_worktree_leftover) also
+    passes, its `.git` file notwithstanding and whether or not its folder is
+    one `rm` may otherwise delete from, when the delete leads the command, so
+    nothing earlier in it can fill the folder.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
@@ -268,6 +272,7 @@ def _rm_ok(args, leads=None):
         if not (git_lock
                 or (named_one and _is_resume_lock(target))
                 or _deletable(target, leads)
+                or (leads and is_dead_worktree_leftover(target))
                 or (is_in_recoverable_delete_dir(target)
                     and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
                 or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
