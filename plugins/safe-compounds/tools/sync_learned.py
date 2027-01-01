@@ -92,7 +92,7 @@ OLD_STORE_KEYS = {key: name for name, key in SUBCOMMAND_SETS.items()} | {"GH_AI_
 # gh groups is_gh_command_safe decides itself, ahead of any pair.
 GH_OWN_GROUPS = {"search", "status", "browse", "auth", "api"}
 
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 STALE_CLAIM_SECONDS = 3600
 TEST_SECONDS = 1800
 MAX_COMMANDS_PER_PROGRAM = 12
