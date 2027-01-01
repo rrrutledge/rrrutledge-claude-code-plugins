@@ -834,7 +834,7 @@ def print_sync(rows):
 
 
 def sync_computer(host=None):
-    """Run `--sync-only` on `host` by piping this file to its Python, or here in a process of its own, which a hung
+    """Run `--sync-only` on `host` by piping this script's source to its Python, or here in a process of its own, which a hung
     update can end alone. Returns its exit code and what it printed."""
     # Shipping from the PR branch's worktree copy of this file removes that worktree before the sync.
     script = __file__ if os.path.isfile(__file__) else str(MARKETPLACE_SHIP)
