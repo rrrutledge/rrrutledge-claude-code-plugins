@@ -141,10 +141,13 @@ _OUTPUT_FLAG = re.compile(r'^(-[A-Za-z]*o|--output|--template)')
 
 def _kubectl_guard(words, args):
     """Veto a secret that is described or formatted, which prints its contents, and
-    `cluster-info dump`, which writes files."""
+    `cluster-info dump`, which writes files. A resource type the shell fills in
+    counts as `secret`, and a word after `cluster-info` that it fills in counts
+    as `dump`. In the `type/name` form each word names its own type."""
+    filled_in = _SHELL_EXPANDS.search(''.join(words[1:] if '/' in ''.join(words[1:2]) else words[1:2]))
     if words[0] == 'cluster-info':
-        return 'dump' not in words
-    if not any('secret' in a.lower() for a in args):
+        return 'dump' not in words and not filled_in
+    if not filled_in and not any('secret' in a.lower() for a in args):
         return True
     if words[0] == 'describe':
         return False
