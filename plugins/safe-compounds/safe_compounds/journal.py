@@ -4,8 +4,8 @@ When no rule covers a command, the hook asks the AI about that one call and
 appends the command, its verdict, and the judge's one-line reason here. The
 verdict never becomes trust: the hook never reads this file. A hook run that
 recorded a SAFE verdict starts tools/sync_learned.py (`start_proposer`), which
-reads the file and proposes rules, at whichever scope fits, in a PR for a person
-to review.
+reads the file and proposes rules, at whichever scope fits, each in a PR of its
+own for a person to review.
 
 Both verdicts are kept, because a DANGEROUS call shows how narrow a rule for
 that program would have to be. One JSON object per line, so concurrent sessions

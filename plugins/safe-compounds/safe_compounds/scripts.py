@@ -543,11 +543,9 @@ _PYTEST_VALUED = {
         '--log-level', '--log-format', '--log-date-format', '--log-cli-level', '--log-cli-format',
         '--log-cli-date-format', '--log-file-mode', '--log-file-level', '--log-file-format',
         '--log-file-date-format', '--log-auto-indent', '--log-disable',
-        # These only drop tests from collection: pytest never runs or writes what they name.
-        '--ignore', '--ignore-glob', '--deselect',
         # A glob over the names in pytest's cache.
         '--cache-show',
-    } | _PYTEST_XDIST_VALUED),
+    } | set(wildcards.PYTEST_DROP_OPTIONS) | _PYTEST_XDIST_VALUED),
     '-n': _is_worker_count,
     '--numprocesses': _is_worker_count,
     '-o': _is_safe_ini_override,
