@@ -16,6 +16,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIP = os.path.join(HERE, '..', 'skills', 'ship-plugin', 'scripts', 'ship.py')
@@ -459,6 +460,7 @@ class WholeChain(Base):
         code, out = self.run_ship()
         self.assertEqual(code, ship.EXIT_WORKTREE, out)
         self.assertIn('EXIT_WORKTREE keep', out)
+        self.assertIn(f'then rerun: python "{ship.MARKETPLACE_SHIP}" --pr 7', out)
         self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7']))
         self.assertFalse(fake.ran(['git', 'pull']))
 
@@ -696,6 +698,17 @@ class Sync(Base):
         self.assertEqual(fake.calls[0][0][-3:-1], ['--', 'box'])
         self.assertTrue(fake.calls[0][0][-1].endswith(' - --sync-only'))
         self.assertEqual(fake.stdins[0], Path(SHIP).read_text(encoding='utf-8'))
+
+    def test_sync_takes_the_clones_copy_once_the_running_file_is_gone(self):
+        clone = self.tmp / 'clone_ship.py'
+        clone.write_text('# the clone', encoding='utf-8')
+        fake = self.fake([(['ssh'], done('ok\n')), ([sys.executable], done('ok\n'))])
+        with mock.patch.object(ship, '__file__', str(self.tmp / 'removed' / 'ship.py')), \
+                mock.patch.object(ship, 'MARKETPLACE_SHIP', clone):
+            ship.sync_computer()
+            ship.sync_computer('box')
+        self.assertEqual(fake.calls[0][0][1], str(clone))
+        self.assertEqual(fake.stdins[1], '# the clone')
 
     def test_host_passes_on_a_failed_sync(self):
         _, code, out = self.sync_host(done('ERR: x: gmail [user]\n', returncode=1))
