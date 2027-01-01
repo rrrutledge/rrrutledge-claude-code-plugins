@@ -982,6 +982,10 @@ class ProviderBase:
     # never even fetched for the count).
     count_in_backlog = True
 
+    # The `kind` of every item, for a source that only ever lists work for Russell: the poller files each one
+    # needs-you with this kind and makes no triage or screen call. None sends items to triage.
+    always_needs_you = None
+
     # The `account:` line of the provider's block in drainer-local/config.md, set by load_providers.
     account = None
 

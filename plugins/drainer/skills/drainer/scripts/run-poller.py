@@ -580,33 +580,14 @@ def main():
         return
 
     # --- deterministic pre-triage rules ---
-    # (1) every active Trello card is always needs-you - see comments below for why
+    # (1) every item of an always_needs_you source is needs-you, with no AI call
     # (2) junk-bucket items from outlook-graph-junk silently record as seen (already correctly filed)
     pre_triaged = []
     correctly_junked = []
     ai_triage = []
     for it in all_new:
-        if it["_source"] == "trello":
-            # The adapter only enumerates cards in play - Start now-or-earlier, or no Start at all.
-            # A started card's moment has arrived ("the Start date IS the queue"); a Start-less card is on
-            # the board precisely because it needs a look - at minimum to give it a Start - so it must not
-            # be sidelined to the digest. Either way the answer is needs-you, so skip the AI call: it's a
-            # tautology the model sometimes gets wrong (it mis-filed Start-less cards to fyi).
-            it["_bucket"], it["_kind"] = "needs-you", "work"
-            it["_complexity"] = "simple"
-            pre_triaged.append(it)
-        elif it["_source"] == "orphan-sessions":
-            # An orphaned session unconditionally needs resuming - no judgment to make, so
-            # this skips the AI call the same way trello's started cards do.
-            it["_bucket"], it["_kind"] = "needs-you", "resume"
-            it["_complexity"] = "simple"
-            pre_triaged.append(it)
-        elif it["_source"] == "physical-task":
-            # enumerate() only returns a task that's both due and has a real free gap in front of it
-            # right now - by construction that's always "go do this," so there's nothing for the AI
-            # triage call to judge (same tautology as trello/orphan-sessions above).
-            it["_bucket"], it["_kind"] = "needs-you", "work"
-            it["_complexity"] = "simple"
+        if kind := prov[it["_source"]].always_needs_you:
+            it["_bucket"], it["_kind"], it["_complexity"] = "needs-you", kind, "simple"
             pre_triaged.append(it)
         elif judging.reuse_pending_verdicts(cfg["runtime_dir"], it, drop_changed=not args.dry_run):
             pre_triaged.append(it)  # judged in an earlier cycle and still waiting for a worker
@@ -642,7 +623,7 @@ def main():
         print(f"  {len(unjudged)} item(s) held this cycle (triage unavailable: {len(triage_unavailable_ids)}, "
               f"unscreened: {n_screen_only}); will retry next cycle.")
     if pre_triaged:
-        print(f"  {len(pre_triaged)} item(s) judged without an AI call (Trello, orphan sessions, physical tasks "
+        print(f"  {len(pre_triaged)} item(s) judged without an AI call (an always-needs-you source "
               "by rule; anything already on the pending list by its stored verdicts)")
 
     # Split off the Junk-folder items AFTER triage and screening: they never dispatch. Genuine junk (and

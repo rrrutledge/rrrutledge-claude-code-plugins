@@ -44,6 +44,7 @@ from provider_base import ProviderBase, ProviderError, run_node, slug, find_skil
 
 class Provider(ProviderBase):
     name = "physical-task"
+    always_needs_you = "work"  # enumerate lists only a task that is due with a free gap in front of it right now
 
     def __init__(self):
         self.calendarjs = self._find_calendar_js()

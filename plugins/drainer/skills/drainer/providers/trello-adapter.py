@@ -113,6 +113,9 @@ _FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)"
 
 class Provider(ProviderBase):
     name = "trello"
+    # enumerate lists only cards in play. A started card's moment has arrived ("the Start date IS the queue"), and
+    # a card with no Start needs a look, at minimum to give it one.
+    always_needs_you = "work"
     SNAPSHOT_TTL_S = 600
 
     def __init__(self):

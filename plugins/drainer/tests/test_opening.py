@@ -349,6 +349,8 @@ cfg["providers"] = ["trello"]
 
 
 class Cards(Provider):
+    always_needs_you = "work"
+
     def enumerate(self, limit):
         return [{k: v for k, v in item(i, source="trello").items() if not k.startswith("_")} for i in ("yes", "no")]
 

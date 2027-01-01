@@ -67,6 +67,7 @@ def _find_orphans_script():
 
 class Provider(ProviderBase):
     name = "orphan-sessions"
+    always_needs_you = "resume"  # an orphaned session unconditionally needs resuming
 
     def enumerate(self, limit):
         script = _find_orphans_script()
