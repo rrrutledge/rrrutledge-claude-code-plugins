@@ -174,7 +174,8 @@ The poller's own computer starts an update every `computers.UPDATE_EVERY`.
 Each status request tells the other computer when that last happened and when the plugins here last changed (`computers.update_mark`), and that computer starts its own update when either one is new to it.
 So a timed update starts on every computer within the same dispatch pass, and a change made here any other way, such as by a ship, reaches the others on the next pass.
 A computer that was asleep updates on the first request it answers.
-A ship from a computer that has `~/claude-config` updates every computer itself (`sync_every_computer` in `ship.py`); a ship from another computer without it reaches the poller's own computer at the next timed update.
+A ship from a computer that has `~/claude-config` updates every computer itself (`sync_every_computer` in `ship.py`).
+Without that folder, a ship from another computer reaches the poller's own computer at the next timed update.
 
 A plugin or clone that failed to update is tried again the next time an update starts.
 Each start also reports the errors the update before it left, and this computer's drainer logs them for every computer.
