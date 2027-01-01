@@ -4,14 +4,14 @@ for that computer: the fake ssh runs the real answer.py in it, so no test opens
 a connection."""
 import json
 import os
-import re
+import runpy
 import subprocess
 import sys
 
 import pytest
 
 import hook
-from safe_compounds import ssh_hosts, unknown_flags
+from safe_compounds import enforce, ssh_hosts, unknown_flags
 
 PLUGIN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSWER = os.path.join(PLUGIN, 'answer.py')
@@ -245,8 +245,12 @@ def test_a_file_an_scp_may_rewrite_is_no_known_feed():
     assert not ssh_hosts._ssh_alone
 
 
+SHIP = os.path.join(PLUGIN, '..', 'ship-plugin', 'skills', 'ship-plugin', 'scripts', 'ship.py')
+
+
 def test_python_is_found_there_as_the_ship_script_finds_it():
-    ship = os.path.join(PLUGIN, '..', 'ship-plugin', 'skills', 'ship-plugin', 'scripts', 'ship.py')
-    with open(ship, encoding='utf-8') as f:
-        parts = re.search(r"^REMOTE_PYTHON = \((.*?)\)\nMERGE", f.read(), re.M | re.S)[1]
-    assert ''.join(re.findall(r"'(.*)'", parts)) == ssh_hosts._PYTHON_THERE + ' -'
+    assert runpy.run_path(SHIP)['REMOTE_PYTHON'] == ssh_hosts._PYTHON_THERE + ' -'
+
+
+def test_the_marketplaces_sent_to_the_ship_script_are_the_ones_it_updates():
+    assert tuple(runpy.run_path(SHIP)['MARKETPLACES']) == enforce._OWN_MARKETPLACES

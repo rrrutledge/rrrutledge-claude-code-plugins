@@ -670,7 +670,8 @@ def apply_proposals(proposals, files):
             _add_cases(cases, p)
             summary.append(describe(p))
     files[RULES_PATH] = json.dumps(tool_rules, indent=2, sort_keys=True) + "\n"
-    files[CASES_PATH] = json.dumps(cases, indent=1) + "\n"
+    # Sorted, so the cases of two programs rarely meet in a merge.
+    files[CASES_PATH] = json.dumps(sorted(cases, key=lambda c: c["id"]), indent=1) + "\n"
     return files, summary, notes
 
 

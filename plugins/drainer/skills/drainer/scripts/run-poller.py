@@ -327,7 +327,7 @@ def answer_request(args, repo):
     if args.status:
         for iid in request.get("taken") or []:
             sessions.seen_state("queue-clear", runtime_dir, iid)
-        errors = computers.update_plugins(runtime_dir)
+        errors = computers.update_plugins(runtime_dir, request.get("update"))
         computers.answer({"status": own_status(runtime_dir), "update_errors": errors})
     elif args.stop:
         agent = provider_base.live_agent(request["session"], sessions.all_agents(runtime_dir))

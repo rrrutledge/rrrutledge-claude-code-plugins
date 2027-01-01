@@ -18,6 +18,7 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
 
 1. Commit the work, then list what the gate would deny: `python <gate> pending`.
    The `code:` lines are this review's files; `prose:` lines go to `writing-review`.
+   When `design-review` has settled no note that covers this branch, run it now, however small the diff, and bring the code to the design it settles before step 2.
 2. **Correctness pass.**
    Invoke the `code-review` skill at `medium` effort with the PR's head branch as the target.
    Write its findings to a `.tmp/` file and log them with `<review_miss> log --kind correctness --file <file>`.
