@@ -1,4 +1,4 @@
-"""Keep each branch's review record, and turn a miss a reviewer found into a learning-session brief.
+"""Keep each branch's review record, and start the learning session for a miss a reviewer found.
 
     python review_miss.py log --kind <kind> (--agent <subagent id> | --file <file>)
     python review_miss.py record --pr <url> --feedback-file <file>
@@ -24,9 +24,10 @@ against it. `--since` limits both to reviews from that date on.
 The script reads GitHub through `gh` and GitLab through `glab`; "PR" covers a GitLab merge request.
 
 `record` reads the PR, joins it with that branch's record and the reviewer's feedback, writes a
-handoff brief into the plugins repo clone's `.tmp/`, one per call, and prints the spawn command
-for the learning session that follows `learn-from-miss.md`, rooted in that clone. The session runs
-alongside the one that recorded the miss, which still has its own work to finish. The brief
+handoff brief into the plugins repo clone's `.tmp/`, one per call, and starts the learning session
+that follows `learn-from-miss.md`, rooted in that clone. The session runs
+alongside the one that recorded the miss, which still has its own work to finish. send-confidence's
+`code_confidence.py` calls it too (its docstring says when). The brief
 carries the PR link, size, and body, the reviewer's words, the logged design notes and reviews in order, and the
 transcript folder of each session that logged one; a log line that isn't a whole entry is skipped.
 """
@@ -40,11 +41,12 @@ import re
 import subprocess
 import sys
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 CLONE = os.path.join(HOME, "Dev", "rrrutledge", "rrrutledge-claude-code-plugins")
 LOG_DIR = os.path.join(HOME, ".claude", "review-log")
 BRIEF_DIR = os.path.join(CLONE, ".tmp")
+# The clone's copy, since a session stops on a permission prompt to read the installed plugin's.
+PROCEDURE = os.path.join(CLONE, "plugins", "git-workflow", "skills", "pr-code-review", "learn-from-miss.md")
 REVIEWS = ("design-review", "correctness", "lean")
 KINDS = ("design-note",) + REVIEWS
 
@@ -168,7 +170,7 @@ def build_brief(pr, feedback, entries):
     lines = [
         f"# Review miss: {pr['slug']} PR {pr['number']}",
         "",
-        f"Read `{os.path.join(SKILL_DIR, 'learn-from-miss.md')}` and follow it, using this brief.",
+        f"Read `{PROCEDURE}` and follow it, using this brief.",
         "",
         "## The reviewer's feedback",
         "",
@@ -199,8 +201,14 @@ def brief_name(slug, number):
     return re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{number}-")
 
 
+def sessions(url):
+    """The receipt `ensure-session.py` left for each learning session started on the PR from this computer."""
+    _, slug, _, number = parse_url(url).groups()
+    return glob.glob(os.path.join(glob.escape(BRIEF_DIR), brief_name(slug, number) + "*.md.session"))
+
+
 def record(url, feedback):
-    """Write the brief. Returns a line naming it and a line with the command that starts the learning session on it."""
+    """Write the brief and start the learning session on it. Returns what the launch printed."""
     pr = read_pr(url)
     slug = pr["slug"]
     entries = [e for e in read_log(log_path(slug, pr["branch"])) if e["kind"] in KINDS]
@@ -210,8 +218,12 @@ def record(url, feedback):
     with open(brief, "w", encoding="utf-8") as fh:
         fh.write(build_brief(pr, feedback, entries))
     spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "ensure-session.py")
-    return (f'brief: {brief}\nspawn: python "{spawn}" --title "Review miss: {slug.split("/")[-1]} PR {pr["number"]}" '
-            f'--cwd "{CLONE}" --brief "{brief}" --model opus --keep-open')
+    try:
+        return run([sys.executable, spawn, "--title", f"Review miss: PR {pr['number']} in {slug.split('/')[-1]}",
+                    "--cwd", CLONE, "--brief", brief, "--model", "sonnet", "--keep-open"])
+    except subprocess.CalledProcessError as e:
+        os.remove(brief)
+        raise SystemExit(f"review_miss: the learning session did not start: {(e.stdout or e.stderr or '').strip()}")
 
 
 def cmd_record(args):

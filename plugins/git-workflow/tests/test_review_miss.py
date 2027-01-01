@@ -35,8 +35,17 @@ def fake_run(branch):
             return "mirror\tgit@gitlab.com:me/repo.git (fetch)\norigin\tgit@github.com:owner/gitlab-tool.git (fetch)"
         if cmd[0] == "git":
             return branch
+        if "ensure-session.py" in cmd[1]:
+            return launch(cmd)
         return json.dumps(PR)
     return run
+
+
+def launch(cmd):
+    """Stands in for ensure-session.py: leaves the receipt beside the brief and prints the title."""
+    with open(cmd[cmd.index("--brief") + 1] + ".session", "w", encoding="utf-8") as fh:
+        fh.write("s-1")
+    return f"Launched: {cmd[cmd.index('--title') + 1]} on {cmd[cmd.index('--model') + 1]}"
 
 
 def fake_gitlab_run(cmd):
@@ -46,6 +55,8 @@ def fake_gitlab_run(cmd):
         return "feature/x"
     if cmd[:3] == ["glab", "repo", "view"]:
         return json.dumps({"path_with_namespace": "group/sub/repo", "default_branch": "main"})
+    if "ensure-session.py" in cmd[1]:
+        return launch(cmd)
     assert cmd == ["glab", "mr", "view", "9", "-R", "https://gitlab.com/group/sub/repo", "-F", "json"]
     return json.dumps(MR)
 
@@ -183,7 +194,27 @@ def test_gitlab_log_then_record_share_one_record(rm, tmp_path, monkeypatch, caps
     assert "### lean" in brief
     assert f"({MR_URL}/diffs)" in brief
     assert "3 files changed" in brief
-    assert '--title "Review miss: repo PR 9"' in capsys.readouterr().out
+    assert "Launched: Review miss: PR 9 in repo on " in capsys.readouterr().out
+    assert len(rm.sessions(MR_URL)) == 1
+
+
+def test_sessions_are_the_prs_own(rm):
+    assert rm.sessions(URL) == []
+    rm.record(URL, "x")
+    assert len(rm.sessions(URL)) == 1
+    assert rm.sessions(URL + "0") == rm.sessions("https://github.com/owner/repo/pull/8") == []
+
+
+def test_a_session_that_does_not_start_leaves_no_brief(rm, tmp_path, monkeypatch):
+    def run(cmd):
+        if "ensure-session.py" in cmd[1]:
+            raise rm.subprocess.CalledProcessError(1, cmd, output="nothing was launched")
+        return json.dumps(PR)
+
+    monkeypatch.setattr(rm, "run", run)
+    with pytest.raises(SystemExit, match="nothing was launched"):
+        rm.record(URL, "x")
+    assert not list((tmp_path / "review-miss").iterdir())
 
 
 def test_feedback_cannot_close_its_fence(rm):

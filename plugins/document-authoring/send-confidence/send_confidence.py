@@ -1000,14 +1000,14 @@ def scoring_body(text, body_format):
 
 def _spawn_detached(args):
     """Start `args` through session-mgr's `spawn_background`, so it outlives the hook that
-    launched it and opens no window."""
+    launched it, opens no window, and holds no session's worktree open as its working directory."""
     path = _client_script("session-mgr", "background_process.py", skill="resume-sessions")
     if not path:
         raise RuntimeError("session-mgr's background_process.py not found")
     spec = importlib.util.spec_from_file_location("background_process", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.spawn_background(args)
+    return module.spawn_background(args, cwd=os.path.expanduser("~"))
 
 
 def _claim_job(path, job):
