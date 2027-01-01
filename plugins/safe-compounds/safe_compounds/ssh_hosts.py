@@ -75,6 +75,7 @@ from .log import log_debug
 from .paths import PER_USER_PYTHON_FOLDER, is_full_local_path, local_script_path
 from .session_mgr import PLUGIN_DIR
 from .shell import bash_words, split_options, split_segments, strip_redirections
+from .wrappers import without_wrappers
 
 _NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 # `[user@]host`
@@ -104,13 +105,6 @@ def _runs(program, words):
     return _program(_unwrapped(words)[0]) == program
 
 
-def _untimed(words):
-    """The words a `time` ahead of a pipeline times; any other words as given."""
-    if not words or words[0] != 'time':
-        return words
-    return words[2:] if words[1:2] == ['-p'] else words[1:]
-
-
 def command_parts(command):
     """The text of each pipeline of `command` in order, comments and blank
     parts left out."""
@@ -130,7 +124,7 @@ def _pipelines(command):
     bash_words can't read is None or empty."""
     for part in command_parts(command):
         stages = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(part)]
-        yield [_untimed(stages[0]), *stages[1:]] if stages else stages
+        yield [without_wrappers(stages[0], ('time',)), *stages[1:]] if stages else stages
 
 
 def is_destination(word):
@@ -168,7 +162,7 @@ def _may_connect(words):
 def note_feeds(command):
     """Note what feeds the ssh calls in `command`, read as it was written, since
     the hook's rewrite opens groups. A `time` ahead of a pipeline is looked
-    past (_untimed).
+    past (_pipelines).
 
     Feeds are named, and an ssh call can count as alone, only when every part of
     the command is a `sleep`, an ssh or scp call, or a read
