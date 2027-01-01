@@ -2965,6 +2965,19 @@ CASES = [
      "command": "python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_slow.py --ignore-glob '*_e2e.py'"
                 " --deselect tests/test_a.py::test_b",
      "files": {"tests/test_a.py": "def test_b():\n    pass\n", "tests/test_slow.py": ""}, "expect": "ALLOW"},
+    {"id": "pytest_ignore_glob_unquoted", "tool": "Bash",
+     "command": "python -m pytest tests -q --ignore-glob=*test_[a-r]*.py",
+     "files": {"tests/test_a.py": ""}, "expect": "ALLOW"},
+    {"id": "pytest_drop_options_unquoted_beside_basetemp", "tool": "Bash",
+     "command": "pytest tests --basetemp=.tmp/base --ignore=tests/test_s*.py --ignore-glob=*_[!a].py"
+                " --deselect=tests/test_a.py::test_b[x=1]",
+     "files": {"tests/test_a.py": ""}, "expect": "ALLOW"},
+    {"id": "pytest_ignore_glob_separate_wildcard_prompts", "tool": "Bash",
+     "command": "python -m pytest tests --ignore-glob *e2e*",
+     "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
+    {"id": "pytest_unquoted_wildcard_other_option_prompts", "tool": "Bash",
+     "command": "python -m pytest tests --rootdir=*",
+     "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
     {"id": "pytest_select_file_options", "tool": "Bash",
      "command": "python -m pytest tests -q --deselect-from-file /dev/null --select-from-file=tests/names.txt"
                 " --select-fail-on-missing",
