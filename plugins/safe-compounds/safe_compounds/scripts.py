@@ -33,9 +33,9 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
-    is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, on_another_computer, overlaps_sensitive_read_path,
-    read_script_file, stray_root_entry, MODULE_PATH_VARIABLES,
+    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, final_places, from_folder, is_in_temp_location, is_in_trusted_location,
+    is_in_trusted_script_dir, is_null_device, is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path,
+    on_another_computer, overlaps_sensitive_read_path, read_script_file, stray_root_entry, MODULE_PATH_VARIABLES,
 )
 from .shell import (
     ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, brace_words, raw_words, exports_are_harmless, has_unquoted_windows_drive_path,
@@ -341,9 +341,8 @@ def python_inline_flag(args):
 # and pytest-select's, judged from its plugin.py.
 # These pick, order, or set up tests, stop early, shape output, list what
 # exists, run local worker processes, or clear pytest's own cache. An option in
-# none of the tables below, an attached `-r<chars>` or `-n<count>` word aside,
-# prompts:
-#   --basetemp deletes the folder it names.
+# none of the tables below, `--basetemp` (_is_pytest_basetemp) and an attached
+# `-r<chars>` or `-n<count>` word aside, prompts:
 #   --pastebin uploads the results.
 #   --tx, --px, --rsyncdir, and --rsyncignore send code elsewhere.
 #   --noconftest drops the fixtures a suite uses to keep its tests isolated.
@@ -550,6 +549,21 @@ def _pytest_written_path(value, folder):
     return path if local_script_path(path) is not None else None
 
 
+def _is_pytest_basetemp(value, folder):
+    """True when `--basetemp=value` names a folder pytest may delete and
+    recreate: one in a temp folder (paths.is_in_temp_location), other than a
+    `.tmp` folder itself, that `rm -r` may delete (program_forms._rm_ok). A
+    `..` doesn't pass, since pytest drops it as text, which across a link names
+    a different folder than the one checked."""
+    from . import program_forms
+    path = _pytest_written_path(value, folder)
+    if path is None or '..' in re.split(r'[\\/]+', value):
+        return False
+    return (is_in_temp_location(path)
+            and all(os.path.basename(place).lower() != '.tmp' for place in final_places(path))
+            and program_forms._rm_ok(['-r', '--', path]))
+
+
 def _pytest_value_passes(name, value, folder):
     """True when pytest option `name` is safe with `value`, in a run in `folder`."""
     if name in _PYTEST_SELECT_FILES and is_null_device(value):
@@ -565,6 +579,8 @@ def _pytest_value_passes(name, value, folder):
             return True
         path = _pytest_written_path(value, folder)
         return path is not None and commands._dest_allowed(path)
+    if name == '--basetemp':
+        return _is_pytest_basetemp(value, folder)
     if name not in _PYTEST_VALUED:
         return False
     check = _PYTEST_VALUED[name]

@@ -1,6 +1,7 @@
 """Which `.tmp` folders may be deleted whole: the session's own worktrees'."""
 import pytest
 
+from _runner import make_folder_link
 from safe_compounds import engine, prompts, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
@@ -59,6 +60,19 @@ def test_main_checkout_tmp_prompts_from_the_main_checkout(trees):
 def test_tmp_below_a_linked_worktree_top_prompts(trees):
     (trees['own'] / 'sub' / '.tmp').mkdir(parents=True)
     assert _rm_approved('rm -rf sub/.tmp') is False
+
+
+@pytest.mark.parametrize('command', ['pytest -q --basetemp=.tmp', 'pytest -q --basetemp .tmp/.',
+                                     'env -C .tmp pytest -q --basetemp=.', 'pytest -q --basetemp="{own}/.tmp"'])
+def test_pytest_basetemp_own_worktree_tmp_prompts(trees, command):
+    assert _rm_approved(command.format(own=trees['own'].as_posix())) is False
+
+
+def test_pytest_basetemp_through_a_link_out_of_temp_prompts(trees):
+    (trees['own'] / 'src').mkdir()
+    make_folder_link(trees['own'] / 'src', trees['own'] / '.tmp' / 'link')
+    assert _rm_approved('pytest -q --basetemp=.tmp/link') is False
+    assert _rm_approved('pytest -q --basetemp=.tmp/pt') is True
 
 
 @pytest.fixture
