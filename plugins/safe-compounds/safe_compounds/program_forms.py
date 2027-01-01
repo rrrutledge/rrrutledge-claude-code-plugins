@@ -18,13 +18,13 @@ import re
 import shlex
 import tempfile
 
-from . import procs, ssh_hosts
+from . import procs, session_mgr, ssh_hosts
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import LOOPBACK_HOSTS, _dest_allowed, check_cwd_file_command, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, on_another_computer, one_place,
+    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, is_same_folder, on_another_computer, one_place,
     path_under, session_wrote_these_bytes, system_temp_roots,
 )
 from .process_prompt import _claude_dir
@@ -184,6 +184,24 @@ def _is_git_lock(path):
         '.git' in re.split(r'[\\/]+', place.lower())[:-1] for place in places)
 
 
+def _is_resume_lock(path):
+    """True if `path` names a `.json.lock` file that ends up directly in
+    session-mgr's resume-requests folder (resume_requests.FOLDER): the empty
+    file a sender locks while it sends a request, made again by the next one.
+    On Windows `rm` fails while a sender holds it. The request itself, the
+    `.json` beside it, is not one: deleting that withdraws it for good. False
+    when no session-mgr is there to name the folder."""
+    if not path.endswith('.json.lock'):
+        return False
+    requests = session_mgr.load_module('resume_requests')
+    if requests is None:
+        return False
+    folders = final_places(requests.FOLDER)
+    places = final_places(path, keep_last=True)
+    return bool(places) and all(
+        any(is_same_folder(os.path.dirname(place), folder) for folder in folders) for place in places)
+
+
 def _rm_ok(args):
     """Delete only inside _deletable, or inside a folder whose deletes can be
     undone (paths.is_in_recoverable_delete_dir). The plain flags are -f, -v,
@@ -202,6 +220,8 @@ def _rm_ok(args):
     says.
     Anything inside a `.git` folder prompts too, except a Git lock file
     (_is_git_lock) named without a wildcard and with only those flags.
+    A resume request's lock file (_is_resume_lock), named the same way, also
+    passes, whether or not its folder is one `rm` may otherwise delete from.
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
@@ -243,6 +263,7 @@ def _rm_ok(args):
             target = (plain.group(1) or '') + 'plain-file'
         git_lock = named_one and _is_git_lock(target)
         if not (git_lock
+                or (named_one and _is_resume_lock(target))
                 or _deletable(target, leads)
                 or (is_in_recoverable_delete_dir(target)
                     and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
