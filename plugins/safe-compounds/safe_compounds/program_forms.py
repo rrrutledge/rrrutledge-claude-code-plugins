@@ -18,7 +18,7 @@ import re
 import shlex
 import tempfile
 
-from . import procs, ssh_hosts
+from . import procs, ssh_hosts, tasks
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import LOOPBACK_HOSTS, _dest_allowed, check_cwd_file_command, is_runner_package_safe
@@ -32,7 +32,7 @@ from .rules import names_protocol, value_paths_ok
 from .scripts import has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
-from .wrappers import without_timeout
+from .wrappers import LEAD_WRAPPERS, without_wrappers
 
 
 def _writable(path):
@@ -162,14 +162,15 @@ def _is_own_worktree_tmp(target, leads):
 def _only_reads_and_rms():
     """True when every segment of the command only reads
     (approve._writes_no_file) or is a plain rm, so each file an rm names holds
-    what the hook read until that rm deletes it. A `timeout` around a segment
-    is read past (wrappers.without_timeout). Git counts as writing, since
-    a repo hook can rewrite any file. Position doesn't count:
+    what the hook read until that rm deletes it. A wrapper in
+    wrappers.LEAD_WRAPPERS around a segment is read past. Git counts as
+    writing, since a repo hook can rewrite any file. Position doesn't count:
     segments aren't listed in the order they run (a `<(...)` body comes last),
     and a pipeline runs its sides at once."""
     from .approve import _writes_no_file  # late: approve imports this module
     return all(words and words[0] != 'git' and (words[0] == 'rm' or _writes_no_file(words))
-               for words in (without_timeout(literal_words(strip_redirections(s) or '')) for s in _segments))
+               for words in (without_wrappers(literal_words(strip_redirections(s) or ''), LEAD_WRAPPERS)
+                             for s in _segments))
 
 
 def _is_git_lock(path):
@@ -856,8 +857,8 @@ def note_lead_segment(segments):
 
 
 def _segment_words(segment):
-    """The call's words, without its redirections or a `timeout` around it."""
-    return without_timeout(bash_words((strip_redirections(segment) or '').strip()) or [])
+    """The call's words, without its redirections or a wrapper in wrappers.LEAD_WRAPPERS."""
+    return without_wrappers(bash_words((strip_redirections(segment) or '').strip()) or [], LEAD_WRAPPERS)
 
 
 def _is_file_check(segment):
@@ -880,9 +881,10 @@ def _leads_command(program, args, once, after_sleeps=False):
     never read. Case is ignored, as it is for the program name, and a segment
     whose words can't be read is searched as written.
 
-    Only segments that print nothing and change nothing may come first: file
+    Only segments that change nothing and print nothing, a `time` report on
+    stderr aside, may come first: file
     checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
-    times. A `timeout` around the call is read past (wrappers.without_timeout).
+    times. A wrapper in wrappers.LEAD_WRAPPERS around the call is read past.
     On another computer the hook reads none of the files, so no call leads."""
     if on_another_computer() or not _segments:
         return False
@@ -1312,7 +1314,8 @@ def _reg_ok(args):
 
 # ------------------------------------------------------------- schtasks ------
 def _schtasks_ok(args):
-    """Approve `schtasks /query` and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
+    """Approve `schtasks /query`, a `/run` that tasks.is_task_run_safe passes,
+    and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
     one is kept nowhere. Such a `/change` runs without a prompt when Russell asks
     for it (the `schtasks /change /tr` entry in `transcript_approvable.json`).
 
@@ -1320,6 +1323,8 @@ def _schtasks_ok(args):
     is repeated here for the other spellings (`schtasks.exe`)."""
     verb = next((arg for arg in args if not arg.startswith('-')), '').lower()
     if verb in ('/query', '//query'):
+        return True
+    if tasks.is_task_run_safe(args):
         return True
     return verb in ('/change', '//change') and not any(
         arg.startswith(('/', '-')) and arg.lstrip('/-').lower() == 'tr' for arg in args)
