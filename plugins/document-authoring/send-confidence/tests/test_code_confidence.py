@@ -14,6 +14,7 @@ PACKAGE_DIR = os.path.dirname(HERE)
 sys.path.insert(0, PACKAGE_DIR)
 import code_confidence as cc  # noqa: E402
 import send_confidence as sc  # noqa: E402
+import send_confidence_model as scm  # noqa: E402
 
 URL = "https://github.com/Owner/Repo/pull/12"
 
@@ -485,8 +486,31 @@ def test_an_accepted_rule_is_scored_on_its_record_when_it_opens(monkeypatch, rec
     assert (model["record"], model["support"], model["auto_send"]) == ("accepted rule", 50, True)
 
 
-def test_any_other_pr_has_no_score(monkeypatch, record):
+def test_any_other_pr_has_no_score_until_a_pull_request_model_ships(monkeypatch, record):
     assert _score_rule(monkeypatch, paths=[f"{AREA}/x.py", "docs/x.md"])["model"] is None
+
+
+def _ship_pr_model(text):
+    with open(sc.model_path("code"), "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+SURE_MODEL = {"version": 7, "binary_terms": [["accepted"]], "value_terms": [], "values": {}, "intercept": [6.0],
+              "beta": [[0.0]], "clear_binary": [0], "support_rows": [[0]] * 25}
+
+
+def test_any_other_pr_is_scored_by_the_pull_request_model_and_still_waits(monkeypatch, record):
+    _ship_pr_model(json.dumps(SURE_MODEL))
+    scored = _score_rule(monkeypatch, paths=[f"{AREA}/x.py", "docs/x.md"])
+    model = scored["model"]
+    assert (model["version"], model["record"], model["support"], model["auto_send"]) == (7, None, 25, True)
+    assert sc.why_not(scored) == "it matches no record in send_confidence_model.RECORDS"
+
+
+def test_an_accepted_rule_never_reads_the_pull_request_model(monkeypatch, record):
+    _ship_pr_model("not json")
+    scored = _score_rule(monkeypatch)
+    assert scored["model"]["record"] == "accepted rule" and sc.why_not(scored) is None
 
 
 def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, **view):
@@ -591,7 +615,7 @@ def test_an_undo_is_a_miss_whether_or_not_a_revert_opens(monkeypatch, capsys, st
     monkeypatch.setattr(cc, "_gh", gh)
     assert cc.cmd_undo(["--url", url]) == code
     assert said in capsys.readouterr().out
-    assert cc.scm.target(cc.scored_prs()[url]["outcome"]) == 0
+    assert scm.target(cc.scored_prs()[url]["outcome"]) == 0
 
 
 def test_a_scorer_is_running_done_or_failed(monkeypatch):

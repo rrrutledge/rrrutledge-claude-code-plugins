@@ -21,8 +21,8 @@ coverage is the writing reviewer's one rating, carried on the receipt;
 turn count, familiarity, word count, an unfilled placeholder, voice, channel, and the three attributes of
 the exchange around the draft (`exchange.py`) come from plain code and are exact.
 
-The scored event's `model` block is the draft's score under the live coefficient file the weekly
-refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
+The scored event's `model` block is the draft's score under the messages' live coefficient file, which the
+weekly refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
 for a draft with a slot left to fill, and until a first model ships. An artifact judged by its own
 record (`send_confidence_model.RECORDS`) is scored from every artifact's log instead, as they stand at
 that moment.
@@ -732,17 +732,21 @@ def _superseded_event(draft_id, ts):
     }
 
 
-def model_path():
-    """The live coefficient file the weekly refit (refit.py) writes."""
-    return os.path.join(data_dir(), "model", "model.json")
+def model_path(message_type=None):
+    """The live coefficient file the weekly refit (refit.py) writes: the pull requests' for message type CODE,
+    else the messages'."""
+    return os.path.join(data_dir(), "model", "pr-model.json" if message_type == CODE else "model.json")
 
 
-def model_score(attributes, seed):
-    """The draft's score under the live coefficient file, or for one judged by its own record, under
+def model_score(attributes, seed, message_type=None):
+    """The draft's score under its message type's live coefficient file, or for one judged by its own record, under
     that record as every artifact's log has it now - see send_confidence_model.score - or
-    None when no model has shipped yet. A failure comes back as {"error": ...}, never raised."""
+    None when no model has shipped yet. A record's verdict needs no pull request model, so it reads the messages'
+    file whatever the type. A failure comes back as {"error": ...}, never raised."""
+    import send_confidence_model as scm
+    path = model_path(None if scm.record_name(attributes) else message_type)
     try:
-        with open(model_path(), "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8") as fh:
             model = json.load(fh)
     except FileNotFoundError:
         return None
@@ -751,7 +755,6 @@ def model_score(attributes, seed):
     if not isinstance(model, dict):
         return {"error": "model file is not a JSON object"}
     try:
-        import send_confidence_model as scm
         if scm.record_name(attributes):
             model["records"] = scm.records(scm.record_rows(fold_drafts(load_events(EVERY_LOG))))
         return scm.score(attributes, model, seed=seed)

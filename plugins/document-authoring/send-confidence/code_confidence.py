@@ -20,8 +20,9 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
   how many earlier PRs in the same repo touched one of those areas and merged with no change asked;
 - for a PR that followed a safe-compounds recommendation, how Russell answered it and whether the PR
   still makes the rule he accepted (`rule_choice.py`).
-Its `model` block is the PR's score on its record, null for a PR that matches no row of
-`send_confidence_model.RECORDS`, since no fitted model covers code.
+Its `model` block is the PR's score on its record, or for a PR that matches no row of
+`send_confidence_model.RECORDS`, under the pull requests' own fitted model (`refit.py`), null until one has
+shipped. Only a PR on a record can merge without Russell.
 
 `auto-merge` ships a PR whose record passes: it runs `send_confidence.release` with `PullRequest` below, which
 holds the PR when anything about it changed since the scored row, and otherwise runs `ship.py` on it.
@@ -69,7 +70,6 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import rule_choice  # noqa: E402
 import send_confidence as sc  # noqa: E402
-import send_confidence_model as scm  # noqa: E402
 
 ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
 CODE = sc.CODE
@@ -297,7 +297,7 @@ def score_and_log(meta, pr, diff, ctx, errors=()):
         "turns_before_draft": ctx.get("turns_before_draft"),
         "aspects_sha": aspects_sha, "judge_model": sc.JUDGE_MODEL,
         "attributes": attributes, "errors": errors,
-        "model": sc.model_score(attributes, seed=sha256) if scm.record_name(attributes) else None,
+        "model": sc.model_score(attributes, seed=sha256, message_type=CODE),
     }, log_path())
     return draft_id
 
