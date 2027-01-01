@@ -38,6 +38,7 @@ from .paths import (
     is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, on_another_computer, overlaps_sensitive_read_path,
     read_script_file, stray_root_entry, MODULE_PATH_VARIABLES, is_module_folder,
 )
+from .paths import final_places
 from .shell import (
     ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, brace_words, raw_words, exports_are_harmless, has_unquoted_windows_drive_path,
     split_options, unmark_wildcards, variables_may_change,
@@ -468,9 +469,8 @@ def _prove_stays_in_repo(args, folder=None):
 # and pytest-select's, judged from its plugin.py.
 # These pick, order, or set up tests, stop early, shape output, list what
 # exists, run local worker processes, or clear pytest's own cache. An option in
-# none of the tables below, an attached `-r<chars>` or `-n<count>` word aside,
-# prompts:
-#   --basetemp deletes the folder it names.
+# none of the tables below, `--basetemp` (_is_pytest_basetemp) and an attached
+# `-r<chars>` or `-n<count>` word aside, prompts:
 #   --pastebin uploads the results.
 #   --tx, --px, --rsyncdir, and --rsyncignore send code elsewhere.
 #   --noconftest drops the fixtures a suite uses to keep its tests isolated.
@@ -677,6 +677,23 @@ def _pytest_written_path(value, folder):
     return path if local_script_path(path) is not None else None
 
 
+def _is_pytest_basetemp(value, folder):
+    """True when `rm -r` may delete the folder `--basetemp=value` names
+    (program_forms._rm_ok), which pytest deletes and recreates. The folder is
+    read as pytest reads it, with each `..` dropped from the text along with the
+    name before it. On Windows pytest follows a link there and deletes what it
+    points at, so where the folder lands must pass too. A value holding a
+    wildcard or `{}` doesn't pass: bash, find, or xargs puts other text there."""
+    from . import program_forms
+    path = _pytest_written_path(value, folder)
+    if path is None or re.search(r'[*?\[{}]', value):
+        return False
+    named = os.path.normpath(local_script_path(path)).replace(os.sep, '/')
+    lands = final_places(named)
+    return bool(lands) and program_forms._rm_ok(
+        ['-r', '--', named, *(place.replace(os.sep, '/') for place in lands)], leads=program_forms.basetemp_delete_leads())
+
+
 def _pytest_value_passes(name, value, folder):
     """True when pytest option `name` is safe with `value`, in a run in `folder`."""
     if name in _PYTEST_SELECT_FILES and is_null_device(value):
@@ -692,6 +709,8 @@ def _pytest_value_passes(name, value, folder):
             return True
         path = _pytest_written_path(value, folder)
         return path is not None and commands._dest_allowed(path)
+    if name == '--basetemp':
+        return _is_pytest_basetemp(value, folder)
     if name not in _PYTEST_VALUED:
         return False
     check = _PYTEST_VALUED[name]

@@ -124,6 +124,7 @@ def test_env_chdir_running_a_trusted_script_is_approved(command, cwd):
     'env --chdir=.tmp python3 -B -m pytest suite/test_a.py::test_b -k name',
     'env --chdir .tmp py -m pytest suite --junitxml=report.xml',
     'env -C {cwd}/.tmp pytest --rootdir . -c pytest.ini',
+    'env -C .tmp pytest --basetemp=x',
 ])
 def test_env_chdir_running_pytest_in_a_trusted_location_is_approved(command, cwd):
     assert is_segment_trusted(command.format(cwd=cwd.as_posix()), TRUSTED) is True
@@ -140,7 +141,7 @@ def test_env_chdir_running_pytest_in_a_trusted_location_is_approved(command, cwd
     'env -C .tmp pytest --rootdir=/etc',
     'env -C .tmp pytest --junitxml=/etc/report.xml',
     'env -C .tmp pytest --junitxml ../../../../../../../../etc/report.xml',
-    'env -C .tmp pytest --basetemp=x',
+    'env -C .tmp pytest --basetemp=.',
     'env -C .tmp pytest -p someplugin',
     'env -C .tmp pytest ../.tmp/suite',
     'env -C .tmp pytest --junitxml=../notes.xml',
