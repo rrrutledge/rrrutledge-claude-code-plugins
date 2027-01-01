@@ -978,6 +978,24 @@
   "expect": "PROMPT"
  },
  {
+  "id": "rule_tsort_allow_1",
+  "tool": "Bash",
+  "command": "tsort in.txt",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tsort_allow_2",
+  "tool": "Bash",
+  "command": "tsort --version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tsort_allow_3",
+  "tool": "Bash",
+  "command": "tsort ../outside.txt",
+  "expect": "ALLOW"
+ },
+ {
   "id": "rule_typeperf_prompt_1",
   "tool": "Bash",
   "command": "typeperf Processor_Total -sc 5 -o out/report.csv",
