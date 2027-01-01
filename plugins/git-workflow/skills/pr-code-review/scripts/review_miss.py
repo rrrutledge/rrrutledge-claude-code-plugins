@@ -63,11 +63,16 @@ def current_repo():
     return repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
 
 
-def read_pr(url):
-    """The PR at `url`, in one shape for both forges."""
+def parse_url(url):
     m = re.match(r"(https://[^/]+/(.+?))/(-/merge_requests|pull)/(\d+)", url)
     if not m:
         raise SystemExit(f"review_miss: not a pull request or merge request URL: {url}")
+    return m
+
+
+def read_pr(url):
+    """The PR at `url`, in one shape for both forges."""
+    m = parse_url(url)
     repo_url, slug, kind, number = m.groups()
     if kind == "pull":
         pr = json.loads(run(["gh", "pr", "view", m.group(0), "--json",
@@ -190,22 +195,28 @@ def build_brief(pr, feedback, entries):
     return "\n".join(lines)
 
 
-def cmd_record(args):
-    pr = read_pr(args.pr)
+def brief_name(slug, number):
+    return re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{number}-")
+
+
+def record(url, feedback):
+    """Write the brief. Returns a line naming it and a line with the command that starts the learning session on it."""
+    pr = read_pr(url)
     slug = pr["slug"]
-    with open(args.feedback_file, encoding="utf-8") as fh:
-        feedback = fh.read()
     entries = [e for e in read_log(log_path(slug, pr["branch"])) if e["kind"] in KINDS]
     os.makedirs(BRIEF_DIR, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{pr['number']}-{stamp}")
-    brief = os.path.join(BRIEF_DIR, name + ".md")
+    brief = os.path.join(BRIEF_DIR, brief_name(slug, pr["number"]) + stamp + ".md")
     with open(brief, "w", encoding="utf-8") as fh:
         fh.write(build_brief(pr, feedback, entries))
     spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "ensure-session.py")
-    print(f"brief: {brief}")
-    print(f'spawn: python "{spawn}" --title "Review miss: {slug.split("/")[-1]} PR {pr["number"]}" '
-          f'--cwd "{CLONE}" --brief "{brief}" --model opus --keep-open')
+    return (f'brief: {brief}\nspawn: python "{spawn}" --title "Review miss: {slug.split("/")[-1]} PR {pr["number"]}" '
+            f'--cwd "{CLONE}" --brief "{brief}" --model opus --keep-open')
+
+
+def cmd_record(args):
+    with open(args.feedback_file, encoding="utf-8") as fh:
+        print(record(args.pr, fh.read()))
 
 
 def cmd_miss(args):
