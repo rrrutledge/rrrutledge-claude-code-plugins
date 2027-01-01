@@ -41,8 +41,6 @@ Trace each one through the code:
 
 - **What it was decided on.** For each value the decision reads, list what runs between that read and the act: a network, model, or subprocess call, a wait for a lock, a loop over other items.
   A value someone or something else can change in that time is read again right before the act, or checked by the act itself.
-- **What a harmless run reaches.** Follow every path that the docs, a flag, or a name calls read-only, a preview, or a dry run through each shared function to its end.
-  The one thing it may write is its own log.
 - **What the decision never sees.** For each query, list, filter, and parser that feeds the decision, name the kinds of record its source holds, its default scope included, and the kinds that are left out.
   A kind that would change the decision reaches it.
 - **What a key stands for.** For each id, key, or saved mark that means seen, done, or the same, follow the thing it names through being finished, changed, and due again.
@@ -55,6 +53,7 @@ Report a break when you can give the sequence of ordinary events that leads to t
 
 ## Output
 
+Run each check over the whole diff and report everything it finds, the one-line cuts included, however many findings another check has.
 For each finding: `file:line`, the check and the principle or rule by name, what to cut or replace and with what, and roughly how many lines that saves.
 For a Check 5 finding, give the sequence of events and its wrong result in place of the lines saved.
 Order findings with Check 5's first, then by lines saved, largest first, then the ones that save none.
