@@ -275,9 +275,12 @@ def detect_powershell_cmdlet(command):
     return None, None
 
 
-SHELL_SCRIPT_REMEDY = ('Run the commands directly, each as its own Bash call. For a loop, write the logic in a '
-                       '.tmp/ Python script with the Write tool and run it. For a parallel run, make each job its '
-                       'own Bash call with run_in_background: true. For tests, run: python -m pytest <files or folder>')
+# .tmp/ scripts may not use subprocess, so program launches go in Bash calls.
+PROGRAMS_REMEDY = ('Run each program as its own Bash call, with one call for each pass of a loop (on another of '
+                   'your computers: ssh <host> "<command>"), where the hook can judge it. A .tmp/ Python script is '
+                   'for logic that launches no program.')
+SHELL_SCRIPT_REMEDY = (f'{PROGRAMS_REMEDY} For a parallel run, make each job its own Bash call with '
+                       'run_in_background: true. For tests, run: python -m pytest <files or folder>')
 
 
 def _python_runs_inline_code(args):
@@ -2249,9 +2252,8 @@ def enforce_bash(command, written=None):
 
     filename = _subprocess_in_tmp_python(command)
     if filename:
-        return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
-                'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '
-                'script to make API calls directly with urllib.request or requests, then re-run it.')
+        return (f'BLOCKED: Script "{filename}" uses subprocess, which .tmp/ scripts must not, per CLAUDE.md. '
+                f'{PROGRAMS_REMEDY} For API calls, use a client library (urllib.request, requests, etc.).')
 
     report = detect_node_report_outside(command)
     if report:
@@ -2315,17 +2317,15 @@ def enforce_bash(command, written=None):
     shell_script = detect_shell_script(command)
     if shell_script:
         return (f'BLOCKED: "{shell_script}" is a shell script, and shell scripts cannot be '
-                'safety-checked (quoting, globbing and eval hide what they run). Rewrite it as a '
-                f'Python script at .tmp/<name>.py (for {shell_script}, port what it does), using '
-                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                f'safety-checked (quoting, globbing and eval hide what they run). {PROGRAMS_REMEDY} '
+                f'If {shell_script} has such logic, port that part to .tmp/<name>.py, without subprocess, and '
                 'run: python .tmp/<name>.py')
 
     batch_file = detect_own_batch_file(command)
     if batch_file:
         return (f'BLOCKED: "{batch_file}" is a batch file in a scratch folder. Write your own scripts '
-                'in Python: rewrite it as a '
-                f'Python script at .tmp/<name>.py (for {batch_file}, port what it does), using '
-                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                f'in Python. {PROGRAMS_REMEDY} '
+                f'If {batch_file} has such logic, port that part to .tmp/<name>.py, without subprocess, and '
                 'run: python .tmp/<name>.py')
 
     if detect_output_redirection(command):
