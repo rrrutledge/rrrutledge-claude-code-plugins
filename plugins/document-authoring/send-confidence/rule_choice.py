@@ -120,7 +120,7 @@ def main():
         print(__doc__.split("CLI:")[1].rstrip(), file=sys.stderr)
         return 2
     event = record_choice(verdict, sc._flag_value(argv, "--branch") or "", os.environ.get("CLAUDE_CODE_SESSION_ID"))
-    print(f"choice: {event['recommended']} {event['response']}" if event["response"] else "choice: not read, so its PR waits for Russell")
+    print(f"choice: {event['recommended']} {event['response']}" if event["response"] else "choice: not read, so its PR can't count as an accepted rule")
     return 0
 
 

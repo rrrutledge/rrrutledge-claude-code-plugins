@@ -18,13 +18,16 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
   changed lines in Markdown files, whether a test file changed, the areas touched (each
   `plugins/<name>`, else the top-level folder, a renamed file's old path included), and familiarity:
   how many earlier PRs in the same repo touched one of those areas and merged with no change asked;
+- how many messages and dialog answers of Russell's its session held when it opened;
 - for a PR that followed a safe-compounds recommendation, how Russell answered it and whether the PR
   still makes the rule he accepted (`rule_choice.py`).
 Its `model` block is the PR's score on its record, null for a PR that matches no row of
 `send_confidence_model.RECORDS`, since no fitted model covers code.
 
 `auto-merge` ships a PR whose record passes: it runs `send_confidence.release` with `PullRequest` below, which
-holds the PR when anything about it changed since the scored row, and otherwise runs `ship.py` on it.
+holds the PR when `PullRequest.why_changed` names a reason (its checks, its state or a conflict, a stacked base, a
+change since the scored row, an edit to what runs on Russell's word, or anything Russell has said since, or a
+transcript that is gone), and otherwise runs `ship.py` on it.
 
 Each scored PR gets one `outcome` event once it merges or closes, keyed by its `url` and its scored row's
 `draft_id`:
@@ -320,7 +323,10 @@ def score_and_log(meta, pr, diff, ctx, errors=()):
                   "areas": sorted({area(path) for path in pr["paths"]})})
     events = load_events()
     stats["familiarity"] = familiarity(meta["url"], stats["areas"], events)
-    stats.update(rule_choice.measure(pr.get("headRefName"), pr["title"], pr["body"], sc._parse_ts(pr["createdAt"]), events))
+    opened = sc._parse_ts(pr["createdAt"])
+    said = spoke_in_session(meta["session_id"], sc.EPOCH) if meta.get("session_id") else None
+    stats["his_messages"] = None if said is None else sum(at < opened for at in said)
+    stats.update(rule_choice.measure(pr.get("headRefName"), pr["title"], pr["body"], opened, events))
     attributes = measure_attributes(stats, ctx, readings)
     sha256 = pr_sha(pr, diff)
     ts = _now()
@@ -572,6 +578,11 @@ def checks_pass(url):
     return True
 
 
+# A diff header or changed line naming the code, table, or setting that decides which irreversible calls run on
+# Russell's word. Such a PR waits for him, whatever record it is on and whether or not a recommendation was read.
+WORD_APPROVAL_DIFF = re.compile(r"^(?:diff --git .*|[+-].*)transcript_approv", re.M)
+
+
 class PullRequest:
     """A pull request's releaser (`send_confidence.release`). `ship_exit` is the code `ship.py` exited with."""
 
@@ -582,13 +593,19 @@ class PullRequest:
         if not checks_pass(scored["url"]):
             return "its checks did not pass, or could not be read"
         pr = json.loads(_gh(["pr", "view", scored["url"], "--json",
-                             "state,mergeable,title,body,createdAt,author,comments,reviews"]))
+                             "state,mergeable,baseRefName,title,body,createdAt,author,comments,reviews"]))
         if pr["state"] != "OPEN":
             return f"it is already {pr['state'].lower()}"
         if pr["mergeable"] == "CONFLICTING":
             return "it conflicts with its base branch"
-        if pr_sha(pr, _gh(["pr", "diff", scored["url"]])) != (scored.get("sha256") or ""):
+        repo = json.loads(_gh(["repo", "view", repo_of(scored["url"]), "--json", "defaultBranchRef"]))
+        if pr["baseRefName"] != repo["defaultBranchRef"]["name"]:
+            return "it is stacked on a branch that has not merged"
+        diff = _gh(["pr", "diff", scored["url"]])
+        if pr_sha(pr, diff) != (scored.get("sha256") or ""):
             return "its title, description, or diff is not what was scored"
+        if WORD_APPROVAL_DIFF.search(diff):
+            return "it edits what runs on Russell's word"
         opened = sc._parse_ts(pr["createdAt"])
         # What he said once his answer was read was never scored, even before the PR opened.
         read = rule_choice.newest_choice(scored.get("branch"), opened, load_events()).get("ts")

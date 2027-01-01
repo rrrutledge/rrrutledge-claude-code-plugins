@@ -366,7 +366,7 @@ def test_a_choice_that_cannot_be_logged_leaves_the_verdict_recorded(env, monkeyp
     monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 's', '--verdict', 'allow-rule', '--reason', 'r'])
     explain.main()
     assert prompts.read_lines(prompts.ledger_path())[-1]['status'] == 'allow-rule'
-    assert 'waits for Russell' in capsys.readouterr().out
+    assert 'choice: not logged' in capsys.readouterr().out
 
 
 def test_record_keeps_the_covers_pattern_and_refuses_a_bad_one(env, monkeypatch, capsys):

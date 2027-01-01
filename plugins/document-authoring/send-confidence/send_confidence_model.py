@@ -102,12 +102,18 @@ MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge",
 #   Russell turns it down more often than a Slack one.
 # - An accepted rule is a safe-compounds PR that still makes the rule he accepted as recommended
 #   (`rule_choice.py`). A rule that runs an irreversible call on his word (`transcript-rule`) always waits.
+# - A one-message safe-compounds PR touches only that plugin and opened after he sent its session one message
+#   past the opening brief, whatever it recommended short of a `transcript-rule`. `his_messages` counts every
+#   message and dialog answer of his; a scored row without `his_messages` is matched on `turn_count` alone.
 RECORDS = (
     ("reaction on slack", {"kind": "reaction", "channel": "slack"}),
     ("reaction on email", {"kind": "reaction", "channel": "email"}),
     ("accepted rule", {"areas": ["plugins/safe-compounds"], "recommended": ("allow-rule", "block-rule"),
                        "response": ("accepted", "accepted-after-question"), "as_recommended": True,
                        "matches_answer": True}),
+    ("one-message safe-compounds PR", {"areas": ["plugins/safe-compounds"], "turn_count": 1, "his_messages": (1, None),
+                                       "recommended": ("allow-rule", "block-rule", "stays-prompt", "timing",
+                                                       "covered", "none", None)}),
 )
 # (attribute, the value that favors going out as written), for `standing` alone. A block rule refuses a call and
 # names another form, so an allow rule he kept is evidence for a block, and never the reverse.
