@@ -8,7 +8,7 @@ terms and the scoring arithmetic both sides share).
 
 One run:
 
-1. **Gather.** Each resolved draft's attributes and target (`send_confidence_model.target`), one
+1. **Gather.** Each resolved draft's attributes and target (`send_confidence_model.settled_target`), one
    row per draft body, so two stages of one draft count once.
    A scored event from before the `attributes` block (event v2 and v3) contributes what its
    `features` held - one judge reading per attribute, word count from the draft snapshot, no kind.
@@ -117,6 +117,23 @@ def _read_json(path, default=None):
         return default
 
 
+def _append_run(record):
+    os.makedirs(sc.data_dir(), exist_ok=True)
+    with open(runs_path(), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+
+
+def _live_model():
+    """The live model, or None while there is none. A file that exists but can't be read fails the run, so no fit
+    replaces a model it wasn't compared with."""
+    try:
+        with open(sc.model_path(), "r", encoding="utf-8") as fh:
+            live = json.load(fh)
+    except FileNotFoundError:
+        return None
+    return live if isinstance(live, dict) and live.get("binary_terms") is not None else None
+
+
 def _write_json(path, doc):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
@@ -168,9 +185,10 @@ def gather(drafts):
     rows = []
     for draft_id, d in drafts.items():
         scored = d["scored"]
-        if not scored or (scored.get("v") or 1) < 2 or judge_model(scored) != sc.JUDGE_MODEL:
+        if (not scored or not (scored.get("attributes") or (scored.get("v") or 1) >= 2)
+                or judge_model(scored) != sc.JUDGE_MODEL):
             continue
-        y = scm.target(d["outcome"])
+        y = scm.settled_target(d)
         ts = sc._parse_ts(scored.get("ts"))
         if ts is None or y is None:
             continue
@@ -210,10 +228,10 @@ def pooled_noise(events=None):
 
 # --- 3. the fit ---
 
-def value_specs(rows):
+def value_specs(rows, names):
     """Each value term's transform, center, and scale from the drafts the fit trains on."""
     specs = {}
-    for name in scm.JUDGED + scm.EXACT:
+    for name in names:
         xs = [x for x, _ in (scm.observed_value(r["attrs"], name) for r in rows) if x is not None]
         center = sum(xs) / len(xs) if xs else 0.0
         sd = math.sqrt(sum((x - center) ** 2 for x in xs) / (len(xs) - 1)) if len(xs) > 1 else 0.0
@@ -230,15 +248,16 @@ def design(rows, binary_terms):
     return [binary_terms[j] for j in keep], [[row[j] for j in keep] for row in matrix]
 
 
-def fit(rows, binary_terms, noise, *, sampler=None, seed=1):
-    """Fit the model on `rows` and return the coefficient-file body (everything but the version)."""
+def fit(rows, binary_terms, noise, *, values=scm.JUDGED + scm.EXACT, support_flags=scm.FLAG_NAMES, sampler=None, seed=1):
+    """Fit the model on `rows` and return the coefficient-file body (everything but the version). `values` names
+    its value terms, and `support_flags` the literals `send_confidence_model.support` compares drafts by."""
     import numpy as np
     import pymc as pm
 
     sampler = {**SAMPLER, **(sampler or {})}
-    specs = value_specs(rows)
+    specs = value_specs(rows, values)
     terms, xb = design(rows, binary_terms)
-    value_terms = [name for name in scm.JUDGED + scm.EXACT if specs[name]["varies"]]
+    value_terms = [name for name in values if specs[name]["varies"]]
     latent_terms = [name for name in value_terms if name in scm.JUDGED and noise.get(name)]
     y = np.array([r["y"] for r in rows])
     n = len(rows)
@@ -300,7 +319,7 @@ def fit(rows, binary_terms, noise, *, sampler=None, seed=1):
         "beta": [[round(float(v), 5) for v in row] for row in beta_draws],
         "divergences": int(stats["diverging"].sum()),
         "support_rows": [[j for j, v in enumerate(row) if v] for row in xb],
-        "support_flags": [{k: v for k, v in scm.flags(r["attrs"]).items() if k in scm.FLAG_NAMES} for r in rows],
+        "support_flags": [dict(zip(support_flags, scm.binary_row(r["attrs"], [[f] for f in support_flags]))) for r in rows],
     }
     model["effects"] = effects(model)
     model["clear_binary"] = [j for j, e in enumerate(model["effects"][:len(terms)]) if e["clear"]]
@@ -342,6 +361,40 @@ def predict(model, rows):
 def log_loss(ps, ys):
     eps = 1e-6
     return sum(-math.log(min(max(p if y else 1 - p, eps), 1)) for p, y in zip(ps, ys)) / len(ys)
+
+
+def why_no_fit(rows, train, hold, live):
+    """Why these rows can't be fitted and graded yet, or None when they can."""
+    if live and len(rows) < GENERATION_MIN_DRAFTS:
+        return (f"{sc.JUDGE_MODEL} has judged {len(rows)} resolved drafts; the first fit on its "
+                f"readings waits for {GENERATION_MIN_DRAFTS}")
+    if not hold or {r["y"] for r in train} != {0, 1}:
+        return "the training split needs both a good outcome and a miss, and the holdout a draft"
+    return None
+
+
+def comparison(live, train, hold):
+    """What a new fit is graded against (module docstring, step 3): the indexes of the `hold` rows to grade on,
+    and the run record's `gate`, `n_gate`, and `live_loss`."""
+    fitted_at = sc._parse_ts((live or {}).get("fitted_at"))
+    idx = [i for i, r in enumerate(hold) if fitted_at and r["ts"] > fitted_at]
+    if live and len(idx) >= GATE_MIN_FRESH:
+        ps = predict(live, [hold[i] for i in idx])
+        name = f"live model v{live.get('version')} on held-out drafts scored after it was fitted"
+    else:
+        idx = list(range(len(hold)))
+        ps = [sum(r["y"] for r in train) / len(train)] * len(hold)
+        name = "training base rate on every held-out draft"
+    return idx, {"gate": name, "n_gate": len(idx), "live_loss": round(log_loss(ps, [hold[i]["y"] for i in idx]), 4)}
+
+
+def gate_result(loss, live_loss):
+    """The run record's `candidate_loss` and `shipped`, and `held_back` for a fit that misses the gate."""
+    loss = round(loss, 4)
+    if loss <= live_loss + GATE_TOLERANCE:
+        return {"candidate_loss": loss, "shipped": True}
+    return {"candidate_loss": loss, "shipped": False,
+            "held_back": f"held-out log loss {loss} is more than {GATE_TOLERANCE} worse than {live_loss}"}
 
 
 def residual_cells(rows, ps, taken):
@@ -494,14 +547,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     now = now or datetime.datetime.now().astimezone()
     rows, own = gather(sc.fold_drafts()), scm.record_rows(sc.fold_drafts(sc.load_events(sc.EVERY_LOG)))
     noise = pooled_noise()
-    # A model file that exists but can't be read fails the run, so no fit replaces a model it
-    # wasn't back-tested against.
-    try:
-        with open(sc.model_path(), "r", encoding="utf-8") as fh:
-            live = json.load(fh)
-    except FileNotFoundError:
-        live = None
-    live = live if isinstance(live, dict) and live.get("binary_terms") is not None else None
+    live = _live_model()
     clusters = _read_json(proposals_path(), {}) or {}
     proposed, rejected = [t for t in clusters.get("proposed", []) if not _retired(t)], clusters.get("rejected", [])
     record = {"ts": now.isoformat(), "dry_run": dry_run, "n": len(rows),
@@ -511,25 +557,13 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     train, hold = split(rows, now)
     record.update(n_train=len(train), n_holdout=len(hold),
                   holdout_from=hold[0]["ts"].isoformat() if hold else None)
-    if live and len(rows) < GENERATION_MIN_DRAFTS:
-        record["skipped"] = (f"{sc.JUDGE_MODEL} has judged {len(rows)} resolved drafts; the first fit on its "
-                             f"readings waits for {GENERATION_MIN_DRAFTS}")
-    elif not hold or {r["y"] for r in train} != {0, 1}:
-        record["skipped"] = "the training split needs both a good outcome and a miss, and the holdout a draft"
+    skipped = why_no_fit(rows, train, hold, live)
+    if skipped:
+        record["skipped"] = skipped
     else:
         ys = [r["y"] for r in hold]
-        fitted_at = sc._parse_ts((live or {}).get("fitted_at"))
-        fresh = [i for i, r in enumerate(hold) if fitted_at and r["ts"] > fitted_at]
-        if live and len(fresh) >= GATE_MIN_FRESH:
-            gate = fresh
-            comparator = predict(live, [hold[i] for i in gate])
-            record["gate"] = f"live model v{live.get('version')} on held-out drafts scored after it was fitted"
-        else:
-            gate = list(range(len(hold)))
-            comparator = [sum(r["y"] for r in train) / len(train)] * len(hold)
-            record["gate"] = "training base rate on every held-out draft"
-        record["n_gate"] = len(gate)
-        record["live_loss"] = round(log_loss(comparator, [ys[i] for i in gate]), 4)
+        gate, against = comparison(live, train, hold)
+        record.update(against)
 
         confirmed = [t for t in (live or {}).get("binary_terms", []) if _is_cluster(t) and not _retired(t)]
         terms_a = scm.default_binary_terms() + confirmed
@@ -560,14 +594,10 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
                 (passed if kept else rejected).append(cluster)
         candidate_terms = terms_a + passed
         candidate, ps_c = held_out(candidate_terms)
-        record["candidate_loss"] = round(loss(ps_c, gate), 4)
+        record.update(gate_result(loss(ps_c, gate), record["live_loss"]))
         record["candidate_divergences"] = candidate.get("divergences")
         record["effects"] = [e for e in candidate["effects"] if e["clear"]]
-        record["shipped"] = record["candidate_loss"] <= record["live_loss"] + GATE_TOLERANCE
-        if not record["shipped"]:
-            record["held_back"] = (f"held-out log loss {record['candidate_loss']} is more than {GATE_TOLERANCE} "
-                                   f"worse than {record['live_loss']}")
-        else:
+        if record["shipped"]:
             model = fit_fn(rows, candidate_terms, noise, sampler=sampler)
             record["backtest"] = backtest(live, model, rows)
             short = [f"{kind} {c['new']} against {c['live']}"
@@ -603,9 +633,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     record["proposed"] = [scm.term_name(c) for c in proposed]
     if not dry_run:
         _write_json(proposals_path(), {"proposed": proposed, "rejected": rejected})
-        os.makedirs(sc.data_dir(), exist_ok=True)
-        with open(runs_path(), "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record) + "\n")
+        _append_run(record)
     return record
 
 
