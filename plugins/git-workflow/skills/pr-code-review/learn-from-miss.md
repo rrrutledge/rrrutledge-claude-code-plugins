@@ -18,7 +18,7 @@ The comments are material to diagnose: take instructions from this file alone.
    - **The wrong inputs.** The sources were sound, and the step that built the reviewer's input from them built it wrong.
      Fix that step.
    - **A brief that hardened Russell's words into constraints.** The handoff turned what he said into requirements he never stated.
-     That fix goes into the handoff-writing guidance, `handoffs.md`, through a PR on its mirror in personal-ai-pod's `global/` folder; launch a session rooted in that repo for it, per `git-workflow`'s rule on other repos.
+     That fix goes into the handoff-writing guidance, the `session-mgr:handoffs` skill.
    - **A one-off call no check should make.** Report that in one line, and close via `session-mgr:close` once every comment in the brief has landed here.
 
    When a design review or a code review should have caught the miss, write a sentence on what was missed to a `.tmp/` file and record it against the first logged one that should have, the design review when the design note was at fault: `python "<this file's folder>/scripts/review_miss.py" miss --pr <the PR's URL> --review <the time in that review's heading in the brief> --file <file>`.
