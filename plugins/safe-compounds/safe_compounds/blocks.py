@@ -30,6 +30,10 @@ An entry is an object with these keys:
   value, as `-` is for `glab mr update -d -`. A one-letter flag takes its value
   attached (`-d-`), as the next word (`-d -`), or as the next word when it ends
   a bundle (`-yd -`), and a long flag may be an abbreviation of a listed one.
+- rewritten_switches: in place of flags, true: the call carries a word Git Bash
+  won't hand the program as a switch. That is `/`, a letter, then letters or digits (`/query`, `/V1`), which
+  it rewrites into a file path, or `//?`, which arrives with both slashes. `/?`
+  arrives as written, and a path with a second slash (`/c/x`) is no switch.
 - unless: the entry does not fire when any word of the call before `--` is one
   of these, or one of these with `=value`, leading flags included.
 - api: for a `gh api` or `glab api` call, in place of words and flags: a list of
@@ -58,8 +62,10 @@ from .cloud import _program
 from .commands import gh_api_path, read_gh_api, read_glab_api
 
 BLOCKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blocks.json')
-KNOWN_KEYS = {'program', 'words', 'flags', 'flag_value', 'unless', 'api', 'why', 'message'}
+KNOWN_KEYS = {'program', 'words', 'flags', 'flag_value', 'rewritten_switches', 'unless', 'api', 'why', 'message'}
 _API_READERS = {'gh': read_gh_api, 'glab': read_glab_api}
+
+_REWRITTEN_SWITCH = re.compile(r'/[A-Za-z][A-Za-z0-9]*|//\?')
 
 _BLOCKS = None
 
@@ -160,6 +166,8 @@ def _fires(entry, program, args):
     head = args[:args.index('--')] if '--' in args else args
     if any(_word_exempt(word, entry.get('unless', ())) for word in head):
         return None
+    if entry.get('rewritten_switches'):
+        return next((word for word in head if _REWRITTEN_SWITCH.fullmatch(word)), None)
     flags = entry.get('flags')
     if not flags:
         return ''
