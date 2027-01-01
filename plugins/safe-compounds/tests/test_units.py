@@ -4450,3 +4450,9 @@ def test_windows_openssh_path_is_judged_as_ssh():
     seg ='/c/Windows/System32/OpenSSH/ssh.exe user@192.0.2.10 hostname'
     program_forms.note_lead_segment([seg])
     assert is_segment_trusted(seg, get_trusted())
+
+
+def test_drop_option_wildcards_are_quoted_only_in_a_pytest_call():
+    from safe_compounds.wildcards import write_out_wildcards
+    assert write_out_wildcards('ruff check --ignore=E*') == 'ruff check --ignore=E*'
+    assert write_out_wildcards('pytest --ignore=*e2e') == "pytest '--ignore=*e2e'"
