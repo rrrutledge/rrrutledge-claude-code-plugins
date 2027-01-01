@@ -170,9 +170,9 @@ def is_sed_command_safe(seg):
 # A spec is a dict with the keys below, except a `nested` spec, whose keys the
 # cloud.py docstring describes:
 #   trusted       - set of always-allowed subcommand names
-#   category      - the name of the `trusted` set, where tools/sync_learned.py adds a
-#                   proposed subcommand; None makes an unknown subcommand prompt with
-#                   no AI judgment
+#   category      - the name of the `trusted` set, where a subcommand rule
+#                   tools/sync_learned.py proposes goes; None makes an unknown
+#                   subcommand prompt with no AI judgment
 #   cache_clean   - allow "<tool> cache clean"
 #   flag_style    - 'simple' or 'yarn' (yarn's long flags consume a value)
 #   global_opts   - flags that take a value before the subcommand (npm --prefix <dir>)
@@ -191,9 +191,8 @@ def judge_command(program, full_segment):
     The verdict covers this exact command: a command's safety can turn on its
     arguments, so one approved call says nothing about the next. The verdict
     goes into the journal with the judge's one-line reason, from which
-    tools/sync_learned.py proposes rules in its rolling PR for a person
-    to review. The judge applies the README's Philosophy as standard.py states
-    it.
+    tools/sync_learned.py proposes rules. The judge applies
+    the README's Philosophy as standard.py states it.
 
     A shape transcript_approval.py may approve skips the judge and is refused
     without an AI call, so it always reaches that check, whatever the judge
@@ -637,12 +636,21 @@ def gh_api_path(endpoint):
     return re.sub('/+', '/', path).strip('/')
 
 
-# The variables that decide which server each CLI sends its API calls to: the
-# server's name, or the folder of the config file that names it.
+# The variables that name the server a CLI sends its requests to. A command that
+# sets one prompts (approve.sets_code_loading_variable). DOCKER_CONTEXT is left
+# out, as `--context` is: it picks a server already saved on the computer. So
+# are the proxy variables, which leave the server's name and its TLS check.
+_GH_HOST_VARS = frozenset({'GH_HOST'})
+_GLAB_HOST_VARS = frozenset({'GITLAB_HOST', 'GL_HOST', 'GITLAB_URI', 'GITLAB_API_HOST'})
+SERVER_VARIABLES = _GH_HOST_VARS | _GLAB_HOST_VARS | {
+    'DOCKER_HOST', 'AWS_ENDPOINT_URL', 'CLOUDSDK_CORE_UNIVERSE_DOMAIN', 'CLOUDSDK_AUTH_TOKEN_HOST'}
+SERVER_VARIABLE_PREFIXES = ('AWS_ENDPOINT_URL_', 'CLOUDSDK_API_ENDPOINT_OVERRIDES_')
+# The variables that decide which server gh and glab send their API calls to:
+# the server's name, or the folder of the config file that names it.
 _CONFIG_HOME_VARS = HOME_FOLDER_VARIABLES | {'XDG_CONFIG_HOME'}
 _API_HOST_VARS = {
-    'gh': {'GH_HOST', 'GH_CONFIG_DIR'} | _CONFIG_HOME_VARS,
-    'glab': {'GITLAB_HOST', 'GL_HOST', 'GITLAB_URI', 'GITLAB_API_HOST', 'GLAB_CONFIG_DIR'} | _CONFIG_HOME_VARS,
+    'gh': _GH_HOST_VARS | {'GH_CONFIG_DIR'} | _CONFIG_HOME_VARS,
+    'glab': _GLAB_HOST_VARS | {'GLAB_CONFIG_DIR'} | _CONFIG_HOME_VARS,
 }
 
 
@@ -1032,6 +1040,9 @@ class GlabCommand(NamedTuple):
 # OWNER/REPO or GROUP/NAMESPACE/REPO. A URL, or a first part with a dot (a host
 # name), could send the request to another server.
 _GLAB_REPO_PATH = re.compile(r'[\w-]+(/[\w.-]+)+')
+# The variables that name a repo, each with the values that name no other
+# server: gh reads HOST/OWNER/REPO, and both read a URL.
+REPO_VARIABLES = {'GH_REPO': re.compile(r'(github\.com/)?[\w.-]+/[\w.-]+'), 'GITLAB_REPO': _GLAB_REPO_PATH}
 
 
 def _glab_flags_safe(options, allowed):
@@ -1375,8 +1386,24 @@ _LOCAL_URL = re.compile(rf'^https?://({"|".join(map(re.escape, LOOPBACK_HOSTS))}
 
 
 def _file_url_to_path(url):
-    path = re.sub(r'^file:///?', '', url, flags=re.IGNORECASE)
-    return path if re.match(r'^[A-Za-z]:', path) else '/' + path
+    """The path a `file:///` address opens: its query and fragment cut off and
+    its percent escapes decoded. None when the browser could open another path
+    than the one read here, or one on another machine: an address without all
+    three slashes (in `file://name/...`, `name` is a network host), a network
+    share, an escape for a path separator or for bytes that aren't UTF-8, or a
+    `%`, `?`, `#` or control character left in the decoded path."""
+    prefix = re.match(r'file:///', url, re.IGNORECASE)
+    if not prefix:
+        return None
+    address = re.split(r'[?#]', url[prefix.end():], maxsplit=1)[0]
+    try:
+        path = unquote(address, errors='strict')
+    except UnicodeDecodeError:
+        return None
+    if re.search(r'%(2f|5c)', address, re.IGNORECASE) or re.search(r'[%?#\x00-\x1f\x7f]', path):
+        return None
+    path = path if re.match(r'^[A-Za-z]:', path) else '/' + path
+    return None if is_network_path(path) else path
 
 
 def _is_local_profile(word):
@@ -1426,7 +1453,8 @@ def is_headless_browser_safe(seg):
         return False
     for url in urls:
         if url.lower().startswith('file:'):
-            if not _source_allowed(_file_url_to_path(url)):
+            path = _file_url_to_path(url)
+            if path is None or not _source_allowed(path):
                 return False
         elif not _LOCAL_URL.match(url):
             return False
@@ -1460,7 +1488,8 @@ def is_browser_open_safe(seg):
     which can be deleted. The browser is named bare or by a path only an administrator can write, so another file of the
     same name prompts. A local `file:///` page opens when its path is one
     `start` would open (a folder or a viewable extension, per
-    `is_launch_target_safe`); a host, a percent escape, or a `?query` prompts.
+    `is_launch_target_safe`), read with its escapes decoded; a host, a `?query`,
+    or an escape `_file_url_to_path` refuses prompts.
     The words are judged as bash hands them over, so an
     unquoted variable that could split into another switch prompts.
 
@@ -1488,10 +1517,10 @@ def is_browser_open_safe(seg):
 
 
 def _is_local_file_page(arg):
-    if not re.match(r'file:///', arg, re.IGNORECASE) or re.search(r'[%?\s{}$`*]', arg):
+    if re.search(r'[?\s{}$`*]', arg):
         return False
     path = _file_url_to_path(arg)
-    return not is_network_path(path) and is_launch_target_safe(path)
+    return path is not None and is_launch_target_safe(path)
 
 
 # ---------------------------------------------------------- powershell --------

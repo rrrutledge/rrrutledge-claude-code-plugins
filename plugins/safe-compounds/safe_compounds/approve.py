@@ -366,29 +366,44 @@ def is_checked_folder_assignment(word):
     return name.upper() in HOME_FOLDER_VARIABLES and _is_trusted_value_folder(value)
 
 
+def names_server(name, value):
+    """True for a setting that can point a CLI at another server: one of
+    commands.SERVER_VARIABLES, or a repo variable whose value could name a host."""
+    upper = name.upper()
+    if upper in commands.REPO_VARIABLES:
+        return not commands.REPO_VARIABLES[upper].fullmatch(value or '')
+    return upper in commands.SERVER_VARIABLES or upper.startswith(commands.SERVER_VARIABLE_PREFIXES)
+
+
 def sets_code_loading_variable(seg):
     """True when a segment, as written, sets a variable that changes which code
-    a later part of the command loads (evaluated.variables_set lists what it
-    sets): PATH, which would turn a trusted name into any file the command
-    points at, BASH_ENV, and the rest sets_only_inert_variables refuses, or one
-    of PROGRAM_OPTION_VARIABLES. It counts wherever it stands in the command,
+    a later part of the command loads or which server it reaches
+    (evaluated.variables_set lists what it sets): PATH, which would turn a
+    trusted name into any file the command points at, BASH_ENV, and the rest
+    sets_only_inert_variables refuses, one of PROGRAM_OPTION_VARIABLES, or one
+    that names a server (names_server). It counts wherever it stands in the command,
     since one that nothing follows is lost when the call ends and so does
     nothing useful.
 
     An `export` of folders that pass a check (is_checked_export) doesn't count,
     and neither does a value known to load no code (is_inert_python_setting,
-    is_switch_off_setting, INERT_SETTINGS). A writable folder already on PATH is
+    is_switch_off_setting, INERT_SETTINGS), a repo that names no other server
+    (commands.REPO_VARIABLES), or a bare `export` of a server or repo variable.
+    A writable folder already on PATH is
     an accepted risk: anything that can plant a file there can already edit the
     shell profile. What `env` gives its command is judged by is_run_trusted.
 
     An assigned name counts in any case, since a Windows program reads it that
     way. A name the shell fills in (`read path`) counts as written, since bash
-    alone sees it. `set -a`, which exports such a name to programs, and `set -k`,
+    alone sees it, unless it names a server: an earlier `export` hands it to a
+    program. `set -a`, which exports such a name to programs, and `set -k`,
     which makes a variable of any later `NAME=value` argument, count themselves.
     PS4 counts when it is given text bash could run as it traces; evaluated.py
     judges the tracing of this command."""
     def loads_code(name, value):
         upper = name.upper()
+        if names_server(name, value):
+            return value != f'${name}'  # a bare `export NAME` leaves the server as it was
         if value is None and (name != upper or name == 'PS4') or value in INERT_SETTINGS.get(upper, ()):
             return False
         if upper == 'PS4':
@@ -673,7 +688,8 @@ def is_run_trusted(run, trusted, words):
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
-    no interpreter reads reaches only it. It may also be given a MODULE_PATH_VARIABLES name,
+    no interpreter reads reaches only it, unless it names a server (names_server),
+    which the CLIs the script runs would read. It may also be given a MODULE_PATH_VARIABLES name,
     PATH or home folder variable that passes is_checked_folder_assignment, or one of
     the switch-off settings (is_switch_off_setting).
 
@@ -735,7 +751,8 @@ def is_run_trusted(run, trusted, words):
     names = [word.partition('=')[0] for word in env_set
              if not is_checked_folder_assignment(word) and not is_switch_off_setting(*word.split('=', 1))]
     if env_set and not (
-            sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
+            sets_only_inert_variables(names) and not any(names_server(*word.partition('=')[::2]) for word in env_set)
+            and not run.appended and is_unread_script_call(text)):
         return False
     if run.appended:
         own = takes_appended_args_unread(run) or _takes_reversible_args(run)
@@ -800,9 +817,9 @@ def find_test_beside_change_block(segments, trusted):
 
 def is_segment_trusted(seg, trusted):
     """True if a single command segment uses only trusted operations, as
-    written or with its trusted-location wildcards written out
-    (wildcards.write_out_wildcards). The written-out form is judged by the
-    rules alone, so the AI judges a call once."""
+    written or as wildcards.write_out_wildcards rewrites it (trusted-location
+    wildcards written out, pytest's drop-only values quoted). The rewritten
+    form is judged by the rules alone, so the AI judges a call once."""
     if _is_written_segment_trusted(seg, trusted):
         return True
     expanded = write_out_wildcards(seg)
