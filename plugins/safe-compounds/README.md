@@ -99,6 +99,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `git` | Approves reads and what Git can undo | `specs/git.json` and `checks.py` ([Programs with a spec](#programs-with-a-spec)) |
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
+| A builtin or `${...}` that reads quoted text a second time, as code (`test -v`, `printf -v`, `[[ ... -eq ... ]]`) | Approves text known to be inert | `evaluated.py` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
 | `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
@@ -324,11 +325,13 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
+  tasks.py               judges `schtasks /run` by what the task is registered to run
   ssh_hosts.py           judges a command `ssh` sends to one of your own computers, here and then there
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
   approve.py             per-segment trust decision
+  evaluated.py           refuses text bash would run as code after reading the words
   go_tests.py            go test/vet checker: which folders, options, and packages pass
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling

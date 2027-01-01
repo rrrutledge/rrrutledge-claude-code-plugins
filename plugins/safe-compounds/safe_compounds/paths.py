@@ -1172,18 +1172,22 @@ def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
     return is_trusted(folder)
 
 
-def is_node_path_folder(folder):
-    """True when `folder`, a NODE_PATH value, names one folder whose scripts
-    run without a read of their contents (is_in_trusted_script_dir). NODE_PATH
-    only adds a place node looks for modules, so such a folder adds no code
-    that couldn't already run unread."""
+# Variables that only add a place an interpreter looks for modules.
+MODULE_PATH_VARIABLES = ('NODE_PATH',)
+
+
+def is_module_folder(folder):
+    """True when `folder`, a MODULE_PATH_VARIABLES value, names one folder whose
+    scripts run without a read of their contents (is_in_trusted_script_dir). So a
+    folder that passes adds no code that couldn't already run unread."""
     return is_one_trusted_folder(folder, is_in_trusted_script_dir)
 
 
 # Where python.org's install manager puts python on Windows, under the home
 # folder. Over ssh a python here is judged as `python` even off PATH
 # (approve._is_path_program), so a file planted here under that name,
-# on any system, runs unasked.
+# on any system, runs unasked. A task whose program is a python here, or in a
+# version folder beside it (is_per_user_python_install), is started unasked too.
 PER_USER_PYTHON_FOLDER = 'AppData/Local/Python/bin'
 
 
@@ -1191,6 +1195,14 @@ def is_per_user_python_folder(folder):
     """True when `folder`, a full path with no `..`, is PER_USER_PYTHON_FOLDER."""
     own = os.path.join(os.path.expanduser('~'), PER_USER_PYTHON_FOLDER)
     return os.path.normcase(os.path.normpath(folder)) == os.path.normcase(os.path.normpath(own))
+
+
+def is_per_user_python_install(folder):
+    """True when `folder` is `pythoncore-<version>` beside PER_USER_PYTHON_FOLDER,
+    where the install manager puts each version. A task names its python there."""
+    parent, name = os.path.split(os.path.normpath(folder))
+    return name.startswith('pythoncore-') and is_per_user_python_folder(
+        os.path.join(parent, os.path.basename(PER_USER_PYTHON_FOLDER)))
 
 
 def is_on_inherited_path(folder):

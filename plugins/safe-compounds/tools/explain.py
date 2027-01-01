@@ -23,7 +23,7 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
-    A verdict that settles a choice Russell made also logs how he took the
+    A verdict in CHOICE_VERDICTS also logs how Russell took the
     recommendation (document-authoring's rule_choice.py), which the PR's score
     reads when it opens.
 
@@ -79,9 +79,9 @@ HISTORY_LINES = 15
 LESSON_PREFIX = 'safe-compounds-lesson/'
 # `transcript-rule`: the shape joins transcript_approvable.json, approved when Russell asks for the call.
 RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
-# `covered`: main or a waiting branch already handles the call.
+# `covered`: main, a waiting branch, or an entry in this computer's config handles the call.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
-# The verdicts that record a choice Russell made; the others settle without one.
+# The verdicts logged as a choice Russell made, for a PR's score; a config entry he approved opens no PR.
 CHOICE_VERDICTS = RULE_VERDICTS + ('stays-prompt',)
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
@@ -496,8 +496,7 @@ def launch(call_file):
     of a launch. That includes an investigation that already recorded its
     verdict but is still open, which folds the call into what it has. When none is running, or the note
     can't be delivered, a new session starts on the brief as usual. A repeat
-    that arrives within session-mgr's WORK_STARTING of the first launch, before
-    that session can take a note, starts a session of its own, and
+    that arrives before the first launch can be reached starts a session of its own, and
     session-mgr's duplicate check in its brief settles the pair. Also removes
     call files an earlier launcher left behind when it was killed, and pending
     files of deferred calls that never prompted (prompts.py)."""

@@ -18,7 +18,7 @@ import re
 import shlex
 import tempfile
 
-from . import procs, ssh_hosts
+from . import procs, ssh_hosts, tasks
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import LOOPBACK_HOSTS, _dest_allowed, check_cwd_file_command, is_runner_package_safe
@@ -32,7 +32,7 @@ from .rules import names_protocol, value_paths_ok
 from .scripts import has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
-from .wrappers import without_timeout
+from .wrappers import LEAD_WRAPPERS, without_wrappers
 
 
 def _writable(path):
@@ -127,6 +127,7 @@ _WILDCARD_MARKS = ''.join(WILDCARDS.values())
 # The owner file Word keeps beside an open document, named `~$` plus the tail
 # of the document's name.
 _WORD_LOCK_FILE = re.compile(r'(.*[\\/])?~\$[^\\/]*\.(?:doc|docx|docm|dot|dotx|dotm|rtf)', re.IGNORECASE | re.DOTALL)
+_TMP_NAME = re.compile(r'(.*[\\/])?\.tmp', re.IGNORECASE | re.DOTALL)
 
 
 def _one_match(target):
@@ -161,14 +162,26 @@ def _is_own_worktree_tmp(target, leads):
 def _only_reads_and_rms():
     """True when every segment of the command only reads
     (approve._writes_no_file) or is a plain rm, so each file an rm names holds
-    what the hook read until that rm deletes it. A `timeout` around a segment
-    is read past (wrappers.without_timeout). Git counts as writing, since
-    a repo hook can rewrite any file. Position doesn't count:
+    what the hook read until that rm deletes it. A wrapper in
+    wrappers.LEAD_WRAPPERS around a segment is read past. Git counts as
+    writing, since a repo hook can rewrite any file. Position doesn't count:
     segments aren't listed in the order they run (a `<(...)` body comes last),
     and a pipeline runs its sides at once."""
     from .approve import _writes_no_file  # late: approve imports this module
     return all(words and words[0] != 'git' and (words[0] == 'rm' or _writes_no_file(words))
-               for words in (without_timeout(literal_words(strip_redirections(s) or '')) for s in _segments))
+               for words in (without_wrappers(literal_words(strip_redirections(s) or ''), LEAD_WRAPPERS)
+                             for s in _segments))
+
+
+def _is_git_lock(path):
+    """True if `path` names a file ending in `.lock` that ends up inside a
+    `.git` folder: a temporary write lock of Git's, which a dead command leaves
+    behind, holding only an unfinished write. Git allows no ref name ending in
+    `.lock`, so no branch or tag is one. The ending is matched with case, since
+    Git allows a branch ending in `.LOCK`."""
+    places = final_places(path, keep_last=True)
+    return path.endswith('.lock') and bool(places) and all(
+        '.git' in re.split(r'[\\/]+', place.lower())[:-1] for place in places)
 
 
 def _rm_ok(args):
@@ -183,8 +196,12 @@ def _rm_ok(args):
     it first (_only_reads_and_rms), since the hook reads it before the command
     runs. A protected
     root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
-    always prompt: each removes far more than one task's own files. The exception is
-    the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
+    prompt: each removes far more than one task's own files. A `.tmp` passes in
+    two cases: it is the `.tmp` of a linked worktree of this session's
+    (_is_own_worktree_tmp), or only plain flags are given, as the last paragraph
+    says.
+    Anything inside a `.git` folder prompts too, except a Git lock file
+    (_is_git_lock) named without a wildcard and with only those flags.
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
@@ -195,9 +212,12 @@ def _rm_ok(args):
     but -f or -v (or --force, --verbose), since the repos a folder there holds
     can't be read.
 
-    A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
-    --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
-    variable bash would expand has already been expanded or has prompted."""
+    A Word lock file (_WORD_LOCK_FILE) or a name `.tmp`, with no flag but -f or
+    -v (or --force, --verbose), is judged as a plain file in its folder. The `~`
+    and `$` in a lock file's name are literal, since a variable bash would expand
+    has already been expanded or has prompted. A `.tmp` named this way is a file
+    or a link, since rm then removes no folder, and its own name doesn't make
+    it a temp location."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -216,19 +236,21 @@ def _rm_ok(args):
             target = _one_match(target)
             if target is None:
                 return False
-        lock = _WORD_LOCK_FILE.fullmatch(target)
-        if lock and no_recurse:
-            target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
-        if not (_deletable(target, leads)
+        plain = _WORD_LOCK_FILE.fullmatch(target) or _TMP_NAME.fullmatch(target)
+        if plain and no_recurse:
+            target = (plain.group(1) or '') + 'plain-file'
+        git_lock = named_one and _is_git_lock(target)
+        if not (git_lock
+                or _deletable(target, leads)
                 or (is_in_recoverable_delete_dir(target)
                     and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
                 or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
         named = [parts, *(re.split(r'[\\/]+', place.lower()) for place in final_places(target, keep_last=True))]
-        if any('.git' in names for names in named):
+        if not git_lock and any('.git' in names for names in named):
             return False
         if any(names[-1] == '.tmp' for names in named) and not _is_own_worktree_tmp(target, leads):
             return False
@@ -823,8 +845,8 @@ _CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
 
 
 _segments = []
-# The `test` operators that only look at a path. `-v` stays out: it runs a
-# substitution written in an array subscript, quoted or not.
+# The `test` operators that only look at a path. `-v` stays out, since
+# it can run text as code (evaluated.py).
 _FILE_CHECKS = {'-e', '-f', '-d', '-s', '-r', '-w', '-x', '-L', '-h'}
 
 
@@ -835,8 +857,8 @@ def note_lead_segment(segments):
 
 
 def _segment_words(segment):
-    """The call's words, without its redirections or a `timeout` around it."""
-    return without_timeout(bash_words((strip_redirections(segment) or '').strip()) or [])
+    """The call's words, without its redirections or a wrapper in wrappers.LEAD_WRAPPERS."""
+    return without_wrappers(bash_words((strip_redirections(segment) or '').strip()) or [], LEAD_WRAPPERS)
 
 
 def _is_file_check(segment):
@@ -859,9 +881,10 @@ def _leads_command(program, args, once, after_sleeps=False):
     never read. Case is ignored, as it is for the program name, and a segment
     whose words can't be read is searched as written.
 
-    Only segments that print nothing and change nothing may come first: file
+    Only segments that change nothing and print nothing, a `time` report on
+    stderr aside, may come first: file
     checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
-    times. A `timeout` around the call is read past (wrappers.without_timeout).
+    times. A wrapper in wrappers.LEAD_WRAPPERS around the call is read past.
     On another computer the hook reads none of the files, so no call leads."""
     if on_another_computer() or not _segments:
         return False
@@ -1291,7 +1314,8 @@ def _reg_ok(args):
 
 # ------------------------------------------------------------- schtasks ------
 def _schtasks_ok(args):
-    """Approve `schtasks /query` and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
+    """Approve `schtasks /query`, a `/run` that tasks.is_task_run_safe passes,
+    and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
     one is kept nowhere. Such a `/change` runs without a prompt when Russell asks
     for it (the `schtasks /change /tr` entry in `transcript_approvable.json`).
 
@@ -1299,6 +1323,8 @@ def _schtasks_ok(args):
     is repeated here for the other spellings (`schtasks.exe`)."""
     verb = next((arg for arg in args if not arg.startswith('-')), '').lower()
     if verb in ('/query', '//query'):
+        return True
+    if tasks.is_task_run_safe(args):
         return True
     return verb in ('/change', '//change') and not any(
         arg.startswith(('/', '-')) and arg.lstrip('/-').lower() == 'tr' for arg in args)

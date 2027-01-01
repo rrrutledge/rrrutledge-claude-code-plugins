@@ -1,6 +1,6 @@
 // Drainer seen-state helper - fail-safe processed-id store and digest queue.
 //
-// State lives under the project's runtime_dir (e.g. ~/Dev/personal-ai-pod/.tmp/drainer/):
+// State lives under the project's runtime_dir (e.g. ~/Dev/rrrutledge/personal-ai-pod/.tmp/drainer/):
 //   seen.json         { "<source>": { "<id>": { "triage" } }, "_acks": { "<conversation key>": {...} } }
 //   digest-queue.json [ { "id", "source", "item": {...} }, ... ]
 //
