@@ -941,8 +941,7 @@ def run_persistent(url: str, site: str | None = None) -> int:
         print("This usually happens when Edge process sharing prevents --remote-debugging-port.", file=sys.stderr)
         print("\nTroubleshooting:", file=sys.stderr)
         print("1. Close ALL Edge windows (personal browser too)", file=sys.stderr)
-        print("2. Run: taskkill /F /IM msedge.exe", file=sys.stderr)
-        print("3. Try launching again", file=sys.stderr)
+        print("2. Try launching again", file=sys.stderr)
         if not site:  # a fresh browser has no label, so it can't reach a labeled site
             print(f"\nIf that doesn't work, try --fresh mode with a different port:", file=sys.stderr)
             print(f"  python chauffeur.py --fresh --port 9226 --url {url}", file=sys.stderr)
