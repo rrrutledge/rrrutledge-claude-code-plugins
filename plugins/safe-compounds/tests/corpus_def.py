@@ -2544,6 +2544,8 @@ CASES = [
     # --- programs safe in only some forms (program_forms.py) --------------
     {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
     {"id": "rm_system_tmp_files_ok", "tool": "Bash", "command": "rm -f /tmp/sc-no-such-probe-a /tmp/sc-no-such-probe-b", "expect": "ALLOW"},
+    {"id": "rm_plain_tmp_ok", "tool": "Bash", "command": "rm work/.tmp; ls work", "expect": "ALLOW"},
+    {"id": "rm_recursive_tmp_prompts", "tool": "Bash", "command": "rm -r work/.tmp", "expect": "PROMPT"},
     {"id": "rm_whole_tmp_in_own_worktree", "tool": "Bash", "command": "rm -rf .tmp", "cwd": "plain",
      "files": {".git": "gitdir: ../main/.git/worktrees/x\n", ".tmp/note.md": ""}, "expect": "ALLOW"},
         {"id": "rm_wildcard_strays_ok", "tool": "Bash", "command": "rm -f tests/test_x.py.tmp.*; git status --short",

@@ -26,7 +26,7 @@ def repo(tmp_path, monkeypatch):
 
 
 APPROVED = [
-    'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
+    'rm .tmp', 'rm -f .tmp', 'rm -fv outside/.tmp', 'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
     'rm -f tests/test_x.py.tmp.*', 'rm .tmp/*.png', 'rm -fv .tmp/shot-?.png', 'rm -f run.log*',
     'rm --force -- ./*.log',
     'claude mcp list', 'claude doctor',
@@ -88,7 +88,7 @@ PROMPTED = [
     'find * -name x', 'find ?x -type f', 'find . -del*', 'find src* -delete', 'find src* -fprint out',
     'find . -exec echo {} +* ";"', 'find src/{a,b}*', 'find $UNSET_DIR/a*', 'find src/[ab]*',
     'rm -rf ~/Documents', 'rm -rf ../other', 'rm -rf .', 'rm -rf .git', 'rm -rf .tmp', 'rm -rf *',
-    'rm *.log', 'rm', 'rm -rf ../granted/x',
+    'rm *.log', 'rm', 'rm -rf ../granted/x', 'rm -r .tmp', 'rm -d .tmp', 'rm -R outside/.tmp', 'rm -f ~/.tmp',
     'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*', 'rm -rf dist/app*',
     'rm -d dist/app*', 'rm -f build/*', 'rm -f build/??', 'rm -f .env*', 'rm -f conf/.*', 'rm -f -- -x*',
     'rm -f *x', 'rm -f src/*/x.tmp', 'rm -f x* ../other/y*', 'rm -f ../other/x*', 'rm -f ~/x*',
@@ -256,6 +256,21 @@ def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):
     granted = tmp_path / 'granted' / 'x'
     assert program_forms.is_program_form_safe('tee', f'tee "{granted}"') is True
     assert program_forms.is_program_form_safe('rm', f'rm -rf "{granted}"') is False
+
+
+def test_plain_rm_removes_a_tmp_link_as_a_link(repo, tmp_path):
+    (tmp_path / 'real-tmp').mkdir()
+    (repo / 'wt').mkdir()
+    make_folder_link(tmp_path / 'real-tmp', repo / 'wt' / '.tmp')
+    assert program_forms.is_program_form_safe('rm', 'rm wt/.tmp') is True
+    assert program_forms.is_program_form_safe('rm', 'rm -r wt/.tmp') is False
+
+
+def test_plain_rm_spares_a_tmp_link_leading_to_the_working_directory(repo, tmp_path, monkeypatch):
+    (tmp_path / 'real-tmp' / 'wt').mkdir(parents=True)
+    make_folder_link(tmp_path / 'real-tmp', repo / 'outside' / '.tmp')
+    monkeypatch.setenv('CLAUDE_CWD', str(repo / 'outside' / '.tmp' / 'wt'))
+    assert program_forms.is_program_form_safe('rm', f'rm "{(repo / "outside" / ".tmp").as_posix()}"') is False
 
 
 def test_rm_inside_another_repo_spares_repo_roots(tmp_path):
