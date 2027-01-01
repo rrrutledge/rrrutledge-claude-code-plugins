@@ -2,7 +2,7 @@
 
 The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
 When the call is already handled, finish it the way step 3 says.
-Otherwise bring Russell the result of tracing the call and judging its shape; when he picks a rule (allow, block, or approvable on his word), make it and open a draft PR for it.
+Otherwise bring Russell the result of tracing the call and judging its shape; when he picks a rule (allow, block, or approvable on his word), make it and open a draft PR for it, as [`carry-out-rule.md`](carry-out-rule.md) says.
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
 
@@ -14,7 +14,7 @@ When the brief marks the command cut short, say so next to the quote.
 
 ## 1. Read the standard
 
-Read [Philosophy](README.md#philosophy), [Adding a safe command](README.md#adding-a-safe-command), and [Rule or code](README.md#rule-or-code) in `plugins/safe-compounds/README.md`.
+Read the README sections [`carry-out-rule.md`](carry-out-rule.md) names to read before writing a rule.
 
 ## 2. Trace each call on current main
 
@@ -52,7 +52,7 @@ A call is handled when either of these holds:
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
   - **gone** or **unknown**: you adopt the branch.
     Verify it by running the local tests [Tests](README.md#tests) names on that branch (a worktree on it).
-    Then review and push it (step 6, item 5), record its verdict with `--branch <that branch>` (step 7), and go on to step 8.
+    Then, in [`carry-out-rule.md`](carry-out-rule.md), review and push it ("Make the rule", item 5), record its verdict with `--branch <that branch>` ("Record the verdict"), and go on to "Open the PR".
     A branch whose tests fail, or whose rule does not decide the call, stays unhandled: continue to step 4.
 
 Each of these leaves the call unhandled, whatever a replay says:
@@ -93,7 +93,7 @@ The outcome is one of:
 - **Config entry**: an entry in this computer's `~/.claude/safe-compounds-config.json` ([Configuration](README.md#configuration)) makes the hook decide the call.
   Claude Code asks Russell to confirm a write to that file, so that prompt is where he decides.
   Give the finding and the exact entry, then make the edit with the Edit tool in the same turn, so the prompt shows him the change.
-  Once he approves it, trace the call again and record `covered` with the entry as the reason (step 7), then close with the `session-mgr:close` skill.
+  Once he approves it, trace the call again and record `covered` with the entry as the reason ("Record the verdict" in [`carry-out-rule.md`](carry-out-rule.md)), then close with the `session-mgr:close` skill.
   When he declines it, talk it through with him as below.
 - **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, entry approvable on his word, or config entry can work; give the reason each of those four fails.
   Also propose a covers pattern: a Python regex that matches all of the brief's "Covers match text", with a regex part in place of each value the reason treats as interchangeable and literal text everywhere else.
@@ -104,45 +104,5 @@ Talk it through with him in this session and stay open until he decides or says 
 
 ## 6. Carry out his decision
 
-When he picks an allow rule, a block rule, or approvable on his word:
-
-1. Run the `design-review` skill on the rule he picked, before writing any of it.
-   The rule it settles on, with his answers to its questions, is the one the steps below build.
-   When it leaves no rule worth keeping, tell him why and go to step 7 to record `stays-prompt`.
-2. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule or a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
-3. Run the local tests [Tests](README.md#tests) names until they pass.
-4. Commit on the branch.
-   Write the commit, comments, corpus cases, and PR text with generic commands and paths, since the repo is public.
-5. Run the reviews the `git-workflow` skill requires before a PR opens: `pr-code-review` for the code and `writing-review` for the prose.
-   Read the rule against [Philosophy](README.md#philosophy) as well: narrow an allow rule until every form it approves is read-only or surely reversible.
-   An entry approvable on his word covers an irreversible call by design.
-   Run the local tests again, commit what the review changed, squash what isn't pushed yet into one commit, and push.
-   When these checks leave no rule worth keeping, tell him why and record `stays-prompt` in step 7.
-
-## 7. Record the verdict
-
-Record it before the PR opens, since the PR is scored as it opens and the score reads how Russell answered from this record.
-
-Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
-The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 and a config entry record `covered`.
-When he leaves a question open, add `--question "<the question>"`, so a later investigation of this shape sees it in its brief.
-For `stays-prompt`, add `--covers "<the pattern>"` when he agreed to the covers pattern from step 5.
-
-When the verdict is `stays-prompt` or `timing`, close with the `session-mgr:close` skill.
-
-## 8. Open the PR, then ship it or stay open on it
-
-Open a draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`, or keep the open one `gh pr list --head <branch>` shows.
-Its body says what the rule allows or blocks, why that is safe, and an example command.
-
-Run the `auto-merge` command from the `git-workflow` skill's **Auto Branch/Commit/PR**, and handle its output as that section says.
-Once the ship is finished, close with the `session-mgr:close` skill.
-On `WAITS`, wait for the `safe-compounds-test` run to go green as [Tests](README.md#tests) says, then say with the PR link (`/changes`) why it waits and what the reviews changed from the rule he picked.
-Answer his questions and push each round of changes as a new commit, waiting for green again before you ask him to look.
-When he says ship it, run the `ship-plugin` skill, then close with the `session-mgr:close` skill.
-When he drops the rule:
-
-1. Run `gh pr close <n> --delete-branch -R <owner/repo>` (`-R` keeps `gh` from switching this worktree's branch).
-2. Run `python plugins/document-authoring/send-confidence/code_confidence.py undo --url <PR url>`.
-3. Run `explain.py record --shape "<shape from the brief>" --verdict stays-prompt --reason "<why he dropped it>"`, so later calls of the shape see his decision.
-4. Close with the `session-mgr:close` skill.
+When he picks an allow rule, a block rule, or approvable on his word, that rule is approved: follow [`carry-out-rule.md`](carry-out-rule.md) with it.
+When the call stays a prompt, was timing, or he leaves a question open, record the verdict and close as "Record the verdict" in [`carry-out-rule.md`](carry-out-rule.md) says.

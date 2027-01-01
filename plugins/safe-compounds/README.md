@@ -346,6 +346,7 @@ tools/judge_eval.py      measures the command judge, or the transcript check, ag
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
 investigate-prompt.md    what an investigation session does
+carry-out-rule.md        what a session does with an approved rule
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
