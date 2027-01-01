@@ -285,7 +285,7 @@ SHELL_SCRIPT_REMEDY = (f'{PROGRAMS_REMEDY} For a parallel run, make each job its
 
 
 def detect_inline_script(command):
-    """The inline-code flag a python, node or shell segment uses, with its
+    """The inline-code flag a python, node, perl or shell segment uses, with its
     rewrite. A shell's script string is code the hook doesn't read, and any
     single-dash flag holding a `c` (`-c`, `-lc`) counts, wherever it follows
     the shell.
@@ -322,7 +322,7 @@ def detect_inline_script(command):
 
 def detect_wrapper_picks_script(command):
     """True if `xargs` or `find -exec` supplies the script or `-m` module a
-    Python or node interpreter runs: the call names no script
+    python, node or perl interpreter runs: the call names no script
     (`xargs -n1 python`), or names the script or module with the `-I` replace
     string (`{}` for find). The hook never sees those names, while the same
     scripts named on the command line are each judged. A fixed script or module
@@ -1398,7 +1398,7 @@ def detect_env_chdir_rewrite(command):
     """Return a block message for the first `env -C DIR` call, behind other
     wrappers too, that does the same job in a form the hook approves, else None:
     a program in `_FOLDER_OPTIONS` takes the folder as its own option, and a
-    `python` or `node` script runs under `env -C` only when neither DIR nor the
+    `python`, `node` or `perl` script runs under `env -C` only when neither DIR nor the
     script path has a `..` (`is_env_chdir_safe` in `scripts.py`). Any other call
     is left to the approval check."""
     for seg in command_segments(command):
@@ -1541,7 +1541,7 @@ _GIT_DIR_OF_A_CHECKOUT = re.compile(r'GIT_DIR=(?:.*[/\\])?\.git(?:[/\\]worktrees
 
 
 def detect_git_dir_script(command):
-    """True if a python or node script that runs unread is given `GIT_DIR`
+    """True if a python, node or perl script that runs unread is given `GIT_DIR`
     naming a checkout's git folder (`.git`, or a linked worktree's
     `.git/worktrees/<name>`): through `env` behind any wrappers, as a leading
     assignment, or by an earlier `export`. `env -C <checkout>` points the script
@@ -2227,7 +2227,7 @@ def enforce_bash(command, written=None):
     if detect_git_dir_script(command):
         return ('BLOCKED: `GIT_DIR` points this script at another checkout, and the hook approves that as a '
                 'folder, not as a variable. Run the script from that checkout instead, with `env` as the '
-                'first word and no variable set: `env -C <checkout> python <script> ...` (or `node`). Give the '
+                'first word and no variable set: `env -C <checkout> python <script> ...` (or `node` or `perl`). Give the '
                 'checkout, the script and any file argument as full paths with no `..`. <checkout> is the '
                 'folder holding `.git`; for `.git/worktrees/<name>`, the `gitdir` file there names '
                 '`<checkout>/.git`.')
@@ -2238,7 +2238,7 @@ def enforce_bash(command, written=None):
                 f'{inline_alternative}')
 
     if detect_wrapper_picks_script(command):
-        return ('BLOCKED: `xargs` or `find -exec` is choosing which script Python or node runs, and the hook '
+        return ('BLOCKED: `xargs` or `find -exec` is choosing which script Python, node or perl runs, and the hook '
                 'never sees those file names. Name each script as its own command instead, listing the files '
                 'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
