@@ -156,7 +156,7 @@ def refused(record):
 
 def openings_there(record):
     """How many sessions may open at once on another computer, by its saved record."""
-    return 0 if refused(record) else capacity.openings(record["status"], elsewhere=True)
+    return 0 if refused(record) else capacity.openings(record["status"])
 
 
 def save_request(runtime_dir, items, model, keys, mode_note, **spawn):
