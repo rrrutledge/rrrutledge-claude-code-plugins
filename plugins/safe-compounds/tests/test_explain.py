@@ -228,10 +228,10 @@ def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(en
     assert ledger[-1]['session_id'] == 'sid'
     with open(launched[0][1], encoding='utf-8') as f:
         first = f.read()
-    assert '## Call: ' in first and 'This is the first prompt of this shape.' in first
+    assert '## Call: ' in first and 'This is the first launch for this shape.' in first
     with open(launched[1][1], encoding='utf-8') as f:
         second = f.read()
-    assert 'investigation launched (session `sid`)' in second and 'still on origin' not in second
+    assert 'session launched (session `sid`)' in second and 'still on origin' not in second
     with open(launched[2][1], encoding='utf-8') as f:
         assert 'verdict `stays-prompt` - writes a file' in f.read()
     assert queued() == []

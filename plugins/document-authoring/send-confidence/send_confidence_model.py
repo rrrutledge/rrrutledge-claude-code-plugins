@@ -1,10 +1,10 @@
 """The send-confidence model's terms, its target, and stage-time scoring - plain Python, no PyMC.
 
-The weekly refit (`refit.py`) fits a Bayesian logistic regression over these terms and writes the
-coefficient file; the scorer reads that file and scores a draft with the arithmetic here, so the
-fit and the scorer build every term from one definition.
+The weekly refit (`refit.py`) fits a Bayesian logistic regression over these terms, one for messages and one for
+pull requests, and writes a coefficient file for each; the scorer reads the file for the draft's type and scores
+it with the arithmetic here, so the fit and the scorer build every term from one definition.
 
-A draft's terms come from its scored event's `attributes` block:
+A message's terms come from its scored event's `attributes` block:
 
 - **Value terms.** Each attribute in JUDGED and EXACT, transformed and standardized with the center
   and scale the fit stored. The three judged attributes (the unsupported claim count, content latitude,
@@ -15,6 +15,9 @@ A draft's terms come from its scored event's `attributes` block:
   (`!personal`), or a kind (`kind:scheduling`). The defaults are every flag, every pair of flags, and
   every message kind; the cluster screen adds named three-literal conjunctions.
   The attributes of the exchange around the draft (`exchange.py`) enter only as flags.
+
+A pull request has a model of its own, fitted by the same code on PR_VALUES and the single literals in
+`pr_binary_terms`: `pr_flags`, the PR kinds, and the areas it touches (`area:plugins/gmail`).
 
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
@@ -27,12 +30,13 @@ Those terms are the pooled regression. An artifact whose attributes match a row 
 record instead: the past artifacts that match the same row. One Russell kept counts when no attribute stood
 better for it than for this one (`standing`), since a harder one he kept is evidence for an easier one. One he
 didn't keep counts unless it was harder than this one. A new attribute joins by a row in NUMERIC_FLAGS or
-RECORD_FAVORS. The regression neither trains on such an artifact nor scores it.
+RECORD_FAVORS. The regression never scores such an artifact, and only the pull requests' one trains on it.
 
 A written draft with a judged attribute missing went unmeasured (a failed reading, or no ask to measure
 claims against), so the fit and the scorer draw that attribute from the population.
 """
 
+import collections
 import itertools
 import math
 import operator
@@ -68,9 +72,12 @@ JUDGED = ("claims_unsupported", "content_latitude", "stakes")
 RETIRED_JUDGED = ("claims_total",)
 RETIRED_FLAGS = ("few_claims", "slack", "placeholder")
 EXACT = ("turn_count", "familiarity", "rule_coverage", "word_count")
+# A pull request's value terms.
+PR_VALUES = ("content_latitude", "stakes", "turn_count", "familiarity", "lines_added", "files_changed", "prose_share")
 TRANSFORMS = {"claims_total": "raw", "claims_unsupported": "raw", "content_latitude": "raw",
               "stakes": "raw", "turn_count": "log1p", "familiarity": "log1p",
-              "rule_coverage": "raw", "word_count": "log1p"}
+              "rule_coverage": "raw", "word_count": "log1p",
+              "lines_added": "log1p", "files_changed": "log1p", "prose_share": "raw"}
 
 COMPARISONS = {"<=": operator.le, ">=": operator.ge, "==": operator.eq}
 # (flag, attribute, comparison, cut)
@@ -92,6 +99,11 @@ FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS if f not in RETIRED_FLAGS] + [
     "personal", "familiarity_missing", "rule_coverage_missing", "exchange_missing"]
 # The kinds the judge labels a written draft with.
 MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge", "substantive-reply")
+# An area enters the pull requests' model once this many of them touch it.
+AREA_MIN_PRS = 15
+
+# How Russell took a safe-compounds recommendation (`rule_choice.py`) when he accepted it as made.
+ACCEPTED = ("accepted", "accepted-after-question")
 
 # What can go out without Russell: each record's name, and the attribute values an artifact needs to be judged
 # on it. The first row that matches is the one, and a tuple lists the values that match. A new row turns
@@ -106,7 +118,7 @@ RECORDS = (
     ("reaction on slack", {"kind": "reaction", "channel": "slack"}),
     ("reaction on email", {"kind": "reaction", "channel": "email"}),
     ("accepted rule", {"areas": ["plugins/safe-compounds"], "recommended": ("allow-rule", "block-rule"),
-                       "response": ("accepted", "accepted-after-question"), "as_recommended": True,
+                       "response": ACCEPTED, "as_recommended": True,
                        "matches_answer": True}),
 )
 # (attribute, the value that favors going out as written), for `standing` alone. A block rule refuses a call and
@@ -276,6 +288,14 @@ def flags(attrs):
     return out
 
 
+def pr_flags(attrs):
+    """A pull request's own flags. `accepted`: it came from a safe-compounds recommendation Russell accepted.
+    `drifted`: it came from one and no longer makes the rule he accepted, which can mean an uncertain design."""
+    accepted = attrs.get("response") in ACCEPTED
+    return {"tests_changed": int(attrs.get("tests_changed") is True), "accepted": int(accepted),
+            "drifted": int(accepted and attrs.get("matches_answer") is False)}
+
+
 def _kind_label(attrs):
     kind = attrs.get("kind")
     return kind.get("label") if isinstance(kind, dict) else kind
@@ -284,6 +304,8 @@ def _kind_label(attrs):
 def literal_value(literal, flag_values, attrs):
     if literal.startswith("kind:"):
         return int(_kind_label(attrs) == literal[5:])
+    if literal.startswith("area:"):
+        return int(literal[5:] in (attrs.get("areas") or []))
     if literal.startswith("!"):
         return 1 - flag_values[literal[1:]]
     return flag_values[literal]
@@ -291,7 +313,7 @@ def literal_value(literal, flag_values, attrs):
 
 def binary_row(attrs, terms):
     """Each binary term's 0/1 value for one draft, in `terms` order."""
-    flag_values = flags(attrs)
+    flag_values = {**flags(attrs), **pr_flags(attrs)}
     return [int(all(literal_value(lit, flag_values, attrs) for lit in term)) for term in terms]
 
 
@@ -300,6 +322,13 @@ def default_binary_terms():
     pairs = [list(p) for p in itertools.combinations(FLAG_NAMES, 2)]
     kinds = [[f"kind:{k}"] for k in MESSAGE_KINDS]
     return singles + pairs + kinds
+
+
+def pr_binary_terms(rows, kinds):
+    """The pull requests' binary terms: their flags, each of `kinds`, and each area AREA_MIN_PRS of `rows` touch."""
+    touched = collections.Counter(a for r in rows for a in set(r["attrs"].get("areas") or []))
+    return ([[f] for f in pr_flags({})] + [[f"kind:{k}"] for k in kinds]
+            + [[f"area:{a}"] for a, n in sorted(touched.items()) if n >= AREA_MIN_PRS])
 
 
 def term_name(term):
@@ -461,9 +490,9 @@ def set_probabilities(attrs, model, seed=0):
 
 def support(attrs, model):
     """How many resolved drafts the model was fitted on share every clearly nonzero binary term
-    this draft has; with none behind its prediction, how many share every one of its flags.
-    The flags compared are the ones the model's drafts carry, so a flag added after the model
-    was fitted leaves its support alone. A draft judged by its own record has the number of past drafts
+    this draft has; with none behind its prediction, how many match it on every literal the model's
+    drafts carry (a message's flags; a pull request's flags, kinds, and areas), so a literal added after
+    the model was fitted leaves its support alone. A draft judged by its own record has the number of past drafts
     `_record` counts."""
     if record_name(attrs):
         return sum(_record(attrs, model))

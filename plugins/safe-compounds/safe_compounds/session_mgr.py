@@ -2,7 +2,7 @@
 
 safe-compounds works without session-mgr; the work that needs it (an
 investigation session for a call that prompted, the rule proposer's background
-run) is skipped when it is missing. The repo sibling wins, so a checkout uses
+run and its rule sessions) is skipped when it is missing. The repo sibling wins, so a checkout uses
 its own copy; otherwise the highest installed version.
 """
 import glob

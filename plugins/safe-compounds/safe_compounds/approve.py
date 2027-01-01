@@ -800,9 +800,9 @@ def find_test_beside_change_block(segments, trusted):
 
 def is_segment_trusted(seg, trusted):
     """True if a single command segment uses only trusted operations, as
-    written or with its trusted-location wildcards written out
-    (wildcards.write_out_wildcards). The written-out form is judged by the
-    rules alone, so the AI judges a call once."""
+    written or as wildcards.write_out_wildcards rewrites it (trusted-location
+    wildcards written out, pytest's drop-only values quoted). The rewritten
+    form is judged by the rules alone, so the AI judges a call once."""
     if _is_written_segment_trusted(seg, trusted):
         return True
     expanded = write_out_wildcards(seg)

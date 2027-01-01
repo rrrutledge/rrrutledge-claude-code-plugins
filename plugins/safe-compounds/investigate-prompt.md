@@ -30,7 +30,7 @@ The trace shows one of three results:
 - **Main refuses it**: any other result, including an allow from the AI judge.
   Run `explain.py trace-waiting <call file> --shape "<shape from the brief>"` to replay the call against the rules waiting to reach main and against each earlier investigation of this shape that pushed a rule but never finished.
 
-The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
+The brief's "Earlier launches on this shape" section lists every earlier launch and verdict for the shape.
 When it lists any, step 3 tells whether one of their rules already handles this call and is waiting to reach main.
 For an unhandled call, read each earlier verdict's reason and lesson branch against it to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
 
@@ -67,7 +67,7 @@ When every call in the brief is handled by main or a waiting branch, run `explai
 
 A repeat of a shape Russell already settled as `stays-prompt` closes without a full investigation when all of these hold:
 
-- The brief's earlier investigations list a `stays-prompt` verdict for this shape.
+- The brief's "Earlier launches on this shape" section lists a `stays-prompt` verdict.
 - Step 2's trace gave "Main refuses it", and no rule on main or waiting has changed that.
 - That verdict's reason still describes this call, since its input has no form the reason leaves out (a call whose input has a form the reason leaves out goes on to step 4).
 
