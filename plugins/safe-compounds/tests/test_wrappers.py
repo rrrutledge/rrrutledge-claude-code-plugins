@@ -215,7 +215,7 @@ def test_xargs_runs_only_read_only_commands(command, approved):
 @pytest.mark.parametrize('command, approved', [
     ('find . -name x', True),
     ('find . -name "*.py" -exec grep -l foo {} +', True),
-    ('find . -exec grep foo {} ;', True),
+    ('find . -exec grep foo {} \\;', True),
     ('find . -exec grep foo {}', False),
     ('find . -maxdepth 0 -exec env -u + rm -rf ~ ;', False),
     ('find . -exec xargs -I + rm -rf + ;', False),

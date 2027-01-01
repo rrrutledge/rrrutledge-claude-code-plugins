@@ -1220,8 +1220,13 @@ def is_wmic_safe(seg):
     """wmic queries (`wmic <alias> where ... get/list`) are read-only and safe.
     Its verb follows a `where` clause rather than sitting in second position, so
     wmic gets a bespoke handler: approve when a read-only verb is present and no
-    mutating verb (call/delete/set/create) appears anywhere in the command."""
-    tokens = [t.lower() for t in shell_tokenize(seg)]
+    mutating verb (call/delete/set/create) appears anywhere in the command. A
+    word bash could turn into a verb prompts, and a quoted filter with a
+    variable in it (`"ProcessId=$X"`) is no verb."""
+    words = literal_words(seg, keep_quoted=True)
+    if words is None or any(re.fullmatch(r'[^\s=]*[$?][^\s=]*', word) for word in words):
+        return False
+    tokens = [word.lower() for word in literal_words(seg) or words]
     if WMIC_DESTRUCTIVE_VERBS & set(tokens):
         return False
     return bool(WMIC_READONLY_VERBS & set(tokens))

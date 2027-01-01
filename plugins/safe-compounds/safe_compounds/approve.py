@@ -16,8 +16,8 @@ from .evaluated import runs_text_as_code, turns_on, variables_set
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
-    check_prove_segment, CONTENT_CHECKED_SUFFIXES, INTERPRETERS, PYTHONS, SCRIPT_FILE_SUFFIXES, direct_script_language,
-    classify_interpreter_call, is_env_chdir_safe,
+    check_prove_segment, CONTENT_CHECKED_SUFFIXES, INTERPRETERS, LANGUAGES, PYTHONS, SCRIPT_FILE_SUFFIXES, direct_script_language,
+    classify_interpreter_call, first_operand_index, is_env_chdir_safe,
     is_unread_script_call,
 )
 from . import tofu_tests
@@ -70,6 +70,14 @@ READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
 REVERSIBLE_FOR_UNSEEN_ARGS = (('claude', 'stop'), ('claude', 'kill'))
 
 
+def _stays_as_written(body, count):
+    """True when bash passes the first `count` words of `body` as that many
+    words. A variable in double quotes stays one word."""
+    spans = list(raw_words(body))[:count]
+    words = literal_words(body[:spans[-1][1]], keep_quoted=True)
+    return words is not None and not any('?' in word for word in words)
+
+
 def _match_read_only(seg):
     """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with and the words
     that choose the command it runs (the program, any global flags, the entry's
@@ -78,14 +86,16 @@ def _match_read_only(seg):
     leading assignments and redirections ignored); an entry of several words
     then needs each later word to match exactly, so a quoted word holding
     spaces never stands for several. `gh` may take its global flags
-    (`-R owner/repo`) ahead of them."""
+    (`-R owner/repo`) ahead of them, and no word up to the entry's last may be
+    one bash could split or rewrite, which would move the entry's words."""
     program = first_word(seg)
     _, body = split_leading_assignments(strip_redirections(seg) or seg)
     words = shell_tokenize(body)
     start = commands._gh_find_group(words)[0] if program == 'gh' else 1
     for entry in READ_ONLY_FOR_UNSEEN_ARGS:
         name, *rest = entry.split()
-        if name == program and words[start:start + len(rest)] == rest:
+        end = start + len(rest)
+        if name == program and words[start:end] == rest and (not rest or _stays_as_written(body, end)):
             return entry, [words[0], *words[1:start:2], *rest]
     return None
 
@@ -798,6 +808,92 @@ def find_test_beside_change_block(segments, trusted):
     )
 
 
+def _could_be_option(word):
+    """True when `word`, as written, could reach the program as an option that a
+    checker reading shlex tokens doesn't see: bash may put a `-` first where
+    shlex shows none, or may change the option's name, the part before any `=`.
+    An unquoted value the hook doesn't know can split into several words, so it
+    counts wherever it stands. So does a brace list
+    shell.expand_braces leaves as written, which can also move a path."""
+    # A `$'...'` string that starts with a plain character other than `-` is no option, whatever
+    # escape follows, and neither does it hide one as the value of a `--name=`.
+    if re.fullmatch(r"(?:--?[\w-]+=)?\$'[^'\\-](?:[^'\\]|\\.)*'", word, re.DOTALL):
+        return False
+    # A home folder's path starts no option, known or not.
+    word = re.sub(r'^(?:~(?=/)|"(?:\$HOME|\$\{HOME\})(?=/))', lambda m: '"h' if m[0][0] == '"' else 'h', word)
+    read, unknown = bash_words(word, expansions=True), ''
+    if read is None:
+        read, unknown = bash_words(word, expansions=True, keep_quoted=True), '$'
+    if read is None:
+        return True
+
+    text = ''.join(read)
+    if BRACE_LIST.search(text):
+        return True
+    text = text.replace(EXPANSIONS['{'], '{').replace(EXPANSIONS['}'], '}')
+    if text.startswith('-'):
+        # A wildcard's mark differs from the character shlex shows.
+        name = text.partition('=')[0]
+        return name != ''.join(shell_tokenize(word)).partition('=')[0] or bool(unknown and unknown in name)
+    return text[:1] in {EXPANSIONS[char] for char in '*?['} or bool(unknown) and text.startswith(unknown)
+
+
+def _can_miss_option(seg, launched):
+    """True when the program `seg` runs is judged by a checker that reads shlex
+    tokens, so an option shlex doesn't show gets past it. The shape engine and
+    the program_forms.py rules read the words bash hands over. The exceptions
+    among the program_forms.py programs are the subcommand tools and `find`,
+    whose `-exec` wrappers.unwrap looks for in shlex tokens. The
+    program_forms.py rules miss one too when a wrapper `launched` the program,
+    since they then read the command as rebuilt, with the word quoted. A command
+    that reads in every form, a script run by its path, or a name trusted in
+    every form, has no option to miss, and the AI reads an unknown program's text."""
+    word = first_word(seg)
+    name = word.lower().removesuffix('.exe')
+    if takes_unseen_args(seg) or direct_script_language(name) or name in engine.PROGRAMS or (
+            name in program_forms.CHECKERS and not launched and name != 'find' and name not in commands.SUBCOMMAND_TOOLS):
+        return False
+    return word == 'set' or has_own_checker(word) or rules.has_rule(word)
+
+
+def hides_option(seg):
+    """True when `seg` holds a word bash could turn into an option its checker
+    doesn't see (_could_be_option): `rg *` where a file is named like an
+    option, or a variable holding one. Reads the segment as written, since
+    rebuilding a wrapped command quotes such a word and hides it.
+
+    A wrapper's own words count whatever it launches (wrappers._unwrap says
+    why), except after `command -v`, which only prints.
+    For python, node and perl only the words
+    through the first that is no option count: a script's own arguments don't
+    change whether it is trusted, and scripts.py reads bash's words. Behind a
+    wrapper, scripts.py reads the rebuilt command, so there a `-m` module's arguments count."""
+    body = split_leading_assignments(seg)[1]
+    words = [body[start:end] for start, end in raw_words(body)]
+    program = first_word(body)
+    own, launched = 1, body
+    runs = wrappers.unwrap(wrappers.mark_literals(body))
+    if program == 'command' and runs == []:
+        return False
+    if runs and program != 'find':
+        # The command a wrapper launches ends the segment. A launched `find` comes last in `runs`.
+        own = len(words) - len(runs[-1].tokens)
+        if own < 1 or any(map(_could_be_option, words[1:own])):
+            return True
+        launched = ' '.join(words[own:])
+        own += 1
+    behind_wrapper = launched is not body
+    if not _can_miss_option(launched, behind_wrapper):
+        return False
+    judged = words[own:]
+    if first_word(launched) in INTERPRETERS:
+        args = [''.join(shell_tokenize(word)) for word in judged]
+        end = first_operand_index(args, LANGUAGES[first_word(launched)])
+        if not (behind_wrapper and any(re.match(r'-[A-Za-z]*m', arg) for arg in args[:end])):
+            judged = judged[:end + 1]
+    return any(map(_could_be_option, judged))
+
+
 def is_segment_trusted(seg, trusted):
     """True if a single command segment uses only trusted operations, as
     written or as wildcards.write_out_wildcards rewrites it (trusted-location
@@ -845,6 +941,9 @@ def _is_written_segment_trusted(seg, trusted):
 
     if is_help_request(seg):
         return True
+
+    if hides_option(seg):
+        return False
 
     if word.lower().endswith(BATCH_SUFFIXES):
         # A scratch one Claude wrote is blocked earlier with a rewrite-in-Python message.
