@@ -35,7 +35,7 @@ Before anything else:
   - Example: *"⚠️ **gmail** hasn't drained since 2026-06-19 14:05 - 38 cycles failing: `gmail enumerate failed (auth?): …`.
     Likely the gmail OAuth token lost its scopes or was revoked - re-run the gmail skill's sign-in (`node gmail-auth.js` via browser-chauffeur) and the next cycle recovers."*
 - **Heartbeat** - the `_poller` entry (`{ last_run_ts, last_drained_ts }`) is the poller's own liveness, stamped every cycle.
-  Flag it ONLY when it's many hours stale and the machine wasn't just asleep - that means DrainerKeeper stopped firing or a poller instance hung (check `schtasks /query /tn DrainerKeeper /v` and running `pythonw`).
+  Flag it ONLY when it's many hours stale and the machine wasn't just asleep - that means DrainerKeeper stopped firing or a poller instance hung (check `schtasks //query //tn DrainerKeeper //v` and running `pythonw`).
 
 - **Named accounts that can't take work** - when the runtime facts list any, report each: `auth` means Russell has to sign in to that account again, on the computer the line names or else this one, `usage-limit` clears by itself at the time given, and a mistake in the names file is his to have fixed.
 - **Computers out of reach** - when the runtime facts list any, report each with the time it last answered and the items its sessions hold, named from each one's `items/<id>.json`.
