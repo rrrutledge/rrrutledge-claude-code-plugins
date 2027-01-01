@@ -260,7 +260,7 @@ from .shell import (find_redirections, literal_words, rewrite_for_judging, shell
 ENTRIES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'transcript_approvable.json')
 APPROVALS_FILE = os.path.expanduser('~/.claude/safe-compounds-transcript-approvals.jsonl')
 
-MODEL = 'claude-sonnet-5-5'
+MODEL = 'claude-sonnet-5-6'
 TIMEOUT = 20
 RESOLVER_TIMEOUT = 5
 _PUBLIC_MAIL = {'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com',

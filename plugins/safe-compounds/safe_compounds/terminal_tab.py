@@ -3,11 +3,11 @@
 A call is approved when it opens one tab running one of two commands:
 
     wt [-w WINDOW] new-tab [-d DIR] [--title TITLE] claude attach SESSION_ID
-    wt [-w WINDOW] new-tab [-d DIR] [--title TITLE] python SCRIPT [ARG ...]
+    wt [-w WINDOW] new-tab [-d DIR] [--title TITLE] python|perl SCRIPT [ARG ...]
 
 `nt`, `--window` and `--startingDirectory` are the same options spelled out.
 `claude attach` takes the eight-character id of a background session and only
-shows that session. SCRIPT is a `.py` file, spelled out from the root or a
+shows that session. SCRIPT is a `.py` file for python or a `.pl` file for perl, spelled out from the root or a
 drive, in a trusted script folder, so it runs unread. The tab does not start in
 the caller's folder, so a script that would need a read is judged against the
 wrong files and isn't approved. DIR, where the tab starts, is a full path in a
@@ -24,14 +24,14 @@ PowerShell, which enforce.py BLOCKs.
 import re
 
 from .paths import is_full_local_path, is_in_trusted_location
-from .scripts import TAB_INTERPRETERS, _runs_unread, command_words, language_of
+from .scripts import TAB_INTERPRETERS, command_words, is_unread_named_script, language_of
 
 _SESSION_ID = re.compile(r'[0-9a-f]{8}')
 _POWERSHELL = re.compile(r'(?<![\w-])(powershell|pwsh)(?![\w-])', re.IGNORECASE)
 _TAB_OPTIONS = {'-d': 'dir', '--startingDirectory': 'dir', '--title': 'title'}
 
 ALLOWED_FORMS = ('`wt -w 0 new-tab claude attach <8-character session id>` to show a background session, or '
-                 '`wt -w 0 new-tab python <absolute path to a .tmp script>` to run a script in a tab')
+                 '`wt -w 0 new-tab python|perl <absolute path to a .tmp script>` to run a script in a tab')
 
 
 def is_terminal_program(word):
@@ -89,4 +89,4 @@ def is_terminal_tab_safe(seg):
     if command[0] not in TAB_INTERPRETERS or len(command) < 2:
         return False
     script = command[1]
-    return is_full_local_path(script) and script.endswith(language_of(command[0])['direct_suffixes']) and _runs_unread(script)
+    return is_unread_named_script(script, language_of(command[0])['direct_suffixes'])

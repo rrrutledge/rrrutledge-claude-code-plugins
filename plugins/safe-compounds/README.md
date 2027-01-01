@@ -76,7 +76,7 @@ For each tool call the hook produces one of:
 - **PROMPT** - add no decision and let Claude Code's normal permission flow ask you.
   This is the default for anything not provably safe, a script or Workflow the AI judges unsafe included; Claude is told the judge's reason.
   Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
-  The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop, even when an allow rule matches (the `describe_taskkill` docstring in `commands.py` says which calls).
+  The exception is a refused `taskkill //PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop, even when an allow rule matches (the `describe_taskkill` docstring in `commands.py` says which calls).
   A call that would prompt can run instead when your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for) says which calls).
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the hook asks for a different call: an equivalent form it
@@ -100,11 +100,12 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
 | A builtin or `${...}` that reads quoted text a second time, as code (`test -v`, `printf -v`, `[[ ... -eq ... ]]`) | Approves text known to be inert | `evaluated.py` |
+| A command that sets a variable which changes the code a later one loads (`PATH`, `BASH_ENV`) | Approves values known to be harmless | `sets_code_loading_variable` in `approve.py` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
-| `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
+| `python`, `node`, `perl`, and batch files, and `prove` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
-| A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
+| A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python or perl script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
 | A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
 | A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py` for the rest; `"on_use": "block"` entries in `specs/` |
 | A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
@@ -153,7 +154,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
-| `trusted_script_dirs` | Extra folders whose Python, JavaScript, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
+| `trusted_script_dirs` | Extra folders whose Python, JavaScript, Perl, and batch scripts run without the AI check of their contents, which `NODE_PATH` and `PERL5LIB` may name, and where Write/Edit may create folders |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, an `scp` to or from your own computer, `curl`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
@@ -308,7 +309,7 @@ safe_compounds/
   transcript_approvable.json  the shapes it may approve
   session_mgr.py         finds sibling plugins' scripts, above all session-mgr's for background work
   rules.py               per-program rules from tool_rules.json
-  scripts.py             node/python/batch script safety analysis (deny-by-default)
+  scripts.py             node/python/perl/batch script safety analysis (deny-by-default)
   engine.py              the shape engine: judges a program by its spec in specs/
   specs/                 one JSON spec per program the engine judges (git)
   checks.py              the live-state checks a spec entry names
@@ -325,12 +326,13 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
+  tasks.py               judges `schtasks /run` by what the task is registered to run
   ssh_hosts.py           judges a command `ssh` sends to one of your own computers, here and then there
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
   approve.py             per-segment trust decision
-  evaluated.py           refuses text bash would run as code after reading the words
+  evaluated.py           refuses text bash would run as code after reading the words, and lists the variables a command sets
   go_tests.py            go test/vet checker: which folders, options, and packages pass
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling

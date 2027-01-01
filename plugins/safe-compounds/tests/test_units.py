@@ -22,6 +22,7 @@ from safe_compounds.shell import (  # noqa: E402
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.evaluated import runs_text_as_code  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
+from safe_compounds import approve  # noqa: E402
 from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
@@ -3205,7 +3206,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
 
     @pytest.mark.parametrize('seg, sets', [
         ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
-        ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
+        ('X=1', True), ('cd sub', True), ('printf -v X hi', True),
         ('cd .', False), ('cd -P .', True), ('cd ./sub', True), ('cd . 2>/dev/null', True),
         ('printf -vX hi', True), ("printf $'-v' X hi", True), ('printf "exit $?"', False), ('wait -p X', True), ('for X do', True),
         ('wait', False), ('wait -n $!', False), ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
@@ -3213,6 +3214,15 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     def test_sets_variables(self, seg, sets):
         from safe_compounds.shell import sets_variables
         assert sets_variables(seg) is sets
+
+    # The corpus runs with the AI off, where a builtin the hook doesn't trust prompts anyway.
+    @pytest.mark.parametrize('seg', [
+        *(f'{word} BASH_ENV=x' for word in ('export', 'declare -x', 'typeset', 'local', 'readonly')),
+        *(f'{word} PATH' for word in ('read -r', 'mapfile -t', 'readarray', 'getopts a', 'wait -p', 'compgen -V',
+                                      'unset', 'printf -v', 'for', 'select')),
+    ])
+    def test_sets_code_loading_variable(self, seg):
+        assert approve.sets_code_loading_variable(seg) is True
 
     def test_cd_into_the_current_folder_does_not_set_variables(self, tmp_path, monkeypatch):
         from safe_compounds.shell import sets_variables

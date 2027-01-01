@@ -448,7 +448,7 @@ def test_spawn_names_the_shape_as_the_work_and_reads_a_hand_over(env, monkeypatc
 
     monkeypatch.setattr(explain.subprocess, 'run', run)
     got = explain.spawn(str(tmp_path), 'foo', str(brief))
-    assert isinstance(got, explain.Handed) and got == 'holder-guid'
+    assert isinstance(got, explain.session_mgr.Handed) and got == 'holder-guid'
     args = seen['args']
     assert args[args.index('--work') + 1] == 'safe-compounds:foo'
     assert str(brief).replace(os.sep, '/') in seen['note'] and not (tmp_path / 'b.md.note').exists()
@@ -467,13 +467,13 @@ def test_spawn_launches_plainly_when_session_mgr_predates_work_keys(env, monkeyp
 
     monkeypatch.setattr(explain.subprocess, 'run', run)
     got = explain.spawn(str(tmp_path), 'foo', str(brief))
-    assert got == 'new-guid' and not isinstance(got, explain.Handed)
+    assert got == 'new-guid' and not isinstance(got, explain.session_mgr.Handed)
     assert len(runs) == 2 and '--work' not in runs[1] and '--keep-open' in runs[1]
 
 
 def test_a_hand_over_is_recorded_in_place_of_a_launch(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or explain.Handed('running'))
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or explain.session_mgr.Handed('running'))
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.launch(write_call(bash_entry('foo')))
     [entry] = prompts.read_lines(prompts.ledger_path())

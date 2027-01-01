@@ -502,8 +502,16 @@ def test_a_replaced_rule_keeps_its_cases_and_repeats_none():
     proposal = {"program": "ruff", "scope": "rule", "rule": {"subcommands": ["check", "format"]}, "reason": "r",
                 "allow": ["ruff check .", "ruff format ."], "prompt": []}
     out, _, _ = sl.apply_proposals([proposal], files('{"ruff": {"subcommands": ["check"]}}', json.dumps(old)))
-    assert json.loads(out[sl.CASES_PATH]) == old + [
-        {"id": "rule_ruff_allow_2", "tool": "Bash", "command": "ruff format .", "expect": "ALLOW"}]
+    added = {"id": "rule_ruff_allow_2", "tool": "Bash", "command": "ruff format .", "expect": "ALLOW"}
+    assert json.loads(out[sl.CASES_PATH]) == [old[0], added, old[1]]
+
+
+def test_the_cases_on_file_are_sorted_as_the_proposer_writes_them():
+    """So a proposal's diff shows its own cases alone."""
+    with open(os.path.join(TESTS_DIR, "rule_cases.json"), encoding="utf-8") as f:
+        text = f.read()
+    out, _, _ = sl.apply_proposals([], files(cases=text))
+    assert out[sl.CASES_PATH] == text
 
 
 # ------------------------------------------------------- before the push ---

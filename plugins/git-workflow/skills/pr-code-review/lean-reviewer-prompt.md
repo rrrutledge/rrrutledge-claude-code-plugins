@@ -9,7 +9,7 @@ Read the change with `git diff <base>...<head> -- <files>`, or `git diff <range>
 ## Check 1 - the code is the reviewed design
 
 Net lines well beyond the note's count for this PR (its share under the note's **The PRs** item), or mechanism the note doesn't name, is a finding: name what the note's design would do in its place.
-When no note was given, or it gives no rough size, sketch the change the way Step 1 of the design-reviewer prompt does, and measure the diff against that sketch.
+When the note gives no rough size, sketch the change the way Step 1 of the design-reviewer prompt does, and measure the diff against that sketch.
 
 ## Check 2 - the code holds to the books and Russell's rules
 

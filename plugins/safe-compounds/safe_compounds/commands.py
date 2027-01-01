@@ -291,8 +291,8 @@ PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show',
 PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune', 'run', 'start', 'test'}
 BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test', 'run'}
 # Each entry approves a call by its first word alone, so only a verb that reads
-# belongs here. `_schtasks_ok` in program_forms.py judges `/change` by its
-# switches.
+# belongs here. `_schtasks_ok` in program_forms.py judges `/change` and
+# `/run`.
 SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query'}
 # Read-only verbs only: qe/el/gl/gli/ep/gp just read the event log or its
 # metadata. sl/im/um mutate log config or publishers, and cl/epl/al clear,
@@ -441,6 +441,9 @@ GH_TRUSTED_SUBCOMMANDS = {
     'run':      {'view', 'list', 'cancel', 'rerun'},
     'release':  {'view', 'list', 'create', 'edit'},
     'workflow': {'view', 'list', 'run'},
+    # Waits for pull request events, making the subscription it needs (see
+    # _gh_event_subscription_ok).
+    'event': {'listen'},
     'agent-tasks': {'list', 'view'},
     'agents':   {'list', 'view'},
     'at':       {'inspect', 'trusted-root', 'verify'},
@@ -451,11 +454,11 @@ GH_TRUSTED_SUBCOMMANDS = {
 # ahead of it (`gh cs -c list delete`) would read as the action.
 GH_ACTION_FIRST = frozenset({'agent-tasks', 'agents', 'at', 'codespace', 'cs'})
 # A `gh api` path: <owner>, <repo> and <team> are one segment each, <n> a
-# number, and <rest> anything further down a path family. No placeholder takes
-# a `%`, since a percent-encoded spelling could name a path these rules don't
-# read as the one it is.
+# number, <id> letters, digits, `_` and `-`, and <rest> anything further down a
+# path family. No placeholder takes a `%`, since a percent-encoded spelling
+# could name a path these rules don't read as the one it is.
 GH_API_PLACEHOLDERS = {'<owner>': r'[^/%]+', '<repo>': r'[^/%]+', '<team>': r'[^/%]+', '<n>': r'\d+',
-                       '<rest>': r'(?:/[^%]*)?'}
+                       '<id>': r'[\w-]+', '<rest>': r'(?:/[^%]*)?'}
 _GH_EDITS = frozenset({'POST', 'PUT', 'PATCH'})
 _GH_WRITES = _GH_EDITS | {'DELETE'}
 _GH_COMMENT_WHY = 'posts where others see and act on it, so it reaches the transcript check'
@@ -488,6 +491,10 @@ GH_API_WRITES = compile_api_rules([
             why='creates a ruleset, which only adds restrictions, and deleting it undoes. `gh ruleset` has no '
                 'create command. A PUT or DELETE on one can remove protection, so those prompt, as do '
                 'organization rulesets and GraphQL mutations'),
+    ApiRule(frozenset({'POST'}), 'event-subscriptions',
+            why='what `gh event subscription create` calls; a delete undoes it'),
+    ApiRule(frozenset({'DELETE'}), 'event-subscriptions/<id>', fields={},
+            why='what `gh event subscription delete` calls; creating it again undoes it'),
     ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
     *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
       for family in ('branches', 'labels', 'milestones', 'git/refs')),
@@ -702,7 +709,16 @@ def _gh_run_download_ok(tokens):
     return rules.passes({'paths_inside_repo': True}, tokens[1:])
 
 
+def _gh_event_subscription_ok(tokens):
+    """A subscription is one only its owner sees, which expires in 24 hours and
+    can be made again, so the named actions pass; an action gh adds later is
+    unreviewed. The action must be the word right after `subscription`. `glab` has no
+    counterpart."""
+    return tokens[tokens.index('subscription') + 1:][:1] in (['create'], ['delete'], ['list'], ['ls'], ['view'])
+
+
 GH_SPECIALS = {
+    'event': {'subscription': _gh_event_subscription_ok},
     'repo': {'sync': _gh_repo_sync_ok},
     'run': {'download': _gh_run_download_ok},
 }
