@@ -186,7 +186,7 @@ Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow
 A `Recurs:` card that has fallen behind - its own records show the last completed occurrence is well past one cadence ago - says so in the result, with how far behind it is, so the backlog is visible instead of rolling forward one occurrence at a time.
 
 ## CLEAR (advance the card)
-Only **after** the user confirms they sent/handled the message (the one exception to worker-core §2d's clear-early rule), advance the card via the `trello` skill.
+Only **after** the user confirms they sent/handled the message (an exception to clearing early, per worker-core §2d), advance the card via the `trello` skill.
 A finish the Start test calls for sends nothing, so it CLEARs on the spot and self-closes per worker-core §6a.
 - **nudge** - move the Start date to the next check, once the follow-up it waits on has gone out (DUE-CARD outcome 2) or one of DUE-CARD outcome 4's events has moved it later.
   Use the cadence below.

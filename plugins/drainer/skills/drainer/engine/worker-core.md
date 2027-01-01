@@ -203,7 +203,7 @@ One rule, every source: **CLEAR the moment you can state the complete scope of w
 When the bar is met depends on the source:
 - **An item that is one ask** - one email (`providers/email-base.md`, "CLEAR TIMING"), or a source like `zoom` that fans out one item per action step - meets it here, once §2 and §2c show the item is real, current, and needs-you: CLEAR now, before starting step 3's work.
 - **A chat item** meets it once every ask in its span is accounted for (`engine/chat-span.md`).
-- **A Trello card** is the exception to clearing early (`providers/trello-provider.md`, CLEAR).
+- **A Trello card and a config edit's PR** are the exceptions to clearing early (each provider's CLEAR).
 
 For a source whose adapter implements `clear` (`engine/poller-core.md` step 5 names them), the poller already cleared the item when it spawned you, so your own CLEAR is a harmless no-op.
 
@@ -240,7 +240,7 @@ Route each piece of work by where it belongs:
   Russell can't converse with it, so anything he'll want to question or iterate on stays inline or goes to a handoff.
   **Read a screenshot or PDF only inside a subagent that returns just the facts you need, never inline in this thread.**
   **Read a mailbox through its API, never Outlook web or Gmail web in a browser subagent**: the `ms-graph` skill for personal mail (`mail.js --show`, or a Graph message-body fetch for the hrefs), the `gmail` skill for ISC Gmail.
-- **Handoff (a fresh session Russell can talk to):** work that is **unrelated to the seed item** or a **heavy, independent deliverable** - browser automation, drafting through the document-authoring/message-rules stack, a code change or a PR ship.
+- **Handoff (a fresh session Russell can talk to):** work that is **unrelated to the seed item** or a **heavy, independent deliverable** - browser automation, drafting through the document-authoring/message-rules stack, a code change or a PR ship (a config edit's own PR is settled inline, per its provider's "The work").
   Write the full brief to a `.tmp/` handoff doc, then launch it:
   `python <skill>/scripts/spawn-handoff.py --title "<short title>" --cwd "<repo dir>" --brief "<repo dir>/.tmp/handoff-<slug>.md" --model <model alias>`
   Pick the model by residual work (`sonnet` for a bounded task, `opus` for open investigation or design), per the `session-mgr:handoffs` skill, "Choosing the model when creating or launching a handoff".
