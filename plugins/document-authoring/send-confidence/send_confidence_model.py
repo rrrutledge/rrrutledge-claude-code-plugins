@@ -108,7 +108,8 @@ ACCEPTED = ("accepted", "accepted-after-question")
 # What can go out without Russell: each record's name, and the attribute values an artifact needs to be judged
 # on it. The first row that matches is the one, and a tuple lists the values that match. A new row turns
 # auto-send on for the work it describes, once that work's past outcomes pass the test, whatever type of
-# artifact it is; the type needs a releaser (`send_confidence.release`).
+# artifact it is; the type needs a releaser (`send_confidence.release`). A regular process has no row here:
+# `processes.py` keeps its record and says what turning it on takes.
 # - Each reaction channel keeps its own record: a Gmail reaction is an email, which can't be taken back, and
 #   Russell turns it down more often than a Slack one.
 # - An accepted rule is a safe-compounds PR that still makes the rule he accepted as recommended
@@ -151,7 +152,7 @@ def target(outcome):
     judgment as `material`; one without it (logged before the judgment, or whose judging call
     failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
     A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
-    A pull request is good when it merged as opened, and a miss when it changed because Russell asked.
+    A pull request is good when `merged-as-is`, and a miss when `changed`, or `discarded` and not `moot`.
     Routing discards, a draft the worker restaged on its own or whose restage the log can't
     attribute, an outcome with no measured distance, and a draft the model sent on its own,
     which Russell never ruled on, leave the target; `settled_target` counts that last one once he has seen it."""
@@ -440,21 +441,24 @@ def quantile(values, q):
     return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
 
 
+def rate_draws(kept, missed):
+    """Draws of a record's true kept rate, from a flat prior, with one fixed seed so the same counts always get
+    the same verdict."""
+    rng = random.Random(0)
+    return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
+
+
 def set_probabilities(attrs, model, seed=0):
     """The draft's probability of a good outcome under each coefficient set.
 
-    A draft judged by its own record takes draws of the kept rate among the past drafts `_record` counts
-    instead, from a flat prior,
-    with one fixed seed so drafts judged by the same past drafts get the same verdict.
+    A draft judged by its own record takes `rate_draws` over the past drafts `_record` counts instead.
 
     Exact values and judged values with no noise figure enter as measured, a missing one at the
     center. A judged value with a noise figure is drawn per set from its posterior given that set's
     population mean and spread, the readings' mean, and the noise shrunk by the number of readings;
     with no readings it is drawn from the population alone."""
     if record_name(attrs):
-        kept, missed = _record(attrs, model)
-        rng = random.Random(0)
-        return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
+        return rate_draws(*_record(attrs, model))
     rng = random.Random(seed)
     xb = binary_row(attrs, model["binary_terms"])
     active = [j for j, v in enumerate(xb) if v]
@@ -503,15 +507,17 @@ def support(attrs, model):
     return sum(1 for row in past if all(own[k] == v for k, v in row.items()))
 
 
+def verdict(probabilities, n_support):
+    """{"probability", "floor", "support", "auto_send"}: the mean of `probabilities`, their 5th percentile, the
+    support behind them, and whether they pass the auto-send test."""
+    floor = quantile(probabilities, FLOOR_QUANTILE)
+    return {"probability": round(sum(probabilities) / len(probabilities), 4), "floor": round(floor, 4),
+            "support": n_support, "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+
+
 def score(attrs, model, seed=0):
     """{"version", "record", "probability", "floor", "support", "auto_send"} for one draft under `model`, which
-    must carry `records` when the draft is judged by its own record: that record's name or None, the mean
-    of `set_probabilities`, its 5th percentile, the support behind it, and whether it passes the
-    auto-send test."""
-    probs = set_probabilities(attrs, model, seed)
-    mean = sum(probs) / len(probs)
-    floor = quantile(probs, FLOOR_QUANTILE)
-    n_support = support(attrs, model)
+    must carry `records` when the draft is judged by its own record: that record's name or None, and the
+    `verdict` on `set_probabilities`."""
     return {"version": model.get("version"), "record": record_name(attrs),
-            "probability": round(mean, 4), "floor": round(floor, 4), "support": n_support,
-            "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+            **verdict(set_probabilities(attrs, model, seed), support(attrs, model))}

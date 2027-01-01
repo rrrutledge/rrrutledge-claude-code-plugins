@@ -172,7 +172,7 @@ def test_auto_score_reads_the_pr_from_github(monkeypatch):
     monkeypatch.setattr(cc, "_gh", fake_gh)
     assert cc.cmd_auto_score(job) == 0
     assert not os.path.exists(job)
-    assert calls == [["pr", "view"], ["api", "--paginate"], ["pr", "diff"]]
+    assert calls == [["pr", "view"], ["api", "--paginate"], ["pr", "diff"], ["pr", "view"]]  # the last settles ended PRs
     (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
     assert row["head"] == "abcdef1234567890" and row["attributes"]["stakes"] is None
     assert row["attributes"]["areas"] == ["plugins/old", "plugins/x"]  # a file moved out of the other counts there
@@ -251,7 +251,7 @@ def test_auto_score_logs_a_failure(monkeypatch):
 
 # --- the outcome ---
 
-OPENED = "2026-12-01T16:00:00+00:00"
+OPENED, ENDED = "2026-12-01T16:00:00+00:00", "2026-12-02T16:00:00Z"
 
 
 def _scored(url=URL, head="h1", areas=("plugins/x",), draft_id="c-1"):
@@ -264,13 +264,15 @@ def _commit(oid, at, headline="work"):
     return {"oid": oid, "committedDate": at, "messageHeadline": headline}
 
 
-def _view(monkeypatch, state="MERGED", commits=(), **pr):
+def _view(monkeypatch, state="MERGED", commits=(), inline=(), **pr):
     calls = []
 
     def fake_gh(args):
         calls.append(args)
-        return json.dumps({"state": state, "createdAt": OPENED, "mergedAt": "2026-12-02T16:00:00Z",
-                           "author": {"login": "russ"}, **pr,
+        if args[0] == "api":
+            return "\n".join(json.dumps(c) for c in inline)
+        return json.dumps({"state": state, "createdAt": OPENED, "mergedAt": ENDED, "closedAt": ENDED,
+                           "title": "T", "body": "B", "author": {"login": "russ"}, **pr,
                            "commits": [_commit("h1", "2026-12-01T15:59:00Z"), *commits]})
 
     monkeypatch.setattr(cc, "_gh", fake_gh)
@@ -281,6 +283,7 @@ def _outcomes():
     return [e for e in cc.load_events() if e["event"] == "outcome"]
 
 
+YES = (True, True, True)
 LATER = _commit("h2", "2026-12-01T16:30:00Z", "Rename the flag")
 
 
@@ -301,6 +304,7 @@ def _typed(at, text, **extra):
     return {"type": "user", "origin": {"kind": "human"}, "timestamp": at, "message": {"content": text}, **extra}
 
 
+JUST_AFTER_END = (cc.sc._parse_ts(ENDED) + cc.datetime.timedelta(minutes=1)).isoformat()
 BEFORE_LATER, AFTER_LATER = "2026-12-01T16:20:00Z", "2026-12-01T16:40:00Z"
 
 
@@ -309,10 +313,25 @@ def _queued(text, kind="human"):
             "attachment": {"type": "queued_command", "prompt": text, "origin": {"kind": kind}}}
 
 
-def _recorded(monkeypatch, **view):
+def _judge(monkeypatch, *answers):
+    """Stubs the judge's readings, None for one that failed. Returns what each was given to read."""
+    left, read = list(answers), []
+
+    def call(system, text, *_, **__):
+        read.append(text)
+        answer = left.pop()
+        return ({"asked": answer, "reason": "his words"}, None) if answer is not None else (None, "down")
+
+    monkeypatch.setattr(sc, "_call_model", call)
+    return read
+
+
+def _recorded(monkeypatch, *answers, **view):
+    """The outcome the PR gets when the judge answers `answers`, and how many readings it took."""
     _view(monkeypatch, **view)
+    read = _judge(monkeypatch, *answers)
     event = cc.record_outcome(URL)[1]
-    return event["disposition"], event["later_commits"], event["asked_commits"]
+    return event["disposition"], len(read)
 
 
 @pytest.mark.parametrize("headline", [
@@ -322,33 +341,107 @@ def _recorded(monkeypatch, **view):
 def test_a_merge_of_the_base_branch_is_never_a_change(monkeypatch, session, headline):
     _scored()
     session((BEFORE_LATER, "Looks good, you can ship it."))
-    assert _recorded(monkeypatch, commits=[_commit("m", "2026-12-01T17:00:00Z", headline)]) == ("merged-as-is", 0, 0)
+    assert _recorded(monkeypatch, commits=[_commit("m", "2026-12-01T17:00:00Z", headline)]) == ("merged-as-is", 0)
 
 
 @pytest.mark.parametrize("headline", ["Merge the parser rewrite", "Merge main-menu into b", "Merge main config loaders"])
 def test_a_merge_of_anything_else_counts(monkeypatch, session, headline):
     _scored()
     session((BEFORE_LATER, "Bring in the other branch."))
-    assert _recorded(monkeypatch, commits=[_commit("m", "2026-12-01T17:00:00Z", headline)]) == ("changed", 1, 1)
+    assert _recorded(monkeypatch, *YES, commits=[_commit("m", "2026-12-01T17:00:00Z", headline)]) == ("changed", 3)
 
 
-def test_a_commit_after_russell_spoke_is_a_change(monkeypatch, session):
+@pytest.mark.parametrize("answers, disposition", [
+    (YES, "changed"), ((True, False, True), "changed"), ((False, True, False), "merged-as-is"), ((None, True, True), "changed")])
+def test_most_of_three_readings_decide_whether_he_asked(monkeypatch, session, answers, disposition):
+    _scored()
+    session((BEFORE_LATER, "Looks good, you can ship it."))
+    assert _recorded(monkeypatch, *answers, commits=[LATER]) == (disposition, 3)
+    assert _outcomes()[0]["reason"] == "his words"
+
+
+@pytest.mark.parametrize("answers", [(None, None, None), (None, None, True), (None, True, False)])
+def test_a_reading_with_no_majority_records_nothing(monkeypatch, session, answers):
     _scored()
     session((BEFORE_LATER, "Rename the flag"))
-    own = _commit("h1b", "2026-12-01T16:10:00Z", "Fix a typo")
-    assert _recorded(monkeypatch, commits=[own, LATER]) == ("changed", 2, 1)
+    _view(monkeypatch, commits=[LATER])
+    _judge(monkeypatch, *answers)
+    assert cc.record_outcome(URL) == ("unread", None) and not _outcomes()
+
+
+def test_the_judge_reads_his_words_whole_the_end_of_each_reply_and_the_commits(monkeypatch, session):
+    _scored()
+    session((BEFORE_LATER, "Rename the flag. " + "a" * 3000),
+            {"type": "assistant", "timestamp": BEFORE_LATER, "message": {"content": [
+                {"type": "text", "text": "opening words" + "b" * 2000 + "closing words"}]}},
+            ("2026-12-03T16:00:00Z", "After the merge"))
+    _view(monkeypatch, commits=[LATER])
+    read = _judge(monkeypatch, *YES)
+    cc.record_outcome(URL)
+    assert "a" * 3000 in read[0] and "closing words" in read[0] and "COMMIT TO THE PULL REQUEST: Rename the flag" in read[0]
+    assert "opening words" not in read[0] and "After the merge" not in read[0]
+
+
+@pytest.mark.parametrize("words, answers, moot, target", [
+    (((BEFORE_LATER, "Skip this one"),), YES, False, 0),
+    (((JUST_AFTER_END, "I closed it, we don't want this rule"),), YES, False, 0),
+    (((BEFORE_LATER, "The other one covers it"),), (False,) * 3, True, None),
+    ((), (), True, None)])  # he said nothing
+def test_a_closed_pr_is_a_miss_only_when_his_words_turned_it_down(monkeypatch, session, words, answers, moot, target):
+    _scored()
+    session(*words)
+    assert _recorded(monkeypatch, *answers, state="CLOSED") == ("discarded", len(answers))
+    (event,) = _outcomes()
+    assert event["moot"] is moot and scm.target(event) == target
+
+
+def test_settling_covers_this_computers_ended_prs_and_outlives_one_it_cannot_read(monkeypatch, session):
+    session()
+    urls = [f"https://github.com/Owner/Repo/pull/{n}" for n in range(1, 7)]
+    for n, url in enumerate(urls):
+        ts = cc._now() - (cc.SETTLE_WINDOW * 2 if n == 4 else cc.datetime.timedelta())
+        sc._append_event({"event": "scored", "ts": ts.isoformat(), "draft_id": f"c-{n}", "url": url, "session_id": "s-1",
+                          "machine": "elsewhere" if n == 3 else cc.socket.gethostname(), "attributes": {}}, cc.log_path())
+    sc._append_event({"event": "release", "ts": cc._now().isoformat(), "draft_id": "c-5"}, cc.log_path())
+    asked = []
+
+    def gh(args):
+        asked.append(args[2])
+        if args[2] == urls[1]:
+            raise RuntimeError("gone")
+        return json.dumps({"state": "OPEN" if args[2] == urls[2] else "CLOSED", "createdAt": OPENED, "closedAt": ENDED,
+                           "title": "T", "body": "B", "commits": [], "author": {"login": "russ"}})
+
+    monkeypatch.setattr(cc, "_gh", gh)
+    cc.settle()
+    assert asked == urls[:3] and [e["url"] for e in _outcomes()] == [urls[0]]
+    asked.clear()
+    cc.settle()
+    assert asked == urls[1:3]
+
+
+def test_only_one_settling_pass_runs_at_a_time(monkeypatch):
+    sc._append_event({"event": "scored", "ts": cc._now().isoformat(), "draft_id": "c-1", "url": URL,
+                      "machine": cc.socket.gethostname(), "attributes": {}}, cc.log_path())
+    calls, lock = _view(monkeypatch), os.path.join(cc.pending_dir(), f"settle-{cc.socket.gethostname()}.json")
+    sc._claim_job(lock, {})
+    cc.settle()
+    assert not calls
+    os.remove(lock)
+    cc.settle()
+    assert calls and not os.path.exists(lock)
 
 
 def test_a_message_typed_while_the_session_works_counts(monkeypatch, session):
     _scored()
     session(_queued("Rename the flag"))
-    assert _recorded(monkeypatch, commits=[LATER]) == ("changed", 1, 1)
+    assert _recorded(monkeypatch, *YES, commits=[LATER]) == ("changed", 3)
 
 
 def test_a_commit_he_asked_for_counts_even_when_the_scored_head_holds_it(monkeypatch, session):
     _scored(head="h2")
     session((BEFORE_LATER, "Rename the flag"))
-    assert _recorded(monkeypatch, commits=[LATER])[0] == "changed"
+    assert _recorded(monkeypatch, *YES, commits=[LATER]) == ("changed", 3)
 
 
 @pytest.mark.parametrize("prompt", [
@@ -363,27 +456,53 @@ def test_a_commit_he_asked_for_counts_even_when_the_scored_head_holds_it(monkeyp
 def test_a_commit_the_session_made_on_its_own_is_as_is(monkeypatch, session, prompt):
     _scored()
     session(prompt)
-    assert _recorded(monkeypatch, commits=[LATER]) == ("merged-as-is", 1, 0)
+    assert _recorded(monkeypatch, commits=[LATER]) == ("merged-as-is", 0)
 
 
 def test_an_answer_he_picks_in_a_question_dialog_counts(monkeypatch, session):
     _scored()
     session({"type": "user", "timestamp": BEFORE_LATER, "message": {"content": []},
              "toolUseResult": {"answers": {"Which color?": "Blue"}}})
-    assert _recorded(monkeypatch, commits=[LATER]) == ("changed", 1, 1)
+    assert _recorded(monkeypatch, *YES, commits=[LATER]) == ("changed", 3)
 
 
-def test_a_commit_that_quotes_him_counts_as_asked(monkeypatch, session):
+@pytest.mark.parametrize("quote, answers, disposition", [
+    ("make it blue", YES, "changed"), ("looks good, ship it", (False,) * 3, "merged-as-is")])
+def test_a_commit_that_quotes_him_is_judged(monkeypatch, session, quote, answers, disposition):
     _scored()
     session()
-    quoted = {**LATER, "messageBody": 'Russell asked: "make it blue"'}
-    assert _recorded(monkeypatch, commits=[quoted]) == ("changed", 1, 1)
+    _view(monkeypatch, commits=[{**LATER, "messageBody": "w" * 2000 + f'\nRussell asked: "{quote}"'}])
+    read = _judge(monkeypatch, *answers)
+    assert cc.record_outcome(URL)[1]["disposition"] == disposition and quote in read[0]
+
+
+def test_a_quote_with_no_transcript_is_never_judged(monkeypatch, session):
+    _scored()
+    _view(monkeypatch, commits=[{**LATER, "messageBody": 'Russell asked: "make it blue"'}])
+    read = _judge(monkeypatch, *YES)
+    assert cc.record_outcome(URL) == ("no-transcript", None) and not read
+
+
+def test_an_inline_comments_words_reach_the_judge(monkeypatch, session):
+    _scored()
+    session()
+    _view(monkeypatch, commits=[LATER], reviews=[{"author": {"login": "russ"}, "body": "", "submittedAt": BEFORE_LATER}],
+          inline=[{"author": {"login": "russ"}, "body": "Rename this flag", "createdAt": BEFORE_LATER}])
+    read = _judge(monkeypatch, *YES)
+    cc.record_outcome(URL)
+    assert "Rename this flag" in read[0]
+
+
+def test_a_pr_closed_today_waits_since_it_may_be_reopened(monkeypatch):
+    _scored()
+    _view(monkeypatch, state="CLOSED", closedAt=cc._now().isoformat())
+    assert cc.record_outcome(URL) == ("just-closed", None)
 
 
 def test_a_typed_slash_command_counts(monkeypatch, session):
     _scored()
     session((BEFORE_LATER, "<command-message>ship</command-message>\n<command-name>/ship</command-name>"))
-    assert _recorded(monkeypatch, commits=[LATER]) == ("changed", 1, 1)
+    assert _recorded(monkeypatch, *YES, commits=[LATER]) == ("changed", 3)
 
 
 @pytest.mark.parametrize("login,disposition", [("russ", "changed"), ("a-bot", "merged-as-is")])
@@ -391,8 +510,19 @@ def test_a_typed_slash_command_counts(monkeypatch, session):
 def test_his_words_on_the_pr_count(monkeypatch, session, field, at, login, disposition):
     _scored()
     session()
-    said = {field: [{"author": {"login": login}, "body": "", at: BEFORE_LATER}]}
-    assert _recorded(monkeypatch, commits=[LATER], **said)[0] == disposition
+    said = {field: [{"author": {"login": login}, "body": "Rename it", at: BEFORE_LATER}]}
+    assert _recorded(monkeypatch, *YES, commits=[LATER], **said)[0] == disposition
+
+
+@pytest.mark.parametrize("command, disposition", [
+    ("gh pr comment 12 --body-file x.md", "merged-as-is"), ('gh pr close 12 --comment "Done"', "merged-as-is"),
+    ("gh pr close 11 --delete-branch", "changed"), ("gh pr view 12", "changed")])
+def test_a_comment_the_session_posted_is_not_his(monkeypatch, session, command, disposition):
+    _scored()
+    session({"type": "assistant", "timestamp": "2026-12-01T16:19:30Z",
+             "message": {"content": [{"type": "tool_use", "input": {"command": command}}]}})
+    said = [{"author": {"login": "russ"}, "body": "Rename it", "createdAt": BEFORE_LATER}]
+    assert _recorded(monkeypatch, *YES, commits=[LATER], comments=said)[0] == disposition
 
 
 def test_later_commits_with_no_transcript_record_nothing(monkeypatch, session):
@@ -408,12 +538,11 @@ def test_an_outcome_whose_scored_row_has_not_synced_is_skipped():
     assert cc.scored_prs() == {} and cc.familiarity(URL, ["plugins/x"]) == 0
 
 
-def test_unscored_unmerged_and_settled_prs_record_nothing(monkeypatch):
+def test_unscored_open_and_settled_prs_record_nothing(monkeypatch):
     assert cc.record_outcome(URL) == ("unscored", None)
     _scored()
-    for state in ("OPEN", "CLOSED"):
-        _view(monkeypatch, state=state)
-        assert cc.record_outcome(URL) == ("not-merged", None)
+    _view(monkeypatch, state="OPEN")
+    assert cc.record_outcome(URL) == ("open", None)
     _view(monkeypatch)
     first = cc.record_outcome(URL)[1]
     calls = _view(monkeypatch)
@@ -594,6 +723,7 @@ def test_a_merge_whose_run_died_is_without_him_when_it_followed_at_once(monkeypa
     sc._append_event({"event": "release", "draft_id": "c-900", "ts": "2026-12-01T18:00:00+00:00"}, cc.log_path())
     session(*words)
     _view(monkeypatch, commits=[LATER], mergedAt=merged)
+    _judge(monkeypatch, *YES)
     assert cc.record_outcome(url)[1]["disposition"] == disposition
 
 

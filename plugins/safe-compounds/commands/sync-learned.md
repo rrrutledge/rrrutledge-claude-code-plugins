@@ -1,5 +1,5 @@
 ---
-description: Propose command rules from the commands the AI judged, in the shared PR
+description: Propose command rules from the commands the AI judged, each carried to a PR by its own session
 ---
 
-Run `python "${CLAUDE_PLUGIN_ROOT}/tools/sync_learned.py"` as a background command, since it waits for a test run on GitHub, and relay what it prints.
+Run `python "${CLAUDE_PLUGIN_ROOT}/tools/sync_learned.py"` as a background command, since it waits on AI calls, and relay what it prints.

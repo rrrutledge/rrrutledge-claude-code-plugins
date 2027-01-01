@@ -264,6 +264,8 @@ def is_checked_export(segment):
       for one script that runs unread, fails here, since an export applies to every command
       name looked up after it."""
     written = [segment[start:end] for start, end in raw_words(segment)]
+    while written and written[0] in SHELL_BODY_KEYWORDS:
+        written = written[1:]
     if len(written) == 2 and written[0] == 'export' and written[1].startswith('PATH='):
         return _is_findable_path_value(written[1][len('PATH='):])
     words = strip_command_prefixes(segment.split())
@@ -322,9 +324,11 @@ def sets_variables(segment):
         return _printf_sets_variable(' '.join(words))
     if word == 'wait':  # `-p` names a variable
         return not all(re.fullmatch(r'%?\d+|\$!|-[fn]+', arg) for arg in words[1:])
-    if word == 'set':
-        return '-a' in words or 'allexport' in words
-    return word in VARIABLE_SETTERS
+    if word == 'compgen':  # `-V` names a variable
+        return 'V' in segment
+    # `{name}>file` sets `name` to the descriptor's number.
+    return word in VARIABLE_SETTERS or any(
+        segment.startswith('{', redirection.start) for redirection in find_redirections(segment) or ())
 
 # Set per hook run: True when another segment of the command can change a
 # variable, so this process's environment may not be the one bash runs with.

@@ -18,12 +18,12 @@ import re
 from .shell import ASSIGNMENT_ONLY
 
 SHELL_BUILTINS = {
-    '[', '[[', 'basename', 'dirname', 'printf', 'read', 'true', 'false',
+    '[', '[[', ':', 'basename', 'dirname', 'printf', 'read', 'true', 'false',
 }
 
 TRUSTED_COMMANDS = {
     'base32', 'base64', 'basename', 'bc',
-    'cal', 'cat', 'cd', 'clip', 'cmp', 'column', 'comm', 'compgen', 'cut', 'cygpath',
+    'cal', 'cat', 'cd', 'cksum', 'clip', 'cmp', 'column', 'comm', 'compgen', 'cut', 'cygpath',
     'df', 'diff', 'dir', 'dirname', 'disown', 'du',
     'echo', 'exit', 'expand', 'explorer', 'export', 'expr',
     'factor', 'fg', 'file', 'findstr', 'fmt', 'fold', 'free',
@@ -42,6 +42,7 @@ TRUSTED_COMMANDS = {
     'seq', 'set', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'stat', 'strings', 'systeminfo',
     'tac', 'tail', 'tasklist', 'test', 'touch', 'tr', 'tree', 'tty', 'type',
     'uname', 'unexpand', 'uptime', 'users',
+    'ver',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',
     'yarn', 'yes',
 }
