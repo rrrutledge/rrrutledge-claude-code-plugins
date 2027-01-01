@@ -41,9 +41,6 @@ WRAPPERS = {"timeout", "env", "time", "nice", "nohup", "if", "elif", "while", "u
             "else", "{", "!"}
 # The words that run the command after them with a repo's pinned tools.
 MISE_EXEC = (["mise", "x", "--"], ["mise", "exec", "--"])
-# A command that writes a comment or review to a PR, and how soon after it the post appears.
-POSTS_ON_PR = re.compile(r"\bgh (pr (comment|review)\b|api\b.*(comments|reviews|replies))")
-POST_LAG = datetime.timedelta(minutes=2)
 # The fewest words a `Russell asked:` quote needs, so a bare "yes" can't vouch for a commit.
 MIN_QUOTE_WORDS = 3
 
@@ -203,29 +200,6 @@ def quote_is_his(messages, after):
     return False
 
 
-def session_post_times(session_id):
-    """When the session ran a command that posts a comment or review on a PR."""
-    times = []
-    for path in code_confidence.sc.session_transcripts(session_id):
-        for line in code_confidence.sc._transcript_lines(path, None):
-            if b'"tool_use"' not in line or not POSTS_ON_PR.search(line.decode("utf-8", errors="replace")):
-                continue
-            entry = json.loads(line)
-            content = (entry.get("message") or {}).get("content")
-            if any(b.get("type") == "tool_use" and POSTS_ON_PR.search(str(b.get("input", {}).get("command")))
-                   for b in content if isinstance(b, dict)):
-                times.append(code_confidence.sc._parse_ts(entry.get("timestamp")))
-    return times
-
-
-def his_pr_words(pr, session_id):
-    """When he commented on or reviewed the PR. The session posts under his login, so what appears
-    right after it ran a posting command is the session's own."""
-    posted = session_post_times(session_id)
-    return [at for at in code_confidence.spoke_on_pr(pr)
-            if not any(run <= at <= run + POST_LAG for run in posted)]
-
-
 def target_block_reason(cwd, remote, source, branch, moved, session_id):
     """Why the push of `source` to `remote`'s `branch` is denied, or None."""
     tracking = f"refs/remotes/{remote}/{branch}"
@@ -259,7 +233,7 @@ def target_block_reason(cwd, remote, source, branch, moved, session_id):
     if said is None:
         return None
     until = committed_at(cwd, commits[0]) + datetime.timedelta(seconds=1)  # git drops the fraction
-    if any(since < at <= until for at in said + his_pr_words(pr, session_id)):
+    if any(since < at <= until for at in said + [at for at, _ in code_confidence.said_on_pr(pr, session_id)]):
         return None
     messages = _git(cwd, "log", "-1", "--format=%B", commits[0]) or ""
     if quote_is_his(messages, since):
