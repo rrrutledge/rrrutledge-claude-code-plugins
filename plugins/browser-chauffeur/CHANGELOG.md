@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.32.0] - 2027-01-01
+
+### Changed
+- **Send a texted code in chat.**
+  When a site texts a sign-in code to your phone, the session asks you for it in chat and types it into the page; see **Texted codes** in `SKILL.md`.
+
 ## [1.31.0] - 2026-12-30
 
 ### Changed

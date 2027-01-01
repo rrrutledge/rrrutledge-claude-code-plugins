@@ -30,11 +30,11 @@ import string
 import subprocess
 import tempfile
 
-from .approve import (BATCH_SUFFIXES, PATH_SETTERS, fixed_script_index, per_user_paths,
+from .approve import (BATCH_SUFFIXES, fixed_script_index, per_user_paths,
                       runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from .evaluated import traces_with_ps4
+from .evaluated import DECLARERS, traces_with_ps4
 from . import engine, rules, session_mgr, ssh_hosts, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
                        SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
@@ -690,17 +690,29 @@ def detect_input_redirection(command):
 
 def detect_function_definition(command):
     """Return the defined name if a segment defines a shell function
-    (`name() { ... }` or `function name { ... }`), else None. Function
-    definitions can't be statically validated - a function can shadow any
-    real command, so the hook can't confirm what actually runs."""
+    (`name () body` or `function name body`), else None. Function definitions
+    can't be statically validated - a function can shadow any command, trusted
+    ones included, so the hook can't confirm what actually runs.
+
+    The name may be any word (`:`, `a-b`) and the body any compound command
+    (`{ ...; }`, `( ... )`, `if ... fi`), so without the `function` keyword,
+    what marks a definition is an unquoted empty `()` after a word. `$()` and
+    an empty array `a=()` are not."""
+    keywords = '|'.join(SHELL_BODY_KEYWORDS)
     for seg in split_segments(command):
         stripped = seg.strip()
-        m = re.match(r'^(\w+)\s*\(\)\s*\{', stripped)
+        m = re.match(rf'^(?:(?:{keywords})\s+|[!{{(]\s*)*function\s+([^\s;&|()<>{{]+)', stripped)
         if m:
             return m.group(1)
-        m = re.match(r'^function\s+(\w+)\s*(?:\(\))?\s*\{', stripped)
-        if m:
-            return m.group(1)
+        syntax = _blank_quoted_text(stripped)
+        # A comment defines nothing. A `#` inside `${...}` starts no comment,
+        # so a segment holding `${` is read whole, comments included.
+        if '${' not in syntax:
+            syntax = re.sub(r'(?<!\S)#.*', '', syntax)
+        for m in re.finditer(r'([^\s;&|()<>]+)[ \t]*\(\s*\)', syntax):
+            # `${name%()}` only trims a value.
+            if not m.group(1).endswith(('=', '$')) and '${' not in m.group(1):
+                return m.group(1)
     return None
 
 
@@ -1818,6 +1830,7 @@ def detect_full_path_program(command):
     return None
 
 
+PATH_SETTERS = DECLARERS | {'env'}
 # A `PATH` assignment with a drive letter opening one of its folders.
 _DRIVE_LETTER_PATH = re.compile(r'PATH\+?=(.*[;:])?[A-Za-z]:[\\/]', re.DOTALL)
 

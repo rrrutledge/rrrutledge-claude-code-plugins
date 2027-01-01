@@ -66,8 +66,7 @@ it carries passes:
 
 Any other command a rule doesn't pass goes to the AI, which judges that one
 call (commands.is_unknown_command_safe).
-Rules reach this file through a reviewed PR, which tools/sync_learned.py
-proposes.
+Rules reach this file through a reviewed PR.
 """
 import json
 import os
