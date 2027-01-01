@@ -10,10 +10,8 @@ import computers  # noqa: E402  (this computer's measured load)
 from provider_base import bg_session  # noqa: E402
 
 
-# What decides how many workers may open on a computer at once (openings). Its CPU limit is lower elsewhere than here,
-# since another computer is mostly someone else's to use.
-CPU_LIMIT_HERE = 85   # percent, averaged (computers.load)
-CPU_LIMIT_THERE = 60
+# What decides how many workers may open on a computer at once (openings).
+CPU_LIMIT = 85        # percent, averaged (computers.load)
 ROOM_MEMORY_GB = 4    # of physical and of commit memory, left free
 # A guess at what one working session takes. A waiting one takes almost no CPU.
 SESSION_CPU = 5
@@ -44,14 +42,13 @@ def own_load(runtime_dir, agents):
         and not _has_begun(a["sessionId"]))}
 
 
-def openings(load, elsewhere=False):
-    """How many sessions may open at once on a computer with this load (own_load): as many as fit under its CPU
-    limit, the lower one for a computer `elsewhere`, and leave ROOM_MEMORY_GB free, by the guess at what each takes."""
+def openings(load):
+    """How many sessions may open at once on a computer with this load (own_load): as many as fit under
+    CPU_LIMIT and leave ROOM_MEMORY_GB free, by the guess at what each takes."""
     if load["cpu"] is None or load.get("stuck") != 0:
         return 0
-    cpu_limit = CPU_LIMIT_THERE if elsewhere else CPU_LIMIT_HERE
     free = min(load["free_physical_gb"], load["free_commit_gb"]) - ROOM_MEMORY_GB
-    return max(0, int(min((cpu_limit - load["cpu"]) / SESSION_CPU, free / SESSION_MEMORY_GB)))
+    return max(0, int(min((CPU_LIMIT - load["cpu"]) / SESSION_CPU, free / SESSION_MEMORY_GB)))
 
 
 def load_text(load):

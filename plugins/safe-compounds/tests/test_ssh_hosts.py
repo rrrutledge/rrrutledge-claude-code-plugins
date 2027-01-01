@@ -397,6 +397,42 @@ def test_an_unlisted_host_prompts(run, command):
     assert run(command)[0] == 'PROMPT'
 
 
+@pytest.mark.parametrize('command', [
+    f'{BOX} "git status; echo rc=$?"',
+    f'{BOX} "git status && echo $?"',
+    f'timeout 30 {BOX} "git status; echo $?"',
+    f'git status; {BOX} "git status; echo $?" | head -5',
+    f'{BOX} "ls $HOME; echo $?"',
+    f'MSYS_NO_PATHCONV=1 {BOX} "git status; echo $?"',
+    f'{{ {BOX} "git status; echo $?"; }}',
+])
+def test_a_status_this_shell_fills_in_is_blocked(run, command):
+    decision, out = run(command)
+    assert decision == 'BLOCK'
+    assert 'fills in the `$?`' in out
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "git status; echo rc=\\$?"',
+    f"{BOX} 'git status; echo rc=$?'",
+])
+def test_a_status_sent_as_written_runs_unasked(run, command):
+    assert run(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    f'{BOX} "echo $?"',
+    f'{BOX} "echo $? | cat"',
+    f'{BOX} "git status"; echo $?',
+    f'{SSH} me@other "git status; echo $?"',
+    f'{BOX} "git status; echo $$?"',
+    f'{BOX} "\necho $?\n"',
+    f'{BOX} "# check\necho $?"',
+])
+def test_other_statuses_are_not_blocked(run, command):
+    assert 'fills in the `$?`' not in run(command)[1]
+
+
 @pytest.fixture
 def on_path(run, tmp_path, monkeypatch):
     """`run`, with two folders in the home folder added to PATH."""

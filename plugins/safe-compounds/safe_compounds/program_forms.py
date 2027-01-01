@@ -127,6 +127,7 @@ _WILDCARD_MARKS = ''.join(WILDCARDS.values())
 # The owner file Word keeps beside an open document, named `~$` plus the tail
 # of the document's name.
 _WORD_LOCK_FILE = re.compile(r'(.*[\\/])?~\$[^\\/]*\.(?:doc|docx|docm|dot|dotx|dotm|rtf)', re.IGNORECASE | re.DOTALL)
+_TMP_NAME = re.compile(r'(.*[\\/])?\.tmp', re.IGNORECASE | re.DOTALL)
 
 
 def _one_match(target):
@@ -172,6 +173,17 @@ def _only_reads_and_rms():
                              for s in _segments))
 
 
+def _is_git_lock(path):
+    """True if `path` names a file ending in `.lock` that ends up inside a
+    `.git` folder: a temporary write lock of Git's, which a dead command leaves
+    behind, holding only an unfinished write. Git allows no ref name ending in
+    `.lock`, so no branch or tag is one. The ending is matched with case, since
+    Git allows a branch ending in `.LOCK`."""
+    places = final_places(path, keep_last=True)
+    return path.endswith('.lock') and bool(places) and all(
+        '.git' in re.split(r'[\\/]+', place.lower())[:-1] for place in places)
+
+
 def _rm_ok(args):
     """Delete only inside _deletable, or inside a folder whose deletes can be
     undone (paths.is_in_recoverable_delete_dir). The plain flags are -f, -v,
@@ -184,8 +196,12 @@ def _rm_ok(args):
     it first (_only_reads_and_rms), since the hook reads it before the command
     runs. A protected
     root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
-    always prompt: each removes far more than one task's own files. The exception is
-    the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
+    prompt: each removes far more than one task's own files. A `.tmp` passes in
+    two cases: it is the `.tmp` of a linked worktree of this session's
+    (_is_own_worktree_tmp), or only plain flags are given, as the last paragraph
+    says.
+    Anything inside a `.git` folder prompts too, except a Git lock file
+    (_is_git_lock) named without a wildcard and with only those flags.
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
@@ -196,9 +212,12 @@ def _rm_ok(args):
     but -f or -v (or --force, --verbose), since the repos a folder there holds
     can't be read.
 
-    A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
-    --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
-    variable bash would expand has already been expanded or has prompted."""
+    A Word lock file (_WORD_LOCK_FILE) or a name `.tmp`, with no flag but -f or
+    -v (or --force, --verbose), is judged as a plain file in its folder. The `~`
+    and `$` in a lock file's name are literal, since a variable bash would expand
+    has already been expanded or has prompted. A `.tmp` named this way is a file
+    or a link, since rm then removes no folder, and its own name doesn't make
+    it a temp location."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -217,19 +236,21 @@ def _rm_ok(args):
             target = _one_match(target)
             if target is None:
                 return False
-        lock = _WORD_LOCK_FILE.fullmatch(target)
-        if lock and no_recurse:
-            target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
-        if not (_deletable(target, leads)
+        plain = _WORD_LOCK_FILE.fullmatch(target) or _TMP_NAME.fullmatch(target)
+        if plain and no_recurse:
+            target = (plain.group(1) or '') + 'plain-file'
+        git_lock = named_one and _is_git_lock(target)
+        if not (git_lock
+                or _deletable(target, leads)
                 or (is_in_recoverable_delete_dir(target)
                     and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
                 or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
         named = [parts, *(re.split(r'[\\/]+', place.lower()) for place in final_places(target, keep_last=True))]
-        if any('.git' in names for names in named):
+        if not git_lock and any('.git' in names for names in named):
             return False
         if any(names[-1] == '.tmp' for names in named) and not _is_own_worktree_tmp(target, leads):
             return False
@@ -824,8 +845,8 @@ _CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
 
 
 _segments = []
-# The `test` operators that only look at a path. `-v` stays out: it runs a
-# substitution written in an array subscript, quoted or not.
+# The `test` operators that only look at a path. `-v` stays out, since
+# it can run text as code (evaluated.py).
 _FILE_CHECKS = {'-e', '-f', '-d', '-s', '-r', '-w', '-x', '-L', '-h'}
 
 

@@ -25,7 +25,7 @@ Four levers, by how completely each drops the loaded context:
   Rarely the best tool, since a fresh session is cleaner and keeps a seed.
 
 Reach for one of these at a phase boundary - a deliverable shipping, a phase changing, or a long idle wait coming up - rather than carrying a bloated context onward, since those are the moments a reset pays for itself.
-Russell's session-lifecycle hook (`~/OneDrive/Claude/scripts/session-lifecycle.py`, wired in his `settings.json`) makes the check automatic, at the moment input arrives, since an incoming message that takes the work in a new direction is the natural break.
+Russell's session-lifecycle hook (`~/claude-config/global/session-lifecycle.py`, wired in his `settings.json`) makes the check automatic, at the moment input arrives, since an incoming message that takes the work in a new direction is the natural break.
 Once a session's context reaches 200K tokens, every turn opens with a one-line call on the incoming message: a new line of work, or a new step along the same one, hands off with the message in the brief, and a refinement that still needs the loaded detail carries on.
 Past 400K the call is made: hand off this turn, after handling any result the session was waiting on; when a short brief can't carry the remaining work, ask Russell to type `/compact <what to keep>` instead.
 

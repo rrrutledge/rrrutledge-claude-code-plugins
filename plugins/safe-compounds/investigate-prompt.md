@@ -90,7 +90,12 @@ The outcome is one of:
 - **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
 - **Approvable on Russell's word**: the shape is irreversible but routine, and Russell asks for it in the conversation before it runs, so an entry in `transcript_approvable.json` lets the hook approve it when his current-turn words ask for it ([Calls you ask for](README.md#calls-you-ask-for)).
   The `transcript_approval.py` docstring lists the shapes that join only by Russell's explicit decision.
-- **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, or entry approvable on his word can work; give the reason each of those three fails.
+- **Config entry**: an entry in this computer's `~/.claude/safe-compounds-config.json` ([Configuration](README.md#configuration)) makes the hook decide the call.
+  Claude Code asks Russell to confirm a write to that file, so that prompt is where he decides.
+  Give the finding and the exact entry, then make the edit with the Edit tool in the same turn, so the prompt shows him the change.
+  Once he approves it, trace the call again and record `covered` with the entry as the reason (step 7), then close with the `session-mgr:close` skill.
+  When he declines it, talk it through with him as below.
+- **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, entry approvable on his word, or config entry can work; give the reason each of those four fails.
   Also propose a covers pattern: a Python regex that matches all of the brief's "Covers match text", with a regex part in place of each value the reason treats as interchangeable and literal text everywhere else.
   A later call it matches starts no investigation, so keep it as narrow as the reason (the `settled_cover` docstring in `explain.py` gives the match).
 - **Timing**: step 2's first result.
@@ -119,7 +124,7 @@ When he picks an allow rule, a block rule, or approvable on his word:
 Record it before the PR opens, since the PR is scored as it opens and the score reads how Russell answered from this record.
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
-The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 records `covered`.
+The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 and a config entry record `covered`.
 When he leaves a question open, add `--question "<the question>"`, so a later investigation of this shape sees it in its brief.
 For `stays-prompt`, add `--covers "<the pattern>"` when he agreed to the covers pattern from step 5.
 
