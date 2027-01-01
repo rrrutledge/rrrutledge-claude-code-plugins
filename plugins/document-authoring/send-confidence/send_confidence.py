@@ -1158,7 +1158,7 @@ def stage_reaction(emoji, channel, target, *, on, recipient, familiar_by=None, t
 # --- going out without Russell ---
 #
 # One path for every type of artifact. A type supplies a releaser, an object with:
-#   why_changed(scored)   why the artifact is no longer what was scored, or None when it still is
+#   why_changed(scored)   why the artifact must wait (it is no longer what was scored, or its type holds it), else None
 #   send(scored)          sends it, raising when it can't tell that it went
 #   take_back(scored)     takes back one that went, and says how that turned out
 # The digest's auto_sent.py describes each type, and names the command that runs its undo.

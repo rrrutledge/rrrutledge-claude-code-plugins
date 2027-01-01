@@ -572,6 +572,13 @@ def test_the_scored_row_carries_familiarity(monkeypatch):
     assert row["attributes"]["familiarity"] == 1
 
 
+def test_scoring_counts_what_he_said_before_the_pr_opened(monkeypatch, session):
+    monkeypatch.setattr(cc.sc, "_call_model", lambda *a, **k: (None, "no key"))
+    session(("2026-12-01T14:00:00Z", "One."), ("2026-12-01T14:10:00Z", "Two."), ("2027-01-01T00:00:00Z", "Later."))
+    cc.score_and_log({"url": URL, "session_id": "s-1"}, {**PR, "createdAt": "2026-12-01T15:00:00Z"}, "", {})
+    assert cc.scored_prs()[URL]["scored"]["attributes"]["his_messages"] == 2
+
+
 # --- merging without Russell ---
 
 AREA = "plugins/safe-compounds"
@@ -601,12 +608,12 @@ def record():
 DIFF = "diff --git a/x b/x\n+y\n"
 
 
-def _score_rule(monkeypatch, **pr):
+def _score_rule(monkeypatch, diff=DIFF, **pr):
     monkeypatch.setattr(cc.rule_choice, "_ask", lambda *a: {"same_rule": True})
     monkeypatch.setattr(cc.rule_choice, "recommendation_and_reply", lambda *a: "RECOMMENDATION: x")
     sc._append_event({"event": "choice", "ts": "2026-12-01T15:00:00+00:00", "branch": "b", "session_id": "s-1",
                       "verdict": "allow-rule", "recommended": "allow-rule", "response": "accepted"}, cc.log_path())
-    cc.score_and_log({"url": URL, "session_id": "s-1"}, {**PR, "paths": [f"{AREA}/x.py"], **pr}, DIFF, {})
+    cc.score_and_log({"url": URL, "session_id": "s-1"}, {**PR, "paths": [f"{AREA}/x.py"], **pr}, diff, {})
     return cc.scored_prs()[URL]["scored"]
 
 
@@ -642,10 +649,12 @@ def test_an_accepted_rule_never_reads_the_pull_request_model(monkeypatch, record
     assert scored["model"]["record"] == "accepted rule" and sc.why_not(scored) is None
 
 
-def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, **view):
+def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, scored=DIFF,
+                **view):
     """`auto-merge` on a scored PR as GitHub shows it: (its exit code, the flags of each ship.py run)."""
-    _score_rule(monkeypatch)
-    pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "title": "T", "body": "B", "createdAt": OPENED,
+    _score_rule(monkeypatch, scored)
+    pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "baseRefName": "main",
+          "defaultBranchRef": {"name": "main"}, "title": "T", "body": "B", "createdAt": OPENED,
           "commits": [], "author": {"login": "russ"}, "comments": [], "reviews": [], **view}
     shipped = []
 
@@ -692,12 +701,23 @@ def test_a_ship_that_stops_before_the_merge_is_not_tried_again(monkeypatch, caps
     ({"state": "MERGED"}, "already merged"),
     ({"mergeable": "CONFLICTING"}, "conflicts"),
     ({"checks": "1 failing"}, "checks did not pass"),
+    ({"baseRefName": "some-refactor"}, "stacked"),
 ])
 def test_what_the_pr_shows_holds_it(monkeypatch, capsys, record, session, change, reason):
     session()
     assert _auto_merge(monkeypatch, **change) == (cc.WAITS, [])
     assert reason in capsys.readouterr().out
     assert not cc.scored_prs()[URL]["unsettled"]
+
+
+@pytest.mark.parametrize("name, line", [("transcript_approvable.json", "+y"), ("transcript_approval.py", "+y"),
+                                        ("config.py", '+    "transcript_approval_general": "on",')])
+def test_a_pr_that_edits_what_runs_on_his_word_waits(monkeypatch, capsys, record, session, name, line):
+    session()
+    path = f"{AREA}/safe_compounds/{name}"
+    diff = f"diff --git a/{path} b/{path}\n{line}\n"
+    assert _auto_merge(monkeypatch, diff=diff, scored=diff) == (cc.WAITS, [])
+    assert "Russell's word" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("at", [BEFORE_LATER, "2026-12-01T15:30:00Z"])  # after it opened; after his answer was read

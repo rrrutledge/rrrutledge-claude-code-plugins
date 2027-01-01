@@ -666,7 +666,7 @@ def log_choice(verdict, branch):
                                 capture_output=True, text=True, encoding='utf-8', timeout=180)
         print((result.stdout or result.stderr).strip())
     except (OSError, subprocess.SubprocessError) as e:
-        print(f'choice: not logged ({type(e).__name__}), so its PR waits for Russell')
+        print(f'choice: not logged ({type(e).__name__})')
 
 
 def trace(args):
