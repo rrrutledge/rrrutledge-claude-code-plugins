@@ -46,6 +46,10 @@ computer that ran a PR's session can read what was said in it. A PR closed less 
 reopened, so it has no outcome yet. A PR whose transcript is gone may get no outcome, and a PR with none stays out of the
 fit.
 
+Each miss (`send_confidence_model.target`) starts the PR's learning session, unless it has one, as soon as it is read,
+so Russell still remembers his reason (`learn_from_miss`). A close is read for one when it happens: the review gate's PostToolUse side calls `record_pr_closed`
+for a `gh pr close`, and the verdict is kept as a `close-judged` event, so a later pass that day doesn't judge it again.
+
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
 send-confidence folder, so the message readers' `log-*.jsonl` pattern never picks up a PR. The
 log helpers, the judge call, the transcript reading, the detached launch, and the job claim are
@@ -53,15 +57,18 @@ send-confidence's own (`send_confidence.py`).
 
 CLI:
     python code_confidence.py auto-score <job.json>   (launched by the review gate, not by hand)
-    python code_confidence.py outcome --url <PR url>   (ship.py runs it)
+    python code_confidence.py outcome --url <PR url>   (ship.py runs it, and `record_pr_closed` launches it)
     python code_confidence.py auto-merge --pr <n>   (from a checkout of the PR's repo: runs ship.py on a PR that
                                                      may merge without Russell, and exits with its code; on any
                                                      other it prints `WAITS: <why>` and exits 4)
     python code_confidence.py undo --url <PR url>   (records that Russell took back or dropped a PR, and
                                                      opens the PR that reverts a merged one)
+    python code_confidence.py learn <job.json>   (launched by `learn_from_miss`, not by hand)
 """
 
+import contextlib
 import datetime
+import glob
 import hashlib
 import json
 import os
@@ -75,11 +82,13 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import rule_choice  # noqa: E402
 import send_confidence as sc  # noqa: E402
+import send_confidence_model as scm  # noqa: E402
 
 ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
 CODE = sc.CODE
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+CLOSED_RE = re.compile(r"Closed pull request ([\w.-]+/[\w.-]+)#(\d+)")
 MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
 # How soon after a release's start a merge is taken to be that release's, when its run died before saying so.
 RELEASE_SPAN = datetime.timedelta(minutes=10)
@@ -177,6 +186,11 @@ def familiarity(url, areas, events=None):
 def prs_from_output(text):
     """Every distinct PR URL in a command's output, in order."""
     return list(dict.fromkeys(PR_URL_RE.findall(text or "")))
+
+
+def prs_closed(text):
+    """The URL of every PR that `gh pr close` says it closed in `text`."""
+    return [f"https://github.com/{repo}/pull/{number}" for repo, number in CLOSED_RE.findall(text or "")]
 
 
 # --- the PR ---
@@ -304,6 +318,11 @@ def record_pr_open(meta):
         _log_failure(meta["url"], f"launch failed: {type(e).__name__}: {e}")
         return None
     return path
+
+
+def record_pr_closed(url):
+    """The review gate's call for every PR a `gh pr close` closed: reads its outcome in a detached process."""
+    sc._spawn_detached([sys.executable, os.path.abspath(__file__), "outcome", "--url", url])
 
 
 def score_and_log(meta, pr, diff, ctx, errors=()):
@@ -502,11 +521,14 @@ def asked_for_change(scored, pr, later):
 
 def read_outcome(scored):
     """The PR's outcome as GitHub and its session's transcript show it now. Returns (status, fields): `ended` with
-    the outcome event's own fields, else None with `open`, `just-closed`, or why `asked_for_change` can't tell."""
+    the outcome event's own fields; `just-closed` with the fields as they would be now, or None when this close was
+    judged before; else None with `open` or why `asked_for_change` can't tell."""
     pr, later = view_pr(scored)
     if pr["state"] == "OPEN":
         return "open", None
-    if pr["state"] == "CLOSED" and _now() - sc._parse_ts(pr["closedAt"]) < CLOSE_STANDS:
+    just_closed = pr["state"] == "CLOSED" and _now() - sc._parse_ts(pr["closedAt"]) < CLOSE_STANDS
+    if just_closed and any(e.get("event") == "close-judged" and e["url"] == scored["url"]
+                           and e["closed_at"] == pr["closedAt"] for e in load_events()):
         return "just-closed", None
     asked, reason = asked_for_change(scored, pr, later)
     if asked is None:
@@ -514,13 +536,14 @@ def read_outcome(scored):
     if pr["state"] == "MERGED":
         fields = {"disposition": CHANGED if asked else MERGED_AS_IS, "merged_at": pr["mergedAt"]}
     else:
-        fields = {"disposition": "discarded", "moot": not asked}
-    return "ended", {**fields, "reason": reason}
+        fields = {"disposition": "discarded", "moot": not asked, "closed_at": pr["closedAt"]}
+    return "just-closed" if just_closed else "ended", {**fields, "reason": reason}
 
 
 def record_outcome(url):
-    """Append the outcome of a PR that merged or closed. Returns (status, event): status is `recorded`, or why
-    nothing was - `unscored`, `settled` (an outcome exists; the event is that one), or
+    """Append the outcome of a PR that merged or closed, and start its learning session when it is a miss. A PR that
+    just closed gets a `close-judged` event in place of the outcome. Returns (status, event): status is `recorded`, or
+    why no outcome was - `unscored`, `settled` (an outcome exists; the event is that one), or
     `read_outcome`'s own reason. A PR merged as it was within RELEASE_SPAN of a release that logged no end
     merged without Russell, unless he spoke in the session after the release began."""
     found = scored_prs().get(url)
@@ -540,15 +563,48 @@ def record_outcome(url):
         if (started <= sc._parse_ts(fields["merged_at"]) <= started + RELEASE_SPAN
                 and not spoke_in_session(scored.get("session_id"), started)):
             return "recorded", sc.record_auto_sent(scored)
-    event = {"event": "outcome", "v": 1, "ts": _now().isoformat(), "machine": socket.gethostname(),
-             "message_type": CODE, "draft_id": scored.get("draft_id"), "url": url, **fields}
+    event = {"event": "outcome" if status == "ended" else "close-judged", "v": 1, "ts": _now().isoformat(),
+             "machine": socket.gethostname(), "message_type": CODE, "draft_id": scored.get("draft_id"), "url": url, **fields}
+    if scm.target(event) == 0:  # first, since a PR whose outcome is logged is never looked at again
+        learn_from_miss(url, f"{event['disposition']}: {event['reason']}")
     sc._append_event(event, log_path())
-    return "recorded", event
+    return ("recorded", event) if status == "ended" else (status, None)
+
+
+def learn_from_miss(url, ended):
+    """Start the PR's learning session in a detached process, unless one is starting. `ended` says how the PR ended.
+    The job outlives a start that
+    fails, and `settle` tries it again once `_claim_job` calls it stale."""
+    job = os.path.join(pending_dir(), f"learn-{socket.gethostname()}-{hashlib.sha256(url.encode('utf-8')).hexdigest()}.json")
+    if sc._claim_job(job, {"url": url, "ended": ended}):
+        with contextlib.suppress(Exception):
+            sc._spawn_detached([sys.executable, os.path.abspath(__file__), "learn", job])
+
+
+def cmd_learn(job_path):
+    """Start the learning session of the PR in the job, on everything said since it opened. One started during the
+    review stands for the changes he asked for, and only one started since the PR ended stands for one he turned down or took back."""
+    with open(job_path, encoding="utf-8") as fh:
+        job = json.load(fh)
+    sys.path.insert(0, os.path.dirname(sc._client_script("git-workflow", "review_miss.py", skill="pr-code-review")))
+    import review_miss
+    # The launcher would mark the new session as the handoff of the session this names.
+    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+    scored = scored_prs()[job["url"]]["scored"]
+    pr, later = view_pr(scored)
+    # An undo's job can run before the undo closes the PR, when no session can have started since.
+    stands_from = pr["createdAt"] if job["ended"].startswith("changed") else pr["closedAt"]
+    if not stands_from or not any(os.path.getmtime(receipt) >= sc._parse_ts(stands_from).timestamp()
+                                  for receipt in review_miss.sessions(job["url"])):
+        review_miss.record(job["url"], f"HOW THE PULL REQUEST ENDED: {job['ended']}\n\n"
+                                       f"{conversation_with_commits(said_since_open(scored, pr), later)}")
+    os.remove(job_path)
+    return 0
 
 
 def settle():
-    """Record the outcome of every PR scored on this computer in the last SETTLE_WINDOW that ended without one, one
-    pass at a time. A PR whose release logged no end is left to the digest, which tells Russell about it."""
+    """Record the outcome of every PR scored on this computer in the last SETTLE_WINDOW that ended without one, and
+    start each learning session whose start failed, one pass at a time. A PR whose release logged no end is left to the digest, which tells Russell about it."""
     lock = os.path.join(pending_dir(), f"settle-{socket.gethostname()}.json")
     if not sc._claim_job(lock, {}):
         return
@@ -563,6 +619,10 @@ def settle():
                 record_outcome(url)
             except Exception:  # the next pass tries this PR again
                 pass
+        for job in glob.glob(os.path.join(glob.escape(pending_dir()), f"learn-{socket.gethostname()}-*.json")):
+            with contextlib.suppress(OSError, ValueError):  # gone since the listing, or cut off as it was written
+                with open(job, encoding="utf-8") as fh:
+                    learn_from_miss(**json.load(fh))
     finally:
         os.remove(lock)
 
@@ -674,6 +734,9 @@ def cmd_undo(argv):
     if not found:
         print("undo: --url must name a scored PR", file=sys.stderr)
         return 2
+    # First, since a PR whose outcome is logged is never looked at again.
+    learn_from_miss(found["scored"]["url"], "Russell took it back after it merged, or dropped it, in the session "
+                                            f"{os.environ.get('CLAUDE_CODE_SESSION_ID')}")
     try:
         print(f"undo: recorded; {sc.undo(found['scored']['draft_id'], PullRequest())}")
     except subprocess.CalledProcessError as e:
@@ -706,6 +769,8 @@ def main():
     argv = sys.argv[1:]
     if len(argv) == 2 and argv[0] == "auto-score":
         return cmd_auto_score(argv[1])
+    if len(argv) == 2 and argv[0] == "learn":
+        return cmd_learn(argv[1])
     if argv[:1] == ["outcome"]:
         return cmd_outcome(argv[1:])
     if argv[:1] == ["auto-merge"]:
