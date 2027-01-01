@@ -1599,8 +1599,8 @@ def detect_program_run_as_module(command):
     program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
     (_has_module), else None. The call then fails as written, with any
     arguments, ones xargs adds included. The `py` launcher's version word
-    (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
-    it. A command for another computer gives None, since this computer's
+    (`py -3`) is dropped first, whichever version it names, since
+    `classify_interpreter_call` reads only `-3`. A command for another computer gives None, since this computer's
     modules say nothing about what is installed there."""
     if on_another_computer():
         return None
@@ -1837,7 +1837,7 @@ def detect_drive_letter_path(command):
     return False
 
 
-# Programs with their own argument rules, which `start` may be handed: script
+# Programs with their own argument rules, which `start` or `explorer` may be handed: script
 # interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
 _DIRECT_ONLY_PROGRAMS = ({'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad', 'onedrive'}
@@ -1877,23 +1877,39 @@ def _per_user_path(name):
     return next((path for path in per_user_paths() if _program(path) == name and os.path.isfile(path)), None)
 
 
-def detect_start_direct_only(command):
-    """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
-    hands to `start`, else None: the word as written, and what to run instead.
+def _opened(words):
+    """`(opener, targets)` when `words` run `start` or `explorer`, else
+    `(None, [])`: what it opens, then that target's arguments. `explorer` takes
+    one word, and its `/select,` only shows a file in its folder."""
+    opener = words[0].lower().removesuffix('.exe')
+    if opener == 'start':
+        return opener, _start_targets(words[1:])
+    if opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
+        return opener, words[1:]
+    return None, []
+
+
+def detect_opened_direct_only(command):
+    """`(opener, program, direct, arguments)` for the first of
+    _DIRECT_ONLY_PROGRAMS `command` hands to `start` or `explorer`, else None:
+    the word as written, what to run instead, and what to put after it. With no
+    arguments to carry over, `arguments` names ones the direct call accepts,
+    since a bare OneDrive or Notepad call prompts.
     A browser's folder and OneDrive's are usually off Git Bash's PATH, so for a
     browser or OneDrive named bare, the message names the installed file. It
     replaces a `%VAR%` with its value, since Git Bash leaves it unexpanded.
-    `start` hides the arguments from the checks a direct call gets, and looks
-    in the launch folder for the program before PATH. `&` is the
-    form that stands in for `start`: the process outlives the call, and it is
-    not a background task, which the harness can stop when memory runs low.
+    Either opener hides the program from the checks a direct call gets, and
+    `start` looks in the launch folder for it before PATH. `&` is the form that
+    stands in for them: the process outlives the call, and it is not a
+    background task, which the harness can stop when memory runs low.
     A URL, or a word bash would resolve to a folder, with nothing after it,
-    only opens, so it passes."""
+    only opens, so it passes. So does a word handed to `explorer` that doesn't
+    end in `.exe`, which may name a folder the hook can't see yet."""
     for words in _program_words(command):
-        if words[0].lower() != 'start':
-            continue
-        targets = _start_targets(words[1:])
+        opener, targets = _opened(words)
         if not targets or (len(targets) == 1 and (is_launch_target_safe(targets[0]) or is_folder(_expand_vars(targets[0])))):
+            continue
+        if opener == 'explorer' and not targets[0].lower().endswith('.exe'):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
             written = re.sub(r'%([^%]+)%', lambda m: os.environ.get(m[1], m[0]), targets[0])
@@ -1902,7 +1918,9 @@ def detect_start_direct_only(command):
             if name in HEADLESS_BROWSER_NAMES | {'onedrive'} and '/' not in direct:
                 path = _app_path(name) or _per_user_path(name)
                 direct = path.replace('\\', '/') if path else f'<full path of {name}>'
-            return targets[0], f'"{direct}"' if '/' in direct else direct
+            arguments = '<the same arguments>' if len(targets) > 1 else {
+                'onedrive': '//background', 'notepad': '<a file>'}.get(name, '<the arguments it needs>')
+            return opener, targets[0], f'"{direct}"' if '/' in direct else direct, arguments
     return None
 
 
@@ -1914,14 +1932,8 @@ def detect_start_image(command):
     the file in its folder. The extension is read from the whole word, so
     `shot#1.png` counts."""
     for words in _program_words(command):
-        opener = words[0].lower().removesuffix('.exe')
-        if opener == 'start':
-            targets = _start_targets(words[1:])[:1]
-        elif opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
-            targets = words[1:]
-        else:
-            continue
-        for target in targets:
+        opener, targets = _opened(words)
+        for target in targets[:1]:
             if (not re.match(r'(?i)https?://', target)
                     and os.path.splitext(target)[1].lower() in IMAGE_EXTENSIONS):
                 return opener, target
@@ -2023,15 +2035,16 @@ def enforce_bash(command, written=None):
                 f'`python "{sync_script}" --sync-only{host}` as its own command: it '
                 'updates every Claude account on the machine and runs each plugin\'s post-update steps.')
 
-    started = detect_start_direct_only(command)
-    if started:
-        written, direct = started
+    opened = detect_opened_direct_only(command)
+    if opened:
+        opener, written, direct, arguments = opened
+        folder = ' (give full paths if `start //d` set the folder)' if opener == 'start' else ''
         page = (' Write a local page as a `file:///` URL.'
                 if _program(written) in HEADLESS_BROWSER_NAMES else '')
-        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check its arguments. Run it directly: '
-                f'`{direct} <the same arguments> &` keeps it running after the call returns (give full '
-                'paths if `start //d` set the folder). To be notified when it '
-                'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
+        return (f'BLOCKED: `{opener}` runs `{written}` where the hook can\'t check it. Run it directly: '
+                f'`{direct} {arguments} &` keeps it running after the call returns{folder}. '
+                'To be notified when it finishes, drop the `&` and set `run_in_background: true`; '
+                'the harness can stop such a task when '
                 f'memory runs low, so use `&` for a server that has to stay up.{page}')
 
     image = detect_start_image(command)

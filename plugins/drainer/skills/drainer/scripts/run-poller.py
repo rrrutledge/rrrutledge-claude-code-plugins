@@ -838,17 +838,19 @@ def feed_pending(runtime_dir, offered, enabled, keep, drop):
     the ones this cycle judged as needing no worker.
 
     A source that listed cleanly (a key of `offered`) keeps an entry only while it still offers the item
-    as new, so an entry goes once its item is dispatched, archived, or handled by hand. A source missing
-    from `enabled` loses all its entries. A source still enabled that failed or skipped (ListingSkipped,
-    a self-throttle) its listing this cycle keeps its
-    entries as they were, verdicts and `_pendingSince` included, and they keep dispatching in rank order:
-    a failed listing stops only the discovery of new items."""
+    as new, or the item was sent back from another computer, since its first worker may have cleared it from its source.
+    So any other entry goes once its item is dispatched, archived, or handled by hand. A source missing from
+    `enabled` loses all its entries. A source still enabled that failed or skipped (ListingSkipped, a
+    self-throttle) its listing this cycle keeps its entries as they were, verdicts and `_pendingSince`
+    included, and they keep dispatching in rank order: a failed listing stops only the discovery of new items."""
     added = sum(pending.put(runtime_dir, it) for it in keep)
     removed = sum(pending.remove(runtime_dir, it["_source"], it["_id"]) for it in drop)
     entries = pending.load_all(runtime_dir)
+    sent_back = {e["_id"] for e in entries if e.get("_sentBack")}
     for source in {e["_source"] for e in entries}:
         if source in offered or source not in enabled:
-            removed += pending.prune(runtime_dir, source, offered.get(source, set()), entries)
+            still = offered[source] | sent_back if source in offered else set()
+            removed += pending.prune(runtime_dir, source, still, entries)
     print(f"pending list: {len(keep)} item(s) waiting for a worker ({added} new or changed), "
           f"{removed} entr(ies) removed.")
 
@@ -913,12 +915,11 @@ def serve(source_repo):
             telling[:] = [threading.Thread(target=announce_modes, args=(log,), name="drainer-modes", daemon=True)]
             telling[0].start()
         cfg = read_config(config_repo, runtime_root=source_repo)
-        items = pending.load_all(runtime_dir)
-        missing = {e["_source"] for e in items} - set(prov) - retried
+        missing = {e["_source"] for e in pending.load_all(runtime_dir)} - set(prov) - retried
         if missing:
             retried.update(missing)
             prov.update({p.name: p for p in load_providers(cfg, {})})
-        dispatch.run_dispatch(cfg, prov, source_repo, config_repo, items, log=log, leave_running=True)
+        dispatch.run_dispatch(cfg, prov, source_repo, config_repo, log=log, leave_running=True)
 
     feed_cmd = [sys.executable, os.path.abspath(__file__), "--repo", source_repo, "--feed"]
 

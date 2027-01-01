@@ -290,7 +290,10 @@ YARN_TRUSTED_SUBCOMMANDS = {
 PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show', 'uninstall', 'download', 'index'}
 PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune', 'run', 'start', 'test'}
 BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test', 'run'}
-SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query', '/change', '//change', '/disable', '//disable', '/enable', '//enable'}
+# Each entry approves a call by its first word alone, so only a verb that reads
+# belongs here. `_schtasks_ok` in program_forms.py judges `/change` by its
+# switches.
+SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query'}
 # Read-only verbs only: qe/el/gl/gli/ep/gp just read the event log or its
 # metadata. sl/im/um mutate log config or publishers, and cl/epl/al clear,
 # export, or archive a log - all excluded so they keep prompting.

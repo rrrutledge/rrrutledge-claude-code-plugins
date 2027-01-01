@@ -1304,6 +1304,21 @@ def _reg_ok(args):
             and (name in _SETX_TUNING_VARIABLES or name in _RETIRED_TUNING_VARIABLES))
 
 
+# ------------------------------------------------------------- schtasks ------
+def _schtasks_ok(args):
+    """Approve `schtasks /query` and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
+    one is kept nowhere. Such a `/change` runs without a prompt when Russell asks
+    for it (the `schtasks /change /tr` entry in `transcript_approvable.json`).
+
+    SUBCOMMAND_SPECS in commands.py approves `/query` first, by the verb alone; it
+    is repeated here for the other spellings (`schtasks.exe`)."""
+    verb = next((arg for arg in args if not arg.startswith('-')), '').lower()
+    if verb in ('/query', '//query'):
+        return True
+    return verb in ('/change', '//change') and not any(
+        arg.startswith(('/', '-')) and arg.lstrip('/-').lower() == 'tr' for arg in args)
+
+
 # ------------------------------------------------------------- notepad -------
 def _notepad_ok(args):
     """Approve Notepad opening one local file of any type: it shows the file as
@@ -1516,6 +1531,7 @@ CHECKERS = {
     'rm': _rm_ok,
     'setx': _setx_ok,
     'reg': _reg_ok,
+    'schtasks': _schtasks_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,
     'yt-dlp': _ytdlp_ok,

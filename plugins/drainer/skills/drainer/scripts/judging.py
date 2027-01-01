@@ -97,11 +97,12 @@ def reuse_pending_verdicts(runtime_dir, it, drop_changed=True):
     (the `_` keys the triage, the screen and the Slack overrides set) back onto it instead of fetching its
     text again and asking the cache. True when the item was filled in this way. An item whose listing
     changed is judged again, and with `drop_changed` its entry leaves the list at once, so no dispatch
-    pass opens a worker on the old verdicts while the new ones are being made."""
+    pass opens a worker on the old verdicts while the new ones are being made. An item sent back from
+    another computer (`_sentBack`) keeps its verdicts whatever its listing says, as its entry does (pending.put)."""
     entry = pending.get(runtime_dir, it["_source"], it["_id"])
     if not entry or entry.get("_bucket") not in ("needs-you", "auto-handle"):
         return False
-    if not pending.same_listing(it, entry):
+    if "_sentBack" not in entry and not pending.same_listing(it, entry):
         if drop_changed:
             pending.remove(runtime_dir, it["_source"], it["_id"])
         return False  # the source changed the item (a longer unread span, an edited card): judge it again
