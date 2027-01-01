@@ -77,7 +77,6 @@ from .shell import bash_words, split_options, split_segments, strip_redirections
 _NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 # `[user@]host`
 _DESTINATION = f'(?:{_NAME}@)?{_NAME}'
-_PYTHONS = ('python', 'python3', 'py')
 # The form that runs a script here on another computer, named by each block that asks for it.
 _PIPE_FORM = '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own'
 _CHILD_TIMEOUT = 50
@@ -276,7 +275,7 @@ def find_copied_run_block(command, refused):
                 program = _program(run[0])
                 if program == 'tee':
                     copied |= {(host, _home_path(word)) for word in writer_outputs('tee', run[1:])[1]}
-                elif program in _PYTHONS:
+                elif program in scripts.SSH_PIPE_INTERPRETERS:
                     kind, script = scripts.classify_interpreter_call(shlex.join(run), program)
                     if (kind == 'file' and (host, _home_path(script)) in copied
                             and words in [_unwrapped(found) for segment in refused() or ()
@@ -296,7 +295,7 @@ def _as_local_calls(remote):
     when a fed call reads a variable, whose value the other computer holds."""
     single = len(split_segments(remote)) == 1
     words = bash_words(remote) if single else None
-    if not _fed_files or not words or '-' not in words or _program(words[0]) not in _PYTHONS:
+    if not _fed_files or not words or '-' not in words or _program(words[0]) not in scripts.SSH_PIPE_INTERPRETERS:
         return [remote]
     if scripts.classify_interpreter_call(remote, _program(words[0]))[0] != 'stdin':
         return [remote]

@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from corpus_def import CASES  # noqa: E402
 from safe_compounds.blocks import KNOWN_KEYS, block_message, find_block, load_blocks  # noqa: E402
 from safe_compounds.enforce import _launched_runs, enforce_bash  # noqa: E402
-from safe_compounds.scripts import check_python_segment  # noqa: E402
+from safe_compounds.scripts import check_interpreter_segment  # noqa: E402
 
 ENTRIES = load_blocks()
 
@@ -45,7 +45,7 @@ def test_the_viewer_the_message_names_is_approved(command):
     message = block_message(list(_launched_runs(command)))
     suggested = re.search(r'`(python [^`]*)`', message).group(1)
     assert os.path.isfile(re.search(r'"([^"]+)"', suggested).group(1))
-    assert check_python_segment(suggested.replace(' [-chdir=<dir>] <planfile>', ' p.tfplan'), 'python')
+    assert check_interpreter_segment(suggested.replace(' [-chdir=<dir>] <planfile>', ' p.tfplan'), 'python')
 
 
 @pytest.mark.parametrize('command, text', [
