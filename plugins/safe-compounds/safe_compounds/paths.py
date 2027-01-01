@@ -870,7 +870,7 @@ def is_in_temp_location(path, keep_last=False):
 
 def _git_file_target(folder):
     """What follows `gitdir: ` in the `.git` file of `folder`, or None when
-    there is no such file."""
+    `folder` has no readable `.git` file starting with `gitdir: `."""
     try:
         with open(os.path.join(folder, '.git'), encoding='utf-8', errors='replace') as f:
             text = f.read(65536)
