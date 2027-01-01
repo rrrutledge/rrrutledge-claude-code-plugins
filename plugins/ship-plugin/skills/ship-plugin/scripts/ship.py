@@ -34,7 +34,8 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      on each other computer in the config repo's `computers:` block, all at once, so the change is live on all of
      them. A change in the plugins repo first waits for the version-bump run on the merge commit, since an update
      installs only a version that moved. A computer that can't be reached gets a `note:`, and its next background update
-     brings the change.
+     brings the change. Any other PR into `main` shipped from the live config checkout brings only this computer's
+     config up to date.
 
 In the live config checkout itself, `--sync-only` does the work of steps 6 and 7 for `main` and the edit branches,
 since a plain pull there refuses any merge that touches a file with a live edit. When that checkout is on another
@@ -104,7 +105,7 @@ INSTALLED = PLUGINS_HOME / 'installed_plugins.json'
 CACHE = PLUGINS_HOME / 'cache' / MARKETPLACE
 # This script in the marketplace clone, which every computer that updates its plugins has.
 MARKETPLACE_SHIP = PLUGINS_HOME / 'marketplaces' / MARKETPLACE / 'plugins/ship-plugin/skills/ship-plugin/scripts/ship.py'
-CONFIG_CHECKOUT = HOME / 'claude-config'
+CONFIG_CHECKOUT = HOME / 'Dev' / 'rrrutledge' / 'personal-ai-pod'
 POLL_SECONDS = 10
 CHECKS_TIMEOUT = 30 * 60
 # Runs a script piped to it. An ssh login's PATH can lack the folder Python's install manager uses on Windows;
@@ -772,24 +773,30 @@ def write_errors(errors):
     (HOME / '.claude' / 'plugin-update-errors.log').write_text('\n'.join(errors), encoding='utf-8')
 
 
-def sync_only():
-    """Update this computer's Claude config, plugins and clone, within SYNC_TIMEOUT, and leave the errors in the log."""
-    code = sync_in_desktop()
-    if code is not None:
-        return code
-    # Nobody is there to answer a sign-in prompt in the background.
+def run_sync(step):
+    """Run `step`, which returns sync rows, alone on this computer and within SYNC_TIMEOUT. Print the rows and return
+    the errors among them."""
+    # A sign-in prompt would hold the lock with nobody to answer it.
     os.environ.update(GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
     limit = threading.Timer(SYNC_TIMEOUT, give_up)
     limit.daemon = True
     try:
         with one_sync_at_a_time():
             limit.start()
-            rows = sync_config() + sync() + sync_clone()
-    except Exception as e:  # a background run's traceback goes nowhere
+            rows = step()
+    except Exception as e:  # a failure comes back as a row, for the caller to print and count
         rows = [('-', '-', f'ERR: {type(e).__name__}: {e}')]
     limit.cancel()
     print_sync(rows)
-    errors = [f'{s}: {name} [{scope}]' for name, scope, s in rows if s.startswith('ERR')]
+    return [f'{s}: {name} [{scope}]' for name, scope, s in rows if s.startswith('ERR')]
+
+
+def sync_only():
+    """Update this computer's Claude config, plugins and clone, and leave the errors in the log."""
+    code = sync_in_desktop()
+    if code is not None:
+        return code
+    errors = run_sync(lambda: sync_config() + sync() + sync_clone())
     write_errors(errors)
     return 1 if errors else 0
 
@@ -948,7 +955,9 @@ def ship(number, repo_arg, admin):
         return code
     if changes_config(pr, slug):
         return sync_every_computer()
-    return sync_only() if in_live and base == 'main' else 0
+    if not (in_live and base == 'main'):
+        return 0
+    return 1 if run_sync(sync_config) else 0
 
 
 def utf8_output():

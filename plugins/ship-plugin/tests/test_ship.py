@@ -87,7 +87,7 @@ class Base(unittest.TestCase):
         ship.CACHE = self.tmp / 'cache' / ship.MARKETPLACE
         ship.INSTALLED = self.tmp / 'installed_plugins.json'
         ship.HOME = self.tmp / 'home'
-        ship.CONFIG_CHECKOUT = self.tmp / 'claude-config'
+        ship.CONFIG_CHECKOUT = self.tmp / 'live-checkout'
         ship.POLL_SECONDS = 0
 
     def tearDown(self):
@@ -808,7 +808,7 @@ class Sync(Base):
                 'ship = importlib.util.module_from_spec(spec)\n'
                 'spec.loader.exec_module(ship)\n'
                 f'ship.HOME, ship.SYNC_TIMEOUT = pathlib.Path({str(self.tmp)!r}), 2\n'
-                'ship.CONFIG_CHECKOUT = ship.HOME / "claude-config"\n'
+                'ship.CONFIG_CHECKOUT = ship.HOME / "live-checkout"\n'
                 'ship.CACHE = ship.HOME / "cache"\n'
                 'sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]\n'
                 # The sleeper is killed first, and the update would go on to its next step.
@@ -965,27 +965,25 @@ class ConfigCheckout(Base):
 
     def test_shipping_from_the_live_checkout_leaves_its_main_and_edit_branch_to_the_sync(self):
         listed = (['git', 'worktree', 'list'], done(f'worktree {ship.CONFIG_CHECKOUT.as_posix()}\nbranch refs/heads/main\n'))
-        for files in (['global/CLAUDE.md'], ['README.md']):
+        for files, here, config in ((['global/CLAUDE.md'], 1, 0), (['README.md'], 0, 1)):
             with self.subTest(files):
                 merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': f} for f in files],
                               headRefName='live-edit/abc')
-                synced = []
-                self.addCleanup(setattr, ship, 'sync_only', ship.sync_only)
-                ship.sync_only = lambda: synced.append(True) or 0
+                synced = self.config_syncs()
                 fake = self.fake([listed, *checkout('o/config', origin=self.CONFIG_REPO),
                                   (['git', 'rev-parse', '--path-format=absolute'], done('/r/.git')),
                                   (['git', 'rev-parse', '--verify'], done('sha')),
                                   (['git', 'symbolic-ref'], done('main')),
-                                  (SYNC_HERE, lambda cmd: synced.append(True) or done('ok: config [-]\n')),
+                                  (SYNC_HERE, done('ok: config [-]\n')),
                                   (['gh', 'pr', 'view'], done(json.dumps(merged)))])
                 code, out = self.run_main('--pr', '7')
-                self.assertEqual((code, len(synced)), (0, 1), out)
+                self.assertEqual((code, len(fake.ran(SYNC_HERE)), len(synced)), (0, here, config), out)
+                self.assertFalse(fake.ran(['claude']) or fake.ran(['ssh']))
                 for touched in (['git', 'pull'], ['git', 'fetch'], ['git', 'branch', '-D'], ['gh', 'api', '-X', 'DELETE']):
                     self.assertFalse(fake.ran(touched))
 
     def test_a_live_checkout_on_the_merged_branch_goes_back_to_main(self):
-        self.addCleanup(setattr, ship, 'sync_only', ship.sync_only)
-        ship.sync_only = lambda: 0
+        self.config_syncs()
         merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': 'README.md'}])
         fake = self.fake([(['git', 'worktree', 'list'],
                            done(f'worktree {ship.CONFIG_CHECKOUT.as_posix()}\nbranch refs/heads/feature\n')),
@@ -996,6 +994,37 @@ class ConfigCheckout(Base):
         code, out = self.run_main('--pr', '7')
         self.assertEqual(code, 0, out)
         self.assertTrue(fake.ran(['git', 'checkout', 'main']))
+
+    def config_syncs(self, status='at m1'):
+        """Replace the config checkout's sync with one answering `status`. Returns a list that grows per call."""
+        calls = []
+        self.addCleanup(setattr, ship, 'sync_config', ship.sync_config)
+        ship.sync_config = lambda: calls.append(True) or [('config', '-', status)]
+        return calls
+
+    def ship_readme_from_live_checkout(self):
+        merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': 'README.md'}])
+        self.fake([(['git', 'worktree', 'list'],
+                    done(f'worktree {ship.CONFIG_CHECKOUT.as_posix()}\nbranch refs/heads/main\n')),
+                   *checkout('o/config', origin=self.CONFIG_REPO),
+                   (['git', 'rev-parse', '--path-format=absolute'], done('/r/.git')),
+                   (['git', 'symbolic-ref'], done('main')),
+                   (['gh', 'pr', 'view'], done(json.dumps(merged)))])
+        return self.run_main('--pr', '7')
+
+    def test_a_failed_config_update_alone_fails_the_ship(self):
+        self.config_syncs('ERR: the checkout is not on main')
+        code, out = self.ship_readme_from_live_checkout()
+        self.assertEqual(code, 1, out)
+        self.assertIn('ERR: the checkout is not on main: config [-]', out)
+
+    def test_a_config_update_alone_gives_up_on_a_held_lock(self):
+        calls = self.config_syncs()
+        self.addCleanup(setattr, ship, 'lock_file', ship.lock_file)
+        ship.lock_file, ship.SYNC_TIMEOUT = lambda fh: None, 0
+        code, out = self.ship_readme_from_live_checkout()
+        self.assertEqual((code, calls), (1, []), out)
+        self.assertIn('another plugin update on this computer', out)
 
     def test_a_broken_desktop_launcher_never_stops_the_plugins(self):
         self.cached('session-mgr', 'skills/resume-sessions/scripts/desktop_launch.py', '')
