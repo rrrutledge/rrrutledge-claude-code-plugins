@@ -865,21 +865,6 @@ def detect_complex_bash(command):
     if re.search(r'\bif\s+(\[|\[\[|test\b)', unquoted):
         return True, "if conditional"
 
-    for segment in split_segments(command):
-        pipes = 0
-        st = ShellTokenizer(segment)
-        while not st.at_end():
-            if st.update_quote_state():
-                st.advance()
-                continue
-            if st.consume_escape():
-                continue
-            if not st.in_quotes() and st.peek() == '|' and st.peek(1) != '|':
-                pipes += 1
-            st.advance()
-        if pipes >= 3:
-            return True, "complex pipeline with 3+ stages"
-
     for seg in split_segments(command):
         stripped = seg.strip()
         if stripped.startswith('{') and len(stripped) > 1 and stripped[1] in (' ', '\t', '"', "'"):

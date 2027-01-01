@@ -20,6 +20,7 @@ from safe_compounds.shell import (  # noqa: E402
     expand_braces, has_unquoted_windows_drive_path, open_groups, rewrite_for_judging,split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
+from safe_compounds.evaluated import runs_text_as_code  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
@@ -73,6 +74,17 @@ def set_config(**kwargs):
     config._CONFIG = base
 
 
+@pytest.mark.parametrize("command", [
+    "let x", "((x))", "unset 'a[$(id)]'", "wait -p 'a[$(id)]'", "mapfile 'a[$(id)]'", "readarray 'a[$(id)]'",
+    "getopts x 'a[$(id)]'", "declare -i x", "declare -n x", "typeset 'a[$(id)]=1'", "local 'a[$(id)]=1'",
+    "readonly 'a[$(id)]=1'", "b['$(id)']=1",
+    "compgen -F id", "mapfile -C id -c 1 a", "declare -a 'x=($(id))'",
+])
+def test_builtin_that_runs_its_text_as_code(command):
+    """These reach the AI judge, or a name trusted in settings, without this check."""
+    assert runs_text_as_code(command)
+
+
 class TestSplitSegments:
     def test_operators(self):
         assert split_segments("a && b || c ; d | e") == ["a ", " b ", " c ", " d ", " e"]
@@ -82,6 +94,17 @@ class TestSplitSegments:
 
     def test_double_quotes_protect_pipe(self):
         assert split_segments('echo "x | y"') == ['echo "x | y"']
+
+    def test_double_bracket_test_stays_whole(self):
+        assert split_segments("! [[ a && b || c =~ (d|e) ]] && f") == ["! [[ a && b || c =~ (d|e) ]] ", " f"]
+        assert split_segments("[[ a && b; c ]]") == ["[[ a ", " b", " c ]]"]
+        assert split_segments("[[ (a)]] && b ]]") == ["[[ (a)]] ", " b ]]"]
+        assert split_segments("[[ a\nb ]]") == ["[[ a", "b ]]"]
+        assert split_segments("echo [[ a && b ]]") == ["echo [[ a ", " b ]]"]
+
+    def test_double_bracket_test_splits_for_another_computer(self, monkeypatch):
+        monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+        assert split_segments("[[ a || b ]]") == ["[[ a ", " b ]]"]
 
     def test_bare_newline_splits_like_semicolon(self):
         # A bare (unquoted) newline terminates a statement in real bash,
@@ -3184,7 +3207,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
         ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
         ('cd .', False), ('cd -P .', True), ('cd ./sub', True), ('cd . 2>/dev/null', True),
-        ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
+        ('printf -vX hi', True), ("printf $'-v' X hi", True), ('printf "exit $?"', False), ('wait -p X', True), ('for X do', True),
+        ('wait', False), ('wait -n $!', False), ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
     ])
     def test_sets_variables(self, seg, sets):
         from safe_compounds.shell import sets_variables
