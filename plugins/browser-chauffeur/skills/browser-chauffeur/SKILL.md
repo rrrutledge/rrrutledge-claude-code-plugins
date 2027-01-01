@@ -89,7 +89,7 @@ A skill whose own contract is stage-only keeps its run at the staged state.
 On `HELP_NEEDED`, the orchestrator (the live thread with the user) surfaces the request through `AskUserQuestion`, the same visible, blocking prompt this skill already uses, naming the site, the gate, and that the browser window is open on the right tab (a texted code takes the question in **Texted codes**).
 The user acts directly in the persistent browser, except for a texted code, which they send in chat (**Texted codes**).
 When they answer, the orchestrator continues the subagent via SendMessage; the subagent picks up per **After the user resolves the blocker**, then resumes from Phase 2.
-If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with what the user answered (the login is done, or the texted code) and "resume the flow at step N on the tab matching <predicate>", and the persistent tab makes either path work.
+If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with what the user answered (the login is done, the texted code, or that the text didn't arrive) and "resume the flow at step N on the tab matching <predicate>", and the persistent tab makes either path work.
 
 An orchestrator splitting work across several browser subagents builds every brief from the whole spawn brief below.
 The orchestrator's final report lists a page as not read for one of two reasons: the subagent's `DONE` named a cause no one can fix, or a stop under **A human check on a site that asks agents to identify themselves**.
@@ -564,13 +564,13 @@ A code sent anywhere else (SMS, an authenticator app, a phone call, a mailbox wi
 A code texted to the user's phone is one they can read and answer with from wherever they are, so their whole part is sending it to you.
 
 1. Get the page to the field waiting for the code, and leave the tab open there.
-2. Escalate per **User Intervention**, asking them to send the code in chat and naming the site and the phone number as the page shows it.
+2. Escalate per **User Intervention**, asking them to type the code as their answer and naming the site and the phone number as the page shows it.
 3. Take the tab with `findTab`, enter the code, and submit at once.
    Pass the code to your script as an argument, so it is written to no file.
-4. When the site rejects the code or it has expired, have the site send a new one and ask again.
+4. When the text does not arrive, or the site rejects the code or it has expired, have the site send a new one and ask again.
 
 A subagent returns `HELP_NEEDED` naming the texted code as what it needs, with the phone number as the page shows it.
-The orchestrator sends the code on in its SendMessage, or in the continuation subagent's brief, and the subagent enters it from step 3.
+The orchestrator passes the answer back per **The help-channel**, and the subagent resumes at step 3 with a code, or step 4 without one.
 
 ### Wrong account - switch it yourself, don't escalate
 
@@ -594,7 +594,7 @@ AskUserQuestion with options:
 
 Include in the question text: what site triggered the blocker, what kind of challenge it is (CAPTCHA, login, MFA), and that they need to switch to the browser window.
 
-For a texted code, the question is the one in **Texted codes** step 2: ask them to type the code as their answer, with these options:
+For a texted code, ask the question in **Texted codes** step 2, with these options:
 
 ```
 - "The text didn't arrive" - have the site send it again
