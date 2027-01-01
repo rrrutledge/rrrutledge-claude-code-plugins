@@ -772,24 +772,30 @@ def write_errors(errors):
     (HOME / '.claude' / 'plugin-update-errors.log').write_text('\n'.join(errors), encoding='utf-8')
 
 
-def sync_only():
-    """Update this computer's Claude config, plugins and clone, within SYNC_TIMEOUT, and leave the errors in the log."""
-    code = sync_in_desktop()
-    if code is not None:
-        return code
-    # Nobody is there to answer a sign-in prompt in the background.
+def run_sync(step):
+    """Run `step`, which returns sync rows, alone on this computer and within SYNC_TIMEOUT. Print the rows and return
+    the errors among them."""
+    # A sign-in prompt would hold the lock with nobody to answer it.
     os.environ.update(GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
     limit = threading.Timer(SYNC_TIMEOUT, give_up)
     limit.daemon = True
     try:
         with one_sync_at_a_time():
             limit.start()
-            rows = sync_config() + sync() + sync_clone()
-    except Exception as e:  # a background run's traceback goes nowhere
+            rows = step()
+    except Exception as e:  # a failure comes back as a row, for the caller to print and count
         rows = [('-', '-', f'ERR: {type(e).__name__}: {e}')]
     limit.cancel()
     print_sync(rows)
-    errors = [f'{s}: {name} [{scope}]' for name, scope, s in rows if s.startswith('ERR')]
+    return [f'{s}: {name} [{scope}]' for name, scope, s in rows if s.startswith('ERR')]
+
+
+def sync_only():
+    """Update this computer's Claude config, plugins and clone, and leave the errors in the log."""
+    code = sync_in_desktop()
+    if code is not None:
+        return code
+    errors = run_sync(lambda: sync_config() + sync() + sync_clone())
     write_errors(errors)
     return 1 if errors else 0
 
