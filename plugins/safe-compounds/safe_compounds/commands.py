@@ -1375,8 +1375,24 @@ _LOCAL_URL = re.compile(rf'^https?://({"|".join(map(re.escape, LOOPBACK_HOSTS))}
 
 
 def _file_url_to_path(url):
-    path = re.sub(r'^file:///?', '', url, flags=re.IGNORECASE)
-    return path if re.match(r'^[A-Za-z]:', path) else '/' + path
+    """The path a `file:///` address opens: its query and fragment cut off and
+    its percent escapes decoded. None when the browser could open another path
+    than the one read here, or one on another machine: an address without all
+    three slashes (in `file://name/...`, `name` is a network host), a network
+    share, an escape for a path separator or for bytes that aren't UTF-8, or a
+    `%`, `?`, `#` or control character left in the decoded path."""
+    prefix = re.match(r'file:///', url, re.IGNORECASE)
+    if not prefix:
+        return None
+    address = re.split(r'[?#]', url[prefix.end():], maxsplit=1)[0]
+    try:
+        path = unquote(address, errors='strict')
+    except UnicodeDecodeError:
+        return None
+    if re.search(r'%(2f|5c)', address, re.IGNORECASE) or re.search(r'[%?#\x00-\x1f\x7f]', path):
+        return None
+    path = path if re.match(r'^[A-Za-z]:', path) else '/' + path
+    return None if is_network_path(path) else path
 
 
 def _is_local_profile(word):
@@ -1426,7 +1442,8 @@ def is_headless_browser_safe(seg):
         return False
     for url in urls:
         if url.lower().startswith('file:'):
-            if not _source_allowed(_file_url_to_path(url)):
+            path = _file_url_to_path(url)
+            if path is None or not _source_allowed(path):
                 return False
         elif not _LOCAL_URL.match(url):
             return False
@@ -1460,7 +1477,8 @@ def is_browser_open_safe(seg):
     which can be deleted. The browser is named bare or by a path only an administrator can write, so another file of the
     same name prompts. A local `file:///` page opens when its path is one
     `start` would open (a folder or a viewable extension, per
-    `is_launch_target_safe`); a host, a percent escape, or a `?query` prompts.
+    `is_launch_target_safe`), read with its escapes decoded; a host, a `?query`,
+    or an escape `_file_url_to_path` refuses prompts.
     The words are judged as bash hands them over, so an
     unquoted variable that could split into another switch prompts.
 
@@ -1488,10 +1506,10 @@ def is_browser_open_safe(seg):
 
 
 def _is_local_file_page(arg):
-    if not re.match(r'file:///', arg, re.IGNORECASE) or re.search(r'[%?\s{}$`*]', arg):
+    if re.search(r'[?\s{}$`*]', arg):
         return False
     path = _file_url_to_path(arg)
-    return not is_network_path(path) and is_launch_target_safe(path)
+    return path is not None and is_launch_target_safe(path)
 
 
 # ---------------------------------------------------------- powershell --------
