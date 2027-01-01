@@ -78,7 +78,6 @@ from .wrappers import without_wrappers
 _NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 # `[user@]host`
 _DESTINATION = f'(?:{_NAME}@)?{_NAME}'
-_PYTHONS = ('python', 'python3', 'py')
 # The form that runs a script here on another computer, named by each block that asks for it.
 _PIPE_FORM = '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own'
 _CHILD_TIMEOUT = 50
@@ -104,10 +103,9 @@ def _runs(program, words):
     return _program(_unwrapped(words)[0]) == program
 
 
-def _pipelines(command):
-    """The pipelines of `command` in order, comments and blank parts left out,
-    each a list of the words of its segments, redirections and a leading `time`
-    dropped. A segment bash_words can't read is None or empty."""
+def command_parts(command):
+    """The text of each pipeline of `command` in order, comments and blank
+    parts left out."""
     boundaries = []
     split_segments(command, boundaries=boundaries)
     starts = [0] + [end for _, end, _ in boundaries]
@@ -115,8 +113,16 @@ def _pipelines(command):
     for start, end in zip(starts, ends):
         part = command[start:end].strip()
         if part and not part.startswith('#'):
-            stages = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(command[start:end])]
-            yield [without_wrappers(stages[0], ('time',)), *stages[1:]] if stages else stages
+            yield part
+
+
+def _pipelines(command):
+    """The pipelines of `command` (command_parts), each a list of the words of
+    its segments, redirections and a leading `time` dropped. A segment
+    bash_words can't read is None or empty."""
+    for part in command_parts(command):
+        stages = [bash_words((strip_redirections(s) or '').strip()) for s in split_segments(part)]
+        yield [without_wrappers(stages[0], ('time',)), *stages[1:]] if stages else stages
 
 
 def is_destination(word):
@@ -263,7 +269,7 @@ def find_copied_run_block(command, refused):
                 program = _program(run[0])
                 if program == 'tee':
                     copied |= {(host, _home_path(word)) for word in writer_outputs('tee', run[1:])[1]}
-                elif program in _PYTHONS:
+                elif program in scripts.SSH_PIPE_INTERPRETERS:
                     kind, script = scripts.classify_interpreter_call(shlex.join(run), program)
                     if (kind == 'file' and (host, _home_path(script)) in copied
                             and words in [_unwrapped(found) for segment in refused() or ()
@@ -283,7 +289,7 @@ def _as_local_calls(remote):
     when a fed call reads a variable, whose value the other computer holds."""
     single = len(split_segments(remote)) == 1
     words = bash_words(remote) if single else None
-    if not _fed_files or not words or '-' not in words or _program(words[0]) not in _PYTHONS:
+    if not _fed_files or not words or '-' not in words or _program(words[0]) not in scripts.SSH_PIPE_INTERPRETERS:
         return [remote]
     if scripts.classify_interpreter_call(remote, _program(words[0]))[0] != 'stdin':
         return [remote]

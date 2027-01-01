@@ -124,7 +124,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 A new worker opens only on a computer with room, by the same test on every computer (`openings` in `capacity.py` and `place` in `dispatch.py`).
 With no room anywhere, the item waits on the pending list.
 
-- **Its CPU has room**: each new worker adds `SESSION_CPU` to the computer's CPU average, and the total stays within `CPU_LIMIT_HERE` on this computer, or the lower `CPU_LIMIT_THERE` on another.
+- **Its CPU has room**: each new worker adds `SESSION_CPU` to the computer's CPU average, and the total stays within `CPU_LIMIT`.
   The CPU average covers at least the last `MEASURED_OVER` (`load` in `scripts/computers.py`).
 - **Its memory has room**: each new worker counts as `SESSION_MEMORY_GB`, and `ROOM_MEMORY_GB` of physical and of commit memory stays free.
 - **Its earlier launches have started**: no launch there is unfinished, and no session there is stuck starting (`own_load` in `capacity.py`).
@@ -169,6 +169,7 @@ It asks another computer over SSH to run the same drainer code at this computer'
 
 A merged plugin change reaches the workers on every computer, whichever computer shipped it.
 Each computer updates its plugins and its clone of the plugins repo in the background with `ship.py --sync-only` (ship-plugin), started by `computers.update_plugins` every `computers.UPDATE_EVERY`.
+The same run brings the live Claude config up to date and opens a PR for an edit made straight to a live file (ship-plugin's `config_sync.py`).
 The poller's own computer checks whether one is due on each dispatch pass, and each other listed computer when it answers a status request, so a computer that was off catches up on the first request it answers.
 
 A plugin or clone that failed to update is tried again the next time an update starts.

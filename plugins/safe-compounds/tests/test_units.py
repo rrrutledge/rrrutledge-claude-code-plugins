@@ -20,6 +20,7 @@ from safe_compounds.shell import (  # noqa: E402
     expand_braces, has_unquoted_windows_drive_path, open_groups, rewrite_for_judging,split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
+from safe_compounds.evaluated import runs_text_as_code  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
@@ -43,7 +44,7 @@ from safe_compounds.enforce import (  # noqa: E402
 )
 from safe_compounds.blocks import find_block  # noqa: E402
 from safe_compounds.scripts import (  # noqa: E402
-    check_node_segment, check_python_segment, get_block_reason, is_env_chdir_safe, is_unread_script_call,
+    check_interpreter_segment, get_block_reason, is_env_chdir_safe, is_unread_script_call,
     reset_block_reason,
 )
 from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
@@ -73,6 +74,17 @@ def set_config(**kwargs):
     config._CONFIG = base
 
 
+@pytest.mark.parametrize("command", [
+    "let x", "((x))", "unset 'a[$(id)]'", "wait -p 'a[$(id)]'", "mapfile 'a[$(id)]'", "readarray 'a[$(id)]'",
+    "getopts x 'a[$(id)]'", "declare -i x", "declare -n x", "typeset 'a[$(id)]=1'", "local 'a[$(id)]=1'",
+    "readonly 'a[$(id)]=1'", "b['$(id)']=1",
+    "compgen -F id", "mapfile -C id -c 1 a", "declare -a 'x=($(id))'",
+])
+def test_builtin_that_runs_its_text_as_code(command):
+    """These reach the AI judge, or a name trusted in settings, without this check."""
+    assert runs_text_as_code(command)
+
+
 class TestSplitSegments:
     def test_operators(self):
         assert split_segments("a && b || c ; d | e") == ["a ", " b ", " c ", " d ", " e"]
@@ -82,6 +94,17 @@ class TestSplitSegments:
 
     def test_double_quotes_protect_pipe(self):
         assert split_segments('echo "x | y"') == ['echo "x | y"']
+
+    def test_double_bracket_test_stays_whole(self):
+        assert split_segments("! [[ a && b || c =~ (d|e) ]] && f") == ["! [[ a && b || c =~ (d|e) ]] ", " f"]
+        assert split_segments("[[ a && b; c ]]") == ["[[ a ", " b", " c ]]"]
+        assert split_segments("[[ (a)]] && b ]]") == ["[[ (a)]] ", " b ]]"]
+        assert split_segments("[[ a\nb ]]") == ["[[ a", "b ]]"]
+        assert split_segments("echo [[ a && b ]]") == ["echo [[ a ", " b ]]"]
+
+    def test_double_bracket_test_splits_for_another_computer(self, monkeypatch):
+        monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+        assert split_segments("[[ a || b ]]") == ["[[ a ", " b ]]"]
 
     def test_bare_newline_splits_like_semicolon(self):
         # A bare (unquoted) newline terminates a statement in real bash,
@@ -1891,11 +1914,11 @@ class TestCheckNodeSegment:
         # `node --check <file>` only parses for syntax errors, never executes,
         # so it is auto-approved without reading or AI-judging the file.
         set_config()
-        assert check_node_segment("node --check path/to/some/script.js") is True
+        assert check_interpreter_segment("node --check path/to/some/script.js", 'node') is True
 
     def test_check_flag_with_extra_spacing(self):
         set_config()
-        assert check_node_segment("node  --check  foo.mjs") is True
+        assert check_interpreter_segment("node  --check  foo.mjs", 'node') is True
 
     def test_unquoted_windows_path_gets_actionable_block(self):
         # A bare C:\...\script.js argument gets its backslashes stripped by
@@ -1906,7 +1929,7 @@ class TestCheckNodeSegment:
         set_config()
         reset_block_reason()
         seg = r'node C:\definitely\not\a\real\path\script.js'
-        assert check_node_segment(seg) is False
+        assert check_interpreter_segment(seg, 'node') is False
         reason = get_block_reason()
         assert reason is not None
         assert "BLOCKED" in reason
@@ -1918,7 +1941,7 @@ class TestCheckNodeSegment:
         set_config()
         reset_block_reason()
         missing = (tmp_path / "script.js").as_posix()
-        assert check_node_segment(f'node "{missing}"') is False
+        assert check_interpreter_segment(f'node "{missing}"', 'node') is False
         reason = get_block_reason()
         assert reason is not None
         assert "BLOCKED" in reason
@@ -1931,7 +1954,7 @@ class TestCheckNodeSegment:
         set_config()
         reset_block_reason()
         seg = r'node "C:\definitely\not\a\real\path\script.js"'
-        assert check_node_segment(seg) is False
+        assert check_interpreter_segment(seg, 'node') is False
         reason = get_block_reason()
         assert reason is not None
         assert "unquoted" not in reason.lower()
@@ -1947,7 +1970,7 @@ class TestPluginCacheGlobBlock:
             script.write_text('print(1)\n')
         set_config()
         reset_block_reason()
-        assert check_python_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
+        assert check_interpreter_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
         return get_block_reason()
 
     def test_block_names_the_newest_version_by_number(self, tmp_path, monkeypatch):
@@ -1960,7 +1983,7 @@ class TestPluginCacheGlobBlock:
         (tmp_path / '.claude' / 'plugins' / 'cache').mkdir(parents=True)
         set_config()
         reset_block_reason()
-        assert check_python_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
+        assert check_interpreter_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
         assert 'matches no file' in get_block_reason()
 
     def test_home_folder_spelling_is_judged_like_tilde(self, tmp_path, monkeypatch):
@@ -1972,8 +1995,8 @@ class TestPluginCacheGlobBlock:
         set_config()
         home = str(tmp_path).replace('\\', '/')
         reset_block_reason()
-        assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/run.py go', 'python') is True
-        assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/x/run.py go', 'python') is False
+        assert check_interpreter_segment(f'python {home}/.claude/plugins/cache/*/p/*/run.py go', 'python') is True
+        assert check_interpreter_segment(f'python {home}/.claude/plugins/cache/*/p/*/x/run.py go', 'python') is False
         assert 'matches no file' in get_block_reason()
 
     def test_other_account_glob_is_judged_like_the_default(self, tmp_path, monkeypatch):
@@ -1986,11 +2009,11 @@ class TestPluginCacheGlobBlock:
         set_config()
         seg = 'python ~/.claude-other/plugins/cache/*/p/*/run.py go'
         reset_block_reason()
-        assert check_python_segment(seg, 'python') is True
+        assert check_interpreter_segment(seg, 'python') is True
         (cache / '1.1.0').mkdir()
         (cache / '1.1.0' / 'run.py').write_text('print(1)\n')
         reset_block_reason()
-        assert check_python_segment(seg, 'python') is False
+        assert check_interpreter_segment(seg, 'python') is False
         assert 'matches 2 cached copies' in get_block_reason()
 
     @pytest.mark.parametrize('copies', [
@@ -2097,7 +2120,7 @@ class TestScratchpadTrustedScriptDir:
         )
         assert paths.is_in_trusted_script_dir(path) is True
 
-    def test_check_node_segment_skips_ai_for_scratchpad_script(self):
+    def test_node_segment_skips_ai_for_scratchpad_script(self):
         # A script living in the scratchpad should be trusted by location
         # alone, with no AI content check (and thus no dependence on model
         # availability/latency for something already safe by convention).
@@ -2108,7 +2131,7 @@ class TestScratchpadTrustedScriptDir:
         with open(script_path, 'w', encoding='utf-8') as f:
             f.write("console.log('hi')\n")
         try:
-            assert check_node_segment(f'node "{script_path}"') is True
+            assert check_interpreter_segment(f'node "{script_path}"', 'node') is True
         finally:
             os.remove(script_path)
 
@@ -2248,7 +2271,7 @@ class TestTrustedScriptDirsAreAnchored:
         subprocess.run(['git', 'init', '-q', str(other)], check=True)
         script = other / 'build.py'
         script.write_text("print('hi')", encoding='utf-8')
-        assert check_python_segment(f'python "{script}"', 'python') is True
+        assert check_interpreter_segment(f'python "{script}"', 'python') is True
         assert get_block_reason() is None
 
 
@@ -2689,7 +2712,7 @@ class TestMissingScriptBlocks(object):
     def test_missing_relative_script_denies_with_full_path_instruction(self, tmp_path):
         set_config()
         os.environ['CLAUDE_CWD'] = str(tmp_path)
-        assert check_node_segment("node gmail.js --search=foo") is False
+        assert check_interpreter_segment("node gmail.js --search=foo", 'node') is False
         reason = get_block_reason()
         assert reason is not None
         assert "BLOCKED" in reason
@@ -2703,7 +2726,7 @@ class TestMissingScriptBlocks(object):
         os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
         (tmp_path / "script.js").write_text("console.log('hi')", encoding="utf-8")
         try:
-            check_node_segment("node script.js")
+            check_interpreter_segment("node script.js", 'node')
         finally:
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
         # AI is disabled so the verdict is undecided (falls through to a plain
@@ -2761,12 +2784,12 @@ class TestMissingScriptBlocks(object):
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
     def test_unmappable_posix_root_is_not_reported_missing(self):
         set_config()
-        assert check_python_segment('python /usr/share/no-such-tool.py', 'python') is False
+        assert check_interpreter_segment('python /usr/share/no-such-tool.py', 'python') is False
         assert get_block_reason() is None
 
     def test_posix_tmp_is_system_temp(self):
         set_config()
-        assert check_python_segment('python /tmp/no-such-tool.py', 'python') is True
+        assert check_interpreter_segment('python /tmp/no-such-tool.py', 'python') is True
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
@@ -2919,9 +2942,9 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         verdicts = [True, False, None, False]
         monkeypatch.setattr('safe_compounds.scripts.ask_ai_about_script',
                             lambda script, *a, **k: judged.append(script) or (verdicts[len(judged) - 1], ''))
-        assert [check_node_segment(seg) for _ in range(3)] == [True, False, False]
+        assert [check_interpreter_segment(seg, 'node') for _ in range(3)] == [True, False, False]
         # A syntax check runs the preload too.
-        assert check_node_segment(f'node {option} ./preload.js --check .tmp/live.js') is False
+        assert check_interpreter_segment(f'node {option} ./preload.js --check .tmp/live.js', 'node') is False
         assert judged == ["// preload"] * 4
         # An unread script earns no trust for the preload beside it.
         assert is_unread_script_call(seg) is False
@@ -3184,7 +3207,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
         ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
         ('cd .', False), ('cd -P .', True), ('cd ./sub', True), ('cd . 2>/dev/null', True),
-        ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
+        ('printf -vX hi', True), ("printf $'-v' X hi", True), ('printf "exit $?"', False), ('wait -p X', True), ('for X do', True),
+        ('wait', False), ('wait -n $!', False), ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
     ])
     def test_sets_variables(self, seg, sets):
         from safe_compounds.shell import sets_variables
@@ -3276,6 +3300,12 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / ".tmp").mkdir()
         (cwd / ".tmp" / "sub.py").write_text("import subprocess\nsubprocess.run(['x'])\n", encoding="utf-8")
         assert 'uses subprocess' in (enforce_bash(command) or '')
+
+    def test_shell_script_block_says_where_programs_run(self, cwd):
+        message = enforce_bash('bash deploy.sh') or ''
+        assert 'Run each program as its own Bash call' in message
+        # Without this word hook.deny names a folder outside .tmp/, where subprocess goes unjudged.
+        assert 'subprocess' in message
 
     def test_wrapped_tmp_script_without_subprocess_is_not_blocked(self, cwd):
         (cwd / ".tmp").mkdir()
@@ -3399,7 +3429,7 @@ class TestUntrackedScriptRuns(object):
         script = repo / "sweep.py"
         script.write_text("print('hi')", encoding="utf-8")
         os.environ['CLAUDE_CWD'] = str(repo)
-        assert check_python_segment(f'python "{script}"', 'python') is True
+        assert check_interpreter_segment(f'python "{script}"', 'python') is True
         assert get_block_reason() is None
 
     def test_tracked_script_does_not_trip_untracked_block(self, tmp_path):
@@ -3412,7 +3442,7 @@ class TestUntrackedScriptRuns(object):
         os.environ['CLAUDE_CWD'] = str(repo)
         os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
         try:
-            check_python_segment(f'python "{script}"', 'python')
+            check_interpreter_segment(f'python "{script}"', 'python')
         finally:
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
         assert get_block_reason() is None
@@ -3424,7 +3454,7 @@ class TestUntrackedScriptRuns(object):
         script = repo / ".tmp" / "sweep.py"
         script.write_text("print('hi')", encoding="utf-8")
         os.environ['CLAUDE_CWD'] = str(repo)
-        assert check_python_segment(f'python "{script}"', 'python') is True
+        assert check_interpreter_segment(f'python "{script}"', 'python') is True
 
     def test_script_outside_any_repo_does_not_trip_untracked_block(self, tmp_path):
         set_config()
@@ -3433,7 +3463,7 @@ class TestUntrackedScriptRuns(object):
         os.environ['CLAUDE_CWD'] = str(tmp_path)
         os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
         try:
-            check_python_segment(f'python "{script}"', 'python')
+            check_interpreter_segment(f'python "{script}"', 'python')
         finally:
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
         assert get_block_reason() is None
@@ -3798,7 +3828,7 @@ class TestPluginCacheBlocking:
 
     def test_detects_ls_against_cache(self):
         cmd = (r'ls "C:\Users\russe\.claude\plugins\cache\repo\drainer\1.45.2\skills\drainer\providers" '
-               r'&& echo "---LOCAL---" && ls "C:\Users\russe\Dev\personal-ai-pod\drainer-local\providers"')
+               r'&& echo "---LOCAL---" && ls "C:\Users\russe\Dev\rrrutledge\personal-ai-pod\drainer-local\providers"')
         assert detect_plugin_cache_reference(cmd) is True
 
     def test_detects_cat_against_cache(self):
@@ -3819,7 +3849,7 @@ class TestPluginCacheBlocking:
 
     def test_does_not_flag_interpreter_running_a_plugin_script(self):
         # Running a plugin's own script straight from the cache (through one of
-        # PLUGIN_CACHE_INTERPRETERS) is the normal, supported way plugins invoke
+        # INTERPRETERS) is the normal, supported way plugins invoke
         # their own tooling -- only cp/mv/ln/touch/chmod-style file ops on a
         # cache path trip Claude Code's sensitive-file confirmation.
         cmd = 'python "C:/Users/x/.claude/plugins/cache/repo/drainer/1.39.0/skills/drainer/scripts/close-session.py"'

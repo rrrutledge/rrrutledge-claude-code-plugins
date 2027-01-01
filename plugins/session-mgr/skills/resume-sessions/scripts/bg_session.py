@@ -1181,7 +1181,7 @@ def paused_sessions(agents):
 # that key to launch, and session-mgr alone answers whether anything already holds that work: the
 # sessions launched on the key, followed through their resumes and handoffs.
 # How long a launch holds its work as "starting": a session that new may not be listed or reachable
-# yet, so it can't take a note, and a second launch on its work would be a duplicate.
+# yet, and a second launch on its work would be a duplicate.
 WORK_STARTING = datetime.timedelta(minutes=5)
 
 
@@ -1454,12 +1454,15 @@ HANDED = "handed"
 
 
 def hand_over(key, note, cwd, anchor=None):
-    """Deliver `note` to the running session holding the work `key` (work_holders: "live" or
-    "handoff"). On a verified delivery, writes that session's id to `<anchor>.session` when there is an
-    anchor and returns the id; else None."""
+    """Deliver `note` to the session holding the work `key` (work_holders), one still starting included when
+    it can be reached. One that has recorded its pause gets nothing: it is about to stop, and the note would
+    be lost. On a verified delivery, writes that
+    session's id to `<anchor>.session` when there is an anchor and returns the id; else None."""
     agents = claude_agents() or []
     ident, state = work_holders(key, agents).get(key) or (None, None)
-    return _deliver(ident, agents, note, cwd, anchor) if state in ("live", "handoff") else None
+    if state not in ("live", "starting", "handoff") or paused_record(ident):
+        return None
+    return _deliver(ident, agents, note, cwd, anchor)
 
 
 def _deliver(ident, agents, note, cwd, anchor):
@@ -1496,7 +1499,7 @@ def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, 
     goes to the running session holding that work (hand_over) and nothing starts once it is delivered;
     otherwise the launch goes ahead in the same call, so a note never waits to be re-sent. A session
     that launches is recorded on the key (record_work, with `own_only`), so the next launch on it finds
-    it. A holder still starting (WORK_STARTING) can't take a note yet, so a launch beside it goes ahead.
+    it. A holder too new to be reached can't take a note yet, so a launch beside it goes ahead.
 
     A resume with a follow-up whose session is already running under a new guid, as when find-orphans gave
     up on the wait this resume answers, hands it the follow-up and starts nothing, on the
