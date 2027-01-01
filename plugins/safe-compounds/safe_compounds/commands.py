@@ -454,9 +454,9 @@ GH_TRUSTED_SUBCOMMANDS = {
 # ahead of it (`gh cs -c list delete`) would read as the action.
 GH_ACTION_FIRST = frozenset({'agent-tasks', 'agents', 'at', 'codespace', 'cs'})
 # A `gh api` path: <owner>, <repo> and <team> are one segment each, <n> a
-# number, and <rest> anything further down a path family. No placeholder takes
-# a `%`, since a percent-encoded spelling could name a path these rules don't
-# read as the one it is.
+# number, <id> letters, digits, `_` and `-`, and <rest> anything further down a
+# path family. No placeholder takes a `%`, since a percent-encoded spelling
+# could name a path these rules don't read as the one it is.
 GH_API_PLACEHOLDERS = {'<owner>': r'[^/%]+', '<repo>': r'[^/%]+', '<team>': r'[^/%]+', '<n>': r'\d+',
                        '<id>': r'[\w-]+', '<rest>': r'(?:/[^%]*)?'}
 _GH_EDITS = frozenset({'POST', 'PUT', 'PATCH'})
