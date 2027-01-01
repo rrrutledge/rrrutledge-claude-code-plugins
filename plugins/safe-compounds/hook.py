@@ -66,7 +66,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import ai, checks, config, curl_judge, journal, paths, prompts, scripts, ssh_hosts, transcript_approval  # noqa: E402
+from safe_compounds import ai, checks, config, curl_judge, journal, paths, prompts, scripts, ssh_hosts, tasks, transcript_approval  # noqa: E402
 from safe_compounds.approve import (  # noqa: E402
     after_first_writer, files_written_by, find_test_beside_change_block, find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone,
     only_harmless_exports,
@@ -279,6 +279,7 @@ def prepare_segments(judged, written=None):
     set_written_beside(files_written_by(after_first_writer(non_empty)))
     note_lead_segment(non_empty)
     ssh_hosts.note_feeds(written or judged)
+    tasks.note_registrations(written or judged)
     set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
     paths.record_assigned_vars(non_empty)
     return non_empty, get_trusted()
