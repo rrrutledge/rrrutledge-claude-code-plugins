@@ -37,6 +37,8 @@ Park the gate where Russell already looks, the worker's own open session and tab
    End your turn here instead of closing up.
    A mode turning on while this gate waits sends it through that same check.
 
+For a texted code, end your turn asking him to send it in this chat, and enter it per browser-chauffeur's **Texted codes**.
+
 Russell resumes this the same way he'd continue any open session.
 He finds this session waiting in his worker tabs, clears the gate, and tells it so.
 From there, resume exactly like message-draft's own `HELP_NEEDED` flow describes: re-find the tab with the `findTab` predicate, re-orient with a fresh read to confirm you're past the gate (browser-chauffeur's **After the user resolves the blocker** covers a tab left on the next sign-in step), and continue the flow from where you stopped.

@@ -87,8 +87,8 @@ A skill whose own contract is stage-only keeps its run at the staged state.
 ### The help-channel
 
 On `HELP_NEEDED`, the orchestrator (the live thread with the user) surfaces the request through `AskUserQuestion`, the same visible, blocking prompt this skill already uses, naming the site, the gate, and that the browser window is open on the right tab.
-The user acts directly in the persistent browser.
-When they confirm, the orchestrator continues the subagent via SendMessage; the subagent picks up per **After the user resolves the blocker**, then resumes from Phase 2.
+The user acts directly in the persistent browser, except for a texted code, which they send in chat (**Texted codes**).
+When they answer, the orchestrator continues the subagent via SendMessage; the subagent picks up per **After the user resolves the blocker**, then resumes from Phase 2.
 If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with "the login is done; resume the flow at step N on the tab matching <predicate>", and the persistent tab makes either path work.
 
 An orchestrator splitting work across several browser subagents builds every brief from the whole spawn brief below.
@@ -506,7 +506,7 @@ After reset, the next task will launch a fresh browser and the user will need to
 
 ## User Intervention - Proper Alerting (MANDATORY)
 
-Sometimes the browser hits a blocker that only a human can resolve. These all fall into one category: **the user needs to go do something in the browser window.** Whether it's a CAPTCHA, a login page, an MFA prompt, or a cookie consent wall that can't be auto-dismissed - the response is the same.
+Sometimes the browser hits a blocker that only a human can resolve. Whether it's a CAPTCHA, a login page, an MFA prompt, or a cookie consent wall that can't be auto-dismissed, **the user has a step only they can take**: in the browser window, or, for a texted code, in chat (**Texted codes**).
 **A human check on a site that asks agents to identify themselves** is the exception, with its own section below.
 
 **NEVER just log to the terminal and hope the user sees it.** The user may not be watching terminal output, especially during long-running batch scripts. Every escalation in this skill reaches the user as a visible, blocking prompt, by one of two routes:
@@ -558,6 +558,19 @@ Look in the destination mailbox the page names, per step 2 of **Email-delivered 
 
 A code sent anywhere else (SMS, an authenticator app, a phone call, a mailbox with no way to read it from this session) is the unreachable case and escalates.
 
+### Texted codes - ask for the code in chat, and type it yourself
+
+A code texted to the user's phone is one they can read and answer with from wherever they are, so their whole part is sending it to you.
+
+1. Get the page to the field waiting for the code, and leave the tab open there.
+2. Escalate per **User Intervention**, asking them to send the code in chat and naming the site and the phone number as the page shows it.
+3. Take the tab with `findTab`, enter the code, and submit at once.
+   Pass the code to your script as an argument, so it is written to no file.
+4. When the site rejects the code or it has expired, have the site send a new one and ask again.
+
+A subagent returns `HELP_NEEDED` naming the texted code as what it needs.
+The orchestrator sends the code on in its SendMessage, or in the continuation subagent's brief, and the subagent enters it from step 3.
+
 ### Wrong account - switch it yourself, don't escalate
 
 Switch accounts when the page shows the wrong one (see the **Wrong account** bullet in Phase 0 Step 2).
@@ -579,6 +592,13 @@ AskUserQuestion with options:
 ```
 
 Include in the question text: what site triggered the blocker, what kind of challenge it is (CAPTCHA, login, MFA), and that they need to switch to the browser window.
+
+For a texted code, ask them to type the code as their answer, with these options instead:
+
+```
+- "The text didn't arrive" - have the site send it again
+- "I entered it in the window" - user completed the action
+```
 
 ### If user can't find the browser
 
