@@ -4109,6 +4109,22 @@ class TestFunctionDefinitionBlocking:
         assert detect_function_definition('gh pr create --title x') is None
         assert detect_function_definition('echo "a() { b }"') is None
 
+    def test_detects_any_name_and_body(self):
+        assert detect_function_definition(': () (id); :') == ':'
+        assert detect_function_definition('a-b () if id; then :; fi') == 'a-b'
+        assert detect_function_definition('then true () (id)') == 'true'
+
+    def test_a_hash_inside_an_expansion_hides_nothing(self):
+        for command in ('echo ${HOME:- #} & : () (id)', 'echo ${HOME:-{ #} & : () (id)',
+                        'echo ${HOME:-${USER} #} & : () (id)'):
+            assert detect_function_definition(command) == ':', command
+
+    def test_no_match_on_other_empty_parentheses(self):
+        assert detect_function_definition('echo ${name%()}') is None
+        assert detect_function_definition('a=()') is None
+        assert detect_function_definition('a+=()') is None
+        assert detect_function_definition('echo $()') is None
+
     def test_block_cd_shim_has_tailored_message(self):
         reason = enforce_bash('cd() { :; }; gh pr create --repo x/y --title z')
         assert reason is not None
@@ -4434,3 +4450,9 @@ def test_windows_openssh_path_is_judged_as_ssh():
     seg ='/c/Windows/System32/OpenSSH/ssh.exe user@192.0.2.10 hostname'
     program_forms.note_lead_segment([seg])
     assert is_segment_trusted(seg, get_trusted())
+
+
+def test_drop_option_wildcards_are_quoted_only_in_a_pytest_call():
+    from safe_compounds.wildcards import write_out_wildcards
+    assert write_out_wildcards('ruff check --ignore=E*') == 'ruff check --ignore=E*'
+    assert write_out_wildcards('pytest --ignore=*e2e') == "pytest '--ignore=*e2e'"

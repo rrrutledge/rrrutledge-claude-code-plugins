@@ -18,7 +18,7 @@ import re
 from .shell import ASSIGNMENT_ONLY
 
 SHELL_BUILTINS = {
-    '[', '[[', 'basename', 'dirname', 'printf', 'read', 'true', 'false',
+    '[', '[[', ':', 'basename', 'dirname', 'printf', 'read', 'true', 'false',
 }
 
 TRUSTED_COMMANDS = {
