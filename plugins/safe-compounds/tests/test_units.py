@@ -613,9 +613,32 @@ class TestGitEngine:
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
         assert git_decision("git init sub") == 'allow'
         assert git_decision("git clone https://example.com/r.git") == 'allow'
-        for cmd in ("git init ~/elsewhere", "git clone https://example.com/r.git ~/r",
+        for cmd in ("git clone https://example.com/r.git ~/r", "git init ~/Dev/octo-example/widgets",
                     "git init --template=t sub", "git init --separate-git-dir=.tmp/g sub"):
             assert git_decision(cmd) == 'prompt', cmd
+        for cmd in ("git init ~/elsewhere", "git -C ~/elsewhere init", "git init ~/Dev/scratch",
+                    "git init ~/Dev/octo-example/widgets/sub"):
+            assert git_decision(cmd) == 'block', cmd
+
+    def test_a_bare_init_in_the_home_folder_blocks(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        monkeypatch.setenv('USERPROFILE', str(tmp_path))
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision("git init") == 'block'
+
+    def test_a_misplaced_init_on_another_computer_blocks_naming_no_local_path(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+        verdict = engine.judge(engine.segment_words("git init ~/elsewhere"), alone=True)
+        assert verdict.decision == 'block'
+        assert str(tmp_path) not in verdict.reason and os.path.expanduser('~') not in verdict.reason
+
+    def test_an_init_whose_place_cant_be_told_prompts(self, tmp_path, monkeypatch):
+        (tmp_path / 'cwd').mkdir()
+        (tmp_path / 'far' / 'inner').mkdir(parents=True)
+        make_folder_link(tmp_path / 'far' / 'inner', tmp_path / 'link')
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / 'cwd'))
+        assert git_decision("git init ../link/../new") == 'prompt'
 
     @pytest.mark.parametrize('command', [
         "git clone -q https://github.com/octo-example/widgets.git ~/Dev/octo-example/widgets",
@@ -3253,6 +3276,12 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / ".tmp").mkdir()
         (cwd / ".tmp" / "sub.py").write_text("import subprocess\nsubprocess.run(['x'])\n", encoding="utf-8")
         assert 'uses subprocess' in (enforce_bash(command) or '')
+
+    def test_shell_script_block_says_where_programs_run(self, cwd):
+        message = enforce_bash('bash deploy.sh') or ''
+        assert 'Run each program as its own Bash call' in message
+        # Without this word hook.deny names a folder outside .tmp/, where subprocess goes unjudged.
+        assert 'subprocess' in message
 
     def test_wrapped_tmp_script_without_subprocess_is_not_blocked(self, cwd):
         (cwd / ".tmp").mkdir()

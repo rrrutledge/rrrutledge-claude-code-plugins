@@ -955,6 +955,16 @@ def is_dev_checkout(path, source):
     return _canonical(real) == _canonical(os.path.join(home_dev, checkout.removeprefix('~/Dev/')))
 
 
+def is_outside_dev_projects(path):
+    """True if `path` is known to end up somewhere other than a project's own
+    folder, `~/Dev/<owner>/<repo>`; False too when its one place can't be told."""
+    real = one_place(path)
+    if not real:
+        return False
+    home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
+    return _canonical(os.path.dirname(os.path.dirname(real))) != _canonical(home_dev)
+
+
 def is_clone_in_place(path, source):
     """True if a repo may be made at `path` for where it sits: in the working
     directory, or, for a clone of a GitHub repo at URL `source` below `~/Dev`,

@@ -171,6 +171,17 @@ def _only_reads_and_rms():
                for words in (without_timeout(literal_words(strip_redirections(s) or '')) for s in _segments))
 
 
+def _is_git_lock(path):
+    """True if `path` names a file ending in `.lock` that ends up inside a
+    `.git` folder: a temporary write lock of Git's, which a dead command leaves
+    behind, holding only an unfinished write. Git allows no ref name ending in
+    `.lock`, so no branch or tag is one. The ending is matched with case, since
+    Git allows a branch ending in `.LOCK`."""
+    places = final_places(path, keep_last=True)
+    return path.endswith('.lock') and bool(places) and all(
+        '.git' in re.split(r'[\\/]+', place.lower())[:-1] for place in places)
+
+
 def _rm_ok(args):
     """Delete only inside _deletable, or inside a folder whose deletes can be
     undone (paths.is_in_recoverable_delete_dir). The plain flags are -f, -v,
@@ -185,6 +196,8 @@ def _rm_ok(args):
     root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. The exception is
     the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
+    Anything inside a `.git` folder prompts too, except a Git lock file
+    (_is_git_lock) named without a wildcard and with only those flags.
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
@@ -221,14 +234,16 @@ def _rm_ok(args):
             target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
-        if not (_deletable(target, leads)
+        git_lock = named_one and _is_git_lock(target)
+        if not (git_lock
+                or _deletable(target, leads)
                 or (is_in_recoverable_delete_dir(target)
                     and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
                 or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
         named = [parts, *(re.split(r'[\\/]+', place.lower()) for place in final_places(target, keep_last=True))]
-        if any('.git' in names for names in named):
+        if not git_lock and any('.git' in names for names in named):
             return False
         if any(names[-1] == '.tmp' for names in named) and not _is_own_worktree_tmp(target, leads):
             return False
@@ -1289,6 +1304,21 @@ def _reg_ok(args):
             and (name in _SETX_TUNING_VARIABLES or name in _RETIRED_TUNING_VARIABLES))
 
 
+# ------------------------------------------------------------- schtasks ------
+def _schtasks_ok(args):
+    """Approve `schtasks /query` and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
+    one is kept nowhere. Such a `/change` runs without a prompt when Russell asks
+    for it (the `schtasks /change /tr` entry in `transcript_approvable.json`).
+
+    SUBCOMMAND_SPECS in commands.py approves `/query` first, by the verb alone; it
+    is repeated here for the other spellings (`schtasks.exe`)."""
+    verb = next((arg for arg in args if not arg.startswith('-')), '').lower()
+    if verb in ('/query', '//query'):
+        return True
+    return verb in ('/change', '//change') and not any(
+        arg.startswith(('/', '-')) and arg.lstrip('/-').lower() == 'tr' for arg in args)
+
+
 # ------------------------------------------------------------- notepad -------
 def _notepad_ok(args):
     """Approve Notepad opening one local file of any type: it shows the file as
@@ -1501,6 +1531,7 @@ CHECKERS = {
     'rm': _rm_ok,
     'setx': _setx_ok,
     'reg': _reg_ok,
+    'schtasks': _schtasks_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,
     'yt-dlp': _ytdlp_ok,

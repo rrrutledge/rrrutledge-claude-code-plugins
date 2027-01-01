@@ -79,6 +79,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
     The fail-closed hold is for the call itself being unavailable.)
 4c. **Verdict cache.**
     An item already on the pending list whose listing fields are unchanged takes its stored verdicts from its entry, with no text fetch and no cache lookup, however long it has waited.
+    An item sent back from another computer keeps them whatever its listing says.
     The entry stores triage's `sender` and `chaser` verdicts alongside the bucket and the screen flag.
     Every other item that comes back to judging (the cases listed above `VerdictCache` in `judging.py`) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
     A cached verdict is used only while the text the model saw (the adapter's triage text, subject, sender) is unchanged and the verdict is under 24 hours old; changed content or an expired verdict is judged afresh.
@@ -123,7 +124,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 A new worker opens only on a computer with room, by the same test on every computer (`openings` in `capacity.py` and `place` in `dispatch.py`).
 With no room anywhere, the item waits on the pending list.
 
-- **Its CPU has room**: each new worker adds `SESSION_CPU` to the computer's CPU average, and the total stays within `CPU_LIMIT_HERE` on this computer, or the lower `CPU_LIMIT_THERE` on another.
+- **Its CPU has room**: each new worker adds `SESSION_CPU` to the computer's CPU average, and the total stays within `CPU_LIMIT`.
   The CPU average covers at least the last `MEASURED_OVER` (`load` in `scripts/computers.py`).
 - **Its memory has room**: each new worker counts as `SESSION_MEMORY_GB`, and `ROOM_MEMORY_GB` of physical and of commit memory stays free.
 - **Its earlier launches have started**: no launch there is unfinished, and no session there is stuck starting (`own_load` in `capacity.py`).
@@ -146,9 +147,10 @@ It asks another computer over SSH to run the same drainer code at this computer'
   Each dispatch pass first asks every computer for its status: its sessions, the conversations and items they hold, the ones that crashed, its digest queue, its CPU and its free memory.
   The poller saves the answer and adds it to its own scan, so every rule that reads the sessions covers all computers: one worker per conversation, the correspondent hold, reconcile, the duplicate check, and the acknowledgement sweep.
 - **Where a new worker opens**: here when this computer has room, else on another one that has.
-  Another computer takes no item from its `skip_sources`, and none marked `needsThisComputer`: a crashed session, whose history is here.
+  Another computer takes no item from its `skip_sources`, none marked `needsThisComputer` (a crashed session, whose history is here), and none that was sent back ("Work sent back from another computer" below).
   An item on a named account opens only where that account can take work ("Which account an item runs on" below).
 - **A follow-up finds its worker**, on whichever computer that is, and waits while that computer leaves the pass's status request unanswered or is within a `REFUSED_FOR` wait ("A launch on another computer" below); an item on a named account also waits as "Which account an item runs on" says.
+  An item that was sent back waits until no worker on another computer holds its conversation.
 - **A launch on another computer** carries the item's files and its acknowledgement ledger entries, and runs in that computer's signed-in desktop: a new worker through the same `spawn_worker`, a crashed session through the same `spawn_resume`.
   Its launch id makes it safe to send twice.
   When the answer is lost, the in-flight record keeps the item held, and later passes send the same request again.
@@ -159,7 +161,7 @@ It asks another computer over SSH to run the same drainer code at this computer'
   Each feed cycle has every computer bring its list of them up to date, and its status leaves out the ones a session mode or a stopped account holds there.
   A dispatch pass adds the listed ones to its own items, so they take the same turn as this computer's crashed sessions (`order_needs` in `dispatch.py`), and each resume is a launch on another computer, by the rules above.
 - **A finished worker over there** ("Close a parked worker whose item already finished") is found here and stopped there, by the same test.
-- **Digest entries queued over there** move to this computer's queue.
+- **Digest entries queued over there** move to this computer's queue, apart from work sent back.
 - **Taking a computer out of the block** forgets it, and puts the items it held on the digest queue.
 - **The computer that runs the drainer** has the entry marked `runs_drainer: true`, so a past-session search on another computer covers its sessions (`scripts/search_around.py`).
 
@@ -171,6 +173,17 @@ The poller's own computer checks whether one is due on each dispatch pass, and e
 
 A plugin or clone that failed to update is tried again the next time an update starts.
 Each start also reports the errors the update before it left, and this computer's drainer logs them for every computer.
+
+## Work sent back from another computer
+
+`engine/send-back.md`, which the seeds of workers on another computer name, says when such a worker sends its work back.
+`scripts/send-back.py` puts each unfinished item the session holds on that worker's computer's digest queue with `sentBack`, the worker's notes, and closes the session.
+
+- **Taking it back**: the next status brings the entry here, and once that session has ended the item is pending again (`save_status`).
+  It stays pending until a worker opens on it, whether or not its source still lists it.
+- **Opening it**: on this computer alone, ahead of new work (`order_needs`).
+  Later items in its conversation, or sharing its correspondent hold ("Hold by correspondent" below), wait behind it.
+  Its worker's seed points to the notes, and the item stays as its first worker got it, whatever its source lists now.
 
 ## Which account an item runs on
 
