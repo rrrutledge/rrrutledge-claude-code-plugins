@@ -264,6 +264,8 @@ def is_checked_export(segment):
       for one script that runs unread, fails here, since an export applies to every command
       name looked up after it."""
     written = [segment[start:end] for start, end in raw_words(segment)]
+    while written and written[0] in SHELL_BODY_KEYWORDS:
+        written = written[1:]
     if len(written) == 2 and written[0] == 'export' and written[1].startswith('PATH='):
         return _is_findable_path_value(written[1][len('PATH='):])
     words = strip_command_prefixes(segment.split())
@@ -322,9 +324,11 @@ def sets_variables(segment):
         return _printf_sets_variable(' '.join(words))
     if word == 'wait':  # `-p` names a variable
         return not all(re.fullmatch(r'%?\d+|\$!|-[fn]+', arg) for arg in words[1:])
-    if word == 'set':
-        return '-a' in words or 'allexport' in words
-    return word in VARIABLE_SETTERS
+    if word == 'compgen':  # `-V` names a variable
+        return 'V' in segment
+    # `{name}>file` sets `name` to the descriptor's number.
+    return word in VARIABLE_SETTERS or any(
+        segment.startswith('{', redirection.start) for redirection in find_redirections(segment) or ())
 
 # Set per hook run: True when another segment of the command can change a
 # variable, so this process's environment may not be the one bash runs with.
@@ -740,6 +744,32 @@ def expand_braces(cmd):
     return ''.join(pieces) + cmd[last:]
 
 
+def plain_quotes(cmd):
+    """`cmd` with each `$'...'` and `$"..."` string written as the ordinary
+    quoted string bash makes of it, so a check that splits words with shlex,
+    which reads the `$` as text, sees the word the program will receive. A
+    `$'...'` that _ansi_c_string can't read stays as written."""
+    pieces, last = [], 0
+    tok = ShellTokenizer(cmd)
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        quote, was_open = tok.pos, tok.in_quotes()
+        if tok.update_quote_state() and not was_open and tok._follows_ansi_dollar():
+            if tok.in_double:
+                pieces.append(cmd[last:quote - 1])
+                last = quote
+            else:
+                text, end = _ansi_c_string(cmd, quote + 1)
+                if text is not None:
+                    pieces += [cmd[last:quote - 1], "'", text.replace("'", "'\\''"), "'"]
+                    last = tok.pos = end
+                    tok.in_single = tok.in_ansi = False
+                    continue
+        tok.advance()
+    return ''.join(pieces) + cmd[last:]
+
+
 # What may follow a group's `)`: blanks, redirects that only discard or merge
 # output, then the end of the command, an operator or an outer group's `)`.
 _AFTER_GROUP = re.compile(
@@ -809,8 +839,9 @@ def open_groups(cmd):
 def rewrite_for_judging(cmd, keep_groups=False, group_jobs=False):
     """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with the line
     continuations bash drops removed (so `$\\<newline>(` reads as `$(`), brace
-    expansions written out (expand_braces) and subshell groups opened
-    (open_groups, unless `keep_groups`), all three unless unsure, comments removed and each `&` control operator, which backgrounds the command before
+    expansions written out (expand_braces), subshell groups opened
+    (open_groups, unless `keep_groups`) and `$'...'` and `$"..."` strings written
+    in ordinary quotes (plain_quotes), all four unless unsure, comments removed and each `&` control operator, which backgrounds the command before
     it, written as `;`. Other quoted and escaped text is kept as it is, and so are the
     other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
     (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
@@ -887,6 +918,7 @@ def rewrite_for_judging(cmd, keep_groups=False, group_jobs=False):
         text = expand_braces(text)
         if not keep_groups:
             text = open_groups(text)
+        text = plain_quotes(text)
     return text, unsure, backgrounded
 
 

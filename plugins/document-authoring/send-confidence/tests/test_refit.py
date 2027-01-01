@@ -308,7 +308,7 @@ class StubFit:
     def __init__(self, p, cluster_effect=None):
         self.p, self.cluster_effect, self.calls = p, cluster_effect, []
 
-    def __call__(self, rows, terms, noise, sampler=None):
+    def __call__(self, rows, terms, noise, sampler=None, **shape):
         import math
         self.calls.append((len(rows), len(terms)))
         effects = [{"term": scm.term_name(t), "mean": 0.0, "lo": -1.0, "hi": 1.0, "clear": False} for t in terms]
@@ -800,6 +800,159 @@ def test_run_skips_the_gate_without_both_outcomes_in_training():
     record = refit.run(now=NOW, fit_fn=StubFit(0.25))
     assert "skipped" in record and record["shipped"] is False
     assert _clusters()["proposed"][0] == cluster
+
+
+# --- pull requests ---
+
+def _pr_attrs(**overrides):
+    return {"areas": ["plugins/x"], "recommended": None, "response": None, "as_recommended": None, "matches_answer": None,
+            "kind": {"label": "fix"}, "content_latitude": [2, 2, 3], "stakes": [2, 2, 2], "turn_count": 1, "familiarity": 3,
+            "lines_added": 40, "files_changed": 2, "prose_share": 0.1, "tests_changed": True, **overrides}
+
+
+def _seed_pr(n, attrs, disposition, days_ago=0):
+    ts = (NOW - datetime.timedelta(days=days_ago)).isoformat()
+    sc._append_event({"event": "scored", "v": 1, "draft_id": f"c-{n}", "ts": ts, "message_type": "code", "sha256": f"sha-{n}",
+                      "url": f"https://github.com/o/r/pull/{n}", "attributes": attrs, "judge_model": sc.JUDGE_MODEL},
+                     sc.log_path("code"))
+    sc._append_event({"event": "outcome", "draft_id": f"c-{n}", "ts": ts, "disposition": disposition}, sc.log_path("code"))
+
+
+def _seed_pull_requests():
+    for n in range(40):
+        on_record = n % 4 == 0
+        _seed_pr(n, _rule_attrs() if on_record else _pr_attrs(), "changed" if n % 4 == 1 else "merged-as-is", days_ago=40 - n)
+
+
+def _pr_runs():
+    with open(refit.runs_path("code"), encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh]
+
+
+def test_a_drifted_rule_pr_is_one_whose_accepted_rule_changed():
+    def drifted(**attrs):
+        return scm.binary_row(_rule_attrs(**attrs), [["drifted"]]) == [1]
+
+    assert drifted(matches_answer=False) and drifted(matches_answer=False, response="accepted-after-question")
+    assert not drifted() and not drifted(matches_answer=None) and not drifted(matches_answer=False, response="chose-other")
+
+
+def test_pull_request_terms_name_the_areas_enough_of_them_touch():
+    rows = [{"attrs": _pr_attrs(areas=["plugins/x", "docs"] if n < 15 else ["plugins/x"])} for n in range(20)] + [
+        {"attrs": _pr_attrs(areas=["rare"])}] * 14
+    terms = scm.pr_binary_terms(rows, ("fix",))
+    assert terms == [["tests_changed"], ["accepted"], ["drifted"], ["kind:fix"], ["area:docs"], ["area:plugins/x"]]
+    assert scm.binary_row(_pr_attrs(areas=["docs"]), terms) == [1, 0, 0, 1, 1, 0]
+    assert scm.binary_row({}, terms) == [0] * 6
+
+
+def test_every_pull_request_trains_and_the_ones_with_no_record_are_held_out():
+    _seed_pull_requests()
+    stub = StubFit(0.67)
+    record = refit.run_pull_requests(now=NOW, fit_fn=stub)
+    assert [n for n, _ in stub.calls] == [20, 40]
+    assert (record["n"], record["merged_as_is"], record["n_train"], record["n_holdout"]) == (40, 30, 20, 15)
+    assert record["bands"][1] == {"from": 0.5, "to": 0.75, "n": 15, "predicted": 0.67, "merged": 10}
+    assert sum(b["n"] for b in record["bands"]) == 15 and record["bands"][0]["predicted"] is None
+    # 5 of the 15 training PRs with no record changed, so that is the base rate.
+    assert record["live_loss"] == round(refit.log_loss([2 / 3] * 15, [0, 1, 1] * 5), 4)
+    assert record["shipped"] is True and record["drift"]["clear"] is False
+    assert _pr_runs() == [record]
+
+
+def test_the_held_out_pull_requests_are_held_to_the_auto_send_test():
+    _seed_pull_requests()
+
+    def sure(rows, terms, noise, **shape):
+        return {**_passing_model(), "binary_terms": [["tests_changed"]]}
+
+    record = refit.run_pull_requests(now=NOW, dry_run=True, fit_fn=sure)
+    assert record["passes"] == {"passed": 15, "kept": 10}
+    assert record["shipped"] is False and "held_back" in record
+    assert not os.path.exists(sc.model_path("code")) and not os.path.exists(refit.runs_path("code"))
+
+
+def test_a_shipped_pull_request_model_takes_the_next_version_and_leaves_the_messages_alone():
+    _seed_pull_requests()
+    refit.run_pull_requests(now=NOW, fit_fn=StubFit(0.67))
+    record = refit.run_pull_requests(now=NOW, fit_fn=StubFit(0.67))
+    with open(sc.model_path("code"), encoding="utf-8") as fh:
+        assert json.load(fh)["version"] == record["version"] == 2
+    assert not os.path.exists(sc.model_path()) and not os.path.exists(refit.runs_path())
+
+
+@pytest.mark.parametrize("attrs,disposition", [
+    (lambda n: _pr_attrs() if n < 31 else _rule_attrs(), lambda n: "changed" if n % 2 else "merged-as-is"),
+    (lambda n: _rule_attrs() if n % 4 == 0 else _pr_attrs(), lambda n: "changed" if n % 4 == 0 else "merged-as-is"),
+], ids=["nine held out with no record", "only PRs on a record changed"])
+def test_a_fit_the_gate_cannot_grade_is_skipped(attrs, disposition):
+    for n in range(44):
+        _seed_pr(n, attrs(n), disposition(n), days_ago=44 - n)
+    record = refit.run_pull_requests(now=NOW, fit_fn=StubFit(0.5))
+    assert "skipped" in record and _pr_runs() == [record]
+    assert not os.path.exists(sc.model_path("code"))
+
+
+def test_a_rule_pr_merged_without_russell_trains_by_what_he_did_once_he_saw_it():
+    _seed_pull_requests()
+    for n in (50, 51, 52):
+        _seed_pr(n, _rule_attrs(), "auto-sent")
+    sc.record_seen(["c-50", "c-51"])
+    sc._append_event({"event": "outcome", "draft_id": "c-51", "ts": NOW.isoformat(), "disposition": "discarded"},
+                     sc.log_path("code"))
+    record = refit.run_pull_requests(now=NOW, dry_run=True, fit_fn=StubFit(0.67))
+    assert (record["n"], record["merged_as_is"]) == (42, 31)  # 50 kept, 51 taken back, 52 not seen yet
+
+
+def test_a_failing_pull_request_fit_leaves_the_messages_run_done(monkeypatch, capsys):
+    _seed_history()
+    _seed_pull_requests()
+    monkeypatch.setattr(refit, "HOLDOUT_DAYS", 10000)
+    messages = StubFit(0.25)
+
+    def fit_fn(rows, terms, noise, **shape):
+        if "values" in shape:
+            # The messages' own files are on disk by now, so a hang here would leave them too.
+            assert os.path.exists(sc.model_path()) and os.path.exists(refit.runs_path())
+            raise RuntimeError("no samples")
+        return messages(rows, terms, noise)
+
+    monkeypatch.setattr(refit, "fit", fit_fn)
+    monkeypatch.setattr(sys, "argv", ["refit.py"])
+    assert refit.main() == 0
+    assert '"error": "RuntimeError: no samples"' in capsys.readouterr().out
+    assert _pr_runs()[0]["error"] == "RuntimeError: no samples"
+
+
+@pytest.mark.parametrize("flag", [[], ["--json"]])
+def test_the_cli_reports_the_pull_requests(monkeypatch, capsys, flag):
+    _seed_pull_requests()
+    monkeypatch.setattr(refit, "HOLDOUT_DAYS", 10000)
+    monkeypatch.setattr(refit, "fit", StubFit(0.8))
+    monkeypatch.setattr(sys, "argv", ["refit.py", "--dry-run", *flag])
+    assert refit.main() == 0
+    out = capsys.readouterr().out
+    record = json.loads(out)["pull_requests"] if flag else json.loads(out.split("pull requests: ")[1])
+    assert record["n_holdout"] == 15 and record["drift"]["term"] == "drifted"
+
+
+@pytest.mark.skipif(importlib.util.find_spec("pymc") is None, reason="PyMC not installed")
+def test_real_pull_request_fit_learns_drift_and_scores_one_with_no_record():
+    import random
+    rng = random.Random(5)
+    rows = []
+    for i in range(80):
+        drifted = i % 2 == 0
+        rows.append({"attrs": _rule_attrs(**{**_pr_attrs(areas=["plugins/safe-compounds"], lines_added=rng.randint(1, 300)),
+                                             "recommended": "allow-rule", "response": "accepted", "as_recommended": True,
+                                             "matches_answer": not drifted}),
+                     "y": int(rng.random() < (0.2 if drifted else 0.95))})
+    terms = scm.pr_binary_terms(rows, ("fix",))
+    model = refit.fit(rows, terms, {}, values=scm.PR_VALUES, support_flags=[t[0] for t in terms],
+                      sampler={"draws": 100, "tune": 200, "chains": 2})
+    assert next(e for e in model["effects"] if e["term"] == "drifted")["mean"] < 0
+    drifted = scm.score(rows[0]["attrs"], model)
+    assert drifted["record"] is None and drifted["support"] == 40 and drifted["probability"] < 0.5
 
 
 @pytest.mark.skipif(importlib.util.find_spec("pymc") is None, reason="PyMC not installed")

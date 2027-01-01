@@ -1,7 +1,8 @@
 """Ready a segment's filename wildcards (`*`, `?`, `[...]`) for judging: write
 them out as the files they match, so a call over files in trusted locations is judged as the call that
-names each one, or quote those whose first character already settles how a
-program reads them, or quote negated-class words for a program that expands
+names each one, or quote those whose fixed start already settles how a
+program reads them (a first character, or the `--option=` of one of pytest's
+drop-only options), or quote negated-class words for a program that expands
 the pattern itself."""
 import fnmatch
 import glob
@@ -23,6 +24,9 @@ _NOT_PLAIN = set('\'"\\$`{}[]<>|&;()=')
 _CLASS = re.compile(r'\[[\w.,+-]+\]')
 # A negated class of those same characters. It matches exactly one character.
 NEGATED_CLASS = re.compile(r'\[[!^][\w.,+-]+\]')
+# pytest options that only drop tests from collection: pytest never runs or
+# writes what they name.
+PYTEST_DROP_OPTIONS = ('--ignore', '--ignore-glob', '--deselect')
 
 
 def has_wildcard(text):
@@ -148,16 +152,33 @@ def quote_negated_class_words(segment):
     return _rewrite_words(segment, quote), quoted
 
 
+def _quoted_drop_option(word):
+    """`word` quoted when it joins a value to one of PYTEST_DROP_OPTIONS with
+    `=`, else None. Every file bash could match starts with that same
+    `--option=`, so pytest reads each match as another `--option=value`. A word
+    holding quoting, an expansion or an operator stays as written."""
+    name, has_value, _ = word.partition('=')
+    if not has_value or name not in PYTEST_DROP_OPTIONS or (_NOT_PLAIN - set('=[]')) & set(word):
+        return None
+    return shlex.quote(word)
+
+
 def write_out_wildcards(segment):
-    """`segment` with each unquoted wildcard word whose matches are all in
-    trusted locations (trusted_matches) replaced by those names. Every other
-    word stays as written, and so does every word beside `--basetemp`: pytest
-    deletes the folder in that place, and bash can sort the matches in another
-    order than the one written here."""
-    if any(segment[start:end].startswith('--basetemp') for start, end in raw_words(segment)):
+    """`segment` with its unquoted wildcard words readied for a second judging.
+
+    In a call with a `pytest` word anywhere (so `python -m` and wrappers
+    count), each drop-only option is quoted first (_quoted_drop_option).
+    Then each unquoted wildcard word whose matches are all in trusted
+    locations (trusted_matches) is replaced by those names, and every other
+    word stays as written. No file names are written out beside `--basetemp`:
+    pytest deletes the folder in that place, and bash can sort the matches in
+    another order than the one written here."""
+    # Programs named anywhere in the segment, so a wrapper (`timeout 5 rm`)
+    # counts too. Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
+    words = [word for start, end in raw_words(segment) for word in shell_tokenize(segment[start:end])]
+    programs = {word.rsplit('/', 1)[-1].lower().removesuffix('.exe') for word in words}
+    if 'pytest' in programs:
+        segment = _rewrite_words(segment, _quoted_drop_option)
+    if any(word.startswith('--basetemp') for word in words):
         return segment
-    # `rm` anywhere in the segment, so a wrapper (`timeout 5 rm`) counts too.
-    # Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
-    deletes = any(word.rsplit('/', 1)[-1].lower() in ('rm', 'rm.exe')
-                  for start, end in raw_words(segment) for word in shell_tokenize(segment[start:end]))
-    return _rewrite_words(segment, lambda word: _written_out(word, deletes))
+    return _rewrite_words(segment, lambda word: _written_out(word, 'rm' in programs))

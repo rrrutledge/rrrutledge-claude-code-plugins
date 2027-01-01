@@ -16,6 +16,8 @@ it carries passes:
 - unless_flags: no argument is one of these flags, its `--flag=value` form, its
   `-flag:stream` form (ffmpeg's stream specifier), its single-dash `-flag` form, or an abbreviation of one of these long flags, and a one-letter flag also matches any single-dash argument containing that
   letter, which covers a bundle (`-xd`) and an attached value (`-ofile`).
+  Nor may bash be able to rewrite a word into a listed flag that doesn't start
+  with `-` (_hides_plain_flag).
 - paths_inside_repo: every argument that isn't a flag, every `--flag=value`
   value, and every path attached to a single-dash flag (`-o../x`, `-out:C:/x`) is inside
   the working directory or a trusted location (paths.is_in_trusted_location),
@@ -66,8 +68,7 @@ it carries passes:
 
 Any other command a rule doesn't pass goes to the AI, which judges that one
 call (commands.is_unknown_command_safe).
-Rules reach this file through a reviewed PR, which tools/sync_learned.py
-proposes.
+Rules reach this file through a reviewed PR.
 """
 import json
 import os
@@ -77,7 +78,7 @@ from .paths import (
     file_exists, is_in_trusted_location, is_network_path, is_null_device, is_path_within_cwd,
     is_path_within_trusted_destination, overlaps_sensitive_read_path,
 )
-from .shell import BRACE_LIST, bash_words, shell_tokenize, split_leading_assignments
+from .shell import BRACE_LIST, EXPANSIONS, bash_words, shell_tokenize, split_leading_assignments
 
 # An attached value that names a place outside the working directory: one with a
 # slash, or a leading dot or tilde. A plain word (`-b:a`, `-ofile`) is a name in
@@ -284,6 +285,24 @@ def _as_dash_switch(arg):
     return f'-{switch[1].lower()}' if switch else arg
 
 
+def _hides_plain_flag(rule, segment):
+    """True when bash makes, or could make, a word of `segment` into one of the
+    rule's `unless_flags` that doesn't start with `-`, such as `gen*` into
+    `generate` or `/[o]` into `/o`. Only the text before the first wildcard or brace is fixed,
+    so the word counts when a flag starts with that text. approve.hides_option
+    covers the flags that start with `-`."""
+    flags = rule.get('unless_flags', [])
+    if rule.get('windows_switches'):
+        flags = ['/' + flag.lstrip('-') for flag in flags]
+    flags = [flag.lower() for flag in flags if not flag.startswith('-')]
+    words = bash_words(segment, expansions=True) if flags else []
+    if words is None:
+        return True
+    starts = [re.split(f"[{''.join(EXPANSIONS[c] for c in '*?[{')}]", word) for word in words]
+    starts = [(re.sub('^/+', '/', start.lower()), rest) for start, *rest in starts]
+    return any(flag.startswith(start) if rest else flag == start for start, rest in starts for flag in flags)
+
+
 def prompts_when_refused(word):
     """True when a form this program's rule doesn't pass must prompt."""
     return load_rules().get(rule_key(word), {}).get('refused') == 'prompt'
@@ -333,4 +352,6 @@ def rule_allows(word, seg):
         words = bash_words(rest, expansions=True)
         if words is None or any(map(BRACE_LIST.search, words)):
             return False
+    if _hides_plain_flag(rule, rest):
+        return False
     return passes(rule, shell_tokenize(rest)[1:])

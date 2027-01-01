@@ -17,11 +17,12 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
-    expand_braces, has_unquoted_windows_drive_path, open_groups, rewrite_for_judging,split_segments, strip_redirections, strip_var_assignment,
+    expand_braces, has_unquoted_windows_drive_path, open_groups, plain_quotes, rewrite_for_judging, split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.evaluated import runs_text_as_code  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
+from safe_compounds import approve  # noqa: E402
 from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
@@ -213,7 +214,7 @@ class TestRewriteForJudging:
         "grep a\\&b file.txt",
         "git commit -m \"fix #12\"",
         "echo a#b $# \\# '# x'",
-        "echo $'\\' #' && ls",
+        "echo $'\\x41\\' #' && ls",
         "echo ${HOME} && ls",
     ])
     def test_other_ampersands_and_hashes_are_kept(self, cmd):
@@ -3205,7 +3206,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
 
     @pytest.mark.parametrize('seg, sets', [
         ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
-        ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
+        ('X=1', True), ('cd sub', True), ('printf -v X hi', True),
         ('cd .', False), ('cd -P .', True), ('cd ./sub', True), ('cd . 2>/dev/null', True),
         ('printf -vX hi', True), ("printf $'-v' X hi", True), ('printf "exit $?"', False), ('wait -p X', True), ('for X do', True),
         ('wait', False), ('wait -n $!', False), ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
@@ -3213,6 +3214,15 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     def test_sets_variables(self, seg, sets):
         from safe_compounds.shell import sets_variables
         assert sets_variables(seg) is sets
+
+    # The corpus runs with the AI off, where a builtin the hook doesn't trust prompts anyway.
+    @pytest.mark.parametrize('seg', [
+        *(f'{word} BASH_ENV=x' for word in ('export', 'declare -x', 'typeset', 'local', 'readonly')),
+        *(f'{word} PATH' for word in ('read -r', 'mapfile -t', 'readarray', 'getopts a', 'wait -p', 'compgen -V',
+                                      'unset', 'printf -v', 'for', 'select')),
+    ])
+    def test_sets_code_loading_variable(self, seg):
+        assert approve.sets_code_loading_variable(seg) is True
 
     def test_cd_into_the_current_folder_does_not_set_variables(self, tmp_path, monkeypatch):
         from safe_compounds.shell import sets_variables
@@ -4099,6 +4109,22 @@ class TestFunctionDefinitionBlocking:
         assert detect_function_definition('gh pr create --title x') is None
         assert detect_function_definition('echo "a() { b }"') is None
 
+    def test_detects_any_name_and_body(self):
+        assert detect_function_definition(': () (id); :') == ':'
+        assert detect_function_definition('a-b () if id; then :; fi') == 'a-b'
+        assert detect_function_definition('then true () (id)') == 'true'
+
+    def test_a_hash_inside_an_expansion_hides_nothing(self):
+        for command in ('echo ${HOME:- #} & : () (id)', 'echo ${HOME:-{ #} & : () (id)',
+                        'echo ${HOME:-${USER} #} & : () (id)'):
+            assert detect_function_definition(command) == ':', command
+
+    def test_no_match_on_other_empty_parentheses(self):
+        assert detect_function_definition('echo ${name%()}') is None
+        assert detect_function_definition('a=()') is None
+        assert detect_function_definition('a+=()') is None
+        assert detect_function_definition('echo $()') is None
+
     def test_block_cd_shim_has_tailored_message(self):
         reason = enforce_bash('cd() { :; }; gh pr create --repo x/y --title z')
         assert reason is not None
@@ -4424,3 +4450,31 @@ def test_windows_openssh_path_is_judged_as_ssh():
     seg ='/c/Windows/System32/OpenSSH/ssh.exe user@192.0.2.10 hostname'
     program_forms.note_lead_segment([seg])
     assert is_segment_trusted(seg, get_trusted())
+
+
+def test_drop_option_wildcards_are_quoted_only_in_a_pytest_call():
+    from safe_compounds.wildcards import write_out_wildcards
+    assert write_out_wildcards('ruff check --ignore=E*') == 'ruff check --ignore=E*'
+    assert write_out_wildcards('pytest --ignore=*e2e') == "pytest '--ignore=*e2e'"
+
+
+@pytest.mark.parametrize('written, plain', [
+    ("rg $'--pre' x", "rg '--pre' x"),
+    ('rg $"a $HOME" x', 'rg "a $HOME" x'),
+    ("echo $'it\\'s'", "echo 'it'\\''s'"),
+    ("echo $'a\\nb;c' $'d'", "echo 'a\nb;c' 'd'"),
+    ("echo $'\\x41'", "echo $'\\x41'"),
+    ("echo \\$'a' $$'b' \"$'c'\" '$' \"$\"", "echo \\$'a' $$'b' \"$'c'\" '$' \"$\""),
+])
+def test_plain_quotes(written, plain):
+    assert plain_quotes(written) == plain
+
+
+@pytest.mark.parametrize('command', [
+    'rg --p$SPELLING_X x.sh foo', 'timeout 5 rg --p$SPELLING_X x.sh foo', 'mise config gene$SPELLING_Y',
+    'wmic process list $SPELLING_Z'])
+def test_a_known_variable_hides_no_refused_word(command, monkeypatch):
+    for name, value in (('SPELLING_X', 're'), ('SPELLING_Y', 'rate'), ('SPELLING_Z', 'delete')):
+        monkeypatch.setenv(name, value)
+    with ai.no_calls():
+        assert not is_segment_trusted(command, get_trusted())
