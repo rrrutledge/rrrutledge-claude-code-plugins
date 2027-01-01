@@ -17,6 +17,9 @@ and expansions read their text a second time, and bash then runs what is in it:
 - the `PS4` variable, once `set -x` is on, so `set -x` passes only where no
   part of the command can set a variable
 
+`variables_set` lists the variables a command sets, for the checks that turn on
+which one it is.
+
 `runs_text_as_code` judges by what is known to be inert, since the text can be
 spelled without a `$(` (`$'\\x24('`, or a `printf -v` escape). What it refuses
 prompts, except a `PS4` set in the same command that turns tracing on, which
@@ -27,8 +30,8 @@ import fnmatch
 import re
 
 from .shell import (
-    BRACE_LIST, ShellTokenizer, bash_words, literal_words, raw_words, strip_command_prefixes, strip_redirections,
-    unmark_wildcards, variables_may_change,
+    BRACE_LIST, ShellTokenizer, bash_words, find_redirections, literal_words, raw_words, strip_command_prefixes,
+    strip_redirections, unmark_wildcards, variables_may_change,
 )
 
 _SUBSCRIPT = r'\[(?:\d+|[@*])\]'
@@ -232,23 +235,40 @@ def turns_on(segment, letter, name):
 DECLARERS = frozenset({'export', 'declare', 'typeset', 'local', 'readonly'})
 
 
-def variables_set(segment):
-    """`(name, value)` for each variable `segment` sets for the commands after
-    it: an assignment with no command behind it, an argument of a DECLARERS
-    builtin that gives a value, or a name a builtin or `for` fills, whose value
-    is None. A `NAME=x cmd` is gone when `cmd` ends, and `${NAME:=x}` isn't read."""
+def variables_set(segment, lasting=False):
+    """`(name, value)` for each variable `segment` sets by name: an assignment
+    ahead of a command, an argument of a DECLARERS builtin, a name `read`,
+    `wait`, `mapfile`, `getopts`, `printf -v` or `compgen -V` fills, the variable
+    of a `for` or `select`, or the `{name}` of a redirection. The value is None
+    for one the shell fills in, and `$NAME` for a bare `export NAME`, which hands
+    on whatever it holds. An appended value (`+=`) keeps its `+`. With
+    `lasting`, an assignment ahead of a command is left out, since it is gone
+    when that command ends.
+
+    Reads what is written, so a name it can't read is left to
+    runs_text_as_code. Any argument of `read` and its kin counts as a name,
+    glued to an option (`-aNAME`) or not. `unset` counts for PATH alone, since
+    with PATH unset bash looks for programs outside the folders PATH named."""
+    names = [name[1] for redirection in find_redirections(segment) or ()
+             if (name := re.match(r'\{(\w+)\}', segment[redirection.start:]))]
     assignments, words = _assignments_and_command(segment)
     command, *args = words or ['']
-    given = args if command in DECLARERS else [] if command else assignments
-    found = [(name[1], name[2]) for word in given if (name := re.match(r'(\w+)\+?=(.*)', word, re.DOTALL))]
-    names = []
-    if command == 'for':
-        names = args[:1]
-    elif command == 'printf' and args and args[0].startswith('-v'):
-        names = [args[0][2:]] if args[0][2:] else args[1:2]
-    elif command in ('read', 'getopts', 'mapfile', 'readarray'):
-        names = args
-    return found + [(name, None) for name in names]
+    found = []
+    for word in ([] if lasting and command else assignments) + (args if command in DECLARERS else []):
+        name, plus, value = re.match(r'(\w*)(?:\[[^]]*\])?(?:(\+?)=(.*))?', word, re.DOTALL).groups()
+        found.append((name, f'${name}' if value is None else plus + value))
+    if command in ('for', 'select'):
+        names += args[:1]
+    elif command == 'unset':
+        names += [arg for arg in args if arg.partition('[')[0] == 'PATH']
+    elif command in ('printf', 'compgen'):
+        for arg, following in zip(args, args[1:] + ['']):
+            option = re.match(r'-v(.*)' if command == 'printf' else r'-\w*?V(.*)', arg, re.DOTALL)
+            if option:
+                names.append(option[1] or following)
+    elif command in ('read', 'wait', 'mapfile', 'readarray', 'getopts'):
+        names += [arg[start:] for arg in args for start in range(len(arg) if arg.startswith('-') else 1)]
+    return found + [(name.partition('[')[0], None) for name in names]
 
 
 def traces_with_ps4(segments):
@@ -256,14 +276,14 @@ def traces_with_ps4(segments):
     `PS4`, whose text bash would then run as code. Each test reads what is
     written, so a form neither can read is left to runs_text_as_code."""
     return any(turns_on(s, 'x', 'xtrace') for s in segments) and any(
-        name == 'PS4' for s in segments for name, _ in variables_set(s))
+        name == 'PS4' and value != '$PS4' for s in segments for name, value in variables_set(s, lasting=True))
 
 
 def runs_text_as_code(segment):
     """True when bash could run some of `segment`'s text as code after reading
     its words (the module docstring says how). Reads the segment as written, so
-    an expansion in a redirection's target counts, and steps over a `(` and the
-    shell keywords, assignments, `command` and `builtin` ahead of a builtin."""
+    an expansion in a redirection's target counts, and checks the assignments and
+    the builtin it finds past a `(`, the shell keywords, `command` and `builtin`."""
     if _opens_expansion(segment):
         return True
     body = strip_redirections(segment)
@@ -276,7 +296,7 @@ def runs_text_as_code(segment):
         return True
     body = body.lstrip('( \t\n')
     words = [body[start:end] for start, end in raw_words(body)]
-    if any(re.match(r'\{\w+\[.*\]\}$', word) and _OPEN_SUBSCRIPT.search(word) for word in words):
+    if any(re.match(r'\{\w+\[.*\]\}$', word) for word in words):
         return True  # `{a[...]}>file`, whose operator strip_redirections took
     texts = list(map(_text, words))
     rest = strip_command_prefixes(texts)
