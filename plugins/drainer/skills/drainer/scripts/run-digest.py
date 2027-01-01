@@ -14,8 +14,8 @@ the once-a-day acknowledgement sweep (`ack_sweep.daily_sweep`), and on a day it 
 48 business hours it launches the separate ack review session (`engine/ack-review.md`).
 
 Usage:
-    python run-digest.py --repo C:/Users/russe/Dev/personal-ai-pod              # launch the digest session
-    python run-digest.py --repo C:/Users/russe/Dev/personal-ai-pod --dry-run    # print the brief only
+    python run-digest.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod              # launch the digest session
+    python run-digest.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --dry-run    # print the brief only
 """
 import argparse
 import datetime
