@@ -186,7 +186,7 @@ def ask(computer, flags, request=None, timeout=90):
 
 real_ask, computers.ask = computers.ask, ask
 updates = []
-real_update, computers.update_plugins = computers.update_plugins, lambda rt: updates.append(rt) or "ERR: offline"
+real_update, computers.update_plugins = computers.update_plugins, lambda rt, mark=None: updates.append((rt, mark)) or "ERR: offline"
 there.capacity.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load)})
 prov = {}
 
@@ -971,7 +971,8 @@ cfg = setup(full=True)
 other.session("s1")
 dispatch(cfg)
 check("nothing pending or crashed: only its status is read", asked, [["--status"]])
-check("which has it update its plugins", updates[-1], other.rt)
+check("which has it update its plugins when this computer's have changed", updates[-1],
+      (other.rt, computers.update_mark(laptop.rt)))
 logged = []
 dispatch(cfg, log=logged.append)
 check("and its update errors are logged here", f"plugin update on {PC}: ERR: offline" in logged, True)
@@ -1168,9 +1169,9 @@ real_load, computers._load_session_mgr = computers._load_session_mgr, lambda nam
 real_errors, computers.UPDATE_ERRORS = computers.UPDATE_ERRORS, os.path.join(rt, "errors.log")
 
 
-def update():
+def update(mark=None):
     """What an update_plugins call returned, and how many updates have started."""
-    return real_update(rt), len(started)
+    return real_update(rt, mark), len(started)
 
 
 check("starts at the first call", update(), ("", 1))
@@ -1181,6 +1182,22 @@ with open(computers.UPDATE_ERRORS, "w", encoding="utf-8") as f:
 real_every, computers.UPDATE_EVERY = computers.UPDATE_EVERY, timedelta(0)
 check("once the interval passes, the next starts and hands back what the last left",
       update(), ("ERR: offline: clone [-]", 2))
+computers.UPDATE_EVERY = real_every
+real_installed, computers.INSTALLED = computers.INSTALLED, os.path.join(rt, "installed_plugins.json")
+unread = computers.update_mark(rt)
+with open(computers.INSTALLED, "w", encoding="utf-8") as f:
+    f.write("{}")
+first = computers.update_mark(rt)
+check("the mark changes when the installed plugins do", (unread[1], unread == first), (None, False))
+asked_rt, rt = rt, tempfile.mkdtemp()
+check("a computer sent a mark starts at the first one", update(first)[1], 3)
+check("and not again for the same one", update(first), (None, 3))
+computers.UPDATE_EVERY = timedelta(0)
+check("however long ago that was", update(first), (None, 3))
+real_update(asked_rt)
+check("the next update started here changes the mark", computers.update_mark(asked_rt) == first, False)
+check("which starts one there, however recent its last", update(computers.update_mark(asked_rt))[1], 5)
+computers.INSTALLED = real_installed
 computers._load_session_mgr = lambda name: None
 check("a start that fails is handed back, not raised", update()[0].startswith("it failed to start: AttributeError"), True)
 computers.UPDATE_EVERY, computers.UPDATE_ERRORS, computers._load_session_mgr = real_every, real_errors, real_load
