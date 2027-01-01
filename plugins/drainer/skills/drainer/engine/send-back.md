@@ -4,7 +4,7 @@ Your seed names this file because this session runs on a computer that takes the
 Russell reads and answers this session from another computer, the one the work goes back to.
 
 **Send the work back as soon as its next step needs Russell at this computer.**
-That covers a browser gate only he can clear, and any page here you would otherwise leave open for him to look at, fill in, or press.
+That covers a browser gate he has to clear in this computer's browser, and any page here you would otherwise leave open for him to look at, fill in, or press.
 It applies however far the work has come, and in a session he has already talked in.
 Here it takes the place of three things: parking the gate per `browser-gate.md`, parking the step for a session mode, and keeping the session open for his part (worker-core §6b).
 
