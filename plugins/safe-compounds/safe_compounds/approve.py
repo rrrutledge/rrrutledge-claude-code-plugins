@@ -283,10 +283,11 @@ def runs_unvetted_copy(seg):
 HELP_GROUPS = {
     'gh': frozenset({
         'agent-task', 'alias', 'api', 'attestation', 'auth', 'browse', 'cache', 'codespace', 'completion',
-        'config', 'gist', 'gpg-key', 'issue', 'label', 'licenses', 'org', 'pr', 'preview', 'project', 'release',
-        'repo', 'ruleset', 'run', 'search', 'secret', 'ssh-key', 'status', 'variable', 'workflow',
-        # gh's other names for agent-task, attestation, codespace and ruleset
-        'agent', 'agent-tasks', 'agents', 'at', 'cs', 'rs'}),
+        'config', 'discussion', 'event', 'gist', 'gpg-key', 'issue', 'label', 'licenses', 'org', 'pr', 'preview',
+        'project', 'release', 'repo', 'ruleset', 'run', 'search', 'secret', 'skill', 'ssh-key', 'status',
+        'variable', 'workflow',
+        # gh's other names for agent-task, attestation, codespace, ruleset and skill
+        'agent', 'agent-tasks', 'agents', 'at', 'cs', 'rs', 'skills'}),
     'glab': frozenset({'mr', 'issue', 'ci', 'repo', 'release', 'label', 'milestone', 'variable'}),
 }
 
