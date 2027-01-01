@@ -33,7 +33,7 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, final_places, from_folder, is_in_temp_location, is_in_trusted_location,
+    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, final_places, from_folder, is_in_trusted_location,
     is_in_trusted_script_dir, is_null_device, is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path,
     on_another_computer, overlaps_sensitive_read_path, read_script_file, stray_root_entry, MODULE_PATH_VARIABLES,
 )
@@ -550,18 +550,20 @@ def _pytest_written_path(value, folder):
 
 
 def _is_pytest_basetemp(value, folder):
-    """True when `--basetemp=value` names a folder pytest may delete and
-    recreate: one in a temp folder (paths.is_in_temp_location), other than a
-    `.tmp` folder itself, that `rm -r` may delete (program_forms._rm_ok). A
-    `..` doesn't pass, since pytest drops it as text, which across a link names
-    a different folder than the one checked."""
+    """True when `rm -r` may delete the folder `--basetemp=value` names
+    (program_forms._rm_ok), which pytest deletes and recreates. The folder is
+    read as pytest reads it, with each `..` dropped from the text along with the
+    name before it. On Windows pytest follows a link there and deletes what it
+    points at, so where the folder lands must pass too. A value holding a
+    wildcard or `{}` doesn't pass: bash, find, or xargs puts other text there."""
     from . import program_forms
     path = _pytest_written_path(value, folder)
-    if path is None or '..' in re.split(r'[\\/]+', value):
+    if path is None or re.search(r'[*?\[{}]', value):
         return False
-    return (is_in_temp_location(path)
-            and all(os.path.basename(place).lower() != '.tmp' for place in final_places(path))
-            and program_forms._rm_ok(['-r', '--', path]))
+    named = os.path.normpath(local_script_path(path)).replace(os.sep, '/')
+    lands = final_places(named)
+    return bool(lands) and program_forms._rm_ok(
+        ['-r', '--', named, *(place.replace(os.sep, '/') for place in lands)], leads=program_forms.basetemp_delete_leads())
 
 
 def _pytest_value_passes(name, value, folder):

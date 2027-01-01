@@ -169,6 +169,7 @@ It asks another computer over SSH to run the same drainer code at this computer'
 
 A merged plugin change reaches the workers on every computer, whichever computer shipped it.
 Each computer updates its plugins and its clone of the plugins repo in the background with `ship.py --sync-only` (ship-plugin), started by `computers.update_plugins` every `computers.UPDATE_EVERY`.
+The same run brings the live Claude config up to date and opens a PR for an edit made straight to a live file (ship-plugin's `config_sync.py`).
 The poller's own computer checks whether one is due on each dispatch pass, and each other listed computer when it answers a status request, so a computer that was off catches up on the first request it answers.
 
 A plugin or clone that failed to update is tried again the next time an update starts.

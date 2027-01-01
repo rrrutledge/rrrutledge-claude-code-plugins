@@ -62,17 +62,20 @@ def test_tmp_below_a_linked_worktree_top_prompts(trees):
     assert _rm_approved('rm -rf sub/.tmp') is False
 
 
-@pytest.mark.parametrize('command', ['pytest -q --basetemp=.tmp', 'pytest -q --basetemp .tmp/.',
-                                     'env -C .tmp pytest -q --basetemp=.', 'pytest -q --basetemp="{own}/.tmp"'])
-def test_pytest_basetemp_own_worktree_tmp_prompts(trees, command):
-    assert _rm_approved(command.format(own=trees['own'].as_posix())) is False
+@pytest.mark.parametrize('command', ['pytest -q --basetemp=.tmp', 'env -C .tmp pytest -q --basetemp=.'])
+def test_pytest_basetemp_may_take_the_own_worktree_tmp(trees, command):
+    assert _rm_approved(command) is True
 
 
-def test_pytest_basetemp_through_a_link_out_of_temp_prompts(trees):
-    (trees['own'] / 'src').mkdir()
-    make_folder_link(trees['own'] / 'src', trees['own'] / '.tmp' / 'link')
+def test_pytest_basetemp_through_a_link_is_judged_where_it_lands(trees):
+    make_folder_link(trees['main'] / '.tmp', trees['own'] / '.tmp' / 'link')
     assert _rm_approved('pytest -q --basetemp=.tmp/link') is False
     assert _rm_approved('pytest -q --basetemp=.tmp/pt') is True
+
+
+@pytest.mark.parametrize('folder', ['main', 'other'])
+def test_pytest_basetemp_another_trees_tmp_prompts(trees, folder):
+    assert _rm_approved(f'pytest -q --basetemp="{trees[folder].as_posix()}/.tmp"') is False
 
 
 @pytest.fixture

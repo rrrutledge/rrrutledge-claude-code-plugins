@@ -84,9 +84,8 @@ def _repos_under(path, limit):
 def _temp_delete_ok(path, leads):
     """True if deleting `path`, in a temp folder, takes no repo with it, or
     only repos that can be cloned again (checks.can_be_cloned_again). A repo is
-    read before the command runs, so it passes only when `leads`
-    (_leads_command): the delete leads the command, and no later segment names
-    rm."""
+    read before the command runs, so it passes only when `leads`: the delete
+    leads the command, and no later segment repeats it (_leads_command)."""
     repos = _repos_under(path, _TEMP_SCAN_LIMIT)
     if not repos:
         return repos == []
@@ -127,6 +126,7 @@ _WILDCARD_MARKS = ''.join(WILDCARDS.values())
 # The owner file Word keeps beside an open document, named `~$` plus the tail
 # of the document's name.
 _WORD_LOCK_FILE = re.compile(r'(.*[\\/])?~\$[^\\/]*\.(?:doc|docx|docm|dot|dotx|dotm|rtf)', re.IGNORECASE | re.DOTALL)
+_TMP_NAME = re.compile(r'(.*[\\/])?\.tmp', re.IGNORECASE | re.DOTALL)
 
 
 def _one_match(target):
@@ -182,7 +182,7 @@ def _is_git_lock(path):
         '.git' in re.split(r'[\\/]+', place.lower())[:-1] for place in places)
 
 
-def _rm_ok(args):
+def _rm_ok(args, leads=None):
     """Delete only inside _deletable, or inside a folder whose deletes can be
     undone (paths.is_in_recoverable_delete_dir). The plain flags are -f, -v,
     --force and --verbose. There, any other flag, such as -r, passes only for
@@ -194,8 +194,10 @@ def _rm_ok(args):
     it first (_only_reads_and_rms), since the hook reads it before the command
     runs. A protected
     root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
-    always prompt: each removes far more than one task's own files. The exception is
-    the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
+    prompt: each removes far more than one task's own files. A `.tmp` passes in
+    two cases: it is the `.tmp` of a linked worktree of this session's
+    (_is_own_worktree_tmp), or only plain flags are given, as the last paragraph
+    says.
     Anything inside a `.git` folder prompts too, except a Git lock file
     (_is_git_lock) named without a wildcard and with only those flags.
     Folder names are matched without case, as Windows matches them.
@@ -208,9 +210,15 @@ def _rm_ok(args):
     but -f or -v (or --force, --verbose), since the repos a folder there holds
     can't be read.
 
-    A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
-    --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
-    variable bash would expand has already been expanded or has prompted."""
+    A Word lock file (_WORD_LOCK_FILE) or a name `.tmp`, with no flag but -f or
+    -v (or --force, --verbose), is judged as a plain file in its folder. The `~`
+    and `$` in a lock file's name are literal, since a variable bash would expand
+    has already been expanded or has prompted. A `.tmp` named this way is a file
+    or a link, since rm then removes no folder, and its own name doesn't make
+    it a temp location.
+
+    A caller judging a delete not spelled `rm`, such as pytest's of its base
+    temp folder, passes `leads`: whether that delete leads the command."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -219,7 +227,8 @@ def _rm_ok(args):
     if on_another_computer() and not no_recurse:
         return False
     # `rm` as a word of its own, so a flag such as `--rm` doesn't count.
-    leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
+    if leads is None:
+        leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
     for target in targets:
         named_one = no_recurse and not any(mark in target for mark in _WILDCARD_MARKS)
         written = target
@@ -229,11 +238,11 @@ def _rm_ok(args):
             target = _one_match(target)
             if target is None:
                 return False
-        lock = _WORD_LOCK_FILE.fullmatch(target)
-        if lock and no_recurse:
-            target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
+        plain = _WORD_LOCK_FILE.fullmatch(target) or _TMP_NAME.fullmatch(target)
+        if plain and no_recurse:
+            target = (plain.group(1) or '') + 'plain-file'
         git_lock = named_one and _is_git_lock(target)
         if not (git_lock
                 or _deletable(target, leads)
@@ -838,8 +847,8 @@ _CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
 
 
 _segments = []
-# The `test` operators that only look at a path. `-v` stays out: it runs a
-# substitution written in an array subscript, quoted or not.
+# The `test` operators that only look at a path. `-v` stays out, since
+# it can run text as code (evaluated.py).
 _FILE_CHECKS = {'-e', '-f', '-d', '-s', '-r', '-w', '-x', '-L', '-h'}
 
 
@@ -867,7 +876,7 @@ def _is_file_check(segment):
     return len(words) == 3 and words[0] == 'test' and words[1] in _FILE_CHECKS
 
 
-def _leads_command(program, args, once, after_sleeps=False):
+def _leads_command(program, args, once, after_sleeps=False, is_call=None):
     """True when `program args` is the first call of the command that could
     change a file and no later segment's words match the pattern `once`, since
     that later call could have the same words and would run on files the hook
@@ -877,7 +886,8 @@ def _leads_command(program, args, once, after_sleeps=False):
     Only segments that print nothing and change nothing may come first: file
     checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
     times. A `timeout` around the call is read past (wrappers.without_timeout).
-    On another computer the hook reads none of the files, so no call leads."""
+    On another computer the hook reads none of the files, so no call leads.
+    `is_call`, given the call's words, replaces the match on `program args`."""
     if on_another_computer() or not _segments:
         return False
     first, later = _segments[0], _segments[1:]
@@ -889,13 +899,23 @@ def _leads_command(program, args, once, after_sleeps=False):
             break
         first, later = later[0], later[1:]
     words = _segment_words(first)
-    if not (words and checked_program(os.path.basename(words[0])) == program and words[1:] == args):
+    if is_call is None:
+        def is_call(words):
+            return bool(words) and checked_program(os.path.basename(words[0])) == program and words[1:] == args
+    if not is_call(words):
         return False
     for segment in later:
         words = bash_words((strip_redirections(segment) or '').strip())
         if re.search(once, segment if words is None else ' '.join(words), re.IGNORECASE):
             return False
     return True
+
+
+def basetemp_delete_leads():
+    """True when the pytest call naming `--basetemp` leads the command
+    (_leads_command), as a standalone `rm` of that folder would."""
+    return _leads_command(None, None, '--basetemp', is_call=lambda words: any(
+        word.partition('=')[0] == '--basetemp' for word in words))
 
 
 def _discards_only_commits(job, value):
