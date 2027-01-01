@@ -95,7 +95,7 @@ except ImportError:  # piped over ssh, with no file beside it
 MARKETPLACE = 'rrrutledge-claude-code-plugins'
 PLUGINS_REPO = 'rrrutledge/rrrutledge-claude-code-plugins'
 # Russell's own marketplaces and their repos, which every computer keeps current. safe-compounds' enforce.py names them
-# too (_OWN_MARKETPLACES), to send an update by hand here.
+# too (_OWN_MARKETPLACES), to block a manual update of one and name `--sync-only` instead.
 MARKETPLACES = {MARKETPLACE: PLUGINS_REPO, 'personal-ai-pod': 'rrrutledge/personal-ai-pod'}
 GH_REPO = PLUGINS_REPO  # the PR's repo; ship() sets it from the checkout's origin
 HOME = Path.home()
@@ -469,7 +469,7 @@ def is_project(folder):
 
 
 def outdated(data, plugins_home):
-    """(qualified key, plugin name, scope, project folder or '') for each install whose version differs from the
+    """(qualified key, plugin name, scope, project folder or '') for each install whose version differs from its
     marketplace's, or whose versions can't be read. Claude updates a project's install only from that project's
     folder. The drainer comes last: it restarts once its own update lands, and updates plugins as it starts."""
     out = set()
@@ -825,14 +825,18 @@ def print_sync(rows):
         print(f'nothing to update: every plugin installed from {" or ".join(MARKETPLACES)} is at its marketplace version')
 
 
-def sync_host(host):
-    """Run `--sync-only` on `host` by piping this file to its Python. Returns its exit code and what it printed."""
-    # ServerAliveInterval ends the call when the connection drops partway.
-    r = run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '--', host,
-             f'{REMOTE_PYTHON} --sync-only'], stdin=Path(__file__).read_text(encoding='utf-8'))
+def sync_computer(host=None):
+    """Run `--sync-only` on `host` by piping this file to its Python, or here in a process of its own, which a hung
+    update can end alone. Returns its exit code and what it printed."""
+    if host:
+        # ServerAliveInterval ends the call when the connection drops partway.
+        r = run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '--', host,
+                 f'{REMOTE_PYTHON} --sync-only'], stdin=Path(__file__).read_text(encoding='utf-8'))
+    else:
+        r = run([sys.executable, os.path.abspath(__file__), '--sync-only'])
     # The sync itself exits 0 or 1 and always prints; anything else means its result never came back.
     if r.returncode not in (0, 1) or not r.stdout:
-        raise ShipError(f'no result from the sync on {host}, which may have run in part: {last_line(r)}')
+        raise ShipError(f'no result from the sync on {host or "this computer"}, which may have run in part: {last_line(r)}')
     return r.returncode, r.stdout
 
 
@@ -854,7 +858,7 @@ def bump_run(sha):
 def sync_every_computer():
     """Run the background update now, here and on each other computer the config repo's `computers:` block names, all
     at once. Returns 1 when one reported an error."""
-    others = {}
+    code, others = 0, {}
     script = newest_cached_file('drainer', 'skills/drainer/scripts/drainer_config.py')
     config = CONFIG_CHECKOUT / 'drainer-local' / 'config.md'
     if script and config.exists():
@@ -863,15 +867,14 @@ def sync_every_computer():
         print(f'note: only this computer is updated now, since the list of the others ({config}) or the drainer that '
               'reads it is missing here. Their next background update brings the change.')
     with ThreadPoolExecutor() as pool:
-        syncs = {name: pool.submit(sync_host, computer['host']) for name, computer in others.items() if computer['host']}
-        print('on this computer:')
-        code = sync_only()
-        for name, sync_there in syncs.items():
+        syncs = {'this computer': pool.submit(sync_computer), **{
+            name: pool.submit(sync_computer, computer['host']) for name, computer in others.items() if computer['host']}}
+        for name, sync in syncs.items():
             print(f'on {name}:')
             try:
-                there, output = sync_there.result()
+                result, output = sync.result()
                 print(output, end='')
-                code = code or there
+                code = code or result
             except ShipError as e:
                 print(f'note: {e}. Its next background update brings the change.')
     return code
@@ -967,7 +970,7 @@ def main(argv=None):
         p.error('--host names a computer and goes with --sync-only alone')
     try:
         if args.host:
-            code, output = sync_host(args.host)
+            code, output = sync_computer(args.host)
             print(output, end='')
             return code
         if args.sync_only:

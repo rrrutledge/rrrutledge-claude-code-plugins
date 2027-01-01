@@ -11,7 +11,7 @@ import sys
 import pytest
 
 import hook
-from safe_compounds import ssh_hosts, unknown_flags
+from safe_compounds import enforce, ssh_hosts, unknown_flags
 
 PLUGIN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSWER = os.path.join(PLUGIN, 'answer.py')
@@ -245,8 +245,18 @@ def test_a_file_an_scp_may_rewrite_is_no_known_feed():
     assert not ssh_hosts._ssh_alone
 
 
+def ship_source():
+    with open(os.path.join(PLUGIN, '..', 'ship-plugin', 'skills', 'ship-plugin', 'scripts', 'ship.py'), encoding='utf-8') as f:
+        return f.read()
+
+
 def test_python_is_found_there_as_the_ship_script_finds_it():
-    ship = os.path.join(PLUGIN, '..', 'ship-plugin', 'skills', 'ship-plugin', 'scripts', 'ship.py')
-    with open(ship, encoding='utf-8') as f:
-        parts = re.search(r"^REMOTE_PYTHON = \((.*?)\)\nMERGE", f.read(), re.M | re.S)[1]
+    parts = re.search(r"^REMOTE_PYTHON = \((.*?)\)\nMERGE", ship_source(), re.M | re.S)[1]
     assert ''.join(re.findall(r"'(.*)'", parts)) == ssh_hosts._PYTHON_THERE + ' -'
+
+
+def test_the_marketplaces_sent_to_the_ship_script_are_the_ones_it_updates():
+    first = re.search(r"^MARKETPLACE = '(.*)'", ship_source(), re.M)[1]
+    table = re.search(r"^MARKETPLACES = \{(.*)\}", ship_source(), re.M)[1]
+    keys = [pair.split(':')[0].strip(" '") for pair in table.split(',')]
+    assert tuple(first if key == 'MARKETPLACE' else key for key in keys) == enforce._OWN_MARKETPLACES

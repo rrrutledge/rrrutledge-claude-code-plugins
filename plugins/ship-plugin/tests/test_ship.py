@@ -48,6 +48,9 @@ def pr_data(state='OPEN', draft=False, merge_sha=None):
             'files': [{'path': 'plugins/drainer/x.md'}]}
 
 
+SYNC_HERE = [sys.executable, os.path.abspath(ship.__file__), '--sync-only']
+
+
 class FakeRun:
     """Answers each call with the first scripted (prefix, result) whose prefix starts the command. A
     result may be a callable taking the command, or a list consumed one answer per call."""
@@ -413,6 +416,7 @@ class WholeChain(Base):
             rev_parse,
             (['git', 'rev-parse', '--abbrev-ref'], done('feature')),
             (['git', 'rev-parse', 'HEAD'], done('headsha')),
+            (SYNC_HERE, done('ok: gmail [user]\n')),
             (['gh', 'pr', 'view'], view_answers),
             (['gh', 'api', f'repos/{slug}/compare/main...headsha'], done('{"behind_by": 0}')),
             (['gh', 'pr', 'checks'], done('[]')),
@@ -471,7 +475,7 @@ class WholeChain(Base):
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertIn('note: the version-bump run ended as failure', out)
-        self.assertTrue(fake.ran(['claude', 'plugin', 'marketplace', 'update']))
+        self.assertTrue(fake.ran(SYNC_HERE))
 
     def test_rerun_from_main_checkout_skips_the_merge_and_updates_the_plugins(self):
         ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
@@ -481,7 +485,7 @@ class WholeChain(Base):
         self.assertFalse(fake.ran(['gh', 'pr', 'merge']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
         self.assertEqual(fake.ran(['gh', 'run', 'list'])[0][7:9], ['--commit', 'm1'])
-        self.assertTrue(fake.ran(['claude', 'plugin', 'marketplace', 'update']))
+        self.assertTrue(fake.ran(SYNC_HERE))
         self.assertIn('live: on each computer', out)
         self.assertIn('note: only this computer is updated now', out)
 
@@ -502,22 +506,22 @@ class WholeChain(Base):
         self.assertIn('outcome: changed (judge)', out)
 
     def test_outcome_failure_is_a_note_and_the_ship_goes_on(self):
-        self.cached_outcome_script()
+        script = self.cached_outcome_script()
         fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
-        fake.script.insert(0, ([sys.executable], done(stderr='Traceback\nImportError: x', returncode=1)))
+        fake.script.insert(0, ([sys.executable, str(script)], done(stderr='Traceback\nImportError: x', returncode=1)))
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertIn('note: outcome not recorded (ImportError: x)', out)
         self.assertIn('live: on each computer', out)
 
     def test_a_hung_outcome_times_out_into_a_note(self):
-        self.cached_outcome_script()
+        script = self.cached_outcome_script()
         fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
 
         def hang(cmd):
             raise subprocess.TimeoutExpired(cmd, ship.OUTCOME_TIMEOUT)
 
-        fake.script.insert(0, ([sys.executable], hang))
+        fake.script.insert(0, ([sys.executable, str(script)], hang))
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertIn('note: outcome not recorded (timed out', out)
@@ -890,25 +894,22 @@ class ConfigCheckout(Base):
         self.assertNotIn('submitted', self.run_main('--sync-only')[1])
 
     def ship_pr(self, *files, base='main', ssh=done('ok: gmail [user]\n'), slug='o/config',
-                here=lambda: 0):
+                here=done('ok: gmail [user]\n')):
         """Ship an already merged PR, by default in the config repo, whose block names one other computer."""
         self.cached('drainer', 'skills/drainer/scripts/drainer_config.py',
                     'parse_computers = lambda text: {"BOX": {"host": text.strip()}, "HALF_SET_UP": {"host": ""}}\n')
         config = ship.CONFIG_CHECKOUT / 'drainer-local' / 'config.md'
         config.parent.mkdir()
         config.write_text('box\n')
-        synced = []
-        self.addCleanup(setattr, ship, 'sync_only', ship.sync_only)
-        ship.sync_only = lambda: synced.append(True) or here()
         merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': f} for f in files], baseRefName=base)
         fake = self.fake([(['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/main\n')),
                           *checkout(slug, origin=f'https://github.com/{slug}.git'),
                           (['git', 'rev-parse', '--path-format=absolute'], done('/r/.git')),
                           (['gh', 'pr', 'view'], done(json.dumps(merged))),
                           (['gh', 'run', 'list'], done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
-                          (['ssh'], ssh)])
+                          (['ssh'], ssh), (SYNC_HERE, here)])
         code, out = self.run_main('--pr', '7')
-        return code, out, len(synced), [cmd[-2] for cmd in fake.ran(['ssh'])]
+        return code, out, len(fake.ran(SYNC_HERE)), [cmd[-2] for cmd in fake.ran(['ssh'])]
 
     def test_a_config_pr_updates_every_computer(self):
         code, out, here, there = self.ship_pr('README.md', 'global/CLAUDE.md')
@@ -930,13 +931,18 @@ class ConfigCheckout(Base):
             there_started.set()
             return done('ok: there\n' if here_started.wait(10) else 'ERR: it ran alone\n')
 
-        def sync_here():
+        def sync_here(cmd):
             here_started.set()
-            return 0 if there_started.wait(10) else 1
+            return done('ok: here\n' if there_started.wait(10) else 'ERR: it ran alone\n')
 
         code, out, _, _ = self.ship_pr('global/CLAUDE.md', ssh=ssh, here=sync_here)
         self.assertEqual(code, 0, out)
-        self.assertIn('on BOX:\nok: there\n', out)
+        self.assertIn('on this computer:\nok: here\non BOX:\nok: there\n', out)
+
+    def test_a_hung_update_here_leaves_the_other_computers_result(self):
+        code, out, _, _ = self.ship_pr('global/CLAUDE.md', here=done('ERR: stopped after 15 min\n', returncode=1))
+        self.assertEqual(code, 1, out)
+        self.assertIn('on this computer:\nERR: stopped after 15 min\non BOX:\nok: gmail [user]\n', out)
 
     def test_other_prs_update_none(self):
         for files, base in ((['README.md', 'docs/global/x.md'], 'main'), (['global/CLAUDE.md'], 'stack')):
@@ -965,6 +971,7 @@ class ConfigCheckout(Base):
                                   (['git', 'rev-parse', '--path-format=absolute'], done('/r/.git')),
                                   (['git', 'rev-parse', '--verify'], done('sha')),
                                   (['git', 'symbolic-ref'], done('main')),
+                                  (SYNC_HERE, lambda cmd: synced.append(True) or done('ok: config [-]\n')),
                                   (['gh', 'pr', 'view'], done(json.dumps(merged)))])
                 code, out = self.run_main('--pr', '7')
                 self.assertEqual((code, len(synced)), (0, 1), out)
