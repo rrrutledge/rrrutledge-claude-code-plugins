@@ -14,16 +14,20 @@ refuses a detached HEAD and the default branch, neither of which is a PR's head 
 could later look up; a session whose worktree is on the PR's branch but whose shell sits in the main
 checkout reads the default branch, and the refusal sends it back to the worktree.
 
-`miss` appends one diagnosed miss to the PR's branch record. `--review` is the time of the logged
-review that passed the problem, as the brief prints it, and the miss takes that review's kind (as
-`missed_by`), model, and time.
+A stacked pair of PRs shares one design review, logged under either branch. So a GitHub PR's record
+is its own branch's log plus the design notes and design reviews of every other branch in its stack:
+each base the PR has had, and the head of each PR that holds its first commit.
+
+`miss` appends one diagnosed miss to the branch log that holds the review. `--review` is the time of
+the logged review that passed the problem, as the brief prints it, and the miss takes that review's
+kind (as `missed_by`), model, and time.
 
 `count` prints, for each kind of review and model, the branches it reviewed and the misses recorded
 against it. `--since` limits both to reviews from that date on.
 
 The script reads GitHub through `gh` and GitLab through `glab`; "PR" covers a GitLab merge request.
 
-`record` reads the PR, joins it with that branch's record and the reviewer's feedback, writes a
+`record` reads the PR, joins it with the PR's record and the reviewer's feedback, writes a
 handoff brief into the plugins repo clone's `.tmp/`, one per call, and prints the spawn command
 for the learning session that follows `learn-from-miss.md`, rooted in that clone. The session runs
 alongside the one that recorded the miss, which still has its own work to finish. The brief
@@ -47,6 +51,21 @@ LOG_DIR = os.path.join(HOME, ".claude", "review-log")
 BRIEF_DIR = os.path.join(CLONE, ".tmp")
 REVIEWS = ("design-review", "correctness", "lean")
 KINDS = ("design-note",) + REVIEWS
+DESIGN_KINDS = ("design-note", "design-review")
+BASES_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    pullRequest(number: $number) {
+      baseRefName
+      timelineItems(first: 20, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
+        nodes {
+          ... on BaseRefChangedEvent { previousRefName }
+          ... on AutomaticBaseChangeSucceededEvent { oldBase }
+        }
+      }
+    }
+  }
+}"""
 
 
 def run(cmd):
@@ -63,6 +82,23 @@ def current_repo():
     return repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
 
 
+def stack_branches(slug, number, branch, first_commit):
+    """The other branches of the PR's stack.
+
+    GitHub moves a stacked PR's base to the default branch once the base merges, so its earlier bases
+    count too. The PRs holding its first commit include the one stacked on it.
+    """
+    owner, name = slug.split("/")
+    repo = json.loads(run(["gh", "api", "graphql", "-f", f"query={BASES_QUERY}", "-f", f"owner={owner}",
+                           "-f", f"name={name}", "-F", f"number={number}"]))["data"]["repository"]
+    bases = {repo["pullRequest"]["baseRefName"]}
+    bases |= {e.get("previousRefName") or e.get("oldBase") for e in repo["pullRequest"]["timelineItems"]["nodes"]}
+    holders = json.loads(run(["gh", "pr", "list", "-R", slug, "--state", "all", "--search", first_commit,
+                              "--json", "headRefName,commits"]))
+    heads = {h["headRefName"] for h in holders if any(c["oid"] == first_commit for c in h["commits"])}
+    return sorted((bases | heads) - {branch, repo["defaultBranchRef"]["name"]})
+
+
 def read_pr(url):
     """The PR at `url`, in one shape for both forges."""
     m = re.match(r"(https://[^/]+/(.+?))/(-/merge_requests|pull)/(\d+)", url)
@@ -74,12 +110,14 @@ def read_pr(url):
                              "title,body,additions,deletions,headRefName,commits"]))
         size = f"+{pr['additions']} / -{pr['deletions']} lines, {len(pr['commits'])} commits"
         body, branch, tab = pr["body"], pr["headRefName"], "changes"
+        stack = stack_branches(slug, number, branch, pr["commits"][0]["oid"])
     else:
         pr = json.loads(run(["glab", "mr", "view", number, "-R", repo_url, "-F", "json"]))
         size = f"{pr['changes_count']} files changed"
         body, branch, tab = pr["description"], pr["source_branch"], "diffs"
+        stack = []
     return {"slug": slug, "number": number, "title": pr["title"], "link": f"{m.group(0)}/{tab}",
-            "size": size, "body": body or "", "branch": branch}
+            "size": size, "body": body or "", "branch": branch, "stack": stack}
 
 
 def log_path(slug, branch):
@@ -125,6 +163,14 @@ def read_log(path):
     if not os.path.exists(path):
         return []
     return [e for e in json_lines(path) if isinstance(e, dict) and {"kind", "at", "cwd", "text"} <= e.keys()]
+
+
+def pr_record(pr):
+    """The PR's notes and reviews in time order, each with the `branch` whose log holds it."""
+    entries = [{**e, "branch": branch} for branch in [pr["branch"], *pr["stack"]]
+               for e in read_log(log_path(pr["slug"], branch))
+               if e["kind"] in (KINDS if branch == pr["branch"] else DESIGN_KINDS)]
+    return sorted(entries, key=lambda e: datetime.datetime.fromisoformat(e["at"]))
 
 
 def append(slug, branch, **fields):
@@ -181,9 +227,10 @@ def build_brief(pr, feedback, entries):
         "",
     ]
     if not entries:
-        lines += ["Nothing was logged for this branch.", ""]
+        lines += ["Nothing was logged for this PR.", ""]
     for e in entries:
-        lines += [f"### {e['kind']} ({e['at']})", "", *fenced(e["text"])]
+        source = "" if e["branch"] == pr["branch"] else f", logged on `{e['branch']}`"
+        lines += [f"### {e['kind']} ({e['at']}){source}", "", *fenced(e["text"])]
     dirs = sorted({d for e in entries for d in transcript_dirs(e["cwd"])})
     if dirs:
         lines += ["## Transcript folders", ""] + [f"- `{d}`" for d in dirs] + [""]
@@ -195,7 +242,7 @@ def cmd_record(args):
     slug = pr["slug"]
     with open(args.feedback_file, encoding="utf-8") as fh:
         feedback = fh.read()
-    entries = [e for e in read_log(log_path(slug, pr["branch"])) if e["kind"] in KINDS]
+    entries = pr_record(pr)
     os.makedirs(BRIEF_DIR, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     name = re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{pr['number']}-{stamp}")
@@ -210,12 +257,11 @@ def cmd_record(args):
 
 def cmd_miss(args):
     pr = read_pr(args.pr)
-    review = next((e for e in read_log(log_path(pr["slug"], pr["branch"]))
-                   if e["at"] == args.review and e["kind"] in REVIEWS), None)
+    review = next((e for e in pr_record(pr) if e["at"] == args.review and e["kind"] in REVIEWS), None)
     if not review:
-        raise SystemExit(f"review_miss: no review is logged at {args.review} for {pr['slug']} {pr['branch']}")
+        raise SystemExit(f"review_miss: no review is logged at {args.review} for {pr['slug']} PR {pr['number']}")
     with open(args.file, encoding="utf-8") as fh:
-        append(pr["slug"], pr["branch"], kind="miss", missed_by=review["kind"], model=review.get("model"),
+        append(pr["slug"], review["branch"], kind="miss", missed_by=review["kind"], model=review.get("model"),
                at=review["at"], text=fh.read())
     print(f"recorded a miss by {review['kind']} on {review.get('model')}")
 
