@@ -68,8 +68,9 @@ directory's repo.
 `--sync-only` finds the clone itself, so it runs from any directory. It leaves its errors, or nothing, in
 `~/.claude/plugin-update-errors.log`, for a caller that runs it in the background.
 `--host` takes any name `ssh` accepts for a computer whose ssh login runs bash; a key or port it needs
-goes in `~/.ssh/config`. This script's own source is what runs there, so that computer needs no copy of it; a run
-handed to the desktop there uses the copy in its marketplace clone.
+goes in `~/.ssh/config`. The source sent there is this script's or, once the worktree it ran from is removed, this
+computer's marketplace clone's copy, which the sync here falls back to as well. So that computer needs no copy of
+its own; a run handed to the desktop there uses the copy in its marketplace clone.
 
 Exit codes: 0 shipped, 1 a line starting `ERR` needs attention, 3 `EXIT_WORKTREE` (see step 5).
 """
@@ -833,14 +834,16 @@ def print_sync(rows):
 
 
 def sync_computer(host=None):
-    """Run `--sync-only` on `host` by piping this file to its Python, or here in a process of its own, which a hung
+    """Run `--sync-only` on `host` by piping this script's source to its Python, or here in a process of its own, which a hung
     update can end alone. Returns its exit code and what it printed."""
+    # Shipping from the PR branch's worktree copy of this file removes that worktree before the sync.
+    script = __file__ if os.path.isfile(__file__) else str(MARKETPLACE_SHIP)
     if host:
         # ServerAliveInterval ends the call when the connection drops partway.
         r = run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '--', host,
-                 f'{REMOTE_PYTHON} --sync-only'], stdin=Path(__file__).read_text(encoding='utf-8'))
+                 f'{REMOTE_PYTHON} --sync-only'], stdin=Path(script).read_text(encoding='utf-8'))
     else:
-        r = run([sys.executable, os.path.abspath(__file__), '--sync-only'])
+        r = run([sys.executable, os.path.abspath(script), '--sync-only'])
     # The sync itself exits 0 or 1 and always prints; anything else means its result never came back.
     if r.returncode not in (0, 1) or not r.stdout:
         raise ShipError(f'no result from the sync on {host or "this computer"}, which may have run in part: {last_line(r)}')
@@ -935,7 +938,7 @@ def ship(number, repo_arg, admin):
 
     if in_worktree:
         print('EXIT_WORKTREE keep')
-        print(f'then rerun: python "{os.path.abspath(__file__)}" --pr {pr["number"]} --repo "{repo}"')
+        print(f'then rerun: python "{MARKETPLACE_SHIP}" --pr {pr["number"]} --repo "{repo}"')
         return EXIT_WORKTREE
 
     base = pr['baseRefName']
