@@ -1015,12 +1015,19 @@ _assigned_vars = set()
 
 
 def record_assigned_vars(segments):
-    """Note every NAME= or NAME+= assignment, its name quoted or not, and
-    `for` / `select` loop variable in this command's segments."""
+    """Note every NAME= or NAME+= assignment, its name quoted or not, `for` /
+    `select` loop variable, and name a builtin or redirection fills
+    (evaluated.variables_set) in this command's segments. A bare `export NAME`
+    leaves the value as it was, so it doesn't count."""
+    from .evaluated import variables_set  # evaluated imports this module, through shell
     _assigned_vars.clear()
     for seg in segments:
         _assigned_vars.update(re.findall(r'(?:^|\s)([A-Za-z_]\w*)\+?=', re.sub(r"""['"\\]""", '', seg)))
         _assigned_vars.update(re.findall(r'(?:^|[\s(])(?:for|select)\s+([A-Za-z_]\w*)', seg))
+    # Read in one pass after the above: variables_set asks unknown_variable as it reads.
+    filled = {name for seg in segments for name, value in variables_set(seg)
+              if value != f'${name}' and re.fullmatch(r'[A-Za-z_]\w*', name)}
+    _assigned_vars.update(filled)
 
 
 def assigned_vars():
