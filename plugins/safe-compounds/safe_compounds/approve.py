@@ -12,7 +12,7 @@ from .paths import (
     is_home_config_dir, is_module_folder, is_null_device, MODULE_PATH_VARIABLES, is_on_inherited_path, is_one_trusted_folder,
     is_per_user_python_folder, is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
 )
-from .evaluated import runs_text_as_code
+from .evaluated import runs_text_as_code, turns_on, variables_set
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
@@ -225,7 +225,7 @@ def _is_path_program(seg):
     judged by its name:
 
     - a python in a folder PATH names, by its full path. The session can already
-      run what is there, as sets_path's accepted risk has it. Over ssh
+      run what is there, as sets_code_loading_variable's accepted risk has it. Over ssh
       (paths.over_ssh) one relative to the folder the command runs in, the home
       folder ssh starts in, counts too, and so does one in the per-user Python
       folder whether or not PATH names it. Elsewhere a relative one prompts,
@@ -326,9 +326,6 @@ def is_help_request(seg):
     return all(HELP_WORD.fullmatch(word) for word in tokens[1:-1])
 
 
-PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
-
-
 def _is_trusted_value_folder(folder):
     """True for a full path (is_full_local_path) with no `~` to a folder in a
     trusted location (is_one_trusted_folder)."""
@@ -369,25 +366,41 @@ def is_checked_folder_assignment(word):
     return name.upper() in HOME_FOLDER_VARIABLES and _is_trusted_value_folder(value)
 
 
-def sets_path(seg):
-    """True when a segment sets PATH, inline before a command or as any
-    argument of a PATH_SETTERS command. A bare name runs whatever copy PATH
-    finds first, so a PATH the command chooses for itself would turn a
-    trusted name into any file the command points at. `env` giving its command
-    a PATH whose folders all pass (is_checked_folder_assignment) doesn't
-    count; is_run_trusted judges what it runs. Neither does an `export` of
-    folders that could already be found (is_checked_export). A writable
-    folder already on PATH is an accepted risk: anything that can plant a file
-    there can already edit the shell profile."""
-    names, rest = split_leading_assignments(seg)
-    if 'PATH' in names:
-        return True
-    if is_checked_export(seg):
-        return False
-    words = shell_tokenize(rest)
-    return bool(words) and words[0] in PATH_SETTERS and any(
-        re.match(r'^PATH\+?=', w) and not (words[0] == 'env' and is_checked_folder_assignment(w))
-        for w in words[1:])
+def sets_code_loading_variable(seg):
+    """True when a segment, as written, sets a variable that changes which code
+    a later part of the command loads (evaluated.variables_set lists what it
+    sets): PATH, which would turn a trusted name into any file the command
+    points at, BASH_ENV, and the rest sets_only_inert_variables refuses, or one
+    of PROGRAM_OPTION_VARIABLES. It counts wherever it stands in the command,
+    since one that nothing follows is lost when the call ends and so does
+    nothing useful.
+
+    An `export` of folders that pass a check (is_checked_export) doesn't count,
+    and neither does a value known to load no code (is_inert_python_setting,
+    is_switch_off_setting, INERT_SETTINGS). A writable folder already on PATH is
+    an accepted risk: anything that can plant a file there can already edit the
+    shell profile. What `env` gives its command is judged by is_run_trusted.
+
+    An assigned name counts in any case, since a Windows program reads it that
+    way. A name the shell fills in (`read path`) counts as written, since bash
+    alone sees it. `set -a`, which exports such a name to programs, and `set -k`,
+    which makes a variable of any later `NAME=value` argument, count themselves.
+    PS4 counts when it is given text bash could run as it traces; evaluated.py
+    judges the tracing of this command."""
+    def loads_code(name, value):
+        upper = name.upper()
+        if value is None and (name != upper or name == 'PS4') or value in INERT_SETTINGS.get(upper, ()):
+            return False
+        if upper == 'PS4':
+            return bool(re.search(r'[$`\\]', value))
+        if upper == 'FFREPORT':
+            return not is_harmless_setting(f'{upper}={value}', ())
+        return (upper in PROGRAM_OPTION_VARIABLES or upper.startswith(PROGRAM_OPTION_PREFIXES)
+                or not _is_harmless_to_scripts(name, value or ''))
+
+    checked = is_checked_export((strip_redirections(seg) or '').strip())
+    return turns_on(seg, 'a', 'allexport') or turns_on(seg, 'k', 'keyword') or any(
+        loads_code(name, value) for name, value in variables_set(seg) if value is None or not checked)
 
 
 def check_shell_keyword(word, seg, trusted):
@@ -450,10 +463,28 @@ def sets_only_inert_variables(names):
     (PATH, BASH_ENV, HOME, ...) and any name starting with a
     CODE_LOADING_PREFIXES entry (NODE_OPTIONS, LD_PRELOAD, PYTHONPATH,
     GIT_SSH_COMMAND, ...). Names compare in upper case, since Windows reads
-    them that way. Any other name is read only by the script it is given to."""
+    them that way. Any other name loads no code in a script; the ones other
+    programs act on are PROGRAM_OPTION_VARIABLES."""
     return not any(
         name.upper() in CODE_LOADING_VARIABLES or name.upper().startswith(CODE_LOADING_PREFIXES) for name in names)
 
+
+# Variables that hand an approved program an option, a config file or a command
+# that can make it run another program or write a file. Kept apart from
+# CODE_LOADING_VARIABLES, since a script loads no code by them.
+PROGRAM_OPTION_VARIABLES = frozenset({
+    'TAR_OPTIONS', 'UNZIP', 'UNZIPOPT', 'ZIP', 'ZIPOPT', 'LESSOPEN', 'LESSCLOSE', 'RIPGREP_CONFIG_PATH', 'CURL_HOME',
+    'MAGICK_CONFIGURE_PATH', 'GH_BROWSER', 'GH_PAGER', 'GH_CONFIG_DIR', 'GLAB_CONFIG_DIR', 'KUBECONFIG',
+    'KUBECTL_EXTERNAL_DIFF', 'AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_PAGER', 'AZURE_CONFIG_DIR',
+    'AZURE_EXTENSION_DIR', 'CLOUDSDK_CONFIG', 'DOCKER_CONFIG',
+})
+PROGRAM_OPTION_PREFIXES = ('TF_CLI_', 'CLOUDSDK_PYTHON', 'LESSKEY', 'YARN_')
+# Values of these variables that load no code. only_harmless_exports doesn't read
+# this table, since MSYS_NO_PATHCONV changes the paths a script is given.
+INERT_SETTINGS = {
+    **dict.fromkeys(('PAGER', 'GIT_PAGER', 'GH_PAGER', 'AWS_PAGER'), ('', 'cat')),
+    'MSYS_NO_PATHCONV': ('1',), 'NODE_ENV': ('development', 'production', 'test'),
+}
 
 INERT_PYTHON_SETTINGS = {
     'PYTHONIOENCODING': r'[A-Za-z0-9_-]+(:[a-z]+)?',
@@ -494,6 +525,12 @@ def is_switch_off_setting(name, value):
     return SWITCH_OFF_SETTINGS.get(name.upper()) == value
 
 
+def _is_harmless_to_scripts(name, value):
+    """True when a variable set to `value` loads no code in a script."""
+    return (sets_only_inert_variables([name]) or is_inert_python_setting(name, value)
+            or is_switch_off_setting(name, value))
+
+
 def only_harmless_exports(segments):
     """True when every segment of `segments` that can set a variable or change
     the folder (shell.sets_variables) is an `export NAME=value ...` that loads
@@ -518,8 +555,7 @@ def only_harmless_exports(segments):
             name, equals, value = token.partition('=')
             if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name):
                 return False
-            if not sets_only_inert_variables([name]) and not is_inert_python_setting(name, value) \
-                    and not is_switch_off_setting(name, value):
+            if not _is_harmless_to_scripts(name, value):
                 return False
         return True
 
@@ -784,7 +820,7 @@ def _is_written_segment_trusted(seg, trusted):
     if runs_text_as_code(seg):
         return False
 
-    if not commands.is_output_redirection_safe(seg):
+    if sets_code_loading_variable(seg) or not commands.is_output_redirection_safe(seg):
         return False
     # Input fed through a redirection is unseen (Redirection.feeds_input in shell.py), so only a
     # command that reads in every form takes it, or a subcommand its spec marks `takes_stdin`.
@@ -797,7 +833,7 @@ def _is_written_segment_trusted(seg, trusted):
     # program (the find_redirections docstring in shell.py).
     seg = strip_redirections(seg).strip()
 
-    if runs_unvetted_copy(seg) or sets_path(seg):
+    if runs_unvetted_copy(seg):
         return False
 
     word = first_word(seg)
@@ -884,8 +920,6 @@ def _is_written_segment_trusted(seg, trusted):
         return commands.check_cwd_file_command(seg, word)
     if archives.tool_name(word):
         return archives.is_archive_command_safe(seg)
-    if word == 'export' and archives.sets_option_variable(seg):
-        return False
     # Windows finds a program whatever its case, so these launchers match any case.
     if word.lower() == 'start':
         return commands.is_start_safe(seg)

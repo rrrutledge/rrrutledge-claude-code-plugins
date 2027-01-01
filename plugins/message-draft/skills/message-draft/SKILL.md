@@ -70,7 +70,7 @@ The subagent boundary moves where the flow runs, not what it must guarantee.
 - **`HELP_NEEDED`** - a Teams sign-in wall (or other human-only gate) blocked the run.
   Return the reason and a `findTab` locator so the orchestrator can resume the same tab, and leave the tab open on the correct page.
 
-**On `HELP_NEEDED`, the orchestrator surfaces the gate through `AskUserQuestion`** - naming the site and that the browser is open on the right tab - waits for Russell to sign in, then resumes the subagent via SendMessage.
+**On `HELP_NEEDED`, the orchestrator follows browser-chauffeur's **The help-channel**.**
 The subagent re-finds its tab with the `findTab` locator it returned and continues from where it paused.
 
 **Spawn brief (copy into the Agent call):**

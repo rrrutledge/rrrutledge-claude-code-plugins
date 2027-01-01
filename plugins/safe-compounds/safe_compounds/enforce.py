@@ -30,11 +30,11 @@ import string
 import subprocess
 import tempfile
 
-from .approve import (BATCH_SUFFIXES, PATH_SETTERS, fixed_script_index, per_user_paths,
+from .approve import (BATCH_SUFFIXES, fixed_script_index, per_user_paths,
                       runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from .evaluated import traces_with_ps4
+from .evaluated import DECLARERS, traces_with_ps4
 from . import engine, rules, session_mgr, ssh_hosts, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
                        SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
@@ -1818,6 +1818,7 @@ def detect_full_path_program(command):
     return None
 
 
+PATH_SETTERS = DECLARERS | {'env'}
 # A `PATH` assignment with a drive letter opening one of its folders.
 _DRIVE_LETTER_PATH = re.compile(r'PATH\+?=(.*[;:])?[A-Za-z]:[\\/]', re.DOTALL)
 

@@ -145,7 +145,7 @@ def test_personal_flag_reads_the_voice_and_an_older_models_slack_term_still_scor
 
 
 def test_a_new_fit_leaves_the_total_claim_count_out():
-    specs = refit.value_specs([{"attrs": _attrs(claims_total=[n]), "y": 1} for n in (1, 4, 9)])
+    specs = refit.value_specs([{"attrs": _attrs(claims_total=[n]), "y": 1} for n in (1, 4, 9)], scm.JUDGED + scm.EXACT)
     assert "claims_total" not in specs
     assert "claims_total" not in refit.pooled_noise([])
 
@@ -782,6 +782,7 @@ def test_the_cli_prints_why_a_fit_was_held_back(monkeypatch, capsys):
     _seed_history()
     _write(sc.model_path(), _passing_model(version=3))
     monkeypatch.setattr(refit, "fit", StubFit(0.25))
+    monkeypatch.setattr(refit, "HOLDOUT_DAYS", 10000)  # the CLI runs at today's date, long after these drafts
     monkeypatch.setattr(sys, "argv", ["refit.py", "--dry-run"])
     assert refit.main() == 0
     out = capsys.readouterr().out

@@ -670,7 +670,8 @@ def _powercfg_ok(args):
     leaves this command out.
 
     A command or option may be spelled `/x`, `-x`, or `//x` (Git Bash's way to
-    pass `/x`)."""
+    pass `/x`). A Git Bash call spelling a switch `/x` is blocked before it gets
+    here (blocks.json)."""
     if not args:
         return False
     command, rest = _powercfg_switch(args[0]), [a.lower() for a in args[1:]]
@@ -1485,8 +1486,9 @@ def _icacls_reads(args):
     """True for help, or one local name shown, verified, or searched for a SID.
     A network name prompts, since reading it can send the Windows sign-in to
     that server. Git Bash rewrites a single-slash switch with no `:` into a
-    path, so the help, verify, search and walk switches count only as `//`."""
-    if args in ([], ['//?']):
+    path, so the verify, search and walk switches count only as `//`. Help is
+    `/?`, which Git Bash passes as written."""
+    if not args:
         return True
     name, rest = args[0], iter(args[1:])
     if is_network_path(name):
@@ -1614,8 +1616,10 @@ def is_program_form_safe(name, seg):
     _rm_ok and _awk_ok judge. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
-    both read as literal. For `find`, the wildcards
-    `quote_fixed_start_wildcards` quotes read as literal too.
+    both read as literal, and so does an unquoted `/?` word, the Windows help
+    switch: Git Bash's root holds no one-character name for it to match. For
+    `find`, the wildcards `quote_fixed_start_wildcards` quotes read as literal
+    too.
 
     A variable set ahead of the program prompts, since it can change what the
     program does (`npm_config_registry` for npx) and a spelling the assignment
@@ -1628,7 +1632,7 @@ def is_program_form_safe(name, seg):
     # setx stores what it is handed and ssh and scp send it to another machine,
     # so a variable bash fills in could put a credential there. A `$` bash keeps
     # as written is plain text.
-    words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
+    words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;|/\?)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'),
                        expand_variables=name not in ('setx', 'ssh', 'scp'),
                        # scp reads the `C:` of a Windows path as a host.
