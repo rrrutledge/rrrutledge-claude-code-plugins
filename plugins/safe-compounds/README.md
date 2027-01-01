@@ -100,7 +100,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
 | A builtin or `${...}` that reads quoted text a second time, as code (`test -v`, `printf -v`, `[[ ... -eq ... ]]`) | Approves text known to be inert | `evaluated.py` |
-| A command that sets a variable which changes the code a later one loads (`PATH`, `BASH_ENV`) | Approves values known to be harmless | `sets_code_loading_variable` in `approve.py` |
+| A command that sets a variable which changes the code a later one loads or the server it reaches (`PATH`, `BASH_ENV`, `GH_HOST`) | Approves values known to be harmless | `sets_code_loading_variable` in `approve.py` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
 | `python`, `node`, `perl`, and batch files, and `prove` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |

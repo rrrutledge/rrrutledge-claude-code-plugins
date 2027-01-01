@@ -103,8 +103,13 @@ def test_prompts_for_a_folder_outside_git(docker, tmp_path_factory):
     assert not approved('docker exec db psql -c "select 1"')
 
 
-def test_prompts_when_the_command_points_docker_elsewhere(docker):
-    paths.record_assigned_vars(['export DOCKER_HOST=tcp://other:2375'])
+@pytest.mark.parametrize('setting', [
+    'export DOCKER_HOST=tcp://other:2375',
+    'printf -v DOCKER_CONTEXT other',
+    'read -r DOCKER_CONTEXT',
+])
+def test_prompts_when_the_command_points_docker_elsewhere(docker, setting):
+    paths.record_assigned_vars([setting])
     assert not approved('docker exec db psql -c "select 1"')
 
 

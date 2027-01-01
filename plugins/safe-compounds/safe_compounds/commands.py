@@ -636,12 +636,21 @@ def gh_api_path(endpoint):
     return re.sub('/+', '/', path).strip('/')
 
 
-# The variables that decide which server each CLI sends its API calls to: the
-# server's name, or the folder of the config file that names it.
+# The variables that name the server a CLI sends its requests to. A command that
+# sets one prompts (approve.sets_code_loading_variable). DOCKER_CONTEXT is left
+# out, as `--context` is: it picks a server already saved on the computer. So
+# are the proxy variables, which leave the server's name and its TLS check.
+_GH_HOST_VARS = frozenset({'GH_HOST'})
+_GLAB_HOST_VARS = frozenset({'GITLAB_HOST', 'GL_HOST', 'GITLAB_URI', 'GITLAB_API_HOST'})
+SERVER_VARIABLES = _GH_HOST_VARS | _GLAB_HOST_VARS | {
+    'DOCKER_HOST', 'AWS_ENDPOINT_URL', 'CLOUDSDK_CORE_UNIVERSE_DOMAIN', 'CLOUDSDK_AUTH_TOKEN_HOST'}
+SERVER_VARIABLE_PREFIXES = ('AWS_ENDPOINT_URL_', 'CLOUDSDK_API_ENDPOINT_OVERRIDES_')
+# The variables that decide which server gh and glab send their API calls to:
+# the server's name, or the folder of the config file that names it.
 _CONFIG_HOME_VARS = HOME_FOLDER_VARIABLES | {'XDG_CONFIG_HOME'}
 _API_HOST_VARS = {
-    'gh': {'GH_HOST', 'GH_CONFIG_DIR'} | _CONFIG_HOME_VARS,
-    'glab': {'GITLAB_HOST', 'GL_HOST', 'GITLAB_URI', 'GITLAB_API_HOST', 'GLAB_CONFIG_DIR'} | _CONFIG_HOME_VARS,
+    'gh': _GH_HOST_VARS | {'GH_CONFIG_DIR'} | _CONFIG_HOME_VARS,
+    'glab': _GLAB_HOST_VARS | {'GLAB_CONFIG_DIR'} | _CONFIG_HOME_VARS,
 }
 
 
@@ -1031,6 +1040,9 @@ class GlabCommand(NamedTuple):
 # OWNER/REPO or GROUP/NAMESPACE/REPO. A URL, or a first part with a dot (a host
 # name), could send the request to another server.
 _GLAB_REPO_PATH = re.compile(r'[\w-]+(/[\w.-]+)+')
+# The variables that name a repo, each with the values that name no other
+# server: gh reads HOST/OWNER/REPO, and both read a URL.
+REPO_VARIABLES = {'GH_REPO': re.compile(r'(github\.com/)?[\w.-]+/[\w.-]+'), 'GITLAB_REPO': _GLAB_REPO_PATH}
 
 
 def _glab_flags_safe(options, allowed):

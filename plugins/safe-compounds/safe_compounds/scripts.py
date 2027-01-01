@@ -34,7 +34,7 @@ from .log import log_debug
 from .cloud import _program
 from .paths import (
     ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_full_local_path, is_in_trusted_script_dir, is_null_device, is_on_inherited_path,
-    is_per_user_python_folder, is_per_user_python_install,
+    is_per_user_python_folder, is_per_user_python_install, is_trusted_location_program,
     is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, on_another_computer, overlaps_sensitive_read_path,
     read_script_file, stray_root_entry, MODULE_PATH_VARIABLES, is_module_folder,
 )
@@ -762,6 +762,9 @@ def is_env_chdir_safe(seg):
       paths read from DIR (_pytest_stays_in_repo, _prove_stays_in_repo). A
       `..` in an arg doesn't pass.
 
+    In both forms a python or `pytest` may be named by a path into a
+    trusted location (_env_chdir_run).
+
     Any other command under `env -C` doesn't pass, since its check would read
     relative paths from the working directory. A second env option doesn't pass
     either, and neither does a `..` in DIR, which a link could make land
@@ -832,7 +835,11 @@ def has_parent_part(path):
 
 def _env_chdir_run(seg):
     """(DIR as a local path, the words env runs there) for an `env -C DIR` (or
-    `--chdir`) segment that runs something, with no `..` in DIR, else None."""
+    `--chdir`) segment that runs something, with no `..` in DIR, else None.
+
+    A python or pytest named by a path, a relative one read from DIR, is
+    given as its bare name when it is in a trusted location
+    (is_trusted_location_program), so it is judged as that name is."""
     words = command_words(seg)
     if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
         return None
@@ -843,7 +850,14 @@ def _env_chdir_run(seg):
     if not folder or not rest or has_parent_part(folder):
         return None
     base = local_script_path(folder)
-    return None if base is None else (base, rest)
+    if base is None:
+        return None
+    program = rest[0]
+    name = program.rsplit('/', 1)[-1].removesuffix('.exe')
+    if ('/' in program and name in (*PYTHONS, 'pytest')
+            and is_trusted_location_program(shlex.quote(program), base)):
+        rest = [name, *rest[1:]]
+    return base, rest
 
 
 def env_chdir_script(seg):
