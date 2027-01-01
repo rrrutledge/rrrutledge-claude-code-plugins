@@ -33,9 +33,9 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, final_places, from_folder, is_in_trusted_location,
-    is_in_trusted_script_dir, is_null_device, is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path,
-    on_another_computer, overlaps_sensitive_read_path, read_script_file, stray_root_entry, MODULE_PATH_VARIABLES,
+    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, final_places, from_folder, is_full_local_path,
+    is_in_trusted_location, is_in_trusted_script_dir, is_null_device, is_path_within_cwd, is_script_missing, is_within_any_tmp_dir,
+    local_script_path, on_another_computer, overlaps_sensitive_read_path, read_script_file, stray_root_entry, MODULE_PATH_VARIABLES,
 )
 from .shell import (
     ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, brace_words, raw_words, exports_are_harmless, has_unquoted_windows_drive_path,
@@ -595,6 +595,12 @@ def _runs_unread(target):
     left in it is literal; is_in_trusted_script_dir would expand it again and
     judge a different path, so such a name gets no trust from its folder."""
     return not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target)
+
+
+def is_unread_named_script(script, suffixes):
+    """True when `script`, named to an interpreter that takes `suffixes`, is a
+    full path to a file that runs unread."""
+    return is_full_local_path(script) and script.endswith(suffixes) and _runs_unread(script)
 
 
 def is_env_chdir_safe(seg):
