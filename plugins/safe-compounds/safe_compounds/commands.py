@@ -594,9 +594,8 @@ def _left_unwritten(path):
 
 # A file's name that bash can't rewrite. A wrapper's command is rebuilt
 # with each word quoted, so the name itself has to rule that out. It holds no
-# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`, and no leading
-# `//`: opening a network share can send the Windows sign-in to its server.
-_PLAIN_FILE_NAME = re.compile(r'(?!//)(?!.*\.\.)[\w./:-]+')
+# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
+_PLAIN_FILE_NAME = re.compile(r'(?!.*\.\.)[\w./:-]+')
 
 
 def _sent_scratch_text(path):

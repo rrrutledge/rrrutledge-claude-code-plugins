@@ -679,6 +679,7 @@ CASES = [
     {"id": "glab_issue_create_template", "tool": "Bash", "command": "glab issue create -t x --template notes.md -y", "expect": "PROMPT"},
     {"id": "glab_issue_create_linked_mr", "tool": "Bash", "command": "glab issue create -t x -d y --linked-mr 3 -y", "expect": "PROMPT"},
     {"id": "glab_issue_update_flags", "tool": "Bash", "command": "glab issue update 42 -R group/repo -t \"New title\" -d 'One line' -a user1 -l bug -u old -m v1 -c -w 2 --due-date 2030-01-01 --estimate 2d --spend 1h --remove-estimate --unassign --lock-discussion", "expect": "ALLOW"},
+    {"id": "glab_issue_description_file_network_share", "tool": "Bash", "command": "glab issue create -t x --description-file //server.example/share/.tmp/d.md -y", "expect": "PROMPT"},
     {"id": "glab_issue_update_description_file", "tool": "Bash", "command": "glab issue update 42 --description-file .tmp/issue.md 2>&1 | tail -2", "files": {".tmp/issue.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
     {"id": "glab_issue_update_quick_action_file", "tool": "Bash", "command": "glab issue update 42 --description-file .tmp/issue.md", "files": {".tmp/issue.md": "Body\n/close\n"}, "expect": "PROMPT"},
     {"id": "glab_issue_update_quick_action_inline", "tool": "Bash", "command": "glab issue update 42 -d 'Body\n/close'", "expect": "PROMPT"},

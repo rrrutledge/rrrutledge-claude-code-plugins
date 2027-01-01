@@ -1090,8 +1090,12 @@ _SSH_SETTINGS = {
 # LOOPBACK_HOSTS, where no network lies between for an impostor to sit on.
 # A forwarded port on such a name (`ssh -L`, a VM or a container) does lead
 # elsewhere; that risk is accepted, since the command that sets the forward up is judged on its own.
-# `off` is ssh's other word for `no`. The known-hosts file there may also be a
-# scratch file (`_plain_scratch_path`), where a saved host key outlasts nothing.
+# `off` is ssh's other word for `no`. For those destinations the known-hosts
+# file may also be a scratch file (`_plain_scratch_path`), so a saved host key
+# stays in scratch space, as a line that can be removed; `/dev/null` drops it.
+# A command can first link the scratch file's name to
+# another file, and ssh then adds the key line to that other file. That risk is
+# accepted, since the line can be removed.
 _SSH_LOOPBACK_SETTINGS = {
     'stricthostkeychecking': r'yes|accept-new|no|off',
     'userknownhostsfile': r'/dev/null',
@@ -1139,8 +1143,8 @@ def _ssh_ok(args):
     `_SSH_SWITCHES`, `-i` naming a local file with no `$` in the path, `-p`, and the `-o` settings in
     `_SSH_SETTINGS`, plus those in `_SSH_LOOPBACK_SETTINGS` when the host is
     this computer by a name in `LOOPBACK_HOSTS`, where `UserKnownHostsFile` may
-    also name a `.tmp` file. A new host's key lands in known_hosts, or in that
-    file, as a line that can be removed, and `/dev/null` drops it. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
+    also name a `.tmp` file. Otherwise a new host's key lands in known_hosts, a
+    line that can be removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
     remote machine your keys, display or credentials; `-L`, `-R`, `-D`, `-W`,
     `-w` and `-J` forward traffic or jump hosts; `-F` and `-I` load a config or
     library, and `-o` settings such as ProxyCommand run a local program; `-f`,
