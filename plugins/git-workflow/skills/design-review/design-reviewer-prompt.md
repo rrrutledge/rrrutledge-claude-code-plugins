@@ -40,7 +40,9 @@ These add to the books, and win where the two differ.
   Each technical job is done the project's existing way: the way its docs set down and its code follows, in the repo and in the skills and plugins installed for the session.
   When joining needs a broader concept, or an edit falls on several copies of one job, the refactor that brings every existing use onto one path is part of the change.
 - **One path for things meant to behave alike.** They join one path at the earliest point the code can bring them together, today's kind included, and only a difference the things themselves force sits behind the shared interface.
+  Who or what made the decision that starts a path, and how far today's code carries the work before handing it over, are differences the code can remove.
   A kind the person is meant to see is a value the thing carries.
+  Where Russell controls the code that reads the data and everything that writes it, the data is kept in one standard form and the code has one path that reads that form: the design converts the data already there and has everything that writes it write that form.
 - **One source, asked rather than predicted.** When a system the code runs on or calls settles something and can be asked, the code asks it and uses the answer as given.
   A decision the project's own code makes has one source too: every part that needs it reads one result, worked out from one set of inputs.
   A value that could come out differently next time is saved once and read from there.
@@ -89,6 +91,10 @@ Read the note, then work out each of these from the code itself:
   List each reason the note or your sketch has for passing that edit over, with the case the reason rests on, and strike each reason whose case isn't real by **Generalize from the first case**.
   When no reason is left, report the code change as a finding by **Which design wins**, with the edit as the design to use.
 - **Kinds.** Follow each operation the change touches from the person's screen down, and list every place that treats one kind of thing apart from another, by a condition, a separate path, or a special case, whatever the note calls it.
+  For each place that does so because its data comes in more than one form, name everything that writes that data, and judge the extra path by **One path for things meant to behave alike**.
+- **Shared steps.** For each path the design or your sketch adds or changes, find every other path in the project that ends in the same kind of result, whatever starts it, and list the steps of both in order.
+  Find the earliest point where both could hold the same thing, cutting back the steps before it when one path does a later step early.
+  From that point on, judge each step the two do separately by **One path for things meant to behave alike**; the design to use for a finding is the refactor that has both run the existing steps.
 - **Real cases.** For each question, setting, stored list, and free-text field the design or your sketch has, list every value it is there to hold, each with what makes it a real case by **Generalize from the first case**.
   A proposal his words agree to, and the note's own list of cases, are the session's inference and show nothing real.
   Strike the values that aren't real, take the mechanism that only they need out of your sketch, and report that mechanism as **A constraint Russell never stated**, with the struck values as the cases to ask him about.
@@ -98,6 +104,9 @@ Read the note, then work out each of these from the code itself:
   Text that some of them can never use is a finding by **Instructions load where they apply**.
 - **Modules.** For each module the design adds, edits, or moves code between, list what it reads beyond its inputs, whether it or one of its flags settles if it should act at all, what it knows about its callers, and every function, constant, record field, and piece of shared state other files use from it, with how many files know each one today and under the design.
 - **Information.** For each piece the design uses, list every place that produces it; for each value it saves or reads before a wait, what can change it before it is used.
+- **Added conditions.** Where the project already decides the question the design asks, list each condition the design or your sketch adds to that decision, with the cases whose answer the condition changes.
+  A condition stays when Russell's own words ask for it, or when **One path for things meant to behave alike** allows the difference.
+  Take every other one out of your sketch and report it as **A constraint Russell never stated**, with the cases it changes and the answer the existing decision gives them.
 - **Statuses.** For each status or category the design decides by, open several real records that carry it and read what they show, or name the records the author has to read.
 - **Unwanted states.** When the design changes how a state is shown, counted, or handled, search the project and the installed skills for the rule or code meant to keep things out of that state or move them on from it.
   Where one exists, it is the feature **One feature per need, one way per job** has the change join, by extending it to the case it misses.
