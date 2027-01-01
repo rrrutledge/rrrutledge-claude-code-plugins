@@ -1,11 +1,11 @@
-"""Keep each branch's review record, and turn a miss a reviewer found into a learning-session brief.
+"""Keep each branch's review log, and turn a miss a reviewer found into a learning-session brief.
 
     python review_miss.py log --kind <kind> (--agent <subagent id> | --file <file>)
     python review_miss.py record --pr <url> --feedback-file <file>
     python review_miss.py miss --pr <url> --review <time> --file <file>
     python review_miss.py count [--since YYYY-MM-DD]
 
-`log` appends one entry to the current branch's record under ~/.claude/review-log/, which outlives
+`log` appends one entry to the current branch's log under ~/.claude/review-log/, which outlives
 the worktree the review ran in: the kind (`design-note`, `design-review`, `correctness`, `lean`),
 the text, the model that wrote it, the time, and the working directory. `--agent` takes the text and
 the model from that subagent's transcript. `--file` takes the text from a file this session wrote,
@@ -14,9 +14,10 @@ refuses a detached HEAD and the default branch, neither of which is a PR's head 
 could later look up; a session whose worktree is on the PR's branch but whose shell sits in the main
 checkout reads the default branch, and the refusal sends it back to the worktree.
 
-A stacked pair of PRs shares one design review, logged under either branch. So a GitHub PR's record
-is its own branch's log plus the design notes and design reviews of every other branch in its stack:
-each base the PR has had, and the head of each PR that holds its first commit.
+A stack's one design review (`design-review`'s "How to run it") can sit in another branch's log. So
+a GitHub PR's record is its own branch's log plus the design notes and design reviews of every other branch in its stack:
+each base the PR has had, the head of each PR now based on its branch, and the head of each PR that
+holds its first commit.
 
 `miss` appends one diagnosed miss to the branch log that holds the review. `--review` is the time of
 the logged review that passed the problem, as the brief prints it, and the miss takes that review's
@@ -82,21 +83,26 @@ def current_repo():
     return repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
 
 
-def stack_branches(slug, number, branch, first_commit):
+def stack_branches(repo_url, number, branch, commits):
     """The other branches of the PR's stack.
 
     GitHub moves a stacked PR's base to the default branch once the base merges, so its earlier bases
-    count too. The PRs holding its first commit include the one stacked on it.
+    count too. A PR stacked on this one names this branch as its base while the base is open, with
+    none of the base's commits in its own list; once moved to the default branch, it lists them.
     """
-    owner, name = slug.split("/")
-    repo = json.loads(run(["gh", "api", "graphql", "-f", f"query={BASES_QUERY}", "-f", f"owner={owner}",
-                           "-f", f"name={name}", "-F", f"number={number}"]))["data"]["repository"]
-    bases = {repo["pullRequest"]["baseRefName"]}
-    bases |= {e.get("previousRefName") or e.get("oldBase") for e in repo["pullRequest"]["timelineItems"]["nodes"]}
-    holders = json.loads(run(["gh", "pr", "list", "-R", slug, "--state", "all", "--search", first_commit,
-                              "--json", "headRefName,commits"]))
-    heads = {h["headRefName"] for h in holders if any(c["oid"] == first_commit for c in h["commits"])}
-    return sorted((bases | heads) - {branch, repo["defaultBranchRef"]["name"]})
+    host, owner, name = repo_url.split("/")[-3:]
+    repo = json.loads(run(["gh", "api", "graphql", "--hostname", host, "-f", f"query={BASES_QUERY}",
+                           "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"]))
+    repo = repo["data"]["repository"]
+    branches = {repo["pullRequest"]["baseRefName"]}
+    branches |= {e.get("previousRefName") or e.get("oldBase")
+                 for e in repo["pullRequest"]["timelineItems"]["nodes"]}
+    find = ["gh", "pr", "list", "-R", repo_url, "--state", "all"]
+    branches |= {p["headRefName"] for p in json.loads(run([*find, "--base", branch, "--json", "headRefName"]))}
+    for first in commits[:1]:
+        holders = json.loads(run([*find, "--search", first["oid"], "--json", "headRefName,commits"]))
+        branches |= {p["headRefName"] for p in holders if any(c["oid"] == first["oid"] for c in p["commits"])}
+    return sorted(branches - {branch, repo["defaultBranchRef"]["name"]})
 
 
 def read_pr(url):
@@ -110,7 +116,7 @@ def read_pr(url):
                              "title,body,additions,deletions,headRefName,commits"]))
         size = f"+{pr['additions']} / -{pr['deletions']} lines, {len(pr['commits'])} commits"
         body, branch, tab = pr["body"], pr["headRefName"], "changes"
-        stack = stack_branches(slug, number, branch, pr["commits"][0]["oid"])
+        stack = stack_branches(repo_url, number, branch, pr["commits"])
     else:
         pr = json.loads(run(["glab", "mr", "view", number, "-R", repo_url, "-F", "json"]))
         size = f"{pr['changes_count']} files changed"

@@ -27,14 +27,17 @@ def rm(tmp_path, monkeypatch):
     return mod
 
 
-def fake_run(branch, earlier_bases=(), holders=()):
-    """`holders` are the (branch, commit) pairs the search for the PR's first commit returns."""
+def fake_run(branch, earlier_bases=(), stacked=(), holders=()):
+    """`stacked` are the branches of PRs based on this one, and `holders` the (branch, commit) pairs the
+    search for the PR's first commit returns."""
     def run(cmd):
         if cmd[:3] == ["gh", "api", "graphql"]:
             nodes = [{"previousRefName": b} for b in earlier_bases]
             return json.dumps({"data": {"repository": {"defaultBranchRef": {"name": "main"}, "pullRequest": {
                 "baseRefName": "main", "timelineItems": {"nodes": nodes}}}}})
         if cmd[:3] == ["gh", "pr", "list"]:
+            if "--base" in cmd:
+                return json.dumps([{"headRefName": b} for b in stacked])
             return json.dumps([{"headRefName": b, "commits": [{"oid": oid}]} for b, oid in holders])
         if cmd[:3] == ["gh", "repo", "view"]:
             return json.dumps({"nameWithOwner": "owner/repo", "defaultBranchRef": {"name": "main"}})
@@ -192,8 +195,10 @@ def test_behavior_pr_takes_its_bases_design_review_alone(rm, tmp_path, monkeypat
     assert "Refactor code." not in brief
 
 
-def test_miss_on_a_refactor_pr_lands_where_the_stacked_prs_review_is(rm, tmp_path, monkeypatch):
-    monkeypatch.setattr(rm, "run", fake_run("feature/x", holders=[("x-behavior", "c1"), ("unrelated", "c9")]))
+@pytest.mark.parametrize("found", [{"stacked": ["x-behavior"]}, {"holders": [("x-behavior", "c1"), ("unrelated", "c9")]}],
+                         ids=["open stack", "merged stack"])
+def test_miss_on_a_refactor_pr_lands_where_the_stacked_prs_review_is(rm, tmp_path, monkeypatch, found):
+    monkeypatch.setattr(rm, "run", fake_run("feature/x", **found))
     at = "2026-01-02T00:00:00-06:00"
     rm.append("owner/repo", "x-behavior", kind="design-review", model="opus", at=at, text="Stack design.")
     rm.append("owner/repo", "unrelated", kind="design-review", model="opus", text="Someone else's.")
