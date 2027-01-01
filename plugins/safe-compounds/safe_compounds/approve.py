@@ -12,11 +12,12 @@ from .paths import (
     is_home_config_dir, is_module_folder, is_null_device, MODULE_PATH_VARIABLES, is_on_inherited_path, is_one_trusted_folder,
     is_per_user_python_folder, is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
 )
+from .evaluated import runs_text_as_code
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
     check_prove_segment, CONTENT_CHECKED_SUFFIXES, INTERPRETERS, PYTHONS, SCRIPT_FILE_SUFFIXES, direct_script_language,
-    classify_interpreter_call, is_env_chdir_safe, perl_loops,
+    classify_interpreter_call, is_env_chdir_safe,
     is_unread_script_call,
 )
 from . import tofu_tests
@@ -392,8 +393,13 @@ def check_shell_keyword(word, seg, trusted):
     """Judge a segment led by a shell keyword (if/then/for/...): True for a
     purely structural keyword, otherwise the full verdict on the command the
     keyword introduces, or False when the keyword isn't the segment's leading
-    word. The keyword itself is never judged as a command name. None when
-    `word` is not a keyword."""
+    word. The keyword itself is never judged as a command name. A loop over the
+    positional parameters (`for x do ...`) holds its first command in the same
+    segment, so that command gets the verdict. None when `word` is not a
+    keyword."""
+    loop = re.match(r'\s*(?:for|select)\s+\w+\s+do\b(.*)', seg, re.DOTALL)
+    if loop:
+        return is_segment_trusted(loop[1], trusted)
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
@@ -543,8 +549,7 @@ def takes_appended_args_unread(run):
     python, node or perl script that takes the arguments a wrapper appends without the
     hook judging them, else None. The script runs unread from a trusted script
     folder (is_unread_script_call), so the hook approves it whatever arguments it
-    names, and hidden ones add nothing to that. A perl run with a loop switch
-    returns None, since perl itself opens what is appended (scripts.perl_loops).
+    names, and hidden ones add nothing to that.
 
     The call must name its script (fixed_script_index), so no appended word can
     be an interpreter option or choose it. The interpreter must be a bare name. A
@@ -555,7 +560,7 @@ def takes_appended_args_unread(run):
     if run.appended is not True or not run.tokens or run.tokens[0] not in INTERPRETERS:
         return None
     index = fixed_script_index(run.tokens)
-    if index is None or (run.tokens[0] == 'perl' and perl_loops(run.tokens[1:index])):
+    if index is None:
         return None
     words = run.tokens[:index + 1]
     # Only these words go to is_unread_script_call, which can't parse a `{}` among the arguments.
@@ -772,6 +777,9 @@ def _is_written_segment_trusted(seg, trusted):
     seg = seg.strip()
     if not seg or seg.startswith('#'):
         return True
+
+    if runs_text_as_code(seg):
+        return False
 
     if not commands.is_output_redirection_safe(seg):
         return False

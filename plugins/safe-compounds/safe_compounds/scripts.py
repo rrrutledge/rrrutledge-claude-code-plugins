@@ -170,10 +170,6 @@ _PERL_VALUE_NEXT = re.compile(f'-{_PERL_SWITCHES}*[IMmeE]')
 # Pragmas that come with perl and only change how the script is read.
 _PERL_PRAGMAS = {'-Mstrict', '-Mwarnings', '-Mutf8'}
 _PERL_NO_CODE = {'-v', '--version', '-h', '--help'}
-# -n, -p and -a (which turns on -n) read each file argument with perl's two-argument
-# open, so a `|` in the name runs a command and a leading `>` or `+>` writes a file.
-_PERL_LOOP = re.compile(f'-{_PERL_SWITCHES}*[npa]')
-_PERL_OPEN_MODE = re.compile(r'\||^\s*[+>]')
 
 # One record for each language the hook reads scripts of. Lists of interpreter names and script
 # suffixes elsewhere in the hook come from here:
@@ -382,11 +378,6 @@ def perl_inline_flag(args):
     return None
 
 
-def perl_loops(switches):
-    """True when perl's `switches` make it open the arguments after the script itself."""
-    return any(_PERL_LOOP.match(word) for word in switches)
-
-
 def _classify_perl_call(args):
     """classify_interpreter_call for `args`, the words after `perl`.
 
@@ -423,8 +414,6 @@ def _classify_perl_call(args):
     positional = args[i:]
     if not positional or positional[0] == '-':
         return 'stdin', None
-    if perl_loops(args[:i]) and any(_PERL_OPEN_MODE.search(word) for word in positional[1:]):
-        return 'unknown', None
     return 'file', positional[0]
 
 
@@ -675,6 +664,18 @@ def _is_pytest_test_path(word, folder):
     return _is_pytest_code_path(word.split('::', 1)[0], folder)
 
 
+def _pytest_written_path(value, folder):
+    """The path a run in `folder` writes for option value `value`, or None when
+    that can't be told: an empty value, one holding `$` or `%` or starting with
+    `~`, or a path local_script_path can't map. pytest expands `$`, `%` and `~`
+    in a --junitxml path, so such a name is not the file it writes. Every write
+    option gets this same test."""
+    if not value or re.search(r'[$%]|^~', value):
+        return None
+    path = _from_folder(value, folder)
+    return path if local_script_path(path) is not None else None
+
+
 def _pytest_value_passes(name, value, folder):
     """True when pytest option `name` is safe with `value`, in a run in `folder`."""
     if name in _PYTEST_SELECT_FILES and is_null_device(value):
@@ -685,15 +686,11 @@ def _pytest_value_passes(name, value, folder):
         return bool(value) and _is_pytest_code_path(value, folder)
     if name in _PYTEST_WRITE_PATHS:
         from . import commands
-        # pytest expands `$`, `%` and `~` in a --junitxml path, so such a name is not
-        # the file it writes. Every write option gets the same test.
         # Git Bash's /dev/null names no folder on Windows, so it is matched as written.
         if is_null_device(value):
             return True
-        if not value or re.search(r'[$%]|^~', value):
-            return False
-        path = _from_folder(value, folder)
-        return local_script_path(path) is not None and commands._dest_allowed(path)
+        path = _pytest_written_path(value, folder)
+        return path is not None and commands._dest_allowed(path)
     if name not in _PYTEST_VALUED:
         return False
     check = _PYTEST_VALUED[name]

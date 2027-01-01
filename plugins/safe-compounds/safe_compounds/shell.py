@@ -8,7 +8,7 @@ import os
 import re
 import shlex
 
-from .paths import is_null_device
+from .paths import is_null_device, on_another_computer
 
 # Sentinel returned by first_word for a pure variable assignment (no command).
 ASSIGNMENT_ONLY = '__assignment__'
@@ -198,7 +198,7 @@ CD_WORDS = frozenset({'cd', 'pushd', 'popd'})
 # for the segments after them.
 VARIABLE_SETTERS = frozenset({
     ASSIGNMENT_ONLY, 'export', 'unset', 'read', 'source', '.', 'declare', 'typeset', 'local',
-    'readonly', 'eval', 'mapfile', 'readarray',
+    'readonly', 'eval', 'mapfile', 'readarray', 'for', 'select', 'getopts',
 }) | CD_WORDS
 
 # Shell keywords that introduce a command on the same segment (`then git status`).
@@ -293,6 +293,17 @@ def _is_cd_to_cwd(segment):
     return is_same_folder(target, os.environ.get('CLAUDE_CWD', os.getcwd()))
 
 
+def _printf_sets_variable(segment):
+    """True when `printf`'s first argument is `-v`, glued or not, or can't be
+    read. One that starts with plain text is the format."""
+    body = split_leading_assignments(strip_redirections(segment) or segment)[1]
+    args = [body[start:end] for start, end in raw_words(body)][1:]
+    if not args or re.match(r'''"?[^-"'$\\`*?[{]''', args[0]):
+        return False
+    option = bash_words(args[0])
+    return option is None or ''.join(option).startswith('-v')
+
+
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
     for the segments after it. A checked `export` doesn't count
@@ -308,7 +319,9 @@ def sets_variables(segment):
         return False
     word = first_word(' '.join(words))
     if word == 'printf':
-        return '-v' in words
+        return _printf_sets_variable(' '.join(words))
+    if word == 'wait':  # `-p` names a variable
+        return not all(re.fullmatch(r'%?\d+|\$!|-[fn]+', arg) for arg in words[1:])
     if word == 'set':
         return '-a' in words or 'allexport' in words
     return word in VARIABLE_SETTERS
@@ -346,7 +359,7 @@ def exports_are_harmless():
 
 def _variable_value(name):
     from .paths import unknown_variable
-    if _variables_may_change or name == 'OLDPWD' or unknown_variable(name):
+    if _variables_may_change or name in ('OLDPWD', '_') or unknown_variable(name):
         return None
     if name == 'PWD':
         return os.environ.get('CLAUDE_CWD', os.getcwd())
@@ -417,7 +430,7 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, ex
     A `$'...'` string is decoded for the escapes the `_ANSI_C_ESCAPES` comment
     names, and leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
-    Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
+    Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, `$_`, a
     variable paths.unknown_variable names, a variable or `~` after set_variables_may_change(True), an unquoted value that
     word splitting would break up or filename matching would rewrite, any other
     `$` form, `~+` / `~-` / `~user`, a
@@ -877,6 +890,35 @@ def rewrite_for_judging(cmd, keep_groups=False, group_jobs=False):
     return text, unsure, backgrounded
 
 
+def _double_bracket_end(cmd, pos, before):
+    """The index just past the `]]` that closes a `[[` at cmd[pos], or `pos` when
+    none starts there. `before` is the text of its segment so far: bash reads
+    `[[` as a test only where a command can start. A `;`, newline, lone `&` or
+    process substitution before the `]]` gives `pos`, so what follows is split
+    as any other text. The closing `]]` is one with whitespace before it and
+    whitespace, `;`, `&`, `|`, a parenthesis, a redirection or the end after it.
+    Any other `]]` gives `pos`, since bash may end the test there, and so does
+    any test on another computer, whose shell may not know `[[`."""
+    if on_another_computer() or not re.match(r'\[\[\s', cmd[pos:pos + 3]) or not all(word in SHELL_BODY_KEYWORDS for word in before.split()):
+        return pos
+    tok = ShellTokenizer(cmd)
+    tok.pos = pos + 2
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if not tok.update_quote_state() and not tok.in_quotes():
+            if re.match(r'\s\]\](?=[\s;&|()<>]|$)', cmd[tok.pos:tok.pos + 4]):
+                return tok.pos + 3
+            if tok.peek() in ';\n' or cmd[tok.pos:tok.pos + 2] in ('<(', '>(', ']]'):
+                return pos
+            if tok.peek() == '&':
+                if tok.peek(1) != '&':
+                    return pos
+                tok.advance()
+        tok.advance()
+    return pos
+
+
 def split_segments(cmd, process_substitution=False, boundaries=None):
     """Split a compound command into segments on &&, ||, ;, |, and bare newline
     operators, only when those operators appear outside quotes -- matching real
@@ -884,7 +926,8 @@ def split_segments(cmd, process_substitution=False, boundaries=None):
     A backslash-newline line continuation is consumed whole by consume_escape()
     before reaching this check, so it stays part of the current segment instead
     of splitting -- exactly like a `\\<newline>`-continued command runs as one
-    statement in bash.
+    statement in bash. The `&&`, `||` and `|` inside a `[[ ... ]]` belong to the
+    test, so it stays whole (_double_bracket_end).
 
     With process_substitution=True (the trust check only), a `<(...)` after a
     data-reading command is split out as its own segments; anything else with
@@ -913,6 +956,11 @@ def split_segments(cmd, process_substitution=False, boundaries=None):
             continue
 
         if not tok.in_quotes():
+            test_end = _double_bracket_end(cmd, tok.pos, ''.join(current)) if cmd.startswith('[[', tok.pos) else tok.pos
+            if test_end > tok.pos:
+                current.append(cmd[tok.pos:test_end])
+                tok.pos = test_end
+                continue
             two = cmd[tok.pos:tok.pos + 2]
             if process_substitution and two in ('<(', '>('):
                 # The inner command runs as a real process, so it is judged as

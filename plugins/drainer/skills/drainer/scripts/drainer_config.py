@@ -164,7 +164,7 @@ def read_config(repo, runtime_root=None):
         # not be what a given worker should run. The poller picks per item by triage complexity:
         # simple -> worker_model, complex -> worker_model_complex. Both models report a 1M context
         # window, so native auto-compact (~967K) is not a usable cost control on its own - the
-        # session-lifecycle hook (`~/OneDrive/Claude/scripts/session-lifecycle.py`) is what actually
+        # session-lifecycle hook (`~/claude-config/global/session-lifecycle.py`) is what actually
         # judges a reset, dynamically, at each turn boundary.
         "worker_model": scalar("worker_model", "sonnet"),
         "worker_model_complex": scalar("worker_model_complex", "opus"),

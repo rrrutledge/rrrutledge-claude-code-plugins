@@ -32,7 +32,7 @@ from .rules import names_protocol, value_paths_ok
 from .scripts import has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
-from .wrappers import without_timeout
+from .wrappers import LEAD_WRAPPERS, without_wrappers
 
 
 def _writable(path):
@@ -127,6 +127,7 @@ _WILDCARD_MARKS = ''.join(WILDCARDS.values())
 # The owner file Word keeps beside an open document, named `~$` plus the tail
 # of the document's name.
 _WORD_LOCK_FILE = re.compile(r'(.*[\\/])?~\$[^\\/]*\.(?:doc|docx|docm|dot|dotx|dotm|rtf)', re.IGNORECASE | re.DOTALL)
+_TMP_NAME = re.compile(r'(.*[\\/])?\.tmp', re.IGNORECASE | re.DOTALL)
 
 
 def _one_match(target):
@@ -161,14 +162,15 @@ def _is_own_worktree_tmp(target, leads):
 def _only_reads_and_rms():
     """True when every segment of the command only reads
     (approve._writes_no_file) or is a plain rm, so each file an rm names holds
-    what the hook read until that rm deletes it. A `timeout` around a segment
-    is read past (wrappers.without_timeout). Git counts as writing, since
-    a repo hook can rewrite any file. Position doesn't count:
+    what the hook read until that rm deletes it. A wrapper in
+    wrappers.LEAD_WRAPPERS around a segment is read past. Git counts as
+    writing, since a repo hook can rewrite any file. Position doesn't count:
     segments aren't listed in the order they run (a `<(...)` body comes last),
     and a pipeline runs its sides at once."""
     from .approve import _writes_no_file  # late: approve imports this module
     return all(words and words[0] != 'git' and (words[0] == 'rm' or _writes_no_file(words))
-               for words in (without_timeout(literal_words(strip_redirections(s) or '')) for s in _segments))
+               for words in (without_wrappers(literal_words(strip_redirections(s) or ''), LEAD_WRAPPERS)
+                             for s in _segments))
 
 
 def _is_git_lock(path):
@@ -194,8 +196,10 @@ def _rm_ok(args):
     it first (_only_reads_and_rms), since the hook reads it before the command
     runs. A protected
     root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
-    always prompt: each removes far more than one task's own files. The exception is
-    the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
+    prompt: each removes far more than one task's own files. A `.tmp` passes in
+    two cases: it is the `.tmp` of a linked worktree of this session's
+    (_is_own_worktree_tmp), or only plain flags are given, as the last paragraph
+    says.
     Anything inside a `.git` folder prompts too, except a Git lock file
     (_is_git_lock) named without a wildcard and with only those flags.
     Folder names are matched without case, as Windows matches them.
@@ -208,9 +212,12 @@ def _rm_ok(args):
     but -f or -v (or --force, --verbose), since the repos a folder there holds
     can't be read.
 
-    A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
-    --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
-    variable bash would expand has already been expanded or has prompted."""
+    A Word lock file (_WORD_LOCK_FILE) or a name `.tmp`, with no flag but -f or
+    -v (or --force, --verbose), is judged as a plain file in its folder. The `~`
+    and `$` in a lock file's name are literal, since a variable bash would expand
+    has already been expanded or has prompted. A `.tmp` named this way is a file
+    or a link, since rm then removes no folder, and its own name doesn't make
+    it a temp location."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -229,11 +236,11 @@ def _rm_ok(args):
             target = _one_match(target)
             if target is None:
                 return False
-        lock = _WORD_LOCK_FILE.fullmatch(target)
-        if lock and no_recurse:
-            target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
+        plain = _WORD_LOCK_FILE.fullmatch(target) or _TMP_NAME.fullmatch(target)
+        if plain and no_recurse:
+            target = (plain.group(1) or '') + 'plain-file'
         git_lock = named_one and _is_git_lock(target)
         if not (git_lock
                 or _deletable(target, leads)
@@ -838,8 +845,8 @@ _CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
 
 
 _segments = []
-# The `test` operators that only look at a path. `-v` stays out: it runs a
-# substitution written in an array subscript, quoted or not.
+# The `test` operators that only look at a path. `-v` stays out, since
+# it can run text as code (evaluated.py).
 _FILE_CHECKS = {'-e', '-f', '-d', '-s', '-r', '-w', '-x', '-L', '-h'}
 
 
@@ -850,8 +857,8 @@ def note_lead_segment(segments):
 
 
 def _segment_words(segment):
-    """The call's words, without its redirections or a `timeout` around it."""
-    return without_timeout(bash_words((strip_redirections(segment) or '').strip()) or [])
+    """The call's words, without its redirections or a wrapper in wrappers.LEAD_WRAPPERS."""
+    return without_wrappers(bash_words((strip_redirections(segment) or '').strip()) or [], LEAD_WRAPPERS)
 
 
 def _is_file_check(segment):
@@ -876,7 +883,7 @@ def _leads_command(program, args, once, after_sleeps=False):
 
     Only segments that print nothing and change nothing may come first: file
     checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
-    times. A `timeout` around the call is read past (wrappers.without_timeout).
+    times. A wrapper in wrappers.LEAD_WRAPPERS around the call is read past.
     On another computer the hook reads none of the files, so no call leads."""
     if on_another_computer() or not _segments:
         return False
