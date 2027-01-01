@@ -1,11 +1,5 @@
 [
   {
-    "program": ["onedrive"],
-    "flags": ["/shutdown", "/background"],
-    "why": "Git Bash rewrites a single-slash switch into a file path, so OneDrive never receives it",
-    "message": "BLOCKED: Git Bash rewrites `{flag}` into a file path before OneDrive sees it. Run the program by the same path with the slash doubled (`/{flag}`), and drop any MSYS variable set ahead of it."
-  },
-  {
     "program": ["gh"],
     "api": [{"methods": ["PUT", "DELETE"], "path": "repos/<owner>/<repo>/contents<rest>"}],
     "why": "editing a file's bytes through the Contents API is never the right way to change another repo; the git-workflow skill says to clone it and use normal file tools",
@@ -117,5 +111,11 @@
     "flags": ["//getactiveoverlayscheme", "/getactiveoverlayscheme", "-getactiveoverlayscheme"],
     "why": "powercfg has no such command, so the call only errors. The power mode it asks for is in the registry.",
     "message": "BLOCKED: powercfg has no getactiveoverlayscheme command. Read the power mode with: reg query \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes\" (values ActiveOverlayAcPowerScheme and ActiveOverlayDcPowerScheme)."
+  },
+  {
+    "program": ["powercfg", "onedrive", "schtasks", "tasklist", "taskkill", "reg", "icacls"],
+    "rewritten_switches": true,
+    "why": "Git Bash rewrites a one-slash switch into a file path and passes `//?` through unchanged, so the program never receives the switch",
+    "message": "BLOCKED: `{flag}` doesn't reach the program as a switch from Git Bash. Write each switch with two slashes (`//query`), except help, which is `/?` with one (`powercfg /? //powerthrottling`). Write a one-level folder argument (one slash, then the name) as its Windows path. Drop any MSYS variable set ahead of the program."
   }
 ]
