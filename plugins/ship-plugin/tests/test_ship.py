@@ -414,6 +414,7 @@ class WholeChain(Base):
             (['gh', 'api', f'repos/{slug}/compare/main...headsha'], done('{"behind_by": 0}')),
             (['gh', 'pr', 'checks'], done('[]')),
             (['gh', 'run', 'list', '--commit'], done('[]')),
+            (['gh', 'run', 'list', '--repo'], done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
         ])
 
     def run_ship(self, argv=('--pr', '7')):
@@ -454,15 +455,32 @@ class WholeChain(Base):
         self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7']))
         self.assertFalse(fake.ran(['git', 'pull']))
 
-    def test_rerun_from_main_checkout_skips_the_merge_and_leaves_the_plugins_to_the_drainer(self):
+    def test_bump_run_waits_for_the_run_to_appear_and_complete(self):
+        self.fake([(['gh', 'run', 'list'], [done('[]'),
+                                             done(json.dumps([{'status': 'in_progress', 'conclusion': ''}])),
+                                             done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))])])
+        self.assertEqual(ship.wait_for(lambda: ship.bump_run('abc'), 60, 'bump'), 'success')
+
+    def test_a_failed_version_bump_is_a_note_and_the_update_still_runs(self):
+        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        fake.script.insert(0, (['gh', 'run', 'list'], done(json.dumps([{'status': 'completed', 'conclusion': 'failure'}]))))
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertIn('note: the version-bump run ended as failure', out)
+        self.assertTrue(fake.ran(['claude', 'plugin', 'marketplace', 'update']))
+
+    def test_rerun_from_main_checkout_skips_the_merge_and_updates_the_plugins(self):
         ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
         fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertFalse(fake.ran(['gh', 'pr', 'merge']))
-        self.assertFalse(fake.ran(['claude']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
-        self.assertIn('live: once the drainer', out)
+        self.assertEqual(fake.ran(['gh', 'run', 'list'])[0][7:9], ['--commit', 'm1'])
+        self.assertTrue(fake.ran(['claude', 'plugin', 'marketplace', 'update']))
+        self.assertIn('live: on each computer', out)
+        self.assertIn('note: only this computer is updated now', out)
 
     def cached_outcome_script(self):
         ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
@@ -487,7 +505,7 @@ class WholeChain(Base):
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertIn('note: outcome not recorded (ImportError: x)', out)
-        self.assertIn('live: once the drainer', out)
+        self.assertIn('live: on each computer', out)
 
     def test_a_hung_outcome_times_out_into_a_note(self):
         self.cached_outcome_script()
@@ -843,8 +861,8 @@ class ConfigCheckout(Base):
         self.fake([])
         self.assertNotIn('submitted', self.run_main('--sync-only')[1])
 
-    def ship_pr(self, *files, base='main', ssh=done('ok: gmail [user]\n')):
-        """Ship an already merged PR in the config repo, whose block names one other computer."""
+    def ship_pr(self, *files, base='main', ssh=done('ok: gmail [user]\n'), slug='o/config'):
+        """Ship an already merged PR, by default in the config repo, whose block names one other computer."""
         self.cached('drainer', 'skills/drainer/scripts/drainer_config.py',
                     'parse_computers = lambda text: {"BOX": {"host": text.strip()}, "HALF_SET_UP": {"host": ""}}\n')
         config = ship.CONFIG_CHECKOUT / 'drainer-local' / 'config.md'
@@ -855,15 +873,20 @@ class ConfigCheckout(Base):
         ship.sync_only = lambda: synced.append(True) or 0
         merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': f} for f in files], baseRefName=base)
         fake = self.fake([(['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/main\n')),
-                          *checkout('o/config', origin=self.CONFIG_REPO),
+                          *checkout(slug, origin=f'https://github.com/{slug}.git'),
                           (['git', 'rev-parse', '--path-format=absolute'], done('/r/.git')),
                           (['gh', 'pr', 'view'], done(json.dumps(merged))),
+                          (['gh', 'run', 'list'], done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
                           (['ssh'], ssh)])
         code, out = self.run_main('--pr', '7')
         return code, out, len(synced), [cmd[-2] for cmd in fake.ran(['ssh'])]
 
     def test_a_config_pr_updates_every_computer(self):
         code, out, here, there = self.ship_pr('README.md', 'global/CLAUDE.md')
+        self.assertEqual((code, here, there), (0, 1, ['box']), out)
+
+    def test_a_plugin_pr_updates_every_computer(self):
+        code, out, here, there = self.ship_pr('plugins/gmail/x.js', slug=ship.PLUGINS_REPO)
         self.assertEqual((code, here, there), (0, 1, ['box']), out)
 
     def test_other_prs_update_none(self):

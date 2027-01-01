@@ -30,16 +30,18 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      holds commits the merged PR lacks. Steps 4 and 7 delete
      branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
      match an unrelated branch here.
-  8. After a PR that changes the live Claude config (below), run `--sync-only` here and on each other
-     computer in that repo's `computers:` block, so the change is live on all of them. One that can't be
-     reached gets a `note:`, and its next background update brings the change.
+  8. After a PR into `main` that changes a plugin or the live Claude config (below), run `--sync-only` here and
+     on each other computer in the config repo's `computers:` block, so the change is live on all of them. A
+     plugin change first waits for the version-bump run on the merge commit, since an update installs only a
+     version that moved. A computer that can't be reached gets a `note:`, and its next background update
+     brings the change.
 
 In the live config checkout itself, `--sync-only` does the work of steps 6 and 7 for `main` and the edit branches,
 since a plain pull there refuses any merge that touches a file with a live edit. When that checkout is on another
 branch, step 6 puts it back on `main` first.
 
-A merged plugin change goes live through `--sync-only`, which the drainer runs in the background on each of
-its computers. For every Claude account on the computer (the main one and each CLAUDE_CONFIG_DIR one
+The drainer also runs `--sync-only` in the background on each of its computers, which covers a PR merged on
+GitHub and a computer that was off. For every Claude account on the computer (the main one and each CLAUDE_CONFIG_DIR one
 session-mgr knows), it refreshes the marketplace and runs `claude plugin update` on each plugin that account
 has installed at a version other than the marketplace's, at its recorded scope and from its project's folder,
 then the plugin-specific post-steps (Node deps, browser-chauffeur shim, drainer launcher). It also pulls the
@@ -104,6 +106,8 @@ CHECKS_TIMEOUT = 30 * 60
 REMOTE_PYTHON = ('PATH="$HOME/AppData/Local/Python/bin:$PATH"; '
                  '"$(command -v python || command -v python3)" -')
 MERGE_TIMEOUT = 30 * 60
+BUMP_WORKFLOW = 'version-bump.yml'
+BUMP_TIMEOUT = 10 * 60
 OUTCOME_TIMEOUT = 3 * 60
 SYNC_TIMEOUT = 15 * 60
 EXIT_WORKTREE = 3
@@ -829,22 +833,34 @@ def changes_config(pr, slug):
             and url_slug(git('remote', 'get-url', 'origin', cwd=str(CONFIG_CHECKOUT)) or '') == slug)
 
 
+def bump_run(sha):
+    """Probe: the version-bump run's conclusion for the push of `sha`, once it has completed."""
+    r = run(['gh', 'run', 'list', '--repo', GH_REPO, '--workflow', BUMP_WORKFLOW, '--commit', sha,
+             '--json', 'status,conclusion'])
+    runs = json.loads(r.stdout or '[]') if r.returncode == 0 else []
+    return runs[0]['conclusion'] if runs and runs[0]['status'] == 'completed' else None
+
+
 def sync_every_computer():
-    """Run the background update now, here and on each other computer the config repo's `computers:` block names.
-    Returns 1 when one reported an error."""
-    code = sync_only()
+    """Run the background update now, on each other computer the config repo's `computers:` block names and then here,
+    last because a hung update ends this process. Returns 1 when one reported an error."""
+    code, others = 0, {}
     script = newest_cached_file('drainer', 'skills/drainer/scripts/drainer_config.py')
     config = CONFIG_CHECKOUT / 'drainer-local' / 'config.md'
-    if not script or not config.exists():
-        return code
-    for name, computer in load_cached_module(script).parse_computers(config.read_text(encoding='utf-8')).items():
+    if script and config.exists():
+        others = load_cached_module(script).parse_computers(config.read_text(encoding='utf-8'))
+    else:
+        print(f'note: only this computer is updated now, since the list of the others ({config}) or the drainer that '
+              'reads it is missing here. Their next background update brings the change.')
+    for name, computer in others.items():
         if computer['host']:
             print(f'on {name}:')
             try:
                 code = sync_host(computer['host']) or code
             except ShipError as e:
                 print(f'note: {e}. Its next background update brings the change.')
-    return code
+    print('on this computer:')
+    return sync_only() or code
 
 
 # --- entry point ------------------------------------------------------------------------------------
@@ -900,8 +916,13 @@ def ship(number, repo_arg, admin):
     if own_branch:
         clean_up_local(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'], base)
     if touched and base == 'main':
-        print("live: once the drainer next updates each computer's plugins, after a restart of Claude Code "
-              'or /reload-plugins')
+        conclusion = wait_for(lambda: bump_run(pr['mergeCommit']['oid']), BUMP_TIMEOUT, 'the version-bump run')
+        if conclusion != 'success':
+            print(f'note: the version-bump run ended as {conclusion}. Without a new version this update skips the '
+                  "change, and the next merge's bump brings it.")
+        code = sync_every_computer()
+        print('live: on each computer updated above, after a restart of Claude Code or /reload-plugins')
+        return code
     if changes_config(pr, slug):
         return sync_every_computer()
     return sync_only() if in_live and base == 'main' else 0
