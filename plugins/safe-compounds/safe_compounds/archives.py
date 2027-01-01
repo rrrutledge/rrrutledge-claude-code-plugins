@@ -18,14 +18,6 @@ from .commands import _dest_allowed, _source_allowed
 from .paths import is_path_within_trusted_destination
 from .shell import shell_tokenize
 
-# Environment variables these tools read extra options from.
-_OPTION_VARIABLES = {'TAR_OPTIONS', 'UNZIP', 'UNZIPOPT', 'ZIP', 'ZIPOPT'}
-
-
-def sets_option_variable(seg):
-    """True if an `export` segment names a variable that injects archive options."""
-    return any(t.split('=', 1)[0].rstrip('+') in _OPTION_VARIABLES for t in shell_tokenize(seg)[1:])
-
 
 def tool_name(word):
     """The archive tool `word` names, or None. Windows resolves TAR.EXE and Tar

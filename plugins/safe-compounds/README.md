@@ -100,6 +100,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
 | A builtin or `${...}` that reads quoted text a second time, as code (`test -v`, `printf -v`, `[[ ... -eq ... ]]`) | Approves text known to be inert | `evaluated.py` |
+| A command that sets a variable which changes the code a later one loads (`PATH`, `BASH_ENV`) | Approves values known to be harmless | `sets_code_loading_variable` in `approve.py` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
 | `python`, `node`, `perl`, and batch files, and `prove` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
@@ -331,7 +332,7 @@ safe_compounds/
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
   approve.py             per-segment trust decision
-  evaluated.py           refuses text bash would run as code after reading the words
+  evaluated.py           refuses text bash would run as code after reading the words, and lists the variables a command sets
   go_tests.py            go test/vet checker: which folders, options, and packages pass
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling
@@ -345,6 +346,7 @@ tools/judge_eval.py      measures the command judge, or the transcript check, ag
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
 investigate-prompt.md    what an investigation session does
+carry-out-rule.md        what a session does with an approved rule
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.

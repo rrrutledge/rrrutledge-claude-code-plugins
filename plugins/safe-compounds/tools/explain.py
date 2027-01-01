@@ -4,7 +4,8 @@ The hook writes each deferred call to a file of its own
 (safe_compounds/prompts.py) and starts `launch` on it in the background once
 Claude Code is about to show the call's prompt.
 Each other subcommand's entry below, or the prompt of the session that runs it
-(`plugins/safe-compounds/investigate-prompt.md`), says when it runs.
+(`plugins/safe-compounds/investigate-prompt.md`, or `carry-out-rule.md`
+once a rule is approved), says when it runs.
 
 launch CALL_FILE
     Writes a brief, and the call as a JSON file, under
@@ -329,29 +330,26 @@ def match_text(call):
     return '' if tool_input.get('truncated') else json.dumps(tool_input, sort_keys=True)
 
 
-def write_brief(repo, shape, call, launch_id, history):
-    """Write the call file and the brief, both named for this launch.
+def call_brief(shape, call, stem):
+    """A prompted call's part of its brief, as (opening lines, section lines), writing the call file
+    at `stem` for the session to trace.
 
-    The brief carries the call's whole command text under "Command" so the investigation session
+    The section carries the call's whole command text under "Command" so the investigation session
     can quote it to Russell in its first reply (`investigate-prompt.md`), not only the shape.
     """
-    folder = os.path.join(repo, BRIEF_DIR)
-    os.makedirs(folder, exist_ok=True)
-    name = f'{slug(shape)}-{launch_id}'
-    call_file = os.path.join(folder, f'{name}.call.json')
+    call_file = f'{stem}.call.json'
     tool_input = call.get('input') or {}
     with open(call_file, 'w', encoding='utf-8') as f:
         json.dump({'tool_name': call.get('tool'), 'cwd': call.get('cwd'), 'session_id': call.get('session_id'),
                    'tool_input': tool_input}, f, indent=2)
     judge = call.get('judge')
     verdict = f"{judge['verdict']} - {judge.get('reason') or 'no reason recorded'}" if judge else 'not asked'
-    lines = [
+    opening = [
         f'# Why the safe-compounds hook prompted: `{shape}`',
         '',
         'Follow `plugins/safe-compounds/investigate-prompt.md` in this repo for the call below.',
-        f'Shape (pass it exactly to `explain.py record --shape`): `{shape}`',
-        f'Branch: `{lesson_branch(shape, launch_id)}`',
-        '',
+    ]
+    section = [
         f'## Call: {_local_time(call.get("time", 0))} - {call.get("tool")}',
         f'- Call file (for `explain.py trace`): `{call_file}`'
         + (' (input cut short, so a trace replays only its start)' if tool_input.get('truncated') else ''),
@@ -364,11 +362,28 @@ def write_brief(repo, shape, call, launch_id, history):
         '',
         '### Covers match text (a covers pattern must match all of it)',
         *(fenced(match_text(call)) if match_text(call) else ['None: a pattern cannot settle this call.']),
+    ]
+    return opening, section
+
+
+def write_brief(repo, shape, body, launch_id, history):
+    """Write the brief, named for this launch. `body(stem)` gives the (opening lines, section lines)
+    that describe the work, and writes any file of its own at `stem`."""
+    folder = os.path.join(repo, BRIEF_DIR)
+    os.makedirs(folder, exist_ok=True)
+    stem = os.path.join(folder, f'{slug(shape)}-{launch_id}')
+    opening, section = body(stem)
+    lines = [
+        *opening,
+        f'Shape (pass it exactly to `explain.py record --shape`): `{shape}`',
+        f'Branch: `{lesson_branch(shape, launch_id)}`',
+        '',
+        *section,
         '',
         '## Earlier investigations of this shape',
         *history_lines(repo, shape, history),
     ]
-    brief = os.path.join(folder, f'{name}.md')
+    brief = f'{stem}.md'
     with open(brief, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     return brief
@@ -380,19 +395,19 @@ HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of th
                  'says under "A call handed to you".')
 
 
-def spawn(repo, shape, brief):
+def spawn(repo, shape, title, brief):
     """Start a Sonnet session in `repo` on the brief, or hand the brief to the running session already on
     the shape (session_mgr.start_session says what comes back)."""
     note = HANDOVER_NOTE.format(shape=shape, brief=brief)
-    return session_mgr.start_session(f'safe-compounds: why `{shape}` prompted', repo, brief,
+    return session_mgr.start_session(title, repo, brief,
                                      work=f'safe-compounds:{shape}', note=note)
 
 
-def launch_shape(repo, shape, call, history):
+def launch_shape(repo, shape, title, body, history):
     launch_id = secrets.token_hex(3)
     try:
-        brief = write_brief(repo, shape, call, launch_id, history)
-        session = spawn(repo, shape, brief)
+        brief = write_brief(repo, shape, body, launch_id, history)
+        session = spawn(repo, shape, title, brief)
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
         session = None
@@ -487,7 +502,8 @@ def launch(call_file):
         history = [e for e in ledger
                    if e.get('shape') == shape
                    and e.get('status') not in ('launch-failed', HANDED_OVER, SETTLED_REPEAT)]
-        launch_shape(repo, shape, entry, history)
+        launch_shape(repo, shape, f'safe-compounds: why `{shape}` prompted',
+                     lambda stem: call_brief(shape, entry, stem), history)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
     finally:
