@@ -68,6 +68,7 @@ def run(tmp_path, monkeypatch, trusted_json):
     f'{BOX} "env CLAUDE_CONFIG_DIR={{HOME}}/.claude-alt {{HOME}}/.local/bin/claude.exe stop 1a2b3c4d"',
     # ssh starts in the home folder, so a relative path starts there.
     f'{BOX} ".local/bin/claude.exe agents --json"',
+    f'{BOX} "rm .claude/session-mgr/resume-requests/1-0a.json.lock"',
 ])
 def test_what_runs_unasked_here_runs_unasked_there(run, command):
     assert run(command)[0] == 'ALLOW'
