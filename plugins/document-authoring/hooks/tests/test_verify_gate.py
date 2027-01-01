@@ -4,6 +4,7 @@ Drive the script exactly as the harness does: the hook via stdin JSON, mint/chec
 argv. Receipts are pointed at a per-test temp dir through WRITING_REVIEW_RECEIPT_DIR so
 nothing touches the real ~/.claude store.
 """
+import io
 import json
 import os
 import subprocess
@@ -409,6 +410,31 @@ def test_post_hook_records_only_a_pr_that_opened(tmp_path, command, stdout):
     r = run(["post"], stdin=post_payload(command, stdout))
     assert r.returncode == 0 and r.stdout == ""
     assert not list((tmp_path / "sc-data").glob("code-log-*.jsonl"))
+
+
+@pytest.mark.parametrize("command, stdout, closed", [
+    ("gh pr close 7 --delete-branch", "\u2713 Closed pull request Owner/Repo#7 (Add x)\n\u2713 Deleted branch b\n", ["7"]),
+    ("gh pr close 7 && gh pr close 8", "\u2713 Closed pull request Owner/Repo#7 (X)\n\u2713 Closed pull request Owner/Repo#8 (Y)\n",
+     ["7", "8"]),
+    ("gh pr close 7", "! Pull request Owner/Repo#7 (X) is already closed\n", []),
+    ("cat log.txt", "\u2713 Closed pull request Owner/Repo#7 (X)\n", []),
+])
+def test_post_hook_reads_the_outcome_of_each_pr_it_sees_closed(monkeypatch, command, stdout, closed):
+    hooks = os.path.dirname(HOOK)
+    monkeypatch.syspath_prepend(hooks)
+    monkeypatch.syspath_prepend(os.path.join(os.path.dirname(hooks), "send-confidence"))
+    import code_confidence
+    import verify_gate
+    seen = []
+    monkeypatch.setattr(code_confidence, "record_pr_closed", seen.append)
+    monkeypatch.delenv("SEND_CONFIDENCE_AUTO", raising=False)
+    failed = {**json.loads(post_payload(command, "")), "error": "Exit code 1\n" + stdout + "failed to delete local branch b"}
+    del failed["tool_response"]
+    for payload in (post_payload(command, stdout), json.dumps(failed)):
+        seen.clear()
+        monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+        assert verify_gate.run_post_hook() == 0
+        assert seen == [f"https://github.com/Owner/Repo/pull/{n}" for n in closed]
 
 
 def test_post_hook_survives_a_malformed_payload():

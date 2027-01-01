@@ -1006,14 +1006,14 @@ def scoring_body(text, body_format):
 
 def _spawn_detached(args):
     """Start `args` through session-mgr's `spawn_background`, so it outlives the hook that
-    launched it and opens no window."""
+    launched it, opens no window, and holds no session's worktree open as its working directory."""
     path = _client_script("session-mgr", "background_process.py", skill="resume-sessions")
     if not path:
         raise RuntimeError("session-mgr's background_process.py not found")
     spec = importlib.util.spec_from_file_location("background_process", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.spawn_background(args)
+    return module.spawn_background(args, cwd=os.path.expanduser("~"))
 
 
 def _claim_job(path, job):
@@ -1158,7 +1158,7 @@ def stage_reaction(emoji, channel, target, *, on, recipient, familiar_by=None, t
 # --- going out without Russell ---
 #
 # One path for every type of artifact. A type supplies a releaser, an object with:
-#   why_changed(scored)   why the artifact is no longer what was scored, or None when it still is
+#   why_changed(scored)   why the artifact must wait (it is no longer what was scored, or its type holds it), else None
 #   send(scored)          sends it, raising when it can't tell that it went
 #   take_back(scored)     takes back one that went, and says how that turned out
 # The digest's auto_sent.py describes each type, and names the command that runs its undo.
