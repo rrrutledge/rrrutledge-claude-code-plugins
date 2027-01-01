@@ -22,7 +22,7 @@ SHELL_BUILTINS = {
 
 TRUSTED_COMMANDS = {
     'base32', 'base64', 'basename', 'bc',
-    'cal', 'cat', 'cd', 'clip', 'cmp', 'column', 'comm', 'compgen', 'cut', 'cygpath',
+    'cal', 'cat', 'cd', 'cksum', 'clip', 'cmp', 'column', 'comm', 'compgen', 'cut', 'cygpath',
     'df', 'diff', 'dir', 'dirname', 'disown', 'du',
     'echo', 'exit', 'expand', 'explorer', 'export', 'expr',
     'factor', 'ffprobe', 'fg', 'file', 'findstr', 'fmt', 'fold', 'free',

@@ -1108,5 +1108,23 @@
   "tool": "Bash",
   "command": "ver",
   "expect": "ALLOW"
+ },
+ {
+  "id": "rule_cksum_allow_1",
+  "tool": "Bash",
+  "command": "cksum in.pdf",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_cksum_allow_2",
+  "tool": "Bash",
+  "command": "cksum --check out/sums.txt",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_cksum_allow_3",
+  "tool": "Bash",
+  "command": "cksum --version",
+  "expect": "ALLOW"
  }
 ]
