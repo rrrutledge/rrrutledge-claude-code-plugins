@@ -227,6 +227,7 @@ def test_self_close_pruned_not_resumed():
         "end-session.py": 'python "C:/x/end-session.py"',
         "claude stop": "claude stop 6997ef2f",
         "taskkill": "taskkill /PID 123 /T /F",
+        "taskkill from Git Bash": "taskkill //PID 123 //T //F",
     }
     for label, command in commands.items():
         sid = new_id()

@@ -104,6 +104,9 @@ Read the note, then work out each of these from the code itself:
   Text that some of them can never use is a finding by **Instructions load where they apply**.
 - **Modules.** For each module the design adds, edits, or moves code between, list what it reads beyond its inputs, whether it or one of its flags settles if it should act at all, what it knows about its callers, and every function, constant, record field, and piece of shared state other files use from it, with how many files know each one today and under the design.
 - **Information.** For each piece the design uses, list every place that produces it; for each value it saves or reads before a wait, what can change it before it is used.
+- **Added conditions.** Where the project already decides the question the design asks, list each condition the design or your sketch adds to that decision, with the cases whose answer the condition changes.
+  A condition stays when Russell's own words ask for it, or when **One path for things meant to behave alike** allows the difference.
+  Take every other one out of your sketch and report it as **A constraint Russell never stated**, with the cases it changes and the answer the existing decision gives them.
 - **Statuses.** For each status or category the design decides by, open several real records that carry it and read what they show, or name the records the author has to read.
 - **Unwanted states.** When the design changes how a state is shown, counted, or handled, search the project and the installed skills for the rule or code meant to keep things out of that state or move them on from it.
   Where one exists, it is the feature **One feature per need, one way per job** has the change join, by extending it to the case it misses.
