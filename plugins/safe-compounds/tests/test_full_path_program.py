@@ -11,7 +11,8 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from safe_compounds import enforce  # noqa: E402
-from safe_compounds.enforce import detect_full_path_program, enforce_bash  # noqa: E402
+from safe_compounds.approve import runs_unvetted_copy  # noqa: E402
+from safe_compounds.enforce import detect_drive_letter_path, detect_full_path_program, enforce_bash  # noqa: E402
 
 
 def _py_lists(tmp_path, monkeypatch):
@@ -83,6 +84,60 @@ def test_full_path_wrapper_is_blocked(tmp_path, monkeypatch):
 
 def test_py_may_run_a_plugin_cache_script():
     assert enforce_bash('py ~/.claude/plugins/cache/market/plugin/1.0.0/run.py') is None
+
+
+@pytest.mark.parametrize('name', ['python', 'python3', 'py'])
+def test_a_python_in_a_folder_on_path_is_judged_by_name(tmp_path, monkeypatch, name):
+    python = _tool(tmp_path / 'bin', name)
+    monkeypatch.setenv('PATH', str(python.parent))
+    assert not runs_unvetted_copy(f'{python.as_posix()} run.py')
+
+
+def test_a_python_off_path_or_named_relatively_is_an_unvetted_copy(tmp_path, monkeypatch):
+    python = _tool(tmp_path / 'bin', 'python')
+    monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
+    assert runs_unvetted_copy(f'{python.as_posix()} run.py')
+    monkeypatch.setenv('PATH', str(python.parent))
+    monkeypatch.chdir(tmp_path)
+    assert runs_unvetted_copy(f'bin/{python.name} run.py')
+
+
+def test_another_program_in_a_folder_on_path_is_an_unvetted_copy(tmp_path, monkeypatch):
+    tool = _tool(tmp_path / 'bin', 'node')
+    monkeypatch.setenv('PATH', str(tool.parent))
+    assert runs_unvetted_copy(f'{tool.as_posix()} run.js')
+
+
+@pytest.mark.parametrize('command', [
+    'env "PATH=C:\\Program Files\\Git\\cmd;C:\\Windows\\System32" python run.py',
+    'env PATH=C:/Windows/System32 python run.py',
+    'env "PATH=/usr/bin:C:\\Windows" python run.py',
+    'timeout 5 env "PATH=C:\\Windows" python run.py',
+    '/usr/bin/env "PATH=C:\\Windows" python run.py',
+    'PATH="C:\\Windows" python run.py',
+    'LANG=C PATH="C:\\Windows" python run.py',
+    'export PATH="C:\\tools:$PATH"; python run.py',
+    'export PATH+=":C:\\tools"',
+    'for f in a b; do PATH="C:\\Windows" python run.py; done',
+    'if true; then export PATH="C:/tools:$PATH"; fi',
+    '(export PATH="C:/x"; python run.py)',
+    '(PATH="C:\\Windows" python run.py)',
+    '{ export PATH=C:/x; }',
+    'env -C sub "PATH=C:\\Windows" python run.py'])
+def test_a_drive_letter_path_is_blocked_naming_the_git_bash_form(command):
+    assert detect_drive_letter_path(command)
+    assert 'env "PATH=/c/' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('command', [
+    'env "PATH=/c/Program Files/Git/cmd:/c/Windows/System32" python run.py',
+    'env PATH=/usr/bin:$PATH python run.py',
+    'env NODE_PATH=C:/work/.tmp node run.js',
+    'echo PATH=C:/Windows',
+    'env LC_ALL=C grep "PATH=C:/" build.log',
+    'git commit -m "set PATH=C:/x"'])
+def test_other_values_are_not_blocked_for_a_drive_letter(command):
+    assert not detect_drive_letter_path(command)
 
 
 def _tool(folder, name='mytool'):

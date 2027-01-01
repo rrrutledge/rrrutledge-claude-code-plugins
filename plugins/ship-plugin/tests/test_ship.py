@@ -13,12 +13,14 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIP = os.path.join(HERE, '..', 'skills', 'ship-plugin', 'scripts', 'ship.py')
 
+sys.path.insert(0, os.path.dirname(SHIP))
 _spec = importlib.util.spec_from_file_location('ship', SHIP)
 ship = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ship)
@@ -46,6 +48,9 @@ def pr_data(state='OPEN', draft=False, merge_sha=None):
             'files': [{'path': 'plugins/drainer/x.md'}]}
 
 
+SYNC_HERE = [sys.executable, os.path.abspath(ship.__file__), '--sync-only']
+
+
 class FakeRun:
     """Answers each call with the first scripted (prefix, result) whose prefix starts the command. A
     result may be a callable taking the command, or a list consumed one answer per call."""
@@ -54,8 +59,10 @@ class FakeRun:
         self.script = script
         self.calls = []
         self.envs = []
+        self.stdins = []
 
-    def __call__(self, cmd, cwd=None, timeout=None, env=None):
+    def __call__(self, cmd, cwd=None, timeout=None, env=None, stdin=None):
+        self.stdins.append(stdin)
         self.calls.append((cmd, cwd))
         self.envs.append((cmd, env))
         for prefix, result in self.script:
@@ -71,13 +78,16 @@ class FakeRun:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self._saved = {k: getattr(ship, k) for k in ('run', 'CACHE', 'INSTALLED', 'HOME', 'PLUGINS_HOME', 'POLL_SECONDS', 'GH_REPO', 'account_dirs')}
+        self._saved = {k: getattr(ship, k) for k in ('run', 'CACHE', 'INSTALLED', 'HOME', 'PLUGINS_HOME', 'POLL_SECONDS', 'GH_REPO', 'account_dirs', 'npm_install', 'SYNC_TIMEOUT', 'CONFIG_CHECKOUT')}
         ship.account_dirs = lambda: [None]
         self.tmp = Path(tempfile.mkdtemp())
         ship.PLUGINS_HOME = self.tmp / 'plugins_home'
-        ship.CACHE = self.tmp / 'cache'
+        ship.PLUGINS_HOME.mkdir()
+        (ship.PLUGINS_HOME / 'known_marketplaces.json').write_text(json.dumps({ship.MARKETPLACE: {}}))
+        ship.CACHE = self.tmp / 'cache' / ship.MARKETPLACE
         ship.INSTALLED = self.tmp / 'installed_plugins.json'
         ship.HOME = self.tmp / 'home'
+        ship.CONFIG_CHECKOUT = self.tmp / 'claude-config'
         ship.POLL_SECONDS = 0
 
     def tearDown(self):
@@ -297,12 +307,6 @@ class BeforeTheMerge(Base):
 
 
 class AfterTheMerge(Base):
-    def test_bump_run_waits_for_run_to_appear_and_complete(self):
-        self.fake([(['gh', 'run', 'list'], [done('[]'),
-                                             done(json.dumps([{'status': 'in_progress', 'conclusion': ''}])),
-                                             done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))])])
-        self.assertEqual(ship.wait_for(lambda: ship.bump_run('abc'), 60, 'bump'), 'success')
-
     def test_timeout(self):
         with self.assertRaises(ship.ShipError):
             ship.wait_for(lambda: None, 0, 'nothing')
@@ -412,11 +416,12 @@ class WholeChain(Base):
             rev_parse,
             (['git', 'rev-parse', '--abbrev-ref'], done('feature')),
             (['git', 'rev-parse', 'HEAD'], done('headsha')),
+            (SYNC_HERE, done('ok: gmail [user]\n')),
             (['gh', 'pr', 'view'], view_answers),
             (['gh', 'api', f'repos/{slug}/compare/main...headsha'], done('{"behind_by": 0}')),
             (['gh', 'pr', 'checks'], done('[]')),
             (['gh', 'run', 'list', '--commit'], done('[]')),
-            (['gh', 'run', 'list'],done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
+            (['gh', 'run', 'list', '--repo'], done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
         ])
 
     def run_ship(self, argv=('--pr', '7')):
@@ -440,22 +445,13 @@ class WholeChain(Base):
         self.assertFalse(fake.ran(['gh', 'api', '-X', 'DELETE']))
         self.assertFalse(fake.ran(['git', 'branch', '-D']))
 
-    def test_plugins_pr_into_another_base_skips_the_rollout(self):
+    def test_plugins_pr_into_another_base_promises_no_update(self):
         merged = dict(pr_data('MERGED', merge_sha='m1'), baseRefName='stack')
         fake = self.chain([done(json.dumps(merged))], in_worktree=False)
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
-        self.assertFalse(fake.ran(['gh', 'run', 'list']))
-        self.assertFalse(fake.ran(['claude']))
+        self.assertNotIn('live:', out)
         self.assertTrue(fake.ran(['git', 'fetch', 'origin', 'stack:stack']))
-
-    def test_plugins_main_checkout_off_main_is_an_error(self):
-        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
-        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
-        fake.script.insert(0, (['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/wip\n')))
-        code, out = self.run_ship()
-        self.assertEqual(code, 1, out)
-        self.assertIn('is not on main', out)
 
     def test_from_a_worktree_it_merges_then_stops_for_exit_worktree(self):
         fake = self.chain([done(json.dumps(pr_data())), done(json.dumps(pr_data('MERGED', merge_sha='m1')))],
@@ -466,14 +462,32 @@ class WholeChain(Base):
         self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7']))
         self.assertFalse(fake.ran(['git', 'pull']))
 
-    def test_rerun_from_main_checkout_skips_the_merge_and_rolls_out(self):
+    def test_bump_run_waits_for_the_run_to_appear_and_complete(self):
+        self.fake([(['gh', 'run', 'list'], [done('[]'),
+                                             done(json.dumps([{'status': 'in_progress', 'conclusion': ''}])),
+                                             done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))])])
+        self.assertEqual(ship.wait_for(lambda: ship.bump_run('abc'), 60, 'bump'), 'success')
+
+    def test_a_failed_version_bump_is_a_note_and_the_update_still_runs(self):
+        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        fake.script.insert(0, (['gh', 'run', 'list'], done(json.dumps([{'status': 'completed', 'conclusion': 'failure'}]))))
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertIn('note: the version-bump run ended as failure', out)
+        self.assertTrue(fake.ran(SYNC_HERE))
+
+    def test_rerun_from_main_checkout_skips_the_merge_and_updates_the_plugins(self):
         ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
         fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertFalse(fake.ran(['gh', 'pr', 'merge']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
-        self.assertIn('live: after a restart', out)
+        self.assertEqual(fake.ran(['gh', 'run', 'list'])[0][7:9], ['--commit', 'm1'])
+        self.assertTrue(fake.ran(SYNC_HERE))
+        self.assertIn('live: on each computer', out)
+        self.assertIn('note: only this computer is updated now', out)
 
     def cached_outcome_script(self):
         ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
@@ -492,50 +506,35 @@ class WholeChain(Base):
         self.assertIn('outcome: changed (judge)', out)
 
     def test_outcome_failure_is_a_note_and_the_ship_goes_on(self):
-        self.cached_outcome_script()
+        script = self.cached_outcome_script()
         fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
-        fake.script.insert(0, ([sys.executable], done(stderr='Traceback\nImportError: x', returncode=1)))
+        fake.script.insert(0, ([sys.executable, str(script)], done(stderr='Traceback\nImportError: x', returncode=1)))
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertIn('note: outcome not recorded (ImportError: x)', out)
-        self.assertIn('live: after a restart', out)
+        self.assertIn('live: on each computer', out)
 
     def test_a_hung_outcome_times_out_into_a_note(self):
-        self.cached_outcome_script()
+        script = self.cached_outcome_script()
         fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
 
         def hang(cmd):
             raise subprocess.TimeoutExpired(cmd, ship.OUTCOME_TIMEOUT)
 
-        fake.script.insert(0, ([sys.executable], hang))
+        fake.script.insert(0, ([sys.executable, str(script)], hang))
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertIn('note: outcome not recorded (timed out', out)
 
-    def rollout_output(self, *scopes):
-        records = [{'scope': s} for s in scopes]
-        ship.INSTALLED.write_text(json.dumps({'plugins': {f'drainer@{ship.MARKETPLACE}': records}}), encoding='utf-8')
-        self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
-        code, out = self.run_ship()
-        self.assertEqual(code, 0, out)
-        return out
-
-    def test_plugin_updated_only_for_projects_gets_one_note(self):
-        self.assertEqual(self.rollout_output('local', 'project').count('note: drainer'), 1)
-
-    def test_plugin_with_a_user_install_gets_no_project_note(self):
-        self.assertNotIn('note: drainer', self.rollout_output('project', 'user'))
-
-    def test_other_repo_merges_and_syncs_main_without_the_plugin_rollout(self):
+    def test_other_repo_merges_and_syncs_main(self):
         fake = self.chain([done(json.dumps(pr_data())), done(json.dumps(pr_data('MERGED', merge_sha='m1')))],
                           in_worktree=False, origin='git@github.com:someone/app.git')
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7', '--repo', 'someone/app']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
-        self.assertFalse(fake.ran(['gh', 'run', 'list', '--repo']))
-        self.assertFalse(fake.ran(['claude']))
         self.assertNotIn('plugins:', out)
+        self.assertNotIn('live:', out)
 
     def test_worktree_rerun_line_names_the_repo(self):
         self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=True,
@@ -549,13 +548,28 @@ class Sync(Base):
     def write_installed(self, plugins):
         ship.INSTALLED.write_text(json.dumps({'plugins': plugins}), encoding='utf-8')
 
-    def test_installed_targets_filters_marketplace_and_dedupes_scopes(self):
-        m = ship.MARKETPLACE
-        data = {'plugins': {f'a@{m}': [{'scope': 'user'}, {'scope': 'local'}, {'scope': 'local'}],
-                            f'b@{m}': [{}],
+    def test_outdated_lists_each_install_here_that_differs_from_the_marketplace(self):
+        m, here, gone, worktree = ship.MARKETPLACE, str(self.tmp), str(self.tmp / 'gone'), self.tmp / 'worktree'
+        worktree.mkdir()
+        self.fake([(['git', 'worktree', 'list'], done(f'worktree {self.tmp.as_posix()}\n'))])
+        manifest = ship.PLUGINS_HOME / 'marketplaces' / m / 'plugins' / 'a' / '.claude-plugin' / 'plugin.json'
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({'version': '2.0.0'}))
+        data = {'plugins': {f'a@{m}': [{'scope': 'user', 'version': '2.0.0'},
+                                       {'scope': 'local', 'version': '1.0.0', 'projectPath': here},
+                                       {'scope': 'local', 'version': '1.0.0', 'projectPath': gone},
+                                       {'scope': 'local', 'version': '1.0.0', 'projectPath': str(worktree)}],
+                            f'unread@{m}': [{}],
                             'c@other': [{'scope': 'user'}]}}
-        self.assertEqual(ship.installed_targets(data),
-                         [(f'a@{m}', 'a', 'local'), (f'a@{m}', 'a', 'user'), (f'b@{m}', 'b', 'user')])
+        self.assertEqual(ship.outdated(data, ship.PLUGINS_HOME),
+                         [(f'a@{m}', 'a', 'local', here), (f'unread@{m}', 'unread', 'user', '')])
+
+    def test_a_projects_install_is_updated_from_its_folder(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'local', 'projectPath': str(self.tmp)}]})
+        fake = self.fake([])
+        self.assertEqual(ship.sync(), [('a', 'local', 'ok')])
+        self.assertIn((['claude', 'plugin', 'update', f'a@{m}', '--scope', 'local'], str(self.tmp)), fake.calls)
 
     def test_sync_updates_each_scope_and_skips_removed_plugins(self):
         m = ship.MARKETPLACE
@@ -579,12 +593,27 @@ class Sync(Base):
         self.assertEqual(rows, [('b', 'user', 'ok')])
         self.assertFalse(fake.ran(['claude', 'plugin', 'update', f'a@{m}']))
 
-    def test_sync_skips_an_install_record_for_another_directory(self):
+    def test_each_marketplace_an_account_uses_is_refreshed_and_updated(self):
         m = ship.MARKETPLACE
-        self.write_installed({f'a@{m}': [{'scope': 'project'}]})
-        self.fake([(['claude', 'plugin', 'update', f'a@{m}'],
-                    done(returncode=1, stderr='Plugin "a" is not installed at scope project (C:\\x)'))])
-        self.assertEqual(ship.sync(), [('a', 'project', 'skipped (no install record for this directory)')])
+        self.write_installed({f'a@{m}': [{'scope': 'user'}], 'pod@personal-ai-pod': [{'scope': 'user', 'version': 'old'}],
+                              'c@other': [{'scope': 'user'}]})
+        fake = self.fake([])
+        self.assertEqual(ship.sync(), [('a', 'user', 'ok'), ('pod', 'user', 'ok')])
+        self.assertEqual([c[4] for c in fake.ran(['claude', 'plugin', 'marketplace', 'update'])], [m, 'personal-ai-pod'])
+
+    def test_a_plugin_with_no_version_is_current_at_its_marketplaces_commit(self):
+        manifest = ship.PLUGINS_HOME / 'marketplaces' / 'personal-ai-pod' / 'plugins' / 'pod' / '.claude-plugin' / 'plugin.json'
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"name": "pod"}')
+        self.fake([(['git', 'rev-parse', 'HEAD'], done('160fc49b2be8' + '0' * 28))])
+        for version, names in (('160fc49b2be8', []), ('f9c41f7b28ab', ['pod'])):
+            data = {'plugins': {'pod@personal-ai-pod': [{'scope': 'user', 'version': version}]}}
+            self.assertEqual([name for _, name, _, _ in ship.outdated(data, ship.PLUGINS_HOME)], names)
+
+    def test_the_drainer_updates_last(self):
+        m = ship.MARKETPLACE
+        data = {'plugins': {f'{name}@{m}': [{}] for name in ('drainer', 'a', 'z')}}
+        self.assertEqual([name for _, name, _, _ in ship.outdated(data, ship.PLUGINS_HOME)], ['a', 'z', 'drainer'])
 
     def test_sync_runs_post_step_only_for_updated_plugin(self):
         m = ship.MARKETPLACE
@@ -654,6 +683,37 @@ class Sync(Base):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ship.main(['--sync-only']), 1)
 
+    def sync_host(self, result):
+        fake, out = self.fake([(['ssh'], result)]), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ship.main(['--sync-only', '--host', 'box'])
+        return fake, code, out.getvalue()
+
+    def test_host_runs_this_script_there(self):
+        fake, code, out = self.sync_host(done('ok: gmail [user]\n'))
+        self.assertEqual((code, out), (0, 'ok: gmail [user]\n'))
+        self.assertEqual([c[0] for c, _ in fake.calls], ['ssh'])
+        self.assertEqual(fake.calls[0][0][-3:-1], ['--', 'box'])
+        self.assertTrue(fake.calls[0][0][-1].endswith(' - --sync-only'))
+        self.assertEqual(fake.stdins[0], Path(SHIP).read_text(encoding='utf-8'))
+
+    def test_host_passes_on_a_failed_sync(self):
+        _, code, out = self.sync_host(done('ERR: x: gmail [user]\n', returncode=1))
+        self.assertEqual((code, out), (1, 'ERR: x: gmail [user]\n'))
+
+    def test_host_that_gives_no_result_is_an_err(self):
+        for result in (done(returncode=255, stderr='timed out'), done(returncode=127, stderr='not found'),
+                       done(returncode=1, stderr='SyntaxError')):
+            _, code, out = self.sync_host(result)
+            self.assertEqual(code, 1)
+            self.assertTrue(out.startswith('ERR: no result from the sync on box, which may have run in part: '), out)
+
+    def test_host_goes_with_sync_only_alone(self):
+        for argv in (['--host', 'box'], ['--sync-only', '--host', ''],
+                     ['--sync-only', '--host', 'box', '--repo', '/r']):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                ship.main(argv)
+
     def test_missing_installed_file_is_an_error_row(self):
         self.assertTrue(ship.sync()[0][2].startswith('ERR'))
 
@@ -677,6 +737,280 @@ class Sync(Base):
         rows = ship.ensure_checkout_node_deps(repo)
         self.assertEqual(rows, [('rooted', 'checkout-deps', 'ok')])
         self.assertEqual(installed, [repo / 'plugins' / 'rooted'])
+        self.assertEqual(ship.ensure_checkout_node_deps(repo), [])
+        (repo / 'plugins' / 'rooted' / 'package.json').write_text(json.dumps({'dependencies': {'x': '2'}}))
+        self.assertEqual(ship.ensure_checkout_node_deps(repo), rows)
+
+    def test_a_failed_node_install_is_retried_when_the_plugin_is_already_current(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'user', 'version': '1.0.0'}]})
+        manifest = ship.PLUGINS_HOME / 'marketplaces' / m / 'plugins' / 'a' / '.claude-plugin' / 'plugin.json'
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({'version': '1.0.0'}))
+        cached = ship.CACHE / 'a' / '1.0.0'
+        cached.mkdir(parents=True)
+        (cached / 'package.json').write_text(json.dumps({'dependencies': {'x': '1'}}))
+        self.fake([])
+        answers = [(False, 'offline'), (True, '')]
+        ship.npm_install = lambda cwd: answers.pop(0)
+        self.assertEqual(ship.sync(), [('a', 'node-deps', 'ERR (npm install: offline)')])
+        self.assertEqual(ship.sync(), [('a', 'node-deps', 'ok')])
+        self.assertEqual(ship.sync(), [])
+
+    def clone(self, main_checkout):
+        """A clone the cached drainer's finder names, whose main checkout `git worktree list` shows as
+        `main_checkout`. The finder imports a module beside it, as the drainer's does."""
+        scripts = ship.CACHE / 'drainer' / '1.0.0' / 'skills' / 'drainer' / 'scripts'
+        scripts.mkdir(parents=True)
+        repo = self.tmp / 'clone'
+        (repo / 'plugins').mkdir(parents=True)
+        (scripts / 'ship_test_sibling.py').write_text(f'PLUGINS = {str(repo / "plugins")!r}')
+        (scripts / 'provider_base.py').write_text(
+            'import ship_test_sibling\n\n\ndef find_plugins_checkout():\n    return ship_test_sibling.PLUGINS\n')
+        self.addCleanup(sys.modules.pop, 'ship_test_sibling', None)
+        return self.fake([(['git', 'worktree', 'list'], done(f'worktree {repo.as_posix()}\n{main_checkout}\n'))])
+
+    def sync_only(self):
+        self.write_installed({})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            return ship.main(['--sync-only']), out.getvalue()
+
+    def test_sync_only_pulls_this_computers_clone(self):
+        fake = self.clone('branch refs/heads/main')
+        code, out = self.sync_only()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
+
+    def test_sync_only_reports_a_clone_off_main_and_leaves_its_checkout(self):
+        for checked_out in ('branch refs/heads/feature', 'detached'):
+            with self.subTest(checked_out):
+                self.tearDown()
+                self.setUp()
+                fake = self.clone(checked_out)
+                code, out = self.sync_only()
+                self.assertEqual(code, 1, out)
+                self.assertIn('is not on main', out)
+                self.assertIn('is not on main', (ship.HOME / '.claude' / 'plugin-update-errors.log').read_text())
+                self.assertFalse(fake.ran(['git', 'checkout']))
+
+    def test_sync_only_leaves_an_unexpected_failure_in_the_errors_file(self):
+        self.fake([])
+        ship.account_dirs = lambda: 1 / 0
+        code, _ = self.sync_only()
+        self.assertEqual(code, 1)
+        self.assertIn('ZeroDivisionError', (ship.HOME / '.claude' / 'plugin-update-errors.log').read_text())
+
+    def test_a_hung_update_ends_with_everything_it_started(self):
+        (self.tmp / '.claude').mkdir(exist_ok=True)
+        hung = ('import importlib.util, pathlib, sys\n'
+                f'spec = importlib.util.spec_from_file_location("ship", {SHIP!r})\n'
+                'ship = importlib.util.module_from_spec(spec)\n'
+                'spec.loader.exec_module(ship)\n'
+                f'ship.HOME, ship.SYNC_TIMEOUT = pathlib.Path({str(self.tmp)!r}), 2\n'
+                'ship.CONFIG_CHECKOUT = ship.HOME / "claude-config"\n'
+                'ship.CACHE = ship.HOME / "cache"\n'
+                'sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]\n'
+                # The sleeper is killed first, and the update would go on to its next step.
+                'ship.sync = lambda: [ship.subprocess.run(sleeper), ship.time.sleep(20)]\n'
+                'ship.main(["--sync-only"])\n')
+        # The sleeper inherits these pipes, so this returns early only once the sleeper is gone as well.
+        r = subprocess.run([sys.executable, '-c', hung], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('stopped after', (self.tmp / '.claude' / 'plugin-update-errors.log').read_text())
+
+    def test_a_second_sync_waits_for_the_first(self):
+        ship.SYNC_TIMEOUT = 0
+        with ship.one_sync_at_a_time():
+            with self.assertRaises(ship.ShipError):
+                with ship.one_sync_at_a_time():
+                    pass
+        with ship.one_sync_at_a_time():
+            pass
+
+
+class ConfigCheckout(Base):
+    CONFIG_REPO = 'https://github.com/o/config.git'
+
+    def setUp(self):
+        super().setUp()
+        ship.CONFIG_CHECKOUT.mkdir()
+        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
+
+    def errors_log(self):
+        log = ship.HOME / '.claude' / 'plugin-update-errors.log'
+        return log.read_text(encoding='utf-8') if log.exists() else None
+
+    def run_main(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            return ship.main(list(argv)), out.getvalue()
+
+    def cached(self, plugin, relative, text):
+        script = ship.CACHE / plugin / '1.0.0' / relative
+        script.parent.mkdir(parents=True)
+        script.write_text(text)
+
+    def desktop(self, outside, code, output):
+        """A cached desktop launcher that answers a submit with `code` and `output`."""
+        self.cached('session-mgr', 'skills/resume-sessions/scripts/desktop_launch.py',
+                    f'NOTHING_LAUNCHED = 1\n_outside_desktop = lambda pid: {outside}\n'
+                    f'def submit(args, script):\n    print("submitted", *args, script)\n    return {code}, {output!r}\n')
+
+    def test_a_failed_config_sync_is_logged_and_the_plugins_still_update(self):
+        ship.INSTALLED.write_text(json.dumps({'plugins': {f'a@{ship.MARKETPLACE}': [{'scope': 'user'}]}}))
+        self.fake([])
+        code, out = self.run_main('--sync-only')
+        self.assertEqual(code, 1)
+        self.assertIn('ok: a [user]', out)
+        self.assertIn('ERR: git --literal-pathspecs for-each-ref', self.errors_log())
+
+    @unittest.skipUnless(os.name == 'nt', 'the desktop hand-off is for Windows')
+    def test_outside_the_desktop_the_whole_run_goes_there(self):
+        self.desktop(outside=True, code=1, output='ERR: x: gmail [user]')
+        fake = self.fake([])
+        code, out = self.run_main('--sync-only')
+        self.assertEqual((code, fake.calls, self.errors_log()), (1, [], None))
+        self.assertEqual(out, f'submitted --sync-only {ship.MARKETPLACE_SHIP}\nERR: x: gmail [user]\n')
+
+    @unittest.skipUnless(os.name == 'nt', 'the desktop hand-off is for Windows')
+    def test_a_computer_with_no_config_checkout_hands_over_too(self):
+        ship.CONFIG_CHECKOUT.rmdir()
+        self.desktop(outside=True, code=0, output='ok: pod [user]')
+        self.fake([])
+        self.assertIn('submitted --sync-only', self.run_main('--sync-only')[1])
+
+    @unittest.skipUnless(os.name == 'nt', 'the desktop hand-off is for Windows')
+    def test_when_the_desktop_takes_nothing_the_run_goes_on_here(self):
+        self.desktop(outside=True, code=1, output='desktop_launch: nothing was launched.')
+        self.fake([])
+        _, out = self.run_main('--sync-only')
+        self.assertIn('note: desktop_launch: nothing was launched.', out)
+        self.assertIsNotNone(self.errors_log())
+
+    def test_in_the_desktop_nothing_is_handed_over(self):
+        self.desktop(outside=False, code=0, output='')
+        self.fake([])
+        self.assertNotIn('submitted', self.run_main('--sync-only')[1])
+
+    def ship_pr(self, *files, base='main', ssh=done('ok: gmail [user]\n'), slug='o/config',
+                here=done('ok: gmail [user]\n')):
+        """Ship an already merged PR, by default in the config repo, whose block names one other computer."""
+        self.cached('drainer', 'skills/drainer/scripts/drainer_config.py',
+                    'parse_computers = lambda text: {"BOX": {"host": text.strip()}, "HALF_SET_UP": {"host": ""}}\n')
+        config = ship.CONFIG_CHECKOUT / 'drainer-local' / 'config.md'
+        config.parent.mkdir()
+        config.write_text('box\n')
+        merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': f} for f in files], baseRefName=base)
+        fake = self.fake([(['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/main\n')),
+                          *checkout(slug, origin=f'https://github.com/{slug}.git'),
+                          (['git', 'rev-parse', '--path-format=absolute'], done('/r/.git')),
+                          (['gh', 'pr', 'view'], done(json.dumps(merged))),
+                          (['gh', 'run', 'list'], done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
+                          (['ssh'], ssh), (SYNC_HERE, here)])
+        code, out = self.run_main('--pr', '7')
+        return code, out, len(fake.ran(SYNC_HERE)), [cmd[-2] for cmd in fake.ran(['ssh'])]
+
+    def test_a_config_pr_updates_every_computer(self):
+        code, out, here, there = self.ship_pr('README.md', 'global/CLAUDE.md')
+        self.assertEqual((code, here, there), (0, 1, ['box']), out)
+
+    def test_a_plugin_pr_updates_every_computer(self):
+        code, out, here, there = self.ship_pr('plugins/gmail/x.js', slug=ship.PLUGINS_REPO)
+        self.assertEqual((code, here, there), (0, 1, ['box']), out)
+
+    def test_a_plugin_pr_in_another_own_marketplace_updates_every_computer(self):
+        code, out, here, there = self.ship_pr('plugins/pod/x.md', slug='rrrutledge/personal-ai-pod')
+        self.assertEqual((code, here, there), (0, 1, ['box']), out)
+        self.assertFalse(ship.run.ran(['gh', 'run', 'list']))
+
+    def test_the_computers_update_at_once(self):
+        there_started, here_started = threading.Event(), threading.Event()
+
+        def ssh(cmd):
+            there_started.set()
+            return done('ok: there\n' if here_started.wait(10) else 'ERR: it ran alone\n')
+
+        def sync_here(cmd):
+            here_started.set()
+            return done('ok: here\n' if there_started.wait(10) else 'ERR: it ran alone\n')
+
+        code, out, _, _ = self.ship_pr('global/CLAUDE.md', ssh=ssh, here=sync_here)
+        self.assertEqual(code, 0, out)
+        self.assertIn('on this computer:\nok: here\non BOX:\nok: there\n', out)
+
+    def test_an_update_here_with_no_result_fails_the_ship(self):
+        code, out, _, _ = self.ship_pr('global/CLAUDE.md', here=done(returncode=4))
+        self.assertEqual(code, 1, out)
+        self.assertIn('ERR: no result from the sync on this computer', out)
+
+    def test_a_hung_update_here_leaves_the_other_computers_result(self):
+        code, out, _, _ = self.ship_pr('global/CLAUDE.md', here=done('ERR: stopped after 15 min\n', returncode=1))
+        self.assertEqual(code, 1, out)
+        self.assertIn('on this computer:\nERR: stopped after 15 min\non BOX:\nok: gmail [user]\n', out)
+
+    def test_other_prs_update_none(self):
+        for files, base in ((['README.md', 'docs/global/x.md'], 'main'), (['global/CLAUDE.md'], 'stack')):
+            with self.subTest(files):
+                self.tearDown()
+                self.setUp()
+                code, out, here, there = self.ship_pr(*files, base=base)
+                self.assertEqual((code, here, there), (0, 0, []), out)
+
+    def test_a_pr_of_another_repo_updates_none(self):
+        self.fake([(['git', 'remote', 'get-url'], done(self.CONFIG_REPO))])
+        pr = dict(pr_data(), files=[{'path': 'global/x.md'}])
+        self.assertTrue(ship.changes_config(pr, 'o/config'))
+        self.assertFalse(ship.changes_config(pr, 'o/other'))
+
+    def test_shipping_from_the_live_checkout_leaves_its_main_and_edit_branch_to_the_sync(self):
+        listed = (['git', 'worktree', 'list'], done(f'worktree {ship.CONFIG_CHECKOUT.as_posix()}\nbranch refs/heads/main\n'))
+        for files in (['global/CLAUDE.md'], ['README.md']):
+            with self.subTest(files):
+                merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': f} for f in files],
+                              headRefName='live-edit/abc')
+                synced = []
+                self.addCleanup(setattr, ship, 'sync_only', ship.sync_only)
+                ship.sync_only = lambda: synced.append(True) or 0
+                fake = self.fake([listed, *checkout('o/config', origin=self.CONFIG_REPO),
+                                  (['git', 'rev-parse', '--path-format=absolute'], done('/r/.git')),
+                                  (['git', 'rev-parse', '--verify'], done('sha')),
+                                  (['git', 'symbolic-ref'], done('main')),
+                                  (SYNC_HERE, lambda cmd: synced.append(True) or done('ok: config [-]\n')),
+                                  (['gh', 'pr', 'view'], done(json.dumps(merged)))])
+                code, out = self.run_main('--pr', '7')
+                self.assertEqual((code, len(synced)), (0, 1), out)
+                for touched in (['git', 'pull'], ['git', 'fetch'], ['git', 'branch', '-D'], ['gh', 'api', '-X', 'DELETE']):
+                    self.assertFalse(fake.ran(touched))
+
+    def test_a_live_checkout_on_the_merged_branch_goes_back_to_main(self):
+        self.addCleanup(setattr, ship, 'sync_only', ship.sync_only)
+        ship.sync_only = lambda: 0
+        merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': 'README.md'}])
+        fake = self.fake([(['git', 'worktree', 'list'],
+                           done(f'worktree {ship.CONFIG_CHECKOUT.as_posix()}\nbranch refs/heads/feature\n')),
+                          *checkout('o/config', origin=self.CONFIG_REPO),
+                          (['git', 'rev-parse', '--path-format=absolute'], done('/r/.git')),
+                          (['git', 'symbolic-ref'], done('feature')),
+                          (['gh', 'pr', 'view'], done(json.dumps(merged)))])
+        code, out = self.run_main('--pr', '7')
+        self.assertEqual(code, 0, out)
+        self.assertTrue(fake.ran(['git', 'checkout', 'main']))
+
+    def test_a_broken_desktop_launcher_never_stops_the_plugins(self):
+        self.cached('session-mgr', 'skills/resume-sessions/scripts/desktop_launch.py', '')
+        ship.INSTALLED.write_text(json.dumps({'plugins': {f'a@{ship.MARKETPLACE}': [{'scope': 'user'}]}}))
+        self.fake([])
+        self.assertIn('ok: a [user]', self.run_main('--sync-only')[1])
+
+    def test_a_computer_out_of_reach_is_a_note(self):
+        code, out, _, _ = self.ship_pr('global/CLAUDE.md', ssh=done(returncode=255, stderr='timed out'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('note: no result from the sync on box', out)
+
+    def test_an_error_on_another_computer_fails_the_ship(self):
+        code, out, _, _ = self.ship_pr('global/CLAUDE.md', ssh=done('ERR: x: config [-]\n', returncode=1))
+        self.assertEqual(code, 1, out)
 
 
 class NonAsciiOutput(Base):

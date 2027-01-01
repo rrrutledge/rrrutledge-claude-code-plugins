@@ -241,6 +241,10 @@
    "--histogram": {"value": "none"},
    "--anchored": {"value": "required"},
    "--stat": {"value": "optional"},
+   "--stat-width": {"value": "required"},
+   "--stat-name-width": {"value": "required"},
+   "--stat-graph-width": {"value": "required"},
+   "--stat-count": {"value": "required"},
    "--numstat": {"value": "none"},
    "--shortstat": {"value": "none"},
    "--cumulative": {"value": "none"},
@@ -257,7 +261,11 @@
    "--default-prefix": {"value": "none"},
    "--line-prefix": {"value": "required"},
    "--ita-invisible-in-index": {"value": "none"},
-   "--output": {"value": "required", "role": "writes", "why": "git writes its output to this file"}
+   "--ita-visible-in-index": {"value": "none"},
+   "--output": {"value": "required", "forms": [
+    {"on_use": "block", "when": "^/(dev/std(out|err)|(dev|proc/self)/fd/[12])$", "message": "BLOCKED: leave `--output {value}` off, since git prints to stdout already (for format-patch, use `--stdout`). Git on Windows can't open a stream by name."},
+    {"role": "writes", "why": "git writes its output to this file"}
+   ]}
   },
   "diff-filter": {
    "--raw": {"value": "none"},
@@ -401,6 +409,9 @@
    "--max-depth": {"value": "required"}
   },
   "diff-command": {
+   "-c": {"value": "none"},
+   "--cc": {"value": "none"},
+   "--combined-all-paths": {"value": "none"},
    "-z": {"value": "none"},
    "-p": {"value": "none"},
    "-u": {"value": "none"},
@@ -854,6 +865,25 @@
   },
   "count-objects": {"any_options": true},
   "merge-base": {"any_options": true},
+  "merge-file": {
+   "options": {
+    "-p --stdout": {"value": "none"},
+    "--no-stdout": {"value": "none"},
+    "--object-id": {"value": "none"},
+    "--diff3 --no-diff3 --zdiff3 --no-zdiff3": {"value": "none"},
+    "--ours --no-ours --theirs --no-theirs --union --no-union": {"value": "none"},
+    "--diff-algorithm --marker-size -L": {"value": "required"},
+    "--no-marker-size": {"value": "none"},
+    "-q --quiet --no-quiet": {"value": "none"}
+   },
+   "positionals": [
+    {"name": "file1", "forms": [
+     {"role": "writes", "unless_option": ["-p", "--stdout", "--object-id"], "why": "the merge result replaces this file"},
+     {"role": "writes", "when_option": ["--no-stdout"], "why": "the merge result replaces this file"}
+    ]},
+    {"name": "other", "repeat": true}
+   ]
+  },
   "merge-tree": {
    "options": {
     "--write-tree": {"value": "none"},
@@ -917,7 +947,10 @@
     "--no-remote": {"value": "none"},
     "--no-exec": {"value": "none"},
     "--exec": {"value": "required", "role": "runs_program", "why": "names the program git runs on the remote end"},
-    "-o --output": {"value": "required", "role": "writes", "why": "git writes the archive to this file"}
+    "-o --output": {"value": "required", "forms": [
+     {"on_use": "block", "when": "^/(dev/std(out|err)|(dev|proc/self)/fd/[12])$", "message": "BLOCKED: leave `-o`/`--output {value}` off, since git archive writes to stdout already. Git on Windows can't open a stream by name."},
+     {"role": "writes", "why": "git writes the archive to this file"}
+    ]}
    }
   },
   "diff-tree": {
@@ -1143,7 +1176,10 @@
     "--notes": {"value": "optional"},
     "--no-notes": {"value": "none"},
     "--root": {"value": "none"},
-    "-o --output-directory": {"value": "required", "role": "writes", "why": "git writes the patches into this folder"}
+    "-o --output-directory": {"value": "required", "forms": [
+     {"on_use": "block", "when": "^/(dev/std(out|err)|(dev|proc/self)/fd/[12])$", "message": "BLOCKED: `{value}` is read as a folder name here. Use `git format-patch --stdout` to print the patches."},
+     {"role": "writes", "why": "git writes the patches into this folder"}
+    ]}
    },
    "option_sets": ["diff", "diff-output"]
   },
@@ -1249,10 +1285,6 @@
     "--summary": {"value": "none"},
     "--name-only": {"value": "none"},
     "--name-status": {"value": "none"},
-    "--stat-width": {"value": "required"},
-    "--stat-name-width": {"value": "required"},
-    "--stat-graph-width": {"value": "required"},
-    "--stat-count": {"value": "required"},
     "--compact-summary --no-compact-summary": {"value": "none"},
     "--binary": {"value": "none"},
     "--full-index --no-full-index": {"value": "none"},
@@ -1284,7 +1316,6 @@
     "--ext-diff --no-ext-diff": {"value": "none"},
     "--textconv --no-textconv": {"value": "none"},
     "--ignore-submodules": {"value": "optional"},
-    "--ita-visible-in-index": {"value": "none"},
     "-S": {"value": "required"},
     "-G": {"value": "required"},
     "-O": {"value": "required"},
@@ -1313,7 +1344,10 @@
     "--divider": {"value": "none"},
     "--trailer": {"value": "required"},
     "--no-trailer": {"value": "none"}
-   }
+   },
+   "positionals": [
+    {"name": "file", "repeat": true, "role": "writes", "when_option": ["--in-place"], "why": "rewrites this file"}
+   ]
   },
   "index-pack": {
    "options": {
@@ -1884,7 +1918,7 @@
      },
      "option_sets": ["worktree"],
      "positionals": [
-      {"name": "path", "role": "new_repo", "why": "a new worktree becomes a trusted location", "new_worktree": true},
+      {"name": "path", "role": "new_repo", "why": "a new worktree becomes a trusted location", "new_worktree": true, "message": "BLOCKED: `{value}` would make a worktree outside the working directory and the trusted locations. Make it at `.claude/worktrees/<name>` in the repo's main checkout (a bare repo has none: use `.tmp/<name>`) instead: `git -C <main checkout> worktree add .claude/worktrees/<name> ...`."},
       {"name": "commit-ish"}
      ]
     },
@@ -2109,7 +2143,7 @@
     "--separate-git-dir": {"value": "required", "role": "prompts", "why": "places the git folder away from the work tree it marks"}
    },
    "positionals": [
-    {"name": "directory", "role": "new_repo", "default": ".", "why": "a new repository becomes a trusted location"}
+    {"name": "directory", "role": "new_repo", "default": ".", "new_project": true, "why": "a new repository becomes a trusted location", "message": "BLOCKED: `{value}` would make a repo outside the working directory and the trusted locations (the home folder itself never counts). Make a throwaway repo, and put its files, under a `.tmp/` folder (`git init .tmp/<name>`) instead. A new project's repo goes at `~/Dev/<owner>/<repo>`, which asks the user. For a repo anywhere else, ask the user to run the command."}
    ]
   },
   "clone": {
@@ -2176,7 +2210,7 @@
    },
    "positionals": [
     {"name": "repository"},
-    {"name": "directory", "role": "new_repo", "default": ".", "dev_checkout": true, "why": "a new repository becomes a trusted location, so it lands in the working directory, a trusted location, or ~/Dev/<owner>/<repo> for that GitHub repo"}
+    {"name": "directory", "role": "new_repo", "default": ".", "dev_checkout": true, "why": "a new repository becomes a trusted location, so it lands in the working directory, a trusted location, or ~/Dev/<owner>/<repo> for that GitHub repo", "message": "BLOCKED: this repo gets checked out at `{checkout}`. Clone it there, or use the checkout already under `~/Dev` when there is one. If it is a personal fork, clone the upstream repo to its own `~/Dev/<owner>/<repo>` and follow the git-workflow skill (\"Writing files to other repos\"). For a throwaway copy, clone to `.tmp/<name>`."}
    ]
   },
   "update-ref": {
@@ -2296,7 +2330,7 @@
     "--color": {"value": "optional"},
     "--no-color": {"value": "none"},
     "-i --ignore-case --no-ignore-case": {"value": "none"},
-    "-d --delete": {"value": "none", "role": "deletes", "check": "throwaway_clone", "with_only": ["-d", "--delete"], "why": "deletes the tag"}
+    "-d --delete": {"value": "none"}
    }
   },
   "switch": {

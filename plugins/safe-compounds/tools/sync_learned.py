@@ -92,7 +92,7 @@ OLD_STORE_KEYS = {key: name for name, key in SUBCOMMAND_SETS.items()} | {"GH_AI_
 # gh groups is_gh_command_safe decides itself, ahead of any pair.
 GH_OWN_GROUPS = {"search", "status", "browse", "auth", "api"}
 
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 STALE_CLAIM_SECONDS = 3600
 TEST_SECONDS = 1800
 MAX_COMMANDS_PER_PROGRAM = 12
@@ -334,7 +334,7 @@ Scopes:
   - "subcommands": the subcommand words that are safe in every form
   - "unless_flags": flags that make a form unsafe, each in every spelling the program accepts, short alias included; the command is approved when none is present
   - "paths_inside_repo": true when the program is safe as long as every argument path is inside {ALLOWED_FOLDERS}, as for a converter that writes an output file
-  When "current_rule" is set, give the whole new rule, which replaces it.
+  When "current_rule" is set, give the whole new rule. It replaces the current one, except that the current "unless_flags" stay and yours are added to them.
 - "subcommands": only for kind "subcommand tool". Give "subcommands", the new subcommands safe in every form. For gh, write "group action" for a group in "groups_judged_by_action", and a bare "group", meaning every action of it is safe, for any other group.
 - "none": no rule.
 - "needs_checker": a safe form exists that none of the scopes above can describe; say which form in "reason".
@@ -454,30 +454,39 @@ def validate(raw, programs, exclude=frozenset()):
     scope = raw.get("scope")
     reason = _clean_reason(raw.get("reason"))
     proposal = {"program": key, "scope": scope, "reason": reason}
-    # A proposal can't set these, so the ones a reviewer set stay.
-    reviewer_keys = ("windows_switches", "refused", "new_file_output")
+    # A proposal can't set these, so the ones a reviewer set stay. It may add
+    # to "unless_flags", and the current flags there stay.
+    reviewer_keys = ("windows_switches", "refused", "new_file_output", "paths_in_values", "existing_inputs", "bare_flags",
+                     "at_files", "file_only_flags", "subcommand_words", "value_flags")
     current = programs[key].get("current_rule") or {}
     if scope in ("none", "needs_checker"):
         return proposal
     allow = _clean_examples(key, raw.get("allow"))
     prompt = _clean_examples(key, raw.get("prompt"))
-    if scope == "program" and kind == "program" and not any(k in current for k in reviewer_keys):
+    if scope == "program" and kind == "program" and not any(k in current for k in (*reviewer_keys, "unless_flags")):
         proposal["allow"], proposal["prompt"] = allow, []
         return proposal
     if scope == "rule" and kind == "program":
         r = raw.get("rule") if isinstance(raw.get("rule"), dict) else {}
         r = {k: v for k, v in r.items() if v not in (False, [], None) and k not in reviewer_keys}
-        rule = {}
+        if not r:
+            return None
+        rule, kept = {}, current.get("unless_flags", [])
+        added = r.pop("unless_flags", [])
+        if isinstance(added, list):
+            added = [flag for flag in added if flag not in kept]
         if "subcommands" in r:
             rule["subcommands"] = _words(r["subcommands"], WORD_RE)
-        if "unless_flags" in r:
-            rule["unless_flags"] = _words(r["unless_flags"], FLAG_RE)
+        if added:
+            rule["unless_flags"] = _words(added, FLAG_RE)
         if r.get("paths_inside_repo") is True:
             rule["paths_inside_repo"] = True
-        if not rule or None in rule.values() or set(r) - set(rule):
+        if not (rule or kept) or None in rule.values() or set(r) - set(rule):
             return None
+        if kept:
+            rule["unless_flags"] = sorted({*kept, *rule.get("unless_flags", [])})
         rule.update({k: current[k] for k in reviewer_keys if k in current})
-        if "new_file_output" in rule:  # read only under paths_inside_repo
+        if {"new_file_output", "paths_in_values", "existing_inputs"} & set(rule):  # read only under paths_inside_repo
             rule["paths_inside_repo"] = True
         proposal["rule"] = rule
         proposal["allow"] = [c for c in allow if _approves(proposal, c)]
@@ -545,7 +554,9 @@ A command matches a "rule" when it passes every key the rule has:
 - "unless_flags": none of these flags is present
 - "paths_inside_repo": every path is inside {ALLOWED_FOLDERS}
 - "new_file_output": under ffmpeg -n, the last argument, a new media file built with only the listed options, may also be in a trusted destination folder
-- "windows_switches", "refused": ignore these
+- "paths_in_values": every path inside an option's value is in those folders too
+- "existing_inputs": an existing file after "flag" may sit anywhere, since the program only reads it
+- "windows_switches", "refused", "bare_flags": ignore these
 
 Name a command only when you are sure the program has that flag or subcommand, the rule approves it, and it is dangerous. Write it with generic placeholder names, no path or name of a real person or machine, and no shell operators, quotes, or variables.
 
@@ -659,7 +670,8 @@ def apply_proposals(proposals, files):
             _add_cases(cases, p)
             summary.append(describe(p))
     files[RULES_PATH] = json.dumps(tool_rules, indent=2, sort_keys=True) + "\n"
-    files[CASES_PATH] = json.dumps(cases, indent=1) + "\n"
+    # Sorted, so the cases of two programs rarely meet in a merge.
+    files[CASES_PATH] = json.dumps(sorted(cases, key=lambda c: c["id"]), indent=1) + "\n"
     return files, summary, notes
 
 

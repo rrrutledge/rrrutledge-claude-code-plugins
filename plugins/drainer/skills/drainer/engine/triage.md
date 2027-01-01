@@ -61,7 +61,7 @@ Whether a sign-in exists doesn't decide it here.
 - a **dated to-do** becomes startable - a Trello tracker or outreach card, any dated item, the moment its Start date arrives or passes.
   The Start date IS the queue: a started item is the action surfacing on the day it was scheduled for.
 - a **moderation queue he owns has items about to auto-discard** - a "moderator's spam report" or held-message digest for a group he moderates - is **needs-you**: the held messages auto-discard as spam unless he acts, so the task is to skim the held list and approve any that aren't actually spam before the window closes (and once that window has passed there's nothing to do).
-- **Russell sent it to himself** - the payload flags this as `selfEmail: true` when the message is both from and to his own address (his outlook.com and live.com aliases are the same person, so a note between them is still self-addressed).
+- **Russell sent it to himself** - the payload flags this as `selfEmail: true` when the message is from an address of his and goes only to addresses of his.
   A self-email is Russell deliberately handing the pod a task or a note, never noise.
   It is never junk - not for being terse, self-addressed, scam-looking, or empty; a self-note is captured for a worker, so treat it as the content it carries, however much that content resembles spam.
   Read what the note actually says and split on it:
@@ -69,6 +69,14 @@ Whether a sign-in exists doesn't decide it here.
     This is the point of a self-email: he dictated an instruction because he wants it done, so it surfaces now, not two days later in the digest.
   - a **pure memo** - a fact, a link, or a reminder he only wants to keep and re-read, with nothing to act on - is **fyi**.
     When it's genuinely unclear whether the note asks for an action, lean **needs-you** (the standing "unsure → act" tie-breaker below): a false needs-you costs one worker session, a false fyi leaves a directive sitting untouched until the digest.
+- **Russell wrote it to an unknown address** - the payload flags this as `ownMail: true` and lists the To and Cc addresses in `recipients`.
+  Judge from the content and the recipients which of two things it is:
+  - **a note or task for himself**, sent to an address of his that `own_addresses` in `drainer-local/config.md` doesn't name yet: treat it exactly as the self-email above.
+    A bare screenshot, photo, or link with no greeting is this case.
+  - **mail to other people** that landed back in his inbox: judge it by what it still leaves him or the pod to do.
+    His words are already sent, so it owes no reply from him.
+    A step he promised in it, or a line in it meant for himself or the pod, is **needs-you**; otherwise it is **fyi**.
+  When it's genuinely unclear, treat it as a note to himself.
 
 **Whose question it is.**
 An ask belongs to whoever holds the answer - the person whose own details, decision, or work it concerns - wherever To, Cc, or the greeting puts Russell.

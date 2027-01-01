@@ -10,8 +10,8 @@ Two independent paths can auto-allow a call:
    this path - nothing in that text is proof of what the script actually does.
 
 2. An inline/dynamic `script` (or a `scriptPath` file) is read and sent to
-   `scripts.ask_ai_about_workflow_script`, mirroring the existing node/python
-   file-script AI check. A workflow script has no filesystem/network access of
+   `scripts.ask_ai_about_workflow_script`, mirroring the
+   file-script AI check in `scripts.py`. A workflow script has no filesystem/network access of
    its own - its only real-world effect is the prompts it hands to `agent()`,
    and once the call is approved every subagent it spawns runs unattended with
    full tool access. So the check reads those prompts and applies the same

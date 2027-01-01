@@ -1,8 +1,8 @@
 """find-orphans.py - the confirmed half of crash-recovery detection.
 
-The rule it enforces: a session that closed itself on purpose (session-mgr:close, end-session.py,
-an executed `claude stop`) stays closed; a session that ended any other way gets resumed. It finds
-those sessions in two places:
+The rule it enforces: a session that closed for good (session-mgr:close, end-session.py, an executed
+`claude stop`) stays closed; one that ended any other way gets resumed, and so does one that closed paused to
+wait on another session, once nothing it waits on can resume it. It finds those sessions in three places:
   - The live-session registry: entries still listed as open that aren't running.
   - The background service's own job records (bg_session.job_records), for the retired background
     sessions the registry no longer lists. The service retires an idle background session after 8
@@ -11,10 +11,13 @@ those sessions in two places:
     `claude stop`) ended cleanly, so every job that isn't live, wasn't stopped, and wasn't continued
     under a new id is an orphan, bounded by JOBS_SINCE. A job whose transcript is gone is skipped, since
     there is nothing to resume. A registry entry that has a job record is judged by the job record alone.
+  - The paused sessions with a recorded wait (bg_session.waiting_sessions) - see stranded_waits.
 It also repairs live blocked or done background sessions whose job record has lost its
 bridgeSessionId - see bridgeless_orphans; one still bridge-less after
 BRIDGE_REPAIR_ATTEMPTS cycles comes back as an orphan. And it keeps live blocked or done sessions from
 being retired for idling - see keep_alive.
+Each run also starts the sending of any resume still waiting to reach a session on another computer - see
+resume_requests.py.
 This does NOT run the resume-sessions skill's fallback scan (every session transcript's tail) -
 that stays exclusive to the interactive skill, which calls it as a separate step. This script is
 deliberately fast enough to run every drainer poll cycle (a few seconds' work, mostly the
@@ -25,6 +28,8 @@ Run directly, prints JSON to stdout:
     [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456-05:00"}, ...]
 A session found through its job record also carries "ended_at", when the service last touched it,
 and "waiting", whether it ended on a message saying what it needs from Russell.
+One whose wait got no answer carries "no_answer_from", the titles of the sessions it waited on, for its
+wake note (bg_session.orphan_wake_note), and its "ended_at" is when it paused.
 When `claude agents` can't be read, it prints no list and exits 1 with the reason on stderr.
 
 Shared by two callers:
@@ -44,6 +49,7 @@ import psutil
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bg_session  # noqa: E402
+import resume_requests  # noqa: E402
 
 REGISTRY_PATH = os.path.expanduser("~/.claude/session-mgr/live-sessions.json")
 SESSION_RE = re.compile(r"--(?:resume|session-id)\s+([0-9a-fA-F-]{36})")
@@ -291,6 +297,94 @@ def retired_job_orphans(jobs, active, signed_in, now=None):
     return orphans
 
 
+def _last_turn(session_id, transcripts):
+    """When the session last took a turn, or None. The transcript's modified time won't do: a respawn
+    (keep_alive) writes to the file, a synthetic assistant record included."""
+    try:
+        lines = _tail_lines(transcripts[session_id], 400)
+    except (KeyError, OSError):
+        return None
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(record, dict) and record.get("type") in ("user", "assistant") and not record.get("isMeta")
+                and (record.get("message") or {}).get("model") != "<synthetic>"):
+            return _parse_time(record.get("timestamp"))
+    return None
+
+
+def stranded_waits(jobs, active, orphans, now=None):
+    """Paused sessions whose every awaited session is past resuming them, as orphans carrying
+    "no_answer_from". An awaited session is followed through its resumes and handoffs, and can still act when any
+    session on that path:
+      - runs, and took a turn within PAUSE_HOLD. An open one silent that long has most likely forgotten;
+      - is one of `orphans`, or a job inside JOB_SETTLE_GRACE that nobody stopped: it is about to be resumed;
+      - is on another computer, for PAUSE_HOLD after the wait was recorded, since what it does can't be seen here;
+      - is paused on a wait of its own. That one is resumed or woken in turn, so of a chain only the last link
+        is woken. Sessions that wait on each other in a loop, with nothing else able to act, are each woken.
+    A paused session is left asleep when its job record or transcript is gone (it was removed), or when it
+    took a turn after it paused (someone reopened it). The pause and waits of one whose job record is gone are
+    dropped once the pause is past PAUSE_HOLD."""
+    now = now or datetime.now(timezone.utc)
+    transcripts, holders = bg_session.transcript_files(), bg_session.holder_resolver()
+    records = {job["sessionId"]: job for _, job in jobs}
+
+    def reopened(sid, paused_at):
+        turn = _last_turn(sid, transcripts)
+        return turn and paused_at and turn - paused_at > JOB_SETTLE_GRACE
+
+    recorded = bg_session.waiting_sessions()
+    for sid, (entry, _) in recorded.items():
+        if sid not in records and now - (_parse_time(entry.get("pausedAt")) or now) > bg_session.PAUSE_HOLD:
+            bg_session.record_resume(sid)
+    waiting = {sid: (entry, waits) for sid, (entry, waits) in recorded.items()
+               if sid not in active and sid in records and sid in transcripts
+               and not reopened(sid, _parse_time(entry.get("pausedAt")))}
+
+    def by_either_id(ids):
+        return {key: sid for sid in ids for key in (sid, sid.split("-", 1)[0])}
+
+    coming_back = {o["session_id"] for o in orphans}
+    for sid, job in records.items():
+        touched = _parse_time(job.get("updatedAt"))
+        if job.get("state") not in JOB_STATES_LEFT_ALONE and touched and now - touched < JOB_SETTLE_GRACE:
+            coming_back.add(sid)
+    running, coming_back, paused = by_either_id(active), by_either_id(coming_back), by_either_id(waiting)
+
+    def acts(ident):
+        if ident in running:
+            turn = _last_turn(running[ident], transcripts)
+            return turn is None or now - turn < bg_session.PAUSE_HOLD
+        return ident in coming_back
+
+    awaits, stuck = {}, set()
+    for sid, (_, waits) in waiting.items():
+        path = [ident for wait in waits for ident, _ in holders(wait["on"])]
+        awaits[sid] = {paused[ident] for ident in path if ident in paused}
+        too_soon = any(now - (_parse_time(wait.get("at")) or now)
+                       < (bg_session.PAUSE_HOLD if wait.get("elsewhere") else JOB_SETTLE_GRACE) for wait in waits)
+        if not too_soon and not any(acts(ident) for ident in path):
+            stuck.add(sid)
+
+    def in_dead_loop(sid):
+        seen, queue = set(), list(awaits[sid])
+        while queue:
+            other = queue.pop()
+            if other not in stuck or not awaits[other]:
+                return False
+            if other not in seen:
+                seen.add(other)
+                queue.extend(awaits[other])
+        return sid in seen
+
+    return [{"session_id": sid, "cwd": entry.get("cwd"), "started_at": records[sid].get("createdAt"),
+             "ended_at": entry.get("pausedAt"),
+             "no_answer_from": [wait.get("title") or wait["on"] for wait in waits]}
+            for sid, (entry, waits) in waiting.items() if sid in stuck and (not awaits[sid] or in_dead_loop(sid))]
+
+
 def _load_json(path):
     try:
         with open(path, encoding="utf-8") as f:
@@ -373,7 +467,7 @@ def bridgeless_orphans(jobs, active):
 
 def find_confirmed_orphans():
     """Registry entries and retired background jobs whose session isn't currently running, minus
-    any that closed themselves on purpose. A session is running when `claude agents` lists it as
+    any that closed themselves on purpose, plus the paused sessions stranded_waits finds. A session is running when `claude agents` lists it as
     live in any account, when a claude.exe command line names it, or when its recorded pid is still
     a claude.exe - any one of those is enough. Returns None when `claude agents` can't be read at
     all: a background session has no process of its own to find, so missing data would
@@ -398,6 +492,7 @@ def find_confirmed_orphans():
         if session_id in active or session_id in job_ids:
             continue
         if pid_still_claude(info.get("pid")):
+            active.add(session_id)
             continue
         if closed_itself_on_purpose(session_id):
             to_prune.append(session_id)
@@ -413,10 +508,21 @@ def find_confirmed_orphans():
                 registry.pop(sid, None)
         bg_session.update_record(REGISTRY_PATH, prune)
     keep_alive(jobs, active)
-    return orphans + retired_job_orphans(jobs, active, signed_in_at()) + bridgeless_orphans(jobs, active)
+    orphans += retired_job_orphans(jobs, active, signed_in_at()) + bridgeless_orphans(jobs, active)
+    # Read again: the respawns above can take minutes, and a session started since would look gone. The first
+    # read still counts, since a listing can come back without one account's sessions.
+    agents = bg_session.claude_agents() if bg_session.waiting_sessions() else None
+    if agents is None:
+        return orphans
+    active |= agent_session_ids(agents) | active_session_ids()
+    return orphans + stranded_waits(list(bg_session.job_records()), active, orphans)
 
 
 def main():
+    try:
+        resume_requests.start_delivery()
+    except OSError as e:  # the scan goes on, and the next one tries again
+        print(f"find-orphans: the resumes waiting to be sent could not be started: {e}", file=sys.stderr)
     orphans = find_confirmed_orphans()
     if orphans is None:
         sys.exit("`claude agents` could not be read, so which sessions are running is unknown")

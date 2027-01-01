@@ -1,4 +1,4 @@
-"""Tests for the pending list (pending.py) and the dispatch pass that works it (run-poller.py):
+"""Tests for the pending list (pending.py) and the dispatch pass that works it (dispatch.py):
 storing and pruning entries, reusing a held item's stored verdicts, and a pass that opens workers only up to
 the free slots, keeps the correspondent hold, drops already-dispatched items, and fails closed on a failed
 session scan.
@@ -6,7 +6,6 @@ session scan.
 Run directly:
     python plugins/drainer/tests/test_pending_dispatch.py
 """
-import importlib.util
 import os
 import sys
 import tempfile
@@ -14,9 +13,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..", "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
-spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import provider_base  # noqa: E402
+import sessions  # noqa: E402
+import judging  # noqa: E402
 poller.opening.modes_on = lambda: []  # never this machine's own modes
 import pending  # noqa: E402
 from provider_base import ProviderBase  # noqa: E402
@@ -75,17 +76,17 @@ rt = tempfile.mkdtemp(prefix="pending-")
 stored = item("m1", _screen={"flag": True, "reason": "odd"}, _triageReason="asks for a reply")
 pending.put(rt, stored)
 fresh = {"id": "m1", "subject": "subject m1", "received": stored["received"], "_id": "m1", "_source": "gmail"}
-check("an unchanged listing reuses", poller.reuse_pending_verdicts(rt, fresh), True)
+check("an unchanged listing reuses", judging.reuse_pending_verdicts(rt, fresh), True)
 check("the bucket comes back", fresh.get("_bucket"), "needs-you")
 check("the screen verdict comes back", fresh.get("_screen"), {"flag": True, "reason": "odd"})
 check("the join time is not copied onto the item", "_pendingSince" in fresh, False)
 changed = {"id": "m1", "subject": "a new subject", "received": stored["received"], "_id": "m1", "_source": "gmail"}
-check("a changed listing is judged again", poller.reuse_pending_verdicts(rt, changed), False)
+check("a changed listing is judged again", judging.reuse_pending_verdicts(rt, changed), False)
 check("an item not on the list is judged",
-      poller.reuse_pending_verdicts(rt, {"id": "zz", "_id": "zz", "_source": "gmail"}), False)
+      judging.reuse_pending_verdicts(rt, {"id": "zz", "_id": "zz", "_source": "gmail"}), False)
 
 judged = {"id": "m2", "subject": "subject m2", "_id": "m2", "_source": "gmail"}
-poller._apply_triage(judged, {"bucket": "needs-you", "kind": "reply", "sender": "person", "chaser": True})
+judging.apply_triage(judged, {"bucket": "needs-you", "kind": "reply", "sender": "person", "chaser": True})
 pending.put(rt, judged)
 entry = pending.get(rt, "gmail", "m2")
 check("triage's sender and chaser calls reach the pending entry, where the ack sweep reads them",
@@ -118,7 +119,7 @@ check("a cycle where every source failed to list keeps every entry",
       ids(pending.load_all(rt)), ["auto", "new", "s1"])
 
 # ---------------------------------------------------------------------------- dispatch_pass
-print("\ndispatch_pass: opens workers up to the free slots and leaves the rest pending")
+print("\ndispatch_pass: opens workers up to --max-launches and leaves the rest pending")
 
 
 class Provider(ProviderBase):
@@ -142,14 +143,14 @@ class Provider(ProviderBase):
 
 seen = {}
 launched = []
-poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
-poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
-poller.spawn_worker = lambda iid, *a, **k: launched.append(iid) or True
-poller._stamp_item_fields = lambda *a, **k: None
-poller.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
-poller._worker_title = lambda iid, jf: iid
+sessions.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
+provider_base.load_seen = lambda rt_, source: dict(seen.get(source, {}))
+poller.launching.spawn_worker = lambda iid, *a, **k: launched.append(iid) or True
+poller.launching.stamp_item_fields = lambda *a, **k: None
+sessions.work_holders = lambda prefix, agents: {}  # no conversation held, and never the machine's record
+poller.launching.worker_title = lambda iid, jf: iid
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
-poller._claude_agents = lambda rt: agents_scan
+sessions.all_agents = lambda rt: agents_scan
 
 
 def setup(entries):
@@ -158,7 +159,7 @@ def setup(entries):
         pending.put(rt_, e)
     seen.clear()
     launched.clear()
-    cfg = {"runtime_dir": rt_, "target_reviewable": 3, "max_concurrent": 18, "worker_model": "sonnet",
+    cfg = {"runtime_dir": rt_, "target_reviewable": 3, "max_launches": 2, "worker_model": "sonnet",
            "worker_model_complex": "opus", "local_dir": rt_}
     return rt_, cfg
 
@@ -166,8 +167,7 @@ def setup(entries):
 prov = {"gmail": Provider("gmail"), "slack": Provider("slack")}
 rt, cfg = setup([item("a", received="2026-11-11T05:00Z"), item("b", received="2026-11-11T04:00Z"),
                  item("c", received="2026-11-11T03:00Z"), item("d", received="2026-11-11T02:00Z")])
-n = poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-# One live session is already waiting, so a target of 3 leaves 2 slots.
+n = poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("two workers open, newest first", launched, ["a", "b"])
 check("the pass reports two", n, 2)
 check("both are recorded seen", sorted(seen.get("gmail", {})), ["a", "b"])
@@ -176,7 +176,7 @@ check("the two held items stay pending", ids(pending.load_all(rt)), ["c", "d"])
 print("\ndispatch_pass: an item already dispatched leaves the list without a worker")
 rt, cfg = setup([item("a"), item("b")])
 seen["gmail"] = {"a": "needs-you"}
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("only b opens", launched, ["b"])
 check("the list is empty", pending.load_all(rt), [])
 
@@ -184,7 +184,7 @@ print("\ndispatch_pass: a second item from a correspondent with an open worker w
 rt, cfg = setup([item("a", who="addie", received="2026-11-11T05:00Z"),
                  item("b", who="addie", received="2026-11-11T04:00Z"),
                  item("c", who="bo", received="2026-11-11T03:00Z")])
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("one worker per correspondent", launched, ["a", "c"])
 check("Addie's second item stays pending", ids(pending.load_all(rt)), ["b"])
 
@@ -197,29 +197,40 @@ class SenderProvider(Provider):
 print("\ndispatch_pass: an email source gives one sender's two items their own workers")
 rt, cfg = setup([item("a", who="raimund", received="2026-11-11T05:00Z"),
                  item("b", who="raimund", received="2026-11-11T04:00Z")])
-poller.dispatch_pass(cfg, {"gmail": SenderProvider("gmail")}, rt, rt, pending.load_all(rt))
+poller.dispatch.dispatch_pass(cfg, {"gmail": SenderProvider("gmail")}, rt, rt, pending.load_all(rt))
 check("both launch", launched, ["a", "b"])
-check("and claim no correspondent", poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["corrs"], {})
+check("and claim no correspondent", poller.launch_holds.Holds(rt, poller.datetime.now(poller.timezone.utc)).corrs, set())
 
-print("\ndispatch_pass: auto-handle opens even with no needs-you slots")
+print("\ndispatch_pass: auto-handle opens when no more may wait for Russell")
 rt, cfg = setup([item("x", bucket="auto-handle"), item("y")])
-cfg["target_reviewable"] = 1  # the one waiting session already fills it
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+del cfg["max_launches"]
+cfg["target_reviewable"] = 0
+real_load = poller.computers.load
+poller.computers.load = lambda rt: {"cpu": 10, "free_physical_gb": 16, "free_commit_gb": 16}
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+poller.computers.load = real_load
 check("only the auto-handle item opens", launched, ["x"])
 check("its seen label is auto-handle", seen.get("gmail", {}).get("x"), "auto-handle")
 
+print("\ndispatch_pass: --max-launches bounds auto-handle and needs-you workers together")
+for most, opened in ((0, 0), (1, 1), (2, 2)):
+    rt, cfg = setup([item("x", bucket="auto-handle"), item("y"), item("w", bucket="auto-handle")])
+    cfg["max_launches"] = most
+    poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+    check(f"at most {most}", len(launched), opened)
+
 print("\ndispatch_pass: an item whose source isn't loaded waits for a pass that has it")
 rt, cfg = setup([item("z", source="teams")])
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("nothing opens", launched, [])
 check("the entry stays", ids(pending.load_all(rt)), ["z"])
 
 print("\ndispatch_pass: an orphan whose session is running again leaves the list without a resume")
 resumed = []
-real_spawn_resume, real_wake_baseline = poller.spawn_resume, poller.wake_baseline
-poller.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or None
+real_spawn_resume, real_wake_baseline = poller.launching.spawn_resume, poller.launching.wake_baseline
+poller.launching.spawn_resume = lambda sid, cwd, repo, note_file=None: resumed.append(sid) or None
 successors = {"guid-old": "guid-successor"}
-poller.wake_baseline = lambda sid: (successors.get(sid, sid), 0, 0)
+poller.launching.wake_baseline = lambda sid: (successors.get(sid, sid), 0, 0)
 prov["orphan-sessions"] = Provider("orphan-sessions")
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"},
                {"pid": 2, "status": "busy", "kind": "interactive", "sessionId": "guid-live"},
@@ -227,64 +238,86 @@ agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"},
 rt, cfg = setup([item("o-live", source="orphan-sessions", session_id="guid-live", cwd="."),
                  item("o-old", source="orphan-sessions", session_id="guid-old", cwd="."),
                  item("o-dead", source="orphan-sessions", session_id="guid-dead", cwd=".")])
-cfg["target_reviewable"] = 5
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+cfg["max_launches"] = 5
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("only the session with no process is resumed", resumed, ["guid-dead"])
 check("the running ones' entries are gone, a successor's included; the failed resume stays",
       ids(pending.load_all(rt)), ["o-dead"])
-poller.spawn_resume, poller.wake_baseline = real_spawn_resume, real_wake_baseline
+
+print("\ndispatch_pass: a session that waited in vain is resumed with its note as the prompt, while its pause stands")
+bg = poller.launching.bg_session
+real_spawn, real_paused, bg.PAUSED_PATH = poller.launching.spawn_resume, bg.PAUSED_PATH, os.path.join(tempfile.mkdtemp(), "paused.json")
+notes = {}
+poller.launching.spawn_resume = lambda sid, cwd, repo, note_file=None: notes.update({sid: note_file}) or "short"
+bg.record_pause("guid-waits", "Waits", ".")
+rt, cfg = setup([item("o-waits", source="orphan-sessions", session_id="guid-waits", cwd=".", noAnswerFrom=["The peer"]),
+                 item("o-answered", source="orphan-sessions", session_id="guid-answered", cwd=".", noAnswerFrom=["The peer"])])
+cfg["max_launches"] = 5
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("only the one still paused is resumed", list(notes), ["guid-waits"])
+with open(notes["guid-waits"], encoding="utf-8") as f:
+    check("its note says no answer came, and from whom", "waiting on `The peer`" in f.read(), True)
+check("no second note is owed", poller.launching.load_wake_notes_owed(rt), {})
+check("neither stays on the list", ids(pending.load_all(rt)), [])
+poller.launching.spawn_resume, bg.PAUSED_PATH = real_spawn, real_paused
+
+print("\ndispatch_pass: an item whose launch failed lets the others go first")
+now = poller.datetime.now(poller.timezone.utc)
+rt, cfg = setup([item("o-dead", source="orphan-sessions", session_id="guid-dead", cwd=".", received=now.isoformat()),
+                 item("other")])
+cfg["max_launches"] = 1
+resumed.clear()
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("the crashed session is tried first, and fails", (resumed, launched), (["guid-dead"], []))
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("the next pass opens the other item", (resumed, launched), (["guid-dead"], ["other"]))
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("then the crashed session is tried again", resumed, ["guid-dead"] * 2)
+check("the failure outlasts LAUNCH_HOLD", poller.launch_holds.Holds(rt, now + 2 * poller.launch_holds.LAUNCH_HOLD).failed, {"o-dead"})
+check("and lapses after FAILED_BEHIND", poller.launch_holds.Holds(rt, now + 2 * poller.launch_holds.FAILED_BEHIND).failed, set())
+poller.launching.spawn_resume, poller.launching.wake_baseline = real_spawn_resume, real_wake_baseline
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_pass: a launch keeps holding its correspondent on later passes for LAUNCH_HOLD")
 rt, cfg = setup([item("a", who="addie")])
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("the first item opens", launched, ["a"])
-holds = poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))
-check("its correspondent is in the shared record", sorted(holds["corrs"]), ["addie"])
+holds = poller.launch_holds.Holds(rt, poller.datetime.now(poller.timezone.utc))
+check("its correspondent is in the shared record", sorted(holds.corrs), ["addie"])
 # The session scan doesn't list the new worker yet, so only the recorded claim can hold the follow-up.
 pending.put(rt, item("b", who="addie"))
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("the follow-up waits on the next pass", (launched, ids(pending.load_all(rt))), (["a"], ["b"]))
-later = poller.datetime.now(poller.timezone.utc) + poller.LAUNCH_HOLD
-check("the claim lapses after LAUNCH_HOLD", poller.load_launch_holds(rt, later)["corrs"], {})
-
-print("\ndispatch_pass: workers launched by an earlier pass count against max_concurrent until the scan lists them")
-rt, cfg = setup([item("a", received="2026-11-11T05:00Z"), item("b", received="2026-11-11T04:00Z"),
-                 item("c", received="2026-11-11T03:00Z")])
-cfg["max_concurrent"] = 3  # the scan lists 1 session, so 2 slots are left
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-check("the first pass fills the 2 slots", launched, ["a", "b"])
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-check("the next pass, with a and b still unlisted, opens nothing", (launched, ids(pending.load_all(rt))),
-      (["a", "b"], ["c"]))
+later = poller.datetime.now(poller.timezone.utc) + poller.launch_holds.LAUNCH_HOLD
+check("the claim lapses after LAUNCH_HOLD", poller.launch_holds.Holds(rt, later).corrs, set())
 
 print("\nsave_feed_health keeps the scan fields a dispatch pass wrote meanwhile")
 rt = tempfile.mkdtemp(prefix="health-")
-poller.save_health(rt, {poller.POLLER_KEY: {"tab_scan_consecutive_failures": 2, "last_run_ts": "old"},
+poller.provider_health.save_health(rt, {poller.provider_health.POLLER_KEY: {"tab_scan_consecutive_failures": 2, "last_run_ts": "old"},
                         "gmail": {"consecutive_failures": 3}})
-poller.save_feed_health(rt, {poller.POLLER_KEY: {"last_run_ts": "new", "last_drained_ts": "new"},
+poller.provider_health.save_feed_health(rt, {poller.provider_health.POLLER_KEY: {"last_run_ts": "new", "last_drained_ts": "new"},
                              "gmail": {"consecutive_failures": 0}})
-h = poller.load_health(rt)
-check("the scan count survives", h[poller.POLLER_KEY].get("tab_scan_consecutive_failures"), 2)
-check("the heartbeat updates", h[poller.POLLER_KEY].get("last_run_ts"), "new")
+h = poller.provider_health.load_health(rt)
+check("the scan count survives", h[poller.provider_health.POLLER_KEY].get("tab_scan_consecutive_failures"), 2)
+check("the heartbeat updates", h[poller.provider_health.POLLER_KEY].get("last_run_ts"), "new")
 check("the provider outcome updates", h["gmail"]["consecutive_failures"], 0)
 
 print("\ndispatch_pass: a failed session scan opens nothing (fail-closed)")
 agents_scan = None
 rt, cfg = setup([item("a"), item("b")])
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+poller.dispatch.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("no worker opens", launched, [])
 check("both stay pending", ids(pending.load_all(rt)), ["a", "b"])
 check("the scan failure is counted",
-      poller.load_health(rt).get(poller.POLLER_KEY, {}).get("tab_scan_consecutive_failures"), 1)
+      poller.provider_health.load_health(rt).get(poller.provider_health.POLLER_KEY, {}).get("tab_scan_consecutive_failures"), 1)
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_lock: one pass at a time")
 rt = tempfile.mkdtemp(prefix="lock-")
-with poller.dispatch_lock(rt) as first_got:
-    with poller.dispatch_lock(rt, timeout=0) as second_got:
+with poller.dispatch.dispatch_lock(rt) as first_got:
+    with poller.dispatch.dispatch_lock(rt, timeout=0) as second_got:
         check("the first holder gets it, a second does not", (first_got, second_got), (True, False))
-with poller.dispatch_lock(rt, timeout=0) as again:
+with poller.dispatch.dispatch_lock(rt, timeout=0) as again:
     check("it is free once released", again, True)
 
 if failures:

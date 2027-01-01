@@ -8,14 +8,14 @@ import re
 from typing import NamedTuple
 from urllib.parse import unquote, unquote_plus
 
-from . import ai, config, curl_judge, rules, transcript_approval
+from . import ai, config, curl_files, curl_judge, rules, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
 from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_in_temp_location,
-    is_in_trusted_location, is_link, is_network_path, is_null_device, is_path_within_allowed_edits,
+    HOME_FOLDER_VARIABLES, assigned_vars, final_places, from_folder, is_admin_only_program, is_folder, is_in_temp_location,
+    is_in_trusted_location, is_link, is_network_path, is_null_device, is_own_config, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, links_named, local_script_path, names_scratch_file,
     overlaps_sensitive_read_path, scratch_text,
@@ -30,8 +30,9 @@ CURL_WRITE_FLAGS = {
     '-X', '--request', '-d', '--data', '--data-raw', '--data-binary',
     '--data-urlencode', '--data-ascii', '--expand-data', '--expand-json', '-F', '--form', '--form-string', '-T', '--upload-file', '--json',
 }
-# Trusted on every machine, alongside the configured `curl_domains`.
-_CURL_BUILTIN_DOMAINS = ('localhost', '127.0.0.1')
+# This computer by name. curl trusts these on every machine, alongside the
+# configured `curl_domains`, and `ssh` and `scp` may skip the host key check to them.
+LOOPBACK_HOSTS = ('localhost', '127.0.0.1')
 # A URL's scheme (optional, as curl allows) and host. A username or a glob in the
 # host fails the match.
 _CURL_TARGET = re.compile(r'(?:https?://)?([a-z0-9.-]+)(?::[0-9]+)?(?=[/?#]|$)', re.IGNORECASE)
@@ -42,13 +43,6 @@ _CURL_BARE_OPTIONS = {
     '-s', '-S', '-i', '-v', '-f', '-k', '-L', '-I', '-g', '-N', '-G',
     '--silent', '--show-error', '--include', '--verbose', '--fail', '--fail-with-body', '--insecure',
     '--location', '--head', '--globoff', '--no-buffer', '--get', '--compressed',
-}
-_CURL_VALUE_OPTIONS = {
-    '-X', '-H', '-d', '-F', '-T', '-m', '-o', '-w', '-D', '-u', '-A', '-b', '-c', '-e',
-    '--request', '--header', '--data', '--data-raw', '--data-binary', '--data-urlencode',
-    '--data-ascii', '--json', '--form', '--form-string', '--upload-file', '--max-time',
-    '--connect-timeout', '--output', '--write-out', '--dump-header', '--user', '--user-agent',
-    '--cookie', '--cookie-jar', '--referer', '--retry', '--retry-delay', '--url',
 }
 
 
@@ -61,7 +55,7 @@ def _curl_targets(args):
         if arg.startswith('--'):
             if arg in _CURL_BARE_OPTIONS:
                 continue
-            if arg not in _CURL_VALUE_OPTIONS:
+            if arg not in curl_files.VALUE_OPTIONS:
                 return None
             value = next(args, None)
             if arg == '--url':
@@ -69,7 +63,7 @@ def _curl_targets(args):
         elif arg.startswith('-'):
             for i in range(1, len(arg)):
                 option = '-' + arg[i]
-                if option in _CURL_VALUE_OPTIONS:
+                if option in curl_files.VALUE_OPTIONS:
                     if not arg[i + 1:]:
                         next(args, None)
                     break
@@ -86,7 +80,7 @@ def _is_trusted_host(url):
         return False
     host = match.group(1).lower()
     return any(host == domain.lower() or host.endswith('.' + domain.lower())
-               for domain in (*_CURL_BUILTIN_DOMAINS, *config.get_config().get('curl_domains', [])))
+               for domain in (*LOOPBACK_HOSTS, *config.get_config().get('curl_domains', [])))
 
 
 def _curl_reaches_only_trusted_hosts(segment):
@@ -119,13 +113,18 @@ def is_curl_safe(segment):
     """Allow read-only (no write flag) requests, and any method when every target
     is a trusted domain (built in or configured) or a subdomain of one, with or
     without `http://`. Let the AI judge any other write-flagged request (see
-    curl_judge).
+    curl_judge). Whatever the request, every local file the call writes
+    (curl_files.written_files) must be where cp may write one
+    (_named_dest_allowed), and one whose files can't be told prompts.
 
-    Rationale: a GET is read-only, and trusted domains are treated as safe for
-    reversible work. A POST to an arbitrary public URL is approved
-    only when the AI reads it as a read-only query, since many search APIs take
-    their query as a POST body.
+    Rationale: a GET changes nothing on the server, and trusted domains are
+    treated as safe for reversible work. A POST to an arbitrary public URL is
+    approved only when the AI reads it as a read-only query, since many search
+    APIs take their query as a POST body.
     """
+    files = curl_files.written_files(segment)
+    if files is None or not all(_written_or_replaced(f, _named_dest_allowed) for f in files):
+        return False
     if not _curl_has_write_flag(segment) or _curl_reaches_only_trusted_hosts(segment):
         return True
     return curl_judge.judge_curl(segment)
@@ -291,7 +290,10 @@ YARN_TRUSTED_SUBCOMMANDS = {
 PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show', 'uninstall', 'download', 'index'}
 PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune', 'run', 'start', 'test'}
 BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test', 'run'}
-SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query', '/change', '//change', '/disable', '//disable', '/enable', '//enable'}
+# Each entry approves a call by its first word alone, so only a verb that reads
+# belongs here. `_schtasks_ok` in program_forms.py judges `/change` and
+# `/run`.
+SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query'}
 # Read-only verbs only: qe/el/gl/gli/ep/gp just read the event log or its
 # metadata. sl/im/um mutate log config or publishers, and cl/epl/al clear,
 # export, or archive a log - all excluded so they keep prompting.
@@ -439,6 +441,9 @@ GH_TRUSTED_SUBCOMMANDS = {
     'run':      {'view', 'list', 'cancel', 'rerun'},
     'release':  {'view', 'list', 'create', 'edit'},
     'workflow': {'view', 'list', 'run'},
+    # Waits for pull request events, making the subscription it needs (see
+    # _gh_event_subscription_ok).
+    'event': {'listen'},
     'agent-tasks': {'list', 'view'},
     'agents':   {'list', 'view'},
     'at':       {'inspect', 'trusted-root', 'verify'},
@@ -449,11 +454,11 @@ GH_TRUSTED_SUBCOMMANDS = {
 # ahead of it (`gh cs -c list delete`) would read as the action.
 GH_ACTION_FIRST = frozenset({'agent-tasks', 'agents', 'at', 'codespace', 'cs'})
 # A `gh api` path: <owner>, <repo> and <team> are one segment each, <n> a
-# number, and <rest> anything further down a path family. No placeholder takes
-# a `%`, since a percent-encoded spelling could name a path these rules don't
-# read as the one it is.
+# number, <id> letters, digits, `_` and `-`, and <rest> anything further down a
+# path family. No placeholder takes a `%`, since a percent-encoded spelling
+# could name a path these rules don't read as the one it is.
 GH_API_PLACEHOLDERS = {'<owner>': r'[^/%]+', '<repo>': r'[^/%]+', '<team>': r'[^/%]+', '<n>': r'\d+',
-                       '<rest>': r'(?:/[^%]*)?'}
+                       '<id>': r'[\w-]+', '<rest>': r'(?:/[^%]*)?'}
 _GH_EDITS = frozenset({'POST', 'PUT', 'PATCH'})
 _GH_WRITES = _GH_EDITS | {'DELETE'}
 _GH_COMMENT_WHY = 'posts where others see and act on it, so it reaches the transcript check'
@@ -486,6 +491,10 @@ GH_API_WRITES = compile_api_rules([
             why='creates a ruleset, which only adds restrictions, and deleting it undoes. `gh ruleset` has no '
                 'create command. A PUT or DELETE on one can remove protection, so those prompt, as do '
                 'organization rulesets and GraphQL mutations'),
+    ApiRule(frozenset({'POST'}), 'event-subscriptions',
+            why='what `gh event subscription create` calls; a delete undoes it'),
+    ApiRule(frozenset({'DELETE'}), 'event-subscriptions/<id>', fields={},
+            why='what `gh event subscription delete` calls; creating it again undoes it'),
     ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
     *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
       for family in ('branches', 'labels', 'milestones', 'git/refs')),
@@ -700,31 +709,52 @@ def _gh_run_download_ok(tokens):
     return rules.passes({'paths_inside_repo': True}, tokens[1:])
 
 
+def _gh_event_subscription_ok(tokens):
+    """A subscription is one only its owner sees, which expires in 24 hours and
+    can be made again, so the named actions pass; an action gh adds later is
+    unreviewed. The action must be the word right after `subscription`. `glab` has no
+    counterpart."""
+    return tokens[tokens.index('subscription') + 1:][:1] in (['create'], ['delete'], ['list'], ['ls'], ['view'])
+
+
 GH_SPECIALS = {
+    'event': {'subscription': _gh_event_subscription_ok},
     'repo': {'sync': _gh_repo_sync_ok},
     'run': {'download': _gh_run_download_ok},
 }
 
 
+def gh_clone_as_git(words):
+    """The git call `gh repo clone <repo> [<directory>]` runs, for git's spec to
+    judge, or None when `words` is another call or carries one of gh's own
+    flags. gh reads the word after the repo as the folder, past a `--` too,
+    unless it is a flag, and puts the rest ahead of the repo."""
+    group_idx, group = _gh_find_group(words)
+    args = words[group_idx + 2:]
+    split = args.index('--') if '--' in args else len(args)
+    args, after = args[:split], args[split + 1:]
+    if (group != 'repo' or words[group_idx + 1:group_idx + 2] != ['clone']
+            or not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args)):
+        return None
+    repo, *rest = args + after
+    directory = [rest.pop(0)] if rest and not rest[0].startswith('-') else []
+    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo) and not _sets_api_host('gh'):
+        repo = f'https://github.com/{repo}'
+    return ['git', 'clone', *rest, repo, *directory]
+
+
 def _gh_repo_clone_ok(seg):
-    """`gh repo clone <repo> [<directory>]` runs git clone, so it is judged as
-    that git call, by git's spec. Any flag other than a bare help flag prompts,
-    since this check parses neither gh's flags nor the ones gh passes to git
-    after `--`; use `git clone` for flags. The answer is final, so the AI judge
-    can't approve what the spec refuses."""
+    """`gh repo clone` is judged as the git call it runs (gh_clone_as_git), and
+    one that reads as None prompts, apart from a bare help flag. The answer is
+    final, so the AI judge can't approve what the spec refuses."""
     from .engine import judge, segment_words  # engine imports this module
     words = segment_words(seg)
-    if not words or 'clone' not in words:
+    if not words:
         return False
-    args = words[words.index('clone') + 1:]
-    if args in (['-h'], ['--help']):
+    if words[-2:] in (['clone', '-h'], ['clone', '--help']):
         return True
-    if not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args):
-        return False
-    repo, *directory = args
-    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
-        repo = f'https://github.com/{repo}'
-    return judge(['git', 'clone', repo, *directory]).decision == 'allow'
+    call = gh_clone_as_git(words)
+    return bool(call) and judge(call).decision == 'allow'
 
 
 # gh global flags that consume the next token as their argument
@@ -1341,7 +1371,7 @@ HEADLESS_BROWSER_FLAGS = {
     '--no-first-run', '--no-default-browser-check',
 }
 HEADLESS_OUTPUT_FLAGS = {'--screenshot', '--print-to-pdf'}
-_LOCAL_URL = re.compile(r'^https?://(localhost|127\.0\.0\.1)(:\d+)?(/|$)', re.IGNORECASE)
+_LOCAL_URL = re.compile(rf'^https?://({"|".join(map(re.escape, LOOPBACK_HOSTS))})(:\d+)?(/|$)', re.IGNORECASE)
 
 
 def _file_url_to_path(url):
@@ -1626,6 +1656,8 @@ CWD_FILE_COMMAND_CONFIG = {
     'chmod': {'--reference'},
 }
 _HAS_SOURCES = ('cp', 'mv', 'ln', 'link')
+# The cp options that still leave one plain copy at the destination.
+_PLAIN_CP_OPTIONS = {'-f', '-n', '-p', '-v'}
 # The long options _linked_paths reads for each command that can link.
 _LINK_SWITCHES = {'cp': {'--link', '--symbolic-link'}, 'ln': {'--symbolic', '--relative'}, 'link': set()}
 # A dash word holding one of these is a chmod mode (`-w`, `-Rx`), not a switch.
@@ -1709,6 +1741,15 @@ def _dest_allowed(path):
     return is_null_device(path.strip().strip('"\'')) or _written_or_replaced(path, _place_allowed)
 
 
+def _named_dest_allowed(path, keep_last=False):
+    """Where cp, mv, ln, link, mkdir and curl may write a file. That is where _dest_allowed lets any command
+    write, and the trusted destination dirs
+    (paths.is_path_within_trusted_destination). `cp` may also write the hook's
+    own config (check_cwd_file_command)."""
+    return (is_null_device(path) or _place_allowed(path, keep_last)
+            or is_path_within_trusted_destination(path, keep_last))
+
+
 def _source_allowed(path):
     if overlaps_sensitive_read_path(path):
         return False
@@ -1716,8 +1757,9 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/link/chmod/mkdir only when every path it writes passes
-    _dest_allowed; cp/mv/ln/link/mkdir may also write to a trusted destination dir.
+    """Approve cp/mv/touch/ln/link/chmod/mkdir when every path it writes passes
+    _dest_allowed, or _named_dest_allowed for cp/mv/ln/link/mkdir, with one
+    exception for the hook's own config, below.
     cp writes through a link that already has a source's name in the destination
     folder, so that name is judged too. mv removes its sources, each judged as
     the link itself when it is one, and a later write through a link changes the
@@ -1726,6 +1768,13 @@ def check_cwd_file_command(seg, command):
     folder catches a whole allowed folder that sits in a read-only place. Every
     source must also come from a place it may be read (_source_allowed). A
     source that mv removes needs only to be outside the credential stores.
+
+    One write outside those places passes: a `cp` of one file onto the hook's
+    own config (paths.is_own_config), named as the file or as the folder that
+    takes it under the source's name, as Write and Edit may replace it. Only
+    the options in _PLAIN_CP_OPTIONS pass there, so the result is a file of its
+    own with no backup beside it: -s and -l would leave the config a link to a
+    file anyone may edit.
 
     The paths judged are the ones bash hands the program (bash_words), so `$HOME`
     is read as the folder it names, and a word bash can't be read ahead of time
@@ -1760,12 +1809,17 @@ def check_cwd_file_command(seg, command):
     if None in into:
         return False
     options = {name for name, _ in split_options(args, CWD_FILE_COMMAND_CONFIG[command])[0]}
+    if command == 'cp' and options <= _PLAIN_CP_OPTIONS and len(sources) == 1:
+        written = f'{dests[0]}/{os.path.basename(sources[0])}' if is_folder(dests[0]) else dests[0]
+        if is_own_config(written):
+            return _source_allowed(sources[0])
     replaced = dests if _replaces_link(command, options, dests, sources) else []
     followed = [link for links in into for link in links] + changed + folders + ([] if replaced else dests)
 
     def allowed(path, keep_last=False):
-        return (is_null_device(path) or _place_allowed(path, keep_last)
-                or (copies or command == 'mkdir') and is_path_within_trusted_destination(path, keep_last))
+        if copies or command == 'mkdir':
+            return _named_dest_allowed(path, keep_last)
+        return is_null_device(path) or _place_allowed(path, keep_last)
 
     if not (all(allowed(path, keep_last=True) for path in removed + replaced)
             and all(_written_or_replaced(path, allowed) for path in followed)):

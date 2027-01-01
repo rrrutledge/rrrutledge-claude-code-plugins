@@ -34,7 +34,7 @@ A script that drives a live site gets run against that site, read-only runs incl
 The rules on irreversible actions, gates only Russell can clear, and standing bans apply to the trial: take it as far as they allow, and say what is left untried.
 
 ## Everything in the diff is reviewed before the PR opens
-A code change's design takes the `design-review` skill when its branch is cut, before the first line of code.
+A code change's design takes the `design-review` skill when its branch is cut, before the first line of code; a branch that reaches code review without one takes it there, per `pr-code-review`'s step 1.
 A PR exists for Russell to read as a human, so every review runs on the branch's committed work before `gh pr create`.
 Shipped prose takes `writing-flow`'s Review step, a cold `writing-review` pass; code takes the `pr-code-review` skill.
 `gh pr create` is the gate for both; `writing-review`'s **The stage gate** covers how it works.
@@ -139,7 +139,8 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
   So enable it by hand once - Settings → Pages → Source: GitHub Actions, via browser-chauffeur on the repo's settings page - then a committed Pages workflow (`actions/configure-pages` + `actions/upload-pages-artifact` + `actions/deploy-pages`) redeploys on every push to `main`.
   Watch the deploy with `gh run watch`.
 - **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, do it in a session rooted in that repo's checkout under `~/Dev/`, per "Before opening a PR" above.
-  Use the existing checkout when there is one; otherwise clone the repo to `~/Dev/<owner>/<repo>` before launching that session.
+  Use the existing checkout when there is one; otherwise clone the upstream repo to `~/Dev/<owner>/<repo>` before launching that session.
+  Where you lack push access, fork the repo on GitHub, add your fork to that checkout as a second remote, and push your branch to it.
   In that session, branch per "Always branch new work from main" above, then make changes with normal file tools, commit, and push.
 - **PR links point to the Files Changed tab**: When sharing a PR URL, always append `/changes` (e.g., `https://github.com/owner/repo/pull/123/changes`).
 - **PR links use the PR's own owner/repo.**

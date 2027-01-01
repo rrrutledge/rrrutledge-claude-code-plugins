@@ -5,7 +5,7 @@ fan-out. The OAuth token cache and REST plumbing live in the shared `zoom_client
 adapter and any machine-local Zoom-based adapter that wants to share a login). Nothing about any
 particular user or project: credentials come from config + environment variables, exactly like the
 gmail / slack / trello adapters. Anyone who has a Zoom account with AI Companion summaries can enable
-this source by filling in `providers.zoom` in their `.claude/drainer.local.md` and setting the Zoom
+this source by filling in `providers.zoom` in their `drainer-local/config.md` and setting the Zoom
 OAuth secret in the environment.
 
 **Fan-out without a ProviderBase change.** A Zoom meeting summary is naturally *1 meeting → N action items
@@ -15,7 +15,7 @@ context) plus one recap candidate for the meeting. Same shape as the trello adap
 many card-items - `capture()` still writes exactly one `<iid>.json`, so no ProviderBase extension is needed.
 
 Auth (a Zoom OAuth app, refresh-token grant), via `zoom_client.ZoomClient`:
-- `providers.zoom.client_id` in drainer.local.md (the OAuth app's Client ID - not a secret).
+- `providers.zoom.client_id` in drainer-local/config.md (the OAuth app's Client ID - not a secret).
 - `ZOOM_CLIENT_SECRET` in the environment (the secret).
 - A refresh token: bootstrapped from `ZOOM_REFRESH_TOKEN` on first run, then cached (and rotated) in the
   token-cache file (`providers.zoom.token_cache`, default `<runtime_dir>/zoom-tokens.json`). The access
@@ -212,7 +212,7 @@ class Provider(ProviderBase):
     # summary keyed by occurrence uuid - the drainer's own "already processed this meeting" record, the
     # counterpart to the teams provider's per-conversation message horizons. Candidates are still rebuilt
     # from the cached summary every cycle, so the poller's seen-state stays the single authority on what
-    # gets dispatched (an item held at the concurrency cap still resurfaces) - the cache only skips the
+    # gets dispatched (an item held for lack of room still resurfaces) - the cache only skips the
     # network fetch, never the dedup. Each entry also keeps the meeting's instance (topic, ids, start), so a
     # meeting that has aged out of the lookback window can still offer its unrecorded items (see enumerate).
     def _summary_cache_path(self):
@@ -318,7 +318,7 @@ class Provider(ProviderBase):
         # The lookback window bounds only the discovery of new meetings. A cached meeting that has aged out
         # of it keeps offering every item of its own the poller has not yet recorded (dispatched, or queued
         # for the digest), however old; it leaves the cache
-        # once all of its items are recorded. Without this, an item still waiting for a worker slot when its
+        # once all of its items are recorded. Without this, an item still waiting for a worker when its
         # meeting aged out would stop being offered, and the poller would prune it from the pending list.
         seen = load_seen(self.runtime_dir, self.name) if self.runtime_dir else {}
         kept = {}

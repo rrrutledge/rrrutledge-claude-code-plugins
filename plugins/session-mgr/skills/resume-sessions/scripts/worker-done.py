@@ -10,7 +10,7 @@ A worker runs this as its final action, once its result file is written:
    so the record survives even if `.tmp/` is cleaned. A Trello failure is reported, never fatal.
 3. When every registered worker has a result and the coordinator has sealed the job, takes the
    exclusive resume lock and runs job.json's `resume_command`, so two workers finishing together
-   resume the coordinator once.
+   resume the coordinator once, and ends its recorded waits on the job's workers.
 4. Closes this worker with end-session.py (`claude rm`, falling back to stop with the reason).
 
 The coordinator runs it once, after launching every worker and before pausing itself:
@@ -19,7 +19,7 @@ The coordinator runs it once, after launching every worker and before pausing it
 
 Sealing marks the job fully launched (until then no worker resumes the coordinator, since workers
 still being spawned would look like "everyone is done") and prints whether every worker has already
-reported, in which case the coordinator carries on instead of pausing.
+reported, in which case the coordinator carries on instead of pausing and its recorded waits on them end.
 
 Exit codes: 0 done, 1 result file missing or malformed, 2 job folder unreadable.
 """
@@ -31,6 +31,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import worker_job  # noqa: E402
+from bg_session import end_waits_on  # noqa: E402
 
 END_SESSION = os.path.join(HERE, "end-session.py")
 
@@ -67,14 +68,21 @@ def comment_on_card(card_id, text):
     return None
 
 
+def end_waits(job):
+    """End the coordinator's recorded waits on the job's workers, which have all reported."""
+    if job.get("coordinator"):
+        end_waits_on(job["coordinator"], {w.get("short_id") for w in job.get("workers", [])})
+
+
 def seal(folder):
-    worker_job.update_job(folder, lambda job: job.__setitem__("sealed", True))
+    worker_job.update_job(folder, lambda job: job.update(sealed=True, coordinator=os.environ.get("CLAUDE_CODE_SESSION_ID")))
     job = worker_job.read_job(folder)
     missing = worker_job.missing_results(job)
     if missing:
         print(f"worker-done: job sealed; waiting on {len(missing)} worker(s): {', '.join(missing)}. "
               "Pause now; the last worker to finish resumes you.")
     else:
+        end_waits(job)
         print("worker-done: job sealed and every worker has already reported - do not pause; "
               "read the results and carry on.")
     return 0
@@ -91,7 +99,8 @@ def resume_coordinator(folder, job):
         print("worker-done: another worker already resumed the coordinator.")
         return
     print("worker-done: every worker has reported - resuming the coordinator.")
-    subprocess.run(job["resume_command"], shell=True, check=False)
+    if subprocess.run(job["resume_command"], shell=True, check=False).returncode == 0:
+        end_waits(job)
 
 
 def main(argv=None):

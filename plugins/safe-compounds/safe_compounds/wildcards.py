@@ -151,7 +151,11 @@ def quote_negated_class_words(segment):
 def write_out_wildcards(segment):
     """`segment` with each unquoted wildcard word whose matches are all in
     trusted locations (trusted_matches) replaced by those names. Every other
-    word stays as written."""
+    word stays as written, and so does every word beside `--basetemp`: pytest
+    deletes the folder in that place, and bash can sort the matches in another
+    order than the one written here."""
+    if any(segment[start:end].startswith('--basetemp') for start, end in raw_words(segment)):
+        return segment
     # `rm` anywhere in the segment, so a wrapper (`timeout 5 rm`) counts too.
     # Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
     deletes = any(word.rsplit('/', 1)[-1].lower() in ('rm', 'rm.exe')

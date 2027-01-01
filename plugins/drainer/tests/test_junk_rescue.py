@@ -25,7 +25,9 @@ def _load(name, path):
     return mod
 
 
-poller = _load("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import judging  # noqa: E402
 junk = _load("outlook_graph_junk_adapter", os.path.join(PROVIDERS, "outlook-graph-junk-adapter.py"))
 
 failures = []
@@ -56,7 +58,7 @@ items = [
     {"_id": "i-need", "_source": "outlook-graph", "_bucket": "needs-you"},
     {"_id": "t-card", "_source": "trello", "_bucket": "needs-you"},
 ]
-stay, rescue, rest = poller.split_junk_items(items)
+stay, rescue, rest = judging.split_junk_items(items)
 check("genuine junk and the screen-flagged one stay in Junk", [i["_id"] for i in stay], ["j-junk", "j-flag"])
 check("non-junk, unflagged items are rescued", [i["_id"] for i in rescue], ["j-need", "j-fyi", "j-auto"])
 check("other providers' items pass through untouched", [i["_id"] for i in rest], ["i-need", "t-card"])

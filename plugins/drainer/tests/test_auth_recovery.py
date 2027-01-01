@@ -1,6 +1,6 @@
 """Tests for the Slack provider's auth self-heal signal, and the poller's escalation on it.
 
-The actual self-heal (retrying once on invalid_auth by re-deriving fresh creds from the persistent
+The actual self-heal (retrying on an auth error with fresh creds from the persistent
 browser session) lives in the `slack` skill's slack.js, not in Python - there's nothing here to unit-test
 for that half. What IS testable on the Python side: slack-adapter.py's enumerate() must tell "slack.js's
 own internal self-heal already tried and failed" (kind="auth-unrecoverable") apart from an ordinary auth
@@ -22,13 +22,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 PROVIDERS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller / provider_base / the adapter import their siblings by bare name
 import provider_base  # noqa: E402
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 
 def _load(name, path):
@@ -91,24 +89,24 @@ slack.run_node = lambda args, **kw: _Res(0, stdout="[]")
 check("a clean rc 0 enumerate returns normally", sl.enumerate(50), [])
 
 
-# --- _auth_alert_due: same cooldown shape as _config_alert_due, on its own health key ----------------
-print("\n_auth_alert_due cooldown")
+# --- auth_alert_due: same cooldown shape as config_alert_due, on its own health key ----------------
+print("\nauth_alert_due cooldown")
 
 now = datetime.now(timezone.utc)
 recent = (now - timedelta(minutes=5)).isoformat()
-stale = (now - timedelta(seconds=poller.AUTH_FAILURE_ALERT_COOLDOWN_SECONDS + 60)).isoformat()
+stale = (now - timedelta(seconds=poller.provider_health.AUTH_FAILURE_ALERT_COOLDOWN_SECONDS + 60)).isoformat()
 
-check("no health entry at all -> due", poller._auth_alert_due({}, "slack"), True)
+check("no health entry at all -> due", poller.provider_health.auth_alert_due({}, "slack"), True)
 check("provider present but never alerted -> due",
-      poller._auth_alert_due({"slack": {"consecutive_failures": 3}}, "slack"), True)
+      poller.provider_health.auth_alert_due({"slack": {"consecutive_failures": 3}}, "slack"), True)
 check("alerted 5 min ago -> NOT due (still in cooldown)",
-      poller._auth_alert_due({"slack": {"last_auth_alert_ts": recent}}, "slack"), False)
+      poller.provider_health.auth_alert_due({"slack": {"last_auth_alert_ts": recent}}, "slack"), False)
 check("alerted past the cooldown -> due again",
-      poller._auth_alert_due({"slack": {"last_auth_alert_ts": stale}}, "slack"), True)
+      poller.provider_health.auth_alert_due({"slack": {"last_auth_alert_ts": stale}}, "slack"), True)
 check("cooldown is keyed per provider (gmail's recent alert doesn't mute slack)",
-      poller._auth_alert_due({"gmail": {"last_auth_alert_ts": recent}}, "slack"), True)
+      poller.provider_health.auth_alert_due({"gmail": {"last_auth_alert_ts": recent}}, "slack"), True)
 check("the config-alert and auth-alert cooldowns are independent keys on the same provider entry",
-      poller._auth_alert_due({"slack": {"last_config_alert_ts": recent}}, "slack"), True)
+      poller.provider_health.auth_alert_due({"slack": {"last_config_alert_ts": recent}}, "slack"), True)
 
 
 # --- the escalation gate the enumerate loop applies -----------------------------------------------
@@ -121,8 +119,8 @@ print("\nauth-unrecoverable escalation gate")
 
 def should_escalate_auth(kind, consecutive, health, name="slack", dry_run=False):
     return bool(kind == "auth-unrecoverable" and not dry_run
-                and consecutive >= poller.AUTH_FAILURE_ALERT_THRESHOLD
-                and poller._auth_alert_due(health, name))
+                and consecutive >= poller.provider_health.AUTH_FAILURE_ALERT_THRESHOLD
+                and poller.provider_health.auth_alert_due(health, name))
 
 
 check("a plain auth failure NEVER escalates via this path, however many times it repeats",
@@ -130,7 +128,7 @@ check("a plain auth failure NEVER escalates via this path, however many times it
 check("an unrecoverable failure below threshold does NOT escalate yet",
       should_escalate_auth("auth-unrecoverable", 1, {}), False)
 check("an unrecoverable failure at the threshold escalates",
-      should_escalate_auth("auth-unrecoverable", poller.AUTH_FAILURE_ALERT_THRESHOLD, {}), True)
+      should_escalate_auth("auth-unrecoverable", poller.provider_health.AUTH_FAILURE_ALERT_THRESHOLD, {}), True)
 check("a config-kind failure never takes this path",
       should_escalate_auth("config", 999, {}), False)
 check("still in cooldown does NOT re-escalate",

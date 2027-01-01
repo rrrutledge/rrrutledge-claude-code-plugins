@@ -23,7 +23,7 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
-    A verdict that settles a choice Russell made also logs how he took the
+    A verdict in CHOICE_VERDICTS also logs how Russell took the
     recommendation (document-authoring's rule_choice.py), which the PR's score
     reads when it opens.
 
@@ -79,9 +79,9 @@ HISTORY_LINES = 15
 LESSON_PREFIX = 'safe-compounds-lesson/'
 # `transcript-rule`: the shape joins transcript_approvable.json, approved when Russell asks for the call.
 RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
-# `covered`: main or a waiting branch already handles the call.
+# `covered`: main, a waiting branch, or an entry in this computer's config handles the call.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
-# The verdicts that record a choice Russell made; the others settle without one.
+# The verdicts logged as a choice Russell made, for a PR's score; a config entry he approved opens no PR.
 CHOICE_VERDICTS = RULE_VERDICTS + ('stays-prompt',)
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
@@ -380,49 +380,12 @@ HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of th
                  'says under "A call handed to you".')
 
 
-class Handed(str):
-    """spawn's result when session-mgr handed the brief to a live session
-    already on the same work instead of starting one: that session's id."""
-
-
 def spawn(repo, shape, brief):
-    """Start a Sonnet session in `repo` on the brief; return its full session id
-    (empty when it can't be read), or None when the launch failed. The launch
-    names the shape as its work, so session-mgr hands a note pointing at the
-    brief to a running session already on that work instead
-    (ensure-session.py --work); then this returns that session's id as Handed."""
-    title = f'safe-compounds: why `{shape}` prompted'[:80]
-    script = session_mgr.script_path('ensure-session.py')
-    if script is None:
-        log_debug(f'explain: session-mgr is missing, so no session started for {title}')
-        return None
-    args = [sys.executable, script, '--title', title,
-            '--cwd', repo, '--prompt-file', brief, '--model', 'sonnet', '--keep-open']
-    with open(f'{brief}.note', 'w', encoding='utf-8') as f:
-        # Forward slashes, so the relay that sends the note has no backslash to mangle.
-        f.write(HANDOVER_NOTE.format(shape=shape, brief=brief.replace(os.sep, '/')))
-    args += ['--work', f'safe-compounds:{shape}', '--note', f'{brief}.note']
-    # Without the prompting session's id, ensure-session's duplicate check lists that session as a live
-    # peer rather than as the parent that handed the work over.
-    env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
-    try:
-        result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=300)
-        if result.returncode == 2:
-            # An installed session-mgr older than --work rejects the flag, so the call gets a session of its own.
-            result = subprocess.run(args[:args.index('--work')], env=env, capture_output=True, text=True,
-                                    timeout=300)
-    finally:
-        if os.path.exists(f'{brief}.note'):
-            os.remove(f'{brief}.note')
-    if result.returncode not in (0, 3):
-        log_debug(f'explain: launch failed for {title}: {(result.stderr or result.stdout)[-300:]}')
-        return None
-    try:
-        with open(f'{brief}.session', encoding='utf-8') as f:
-            session = f.read().strip()
-    except OSError:
-        session = ''
-    return Handed(session) if result.returncode == 3 else session
+    """Start a Sonnet session in `repo` on the brief, or hand the brief to the running session already on
+    the shape (session_mgr.start_session says what comes back)."""
+    note = HANDOVER_NOTE.format(shape=shape, brief=brief)
+    return session_mgr.start_session(f'safe-compounds: why `{shape}` prompted', repo, brief,
+                                     work=f'safe-compounds:{shape}', note=note)
 
 
 def launch_shape(repo, shape, call, history):
@@ -433,7 +396,7 @@ def launch_shape(repo, shape, call, history):
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
         session = None
-    if isinstance(session, Handed):
+    if isinstance(session, session_mgr.Handed):
         append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': HANDED_OVER,
                                'session_id': str(session), 'brief': brief})
         return
@@ -496,8 +459,7 @@ def launch(call_file):
     of a launch. That includes an investigation that already recorded its
     verdict but is still open, which folds the call into what it has. When none is running, or the note
     can't be delivered, a new session starts on the brief as usual. A repeat
-    that arrives within session-mgr's WORK_STARTING of the first launch, before
-    that session can take a note, starts a session of its own, and
+    that arrives before the first launch can be reached starts a session of its own, and
     session-mgr's duplicate check in its brief settles the pair. Also removes
     call files an earlier launcher left behind when it was killed, and pending
     files of deferred calls that never prompted (prompts.py)."""
@@ -510,7 +472,7 @@ def launch(call_file):
         except OSError:
             pass
     try:
-        repo = config.get_config().get('auto_explain_repo')
+        repo = config.checkout()
         entry = read_lines(call_file)[0]
         if not repo:
             return
@@ -525,7 +487,7 @@ def launch(call_file):
         history = [e for e in ledger
                    if e.get('shape') == shape
                    and e.get('status') not in ('launch-failed', HANDED_OVER, SETTLED_REPEAT)]
-        launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry, history)
+        launch_shape(repo, shape, entry, history)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
     finally:

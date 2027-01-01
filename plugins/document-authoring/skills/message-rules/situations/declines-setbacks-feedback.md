@@ -16,7 +16,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   Give the timeframe as a plain span in everyday words, not a formal date, and state the barrier firmly.
   The wish and the reopening carry the warmth.
   A decline that leaves the idea open follows the group-channel decline bullet in `groups-and-org.md` instead.
-- **Give only the reason they lack:** when the no rests on a mismatch between what was offered and Russell's situation, and the reader already knows his side, state the fact about the offer alone, which serves as the plain statement of the constraint in the bullet above.
+- **Give only the reason they lack:** when the no rests on a mismatch between what was offered and Russell's situation, and the reader already knows his side, state the fact about the offer alone, which serves as the plain statement of the constraint in the bullet above (**Give the reader only the information they lack** in `authoring-rules`).
 - **When Russell declines a request someone made of him, or grants it only in part, open by saying you're glad of their interest.**
   State the limit plainly, say what they can still have, then close with the no-pressure release from **Core voice** and stop.
   Stopping there keeps the decline free of a new ask: a paid or formal alternative they didn't raise is an offer that hangs on their answer.
@@ -24,6 +24,8 @@ Each heading names the core section its rules extend, and a pointer to a section
   The sentence saying when he'll tell them is the whole warm close.
 - **When the ask rested on your own mistake, own it plainly, release the other person, and don't pivot to a replacement ask.**
   Say you got mixed up, tell them not to bother, and stop.
+- **When a step they asked for is so late they may no longer need it, ask whether you should still take it,** so the question rests on your action.
+  This holds over the plain "I'll" under **When Russell owns the next step** in the core and over **Deferring work you had said you'd do**.
 - **Confirming a root cause or closing out an inquiry with an outside party, on any topic: don't assert the specific finding until it's verified on Russell's own side.**
   This holds even when the other party's own account or theory already points to one clean answer.
   Acknowledge what they found and, when the check can't be finished before you reply, say it'll be looked into.

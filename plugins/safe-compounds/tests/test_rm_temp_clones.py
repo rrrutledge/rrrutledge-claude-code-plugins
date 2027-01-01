@@ -5,6 +5,7 @@ import pytest
 
 from safe_compounds import checks
 from safe_compounds.program_forms import is_program_form_safe, note_lead_segment
+from safe_compounds.scripts import _is_pytest_basetemp
 from _runner import make_folder_link
 from test_units import set_config
 
@@ -44,6 +45,25 @@ def _approved(folder, before=(), after=()):
 
 def test_pushed_clone_may_go(clone):
     assert _approved(clone) is True
+
+
+def test_pushed_clone_may_go_under_timeout(clone):
+    command = f'rm -rf "{clone.parent.as_posix()}"'
+    note_lead_segment([f'timeout 60 {command}'])
+    assert is_program_form_safe('rm', command) is True
+
+
+@pytest.mark.parametrize('before, after, approved', [
+    ([], [], True),
+    ([], ['tail -5'], True),
+    (['test -d .'], [], True),
+    (['mkdir made'], [], False),
+    ([], ['pytest --basetemp=again'], False),
+])
+def test_pytest_basetemp_takes_a_pushed_clone_as_rm_does(clone, before, after, approved):
+    folder = clone.parent.as_posix()
+    note_lead_segment([*before, f'pytest --basetemp={folder}', *after])
+    assert _is_pytest_basetemp(folder, None) is approved
 
 
 @pytest.mark.parametrize('change', [

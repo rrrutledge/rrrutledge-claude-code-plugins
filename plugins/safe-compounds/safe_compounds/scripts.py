@@ -1,4 +1,4 @@
-"""Safety analysis for node/python/batch file scripts, and for Workflow tool scripts.
+"""Safety analysis for node/python/perl/batch file scripts, and for Workflow tool scripts.
 
 Deny-by-default: a script is auto-approved only when it lives in a trusted
 directory (its safety is implied by where it is) or when the AI fallback
@@ -6,15 +6,15 @@ affirmatively judges it safe. A script we cannot affirmatively clear falls
 through to a prompt - we do not approve arbitrary code just because it lacks
 known-bad tokens.
 
-A python or node call is approved only when the hook has checked the code it
+A python, node or perl call is approved only when the hook has checked the code it
 runs, or the call runs none (see classify_interpreter_call's 'no-code'). Code it can't read
 prompts, except where a rule BLOCKs the call and asks for a form it can check.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
 "Three decisions" says which findings block instead.
 
-(Enforcement blocks some inline forms and code read from stdin, and asks for a
-.tmp/ file instead, which can be read and checked;
-`enforce.detect_inline_script` says which inline forms. The rest are judged.)
+(Enforcement blocks code given on the command line or read from stdin, and asks
+for a .tmp/ file instead, which can be read and checked;
+each language record's `inline_flag` says how inline code is found.)
 
 `ask_ai_about_workflow_script` is the odd one out: it judges a Workflow tool's
 inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
@@ -33,10 +33,12 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
+    ALT_CONFIG_DIR_PREFIX, assigned_vars, convert_msys_path_to_windows, from_folder, is_in_trusted_location, is_full_local_path, is_in_trusted_script_dir, is_null_device, is_on_inherited_path,
+    is_per_user_python_folder, is_per_user_python_install,
     is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, on_another_computer, overlaps_sensitive_read_path,
-    read_script_file, stray_root_entry,
+    read_script_file, stray_root_entry, MODULE_PATH_VARIABLES, is_module_folder,
 )
+from .paths import final_places
 from .shell import (
     ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, brace_words, raw_words, exports_are_harmless, has_unquoted_windows_drive_path,
     split_options, unmark_wildcards, variables_may_change,
@@ -71,12 +73,11 @@ def get_unsafe_reason():
     return _last_unsafe_reason
 
 
-def _record_unsafe(filename, language, reason):
+def _record_unsafe(filename, reason):
     global _last_unsafe_reason
-    where = f'Script "{filename}"' if filename else f'This inline {language} script'
     detail = f': {reason}' if reason else ''
     _last_unsafe_reason = (
-        f'safe-compounds: {where} was judged unsafe to auto-run{detail}, so the normal '
+        f'safe-compounds: Script "{filename}" was judged unsafe to auto-run{detail}, so the normal '
         'permission flow decides it. If the user declines it, rewrite it so it only reads '
         'files, writes within the project directory or .tmp/, and shells out only to trusted '
         'commands.'
@@ -160,8 +161,44 @@ def _preload_path(option, value):
     return None if path is not None and os.path.isdir(path) else value
 
 
-_INTERPRETER_OPTIONS = {
+# perl's switches that load no code and write no file: they set warnings, taint and
+# encoding, or wrap the script in a read loop. -0, -l and -C take a value attached,
+# and perl lets them all share one word (`-lane`).
+_PERL_SWITCHES = r'(?:[wWXtTfcnpag]|[0l][0-7]*|C(?:[0-9]+(?![0-9])|[IOEioAaSDL]*(?![IOEioAaSDL])))'
+_PERL_FLAGS = re.compile(f'-{_PERL_SWITCHES}+')
+_PERL_INLINE = re.compile(f'-{_PERL_SWITCHES}*([eE])(.*)', re.DOTALL)
+_PERL_INCLUDE = re.compile(f'-{_PERL_SWITCHES}*I(.*)', re.DOTALL)
+_PERL_VALUE_NEXT = re.compile(f'-{_PERL_SWITCHES}*[IMmeE]')
+# Pragmas that come with perl and only change how the script is read.
+_PERL_PRAGMAS = {'-Mstrict', '-Mwarnings', '-Mutf8'}
+_PERL_NO_CODE = {'-v', '--version', '-h', '--help'}
+
+# One record for each language the hook reads scripts of. Lists of interpreter names and script
+# suffixes elsewhere in the hook come from here:
+#   commands         the names that run it.
+#   judge            what the script judge and messages call it.
+#   temp_suffix      the suffix a rewrite message asks for.
+#   direct_suffixes  a script run as the program itself, judged by its contents.
+#   other_suffixes   more suffixes that mark a word after the interpreter as a script.
+#   syntax_only      options that check the script's syntax and run nothing in it.
+#   skips_script     options and option prefixes that leave xargs or find no script to pick.
+#   pipes_over_ssh   `cat <file> | ssh <host> "<name> -"` is judged as running the file.
+#   runs_in_tab      a Windows Terminal tab may run its script.
+#   inline_flag      from the words after the name, the option handing it code on the command line.
+#   rewrite          what the block on that option says to do instead.
+_LANGUAGE_RECORDS = {
     'python': {
+        'commands': ('python', 'python3', 'py'),
+        'judge': 'python',
+        'temp_suffix': 'py',
+        'direct_suffixes': ('.py',),
+        'other_suffixes': (),
+        'syntax_only': set(),
+        'skips_script': ({'--version', '--help', '-V', '-h', '--check'}, ('-m', '-c')),
+        'pipes_over_ssh': True,
+        'runs_in_tab': True,
+        'inline_flag': lambda args: python_inline_flag(args),
+        'rewrite': 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py',
         'no_code': {'--version', '-V', '-VV', '--help', '-h', '--help-all'},
         'inline': {'-c'},
         'module': {'-m'},
@@ -173,8 +210,21 @@ _INTERPRETER_OPTIONS = {
         },
     },
     'node': {
+        'commands': ('node',),
+        'judge': 'javascript',
+        'temp_suffix': 'js',
+        'direct_suffixes': ('.js', '.mjs', '.ts'),
+        'other_suffixes': ('.cjs',),
+        'syntax_only': {'--check', '-c'},
+        'skips_script': ({'--version', '--help', '-V', '-h', '--check', '-v'}, ('-m', '-c')),
+        'pipes_over_ssh': False,
+        'runs_in_tab': False,
+        'inline_flag': lambda args: node_inline_flag(args),
+        'rewrite': ('Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js '
+                    '(print a result with console.log; a relative require path starts from the '
+                    "script's folder)"),
         'no_code': {'--version', '-v', '--help', '-h', '--v8-options'},
-        'inline': {'-e', '--eval', '-p', '--print'},
+        'inline': {'-e', '--eval', '-p', '--print', '-pe'},
         'module': set(),
         'flag': {
             '--check', '-c', '--test', '--watch', '--no-warnings', '--no-deprecation',
@@ -217,17 +267,72 @@ _INTERPRETER_OPTIONS = {
             '--test-reporter': lambda v: v in _NODE_BUILTIN_REPORTERS,
         },
     },
+    # perl's command line is read by _classify_perl_call, from the patterns above.
+    'perl': {
+        'commands': ('perl',),
+        'judge': 'perl',
+        'temp_suffix': 'pl',
+        'direct_suffixes': ('.pl',),
+        'other_suffixes': ('.t',),
+        'skips_script': (_PERL_NO_CODE | {'-V'}, ()),
+        'pipes_over_ssh': True,
+        'runs_in_tab': True,
+        'inline_flag': lambda args: perl_inline_flag(args),
+        'rewrite': ('Write a .tmp/script.pl using the Write tool, then run: perl .tmp/script.pl. Switches '
+                    'such as -n and -p stay ahead of the script (perl -p .tmp/script.pl <file>); to '
+                    'change a file, use the Edit tool or have the script write it'),
+    },
+}
+
+
+def _names(records):
+    return tuple(name for record in records for name in record['commands'])
+
+
+# {interpreter name: its language's key in _LANGUAGE_RECORDS}
+LANGUAGES = {name: language for language, record in _LANGUAGE_RECORDS.items() for name in record['commands']}
+INTERPRETERS = tuple(LANGUAGES)
+PYTHONS = _LANGUAGE_RECORDS['python']['commands']
+SSH_PIPE_INTERPRETERS = _names(r for r in _LANGUAGE_RECORDS.values() if r['pipes_over_ssh'])
+TAB_INTERPRETERS = _names(r for r in _LANGUAGE_RECORDS.values() if r['runs_in_tab'])
+# {suffix of a script run as the program itself: what the judge calls its language}
+SUFFIX_LANGUAGES = {suffix: r['judge'] for r in _LANGUAGE_RECORDS.values() for suffix in r['direct_suffixes']}
+# Script suffixes whose own checkers read the file's contents, so where the
+# file sits doesn't decide whether it's safe. Matched case-sensitively.
+CONTENT_CHECKED_SUFFIXES = tuple(SUFFIX_LANGUAGES)
+# Suffixes that mark the word after an interpreter as a script file.
+SCRIPT_FILE_SUFFIXES = CONTENT_CHECKED_SUFFIXES + tuple(
+    suffix for r in _LANGUAGE_RECORDS.values() for suffix in r['other_suffixes'])
+
+
+def language_of(command):
+    return _LANGUAGE_RECORDS[LANGUAGES[command]]
+
+
+def direct_script_language(word):
+    """What the judge calls the language of `word`, a script run as the program itself, else None."""
+    return next((judge for suffix, judge in SUFFIX_LANGUAGES.items() if word.endswith(suffix)), None)
+
+
+# Node options left out of the tables above that read the next word as a value.
+# They only move where node's own options end, and approve nothing.
+_NODE_UNLISTED_VALUED = {
+    '--env-file', '--env-file-if-exists', '--loader', '--experimental-loader', '--conditions', '-C',
+    '--unhandled-rejections', '--inspect-port', '--openssl-config', '--report-dir',
 }
 
 
 def takes_next_word(word, language):
     """True when the interpreter option `word` reads the word after it as its
-    value: a 'valued' option, a node preload, python's
-    `--check-hash-based-pycs`, or a python bundle ending in `-W` or `-X`
-    (`-uX utf8`)."""
+    value: a 'valued' option, a node preload or _NODE_UNLISTED_VALUED option,
+    python's `--check-hash-based-pycs`, or a python bundle ending in `-W` or
+    `-X` (`-uX utf8`)."""
+    if language == 'perl':
+        return bool(_PERL_VALUE_NEXT.fullmatch(word))
     if language == 'python' and (word == '--check-hash-based-pycs' or re.fullmatch(r'-[^-WX]*[WX]', word)):
         return True
-    return word in _INTERPRETER_OPTIONS[language]['valued'] or (language == 'node' and word in _NODE_PRELOADS)
+    return word in _LANGUAGE_RECORDS[language]['valued'] or (
+        language == 'node' and word in _NODE_PRELOADS | _NODE_UNLISTED_VALUED)
 
 
 def first_operand_index(args, language):
@@ -237,13 +342,135 @@ def first_operand_index(args, language):
                  if not a.startswith('-') and not (i and takes_next_word(args[i - 1], language))), len(args))
 
 
+def node_inline_flag(args):
+    """The option that hands node code on the command line in `args`, the words
+    after `node`, else None. Only node's own options count: what follows the
+    script belongs to the script."""
+    own = args[:first_operand_index(args, 'node')]
+    names = (word.partition('=')[0] for word in own)
+    return next((name for name in names if name in _LANGUAGE_RECORDS['node']['inline']), None)
+
+
+def python_inline_flag(args):
+    """`-c` when python's own options in `args`, the words after the interpreter,
+    reach it before `-m`, else None. It may stand alone or in a cluster, with
+    the code attached or in the next word (`-c CODE`, `-cCODE`, `-IcCODE`). A
+    `-c` after the script, or after `-m <module>` (pytest's config file),
+    belongs to that script or module. `-` and `--` end the options."""
+    for word in args[:first_operand_index(args, 'python')]:
+        if word in ('-', '--'):
+            break
+        # -W and -X take the rest of their cluster as a value, as does the
+        # py launcher's -V:.
+        switch = re.match(r'-[^-WXVcm]*([cm])', word)
+        if switch:
+            return '-c' if switch[1] == 'c' else None
+    return None
+
+
+def perl_inline_flag(args):
+    """`-e` or `-E` when perl's own switches in `args`, the words after `perl`,
+    hand it code on the command line, alone or sharing a word (`-pe`, `-lane`), else None."""
+    for word in args[:first_operand_index(args, 'perl')]:
+        if word in ('-', '--'):
+            return None
+        found = _PERL_INLINE.fullmatch(word)
+        if found:
+            return f'-{found[1]}'
+    return None
+
+
+def _classify_perl_call(args):
+    """classify_interpreter_call for `args`, the words after `perl`.
+
+    A -I folder adds a place perl looks for modules, so it passes when its
+    scripts run unread (paths.is_module_folder). `-c` is a switch like any other,
+    since perl runs a script's BEGIN blocks and `use` lines to check it. Every
+    switch not named here leaves the call unknown, among them -M and -m beyond
+    _PERL_PRAGMAS (they load code), -i (rewrites files), -S and -x (another file
+    is the script), and -d and -D (the debugger)."""
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if word in _PERL_NO_CODE:
+            return 'no-code', None
+        if word == '--':
+            i += 1
+            break
+        if word == '-' or not word.startswith('-'):
+            break
+        inline = _PERL_INLINE.fullmatch(word)
+        if inline:
+            code = inline[2] or (args[i + 1] if i + 1 < len(args) else None)
+            return ('unknown', None) if code is None else ('inline', code)
+        include = _PERL_INCLUDE.fullmatch(word)
+        if include:
+            folder = include[1] or (args[i + 1] if i + 1 < len(args) else '')
+            if not folder or not is_module_folder(folder):
+                return 'unknown', None
+            i += 1 if include[1] else 2
+            continue
+        if not (_PERL_FLAGS.fullmatch(word) or word in _PERL_PRAGMAS):
+            return 'unknown', None
+        i += 1
+    positional = args[i:]
+    if not positional or positional[0] == '-':
+        return 'stdin', None
+    return 'file', positional[0]
+
+
+# prove's options that pick, order, and report tests. Left out, so they prompt,
+# among others: -e/--exec, -M, -P, --harness, --formatter and --source (each runs
+# what it names), and --state, -a/--archive and --rc (they write or read other files).
+_PROVE_FLAGS = {
+    '--lib', '--blib', '--recurse', '--verbose', '--quiet', '--QUIET', '--failures', '--comments', '--shuffle',
+    '--reverse', '--merge', '--timer', '--color', '--nocolor', '--parse', '--directives', '--normalize', '--trap',
+    '--dry', '--help', '--version',
+}
+_PROVE_SHORT_FLAGS = re.compile(r'-[lbrvqQwWtTfocspmhHV]+')
+
+
+def check_prove_segment(seg):
+    """Approve a `prove` call in the form _prove_stays_in_repo allows."""
+    words = command_words(seg)
+    return bool(words) and words[0] == 'prove' and _prove_stays_in_repo(words[1:])
+
+
+def _prove_stays_in_repo(args, folder=None):
+    """True when `prove args`, run in `folder` (the working directory when
+    None), is as safe as an approved `pytest` call: the options above, -j,
+    and -I with a folder that runs unread, on test paths and a run folder
+    whose code runs without a read of its contents. Words after `::` go to the
+    tests as their arguments."""
+    if not (_runs_unread(folder) if folder else _cwd_runs_unread()):
+        return False
+    i = 0
+    while i < len(args):
+        word = args[i]
+        i += 1
+        if word == '::':
+            return True
+        if not word.startswith('-'):
+            if not _runs_unread(_from_folder(word, folder)):
+                return False
+        elif word not in _PROVE_FLAGS and not _PROVE_SHORT_FLAGS.fullmatch(word):
+            valued = re.fullmatch(r'(-I|-j|--jobs=|--jobs)(.*)', word)
+            if not valued:
+                return False
+            value = valued[2]
+            if not value:
+                value, i = (args[i] if i < len(args) else ''), i + 1
+            if not (value and is_module_folder(_from_folder(value, folder)) if valued[1] == '-I' else _is_whole_number(value)):
+                return False
+    return True
+
+
 # pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1),
 # and pytest-select's, judged from its plugin.py.
 # These pick, order, or set up tests, stop early, shape output, list what
 # exists, run local worker processes, or clear pytest's own cache. An option in
-# none of the tables below, an attached `-r<chars>` or `-n<count>` word aside,
-# prompts:
-#   --basetemp deletes the folder it names.
+# none of the tables below, `--basetemp` (_is_pytest_basetemp) and an attached
+# `-r<chars>` or `-n<count>` word aside, prompts:
 #   --pastebin uploads the results.
 #   --tx, --px, --rsyncdir, and --rsyncignore send code elsewhere.
 #   --noconftest drops the fixtures a suite uses to keep its tests isolated.
@@ -349,12 +576,12 @@ _PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
 def command_words(segment):
     """bash_words for a command, or None when unsure, when it starts with a
     `NAME=value` word, or when another segment can set variables: either can
-    change the code an interpreter loads. For python and node, another segment
+    change the code an interpreter loads. For python, node and perl, another segment
     that only exports names that load no code (approve.only_harmless_exports)
     doesn't count."""
     words = bash_words(segment)
     changed = variables_may_change() and not (
-        exports_are_harmless() and words and _program(words[0]) in ('python', 'python3', 'py', 'node'))
+        exports_are_harmless() and words and _program(words[0]) in INTERPRETERS)
     if changed or (words and re.match(r'[A-Za-z_]\w*=', words[0])):
         return None
     return words
@@ -438,6 +665,35 @@ def _is_pytest_test_path(word, folder):
     return _is_pytest_code_path(word.split('::', 1)[0], folder)
 
 
+def _pytest_written_path(value, folder):
+    """The path a run in `folder` writes for option value `value`, or None when
+    that can't be told: an empty value, one holding `$` or `%` or starting with
+    `~`, or a path local_script_path can't map. pytest expands `$`, `%` and `~`
+    in a --junitxml path, so such a name is not the file it writes. Every write
+    option gets this same test."""
+    if not value or re.search(r'[$%]|^~', value):
+        return None
+    path = _from_folder(value, folder)
+    return path if local_script_path(path) is not None else None
+
+
+def _is_pytest_basetemp(value, folder):
+    """True when `rm -r` may delete the folder `--basetemp=value` names
+    (program_forms._rm_ok), which pytest deletes and recreates. The folder is
+    read as pytest reads it, with each `..` dropped from the text along with the
+    name before it. On Windows pytest follows a link there and deletes what it
+    points at, so where the folder lands must pass too. A value holding a
+    wildcard or `{}` doesn't pass: bash, find, or xargs puts other text there."""
+    from . import program_forms
+    path = _pytest_written_path(value, folder)
+    if path is None or re.search(r'[*?\[{}]', value):
+        return False
+    named = os.path.normpath(local_script_path(path)).replace(os.sep, '/')
+    lands = final_places(named)
+    return bool(lands) and program_forms._rm_ok(
+        ['-r', '--', named, *(place.replace(os.sep, '/') for place in lands)], leads=program_forms.basetemp_delete_leads())
+
+
 def _pytest_value_passes(name, value, folder):
     """True when pytest option `name` is safe with `value`, in a run in `folder`."""
     if name in _PYTEST_SELECT_FILES and is_null_device(value):
@@ -448,15 +704,13 @@ def _pytest_value_passes(name, value, folder):
         return bool(value) and _is_pytest_code_path(value, folder)
     if name in _PYTEST_WRITE_PATHS:
         from . import commands
-        # pytest expands `$`, `%` and `~` in a --junitxml path, so such a name is not
-        # the file it writes. Every write option gets the same test.
         # Git Bash's /dev/null names no folder on Windows, so it is matched as written.
         if is_null_device(value):
             return True
-        if not value or re.search(r'[$%]|^~', value):
-            return False
-        path = _from_folder(value, folder)
-        return local_script_path(path) is not None and commands._dest_allowed(path)
+        path = _pytest_written_path(value, folder)
+        return path is not None and commands._dest_allowed(path)
+    if name == '--basetemp':
+        return _is_pytest_basetemp(value, folder)
     if name not in _PYTEST_VALUED:
         return False
     check = _PYTEST_VALUED[name]
@@ -471,18 +725,44 @@ def _runs_unread(target):
     return not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target)
 
 
+def is_unread_named_script(script, suffixes):
+    """True when `script`, named to an interpreter that takes `suffixes`, is a
+    full path to a file that runs unread."""
+    return is_full_local_path(script) and script.endswith(suffixes) and _runs_unread(script)
+
+
+def is_unread_python_run(program, script):
+    """True when Windows running `program` on `script`, with no shell between,
+    runs a python script the hook runs unread.
+
+    `program` is a python, `pythonw` included: a bare name, or a full path in a
+    folder PATH names, in the per-user Python folder, or in one of the Python
+    installs beside that folder, which a task names outright. `script`, and
+    `program` when it is a path, start at a drive, since Windows and Git Bash
+    read a leading `/` differently."""
+    folder, name = os.path.split(program)
+    if folder and not (re.match(r'[A-Za-z]:', program) and is_full_local_path(program)
+                       and (is_on_inherited_path(folder) or is_per_user_python_folder(folder)
+                            or is_per_user_python_install(folder))):
+        return False
+    return (name.lower().removesuffix('.exe') in (*PYTHONS, 'pythonw') and re.match(r'[A-Za-z]:', script) is not None
+            and is_unread_named_script(script, _LANGUAGE_RECORDS['python']['direct_suffixes']))
+
+
 def is_env_chdir_safe(seg):
     """True for `env -C DIR` (or `--chdir`) running one of two commands:
 
-    - `<python or node> script args`, when the script, looked up from DIR
+    - `<interpreter> script args`, when the script, looked up from DIR
       (env_chdir_script), sits in a trusted script folder. Such a script runs
       without a read of its contents from any folder, so DIR only decides which
       file runs. A `..` in the script doesn't pass, and neither does a command
-      that assigns NODE_PATH, since node reads a relative one from DIR, or one
-      with a node preload option before the script, for the same reason.
-    - `pytest args` or `python -m pytest args`, when DIR is a trusted location
-      and the args pass the pytest check with relative paths read from DIR
-      (_pytest_stays_in_repo). A `..` in an arg doesn't pass.
+      that assigns a MODULE_PATH_VARIABLES name, since the interpreter reads a relative one from DIR, or one
+      with a node preload option or a perl `-I` before the script, for the
+      same reason.
+    - `pytest args`, `python -m pytest args` or `prove args`, when DIR is a
+      trusted location and the args pass that runner's check with relative
+      paths read from DIR (_pytest_stays_in_repo, _prove_stays_in_repo). A
+      `..` in an arg doesn't pass.
 
     Any other command under `env -C` doesn't pass, since its check would read
     relative paths from the working directory. A second env option doesn't pass
@@ -490,18 +770,23 @@ def is_env_chdir_safe(seg):
     elsewhere than the text says."""
     found = env_chdir_script(seg)
     if found:
-        return 'NODE_PATH' not in assigned_vars() and _runs_unread(found[1])
-    return _is_env_chdir_pytest_safe(seg)
+        return not set(MODULE_PATH_VARIABLES) & set(assigned_vars()) and _runs_unread(found[1])
+    return _is_env_chdir_test_safe(seg)
 
 
-def _is_env_chdir_pytest_safe(seg):
+def _is_env_chdir_test_safe(seg):
     found = _env_chdir_run(seg)
     if not found:
         return False
     folder, words = found
+    check = _pytest_stays_in_repo
     if words[0] == 'pytest':
         args = words[1:]
-    elif words[0] in ('python', 'python3', 'py'):
+    elif words[0] == 'prove':
+        if set(MODULE_PATH_VARIABLES) & set(assigned_vars()):
+            return False
+        args, check = words[1:], _prove_stays_in_repo
+    elif words[0] in PYTHONS:
         kind, value = classify_interpreter_call(shlex.join(words), words[0])
         if kind != 'module' or value[0] != 'pytest':
             return False
@@ -511,11 +796,11 @@ def _is_env_chdir_pytest_safe(seg):
     # The args are matched as text for `::` and globs, so a `..`, whose place depends on DIR's links, doesn't pass.
     if any(re.search(r'\.\.([/\\\[]|::|$)', arg) for arg in args):
         return False
-    return is_in_trusted_location(folder) and _pytest_stays_in_repo(args, folder)
+    return is_in_trusted_location(folder) and check(args, folder)
 
 
 def is_unread_script_call(seg):
-    """True for `<python or node> script args` where the script, as bash passes
+    """True for `<interpreter> script args` where the script, as bash passes
     it, sits in a trusted script folder (_runs_unread), so it runs without a
     read of its contents."""
     seg = _without_wildcard_args(seg)
@@ -523,7 +808,7 @@ def is_unread_script_call(seg):
     if not words:
         return False
     command = os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe')
-    if command not in ('node', 'python', 'python3', 'py'):
+    if command not in INTERPRETERS:
         return False
     script = extract_script_filename(seg, command)
     return bool(script) and _runs_unread(script)
@@ -567,7 +852,7 @@ def env_chdir_script(seg):
     """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
     the script form is_env_chdir_safe describes, else None."""
     found = _env_chdir_run(_without_wildcard_args(seg))
-    if not found or found[1][0] not in ('node', 'python', 'python3', 'py'):
+    if not found or found[1][0] not in INTERPRETERS:
         return None
     base, rest = found
     script = extract_script_filename(shlex.join(rest), rest[0])
@@ -576,6 +861,9 @@ def env_chdir_script(seg):
     # Scan to the script's last appearance, since an option's value may repeat it.
     last = max(i for i, word in enumerate(rest) if word == script)
     if rest[0] == 'node' and any(word.partition('=')[0] in _NODE_PRELOADS for word in rest[1:last]):
+        return None
+    # A relative -I folder is read from DIR too.
+    if rest[0] == 'perl' and any(_PERL_INCLUDE.fullmatch(word) for word in rest[1:last]):
         return None
     if os.name == 'nt':
         script = convert_msys_path_to_windows(script)
@@ -797,10 +1085,10 @@ _PY_LIST_OPTIONS = {'-0', '-0p', '--list', '--list-paths'}
 
 
 def classify_interpreter_call(segment, command, preloads=None):
-    """Read a python or node call the way bash and the interpreter do.
+    """Read a python, node or perl call the way bash and the interpreter do.
 
     Returns (kind, value):
-      ('no-code', None)       help, version, a syntax check, or the `py`
+      ('no-code', None)       help, version, a python or node syntax check (perl's `-c` runs code), or the `py`
                               launcher listing Pythons: nothing runs
                               but a syntax check's node preloads.
       ('inline', code)        code given on the command line.
@@ -817,22 +1105,28 @@ def classify_interpreter_call(segment, command, preloads=None):
                               where another segment can set NODE_OPTIONS,
                               PYTHONPATH, or another variable that loads code.
 
+    A leading `-3` of `py` is the launcher's choice of the installed Python 3,
+    so the rest reads as it would without it. Any other version word stays
+    unknown, since the launcher may download a version that isn't installed.
+
     A node preload (_preload_path) that runs unread leaves the returned kind and
     value the same as without it. Any other preload file is added to `preloads`
     for the caller to judge, and makes the call unknown for a caller that passes
     no list.
     """
-    language = 'node' if command == 'node' else 'python'
-    options = _INTERPRETER_OPTIONS[language]
+    language = LANGUAGES[command]
+    options = _LANGUAGE_RECORDS[language]
     words = command_words(segment)
     if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
         return 'unknown', None
+    if language == 'perl':
+        return _classify_perl_call(words[1:])
     syntax_only = False
     test_runner = False
     rest = words[1:]
     if command == 'py' and len(rest) == 1 and rest[0] in _PY_LIST_OPTIONS:
         return 'no-code', None
-    i = 0
+    i = 1 if command == 'py' and rest[:1] == ['-3'] else 0
     while i < len(rest):
         word = rest[i]
         name, has_value, value = word.partition('=')
@@ -851,7 +1145,7 @@ def classify_interpreter_call(segment, command, preloads=None):
                 return 'inline', code
             return 'module', (code, rest[i + 2:] if not has_value else rest[i + 1:])
         if word in options['flag']:
-            syntax_only = syntax_only or word in ('--check', '-c')
+            syntax_only = syntax_only or word in options['syntax_only']
             test_runner = test_runner or word == '--test'
             i += 1
             continue
@@ -892,7 +1186,7 @@ def classify_interpreter_call(segment, command, preloads=None):
 
 
 def extract_script_filename(segment, command):
-    """Return the script file a node/python call runs, as bash passes it, or None."""
+    """Return the script file an interpreter call runs, as bash passes it, or None."""
     kind, value = classify_interpreter_call(segment, command)
     return value if kind == 'file' else None
 
@@ -998,10 +1292,6 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
 # leave that folder.
 _PLUGIN_CACHE_TAIL = (r'(/(?:\.claude|' + re.escape(ALT_CONFIG_DIR_PREFIX) + r'[\w.-]+)'
                       r'/plugins/cache(?:/[\w*-][\w.*-]*)+)')
-# The interpreters a plugin's own script may be run from a cache with.
-PLUGIN_CACHE_INTERPRETERS = ('python', 'python3', 'py', 'node')
-
-
 def _plugin_cache_script_match(seg, home):
     """Match an interpreter followed by a script under a plugin cache
     (_PLUGIN_CACHE_TAIL), written from `~` or from the home folder itself. The path is read as bash reads it
@@ -1011,7 +1301,7 @@ def _plugin_cache_script_match(seg, home):
     Returns (start, tail, end): the text before the path, the path from
     `/.claude` on with its unquoted wildcards, and where the path ends in `seg`.
     None for any other segment."""
-    interpreter = re.match(r'^\s*(?:' + '|'.join(PLUGIN_CACHE_INTERPRETERS) + r')\s+', seg, re.IGNORECASE)
+    interpreter = re.match(r'^\s*(?:' + '|'.join(INTERPRETERS) + r')\s+', seg, re.IGNORECASE)
     if not interpreter:
         return None
     span = next((s for s in raw_words(seg) if s[0] == interpreter.end()), None)
@@ -1089,9 +1379,10 @@ def _negated_class_tests_are_trusted(seg):
 _PRINT_ONLY_MODULES = {'platform', 'site'}
 
 
-def _check_segment(seg, command, language):
-    """Approve a python or node call only when the hook has checked the code it
+def check_interpreter_segment(seg, command):
+    """Approve an interpreter call only when the hook has checked the code it
     runs, or the call runs none."""
+    language = language_of(command)['judge']
     log_debug(f"Checking {language} segment: {seg[:100]}")
     seg = _pin_plugin_cache_glob(seg)
     preloads = []
@@ -1132,11 +1423,6 @@ def _check_segment(seg, command, language):
             # A `$` prompts, as it does for unzip, tar, and zip.
             return '$' not in seg and _runs_installed_module(seg, args) and zipfile_args_ok(args)
         return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
-    if kind == 'inline':
-        verdict, reason = ask_ai_about_script(value, language)
-        if verdict is False:
-            _record_unsafe(None, language, reason)
-        return verdict is True
     if kind == 'file':
         return _check_script_file(value, seg, language)
     if is_unread_script_call(seg):
@@ -1144,14 +1430,6 @@ def _check_segment(seg, command, language):
         return True
     log_debug(f"{language} call runs code the hook can't read")
     return False
-
-
-def check_node_segment(seg):
-    return _check_segment(seg, 'node', 'javascript')
-
-
-def check_python_segment(seg, command):
-    return _check_segment(seg, command, 'python')
 
 
 def check_direct_script_segment(seg, language):
@@ -1212,5 +1490,5 @@ def _check_script_file(filename, seg, language):
         return False
     verdict, reason = ask_ai_about_script(content, language, command_line=seg)
     if verdict is False:
-        _record_unsafe(filename, language, reason)
+        _record_unsafe(filename, reason)
     return verdict is True

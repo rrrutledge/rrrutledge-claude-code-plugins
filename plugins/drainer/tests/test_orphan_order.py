@@ -1,10 +1,9 @@
-"""Test for run-poller's order_needs: recent orphans dispatch ahead of every other source, older
+"""Test for dispatch.py's order_needs: recent orphans dispatch ahead of every other source, older
 orphans wait behind every other needs-you item, and each group runs most recently ended first.
 
 Run directly:
     python plugins/drainer/tests/test_orphan_order.py
 """
-import importlib.util
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -12,9 +11,8 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(os.path.abspath(os.path.join(HERE, "..")), "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 failures = []
 NOW = datetime(2026, 11, 5, 3, 0, tzinfo=timezone.utc)
@@ -47,11 +45,11 @@ items = [orphan("old-orphan", days_ago(20)), mail("mail-older", days_ago(3)),
 
 print("order_needs")
 check("recent orphans, then other sources, then older orphans",
-      [it["_id"] for it in poller.order_needs(items, now=NOW)],
+      [it["_id"] for it in poller.dispatch.order_needs(items, now=NOW)],
       ["newest-orphan", "recent-orphan", "undated-orphan", "mail-newer", "mail-older",
        "older-orphan", "old-orphan"])
 check("with no orphans, other sources keep their own order",
-      [it["_id"] for it in poller.order_needs([mail("a", days_ago(5)), mail("b", days_ago(1))], now=NOW)],
+      [it["_id"] for it in poller.dispatch.order_needs([mail("a", days_ago(5)), mail("b", days_ago(1))], now=NOW)],
       ["b", "a"])
 
 print()

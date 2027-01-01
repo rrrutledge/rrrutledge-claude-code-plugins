@@ -1,12 +1,11 @@
 """The drainer's side of the headless worker path: how it finds session-mgr's bg_session launcher, the
-diagnostic launch, the `claude agents --json` reads (live_session_ids / worker_counts), and the
-dynamic-concurrency dispatch rule (worker_room). The launcher's own command, env, and id parsing are
+diagnostic launch, the `claude agents --json` reads (live_session_ids / waiting_count), and how
+many more may wait for Russell (waiting_room). The launcher's own command, env, and id parsing are
 session-mgr's and tested there.
 
 Run directly:
     python plugins/drainer/tests/test_headless_workers.py
 """
-import importlib.util
 import os
 import sys
 import tempfile
@@ -15,13 +14,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 PLUGINS = os.path.dirname(PLUGIN_ROOT)
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller and provider_base import their siblings by bare name
 import provider_base  # noqa: E402
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import sessions  # noqa: E402
 
 failures = []
 
@@ -42,7 +40,8 @@ check("registered as sys.modules['bg_session']", bg is provider_base.bg_session,
 check("loaded from the session-mgr sibling", os.path.normcase(bg.__file__), os.path.normcase(want_path))
 for name in ("spawn_bg", "ensure_session", "write_receipt", "prompt_seed", "session_name", "claude_agents"):
     check(f"provider_base.{name} is bg_session's", getattr(provider_base, name) is getattr(bg, name), True)
-check("the poller launches through the same ensure_session", poller.ensure_session is bg.ensure_session, True)
+check("no module that launches binds a launcher of its own, so both go through provider_base",
+      [n for m in (poller.launching, poller.provider_health) for n in ("ensure_session", "spawn_bg") if hasattr(m, n)], [])
 check("session_mgr_script finds ensure-session.py",
       os.path.normcase(provider_base.session_mgr_script("ensure-session.py") or ""),
       os.path.normcase(os.path.join(os.path.dirname(want_path), "ensure-session.py")))
@@ -67,12 +66,12 @@ with tempfile.TemporaryDirectory() as tmp:
 print("\n_spawn_diagnostic launches a background session and writes its receipt")
 calls, receipts = [], []
 real_spawn, real_receipt, real_agents = bg.spawn_bg, bg.write_receipt, bg.claude_agents
-bg.spawn_bg = lambda seed, model, cwd, name, resume=None, scratch_only=False: calls.append((seed, model, cwd, name)) or "d1a90000"
+bg.spawn_bg = lambda seed, model, cwd, name, resume=None, scratch_only=False, **_: calls.append((seed, model, cwd, name)) or "d1a90000"
 bg.write_receipt = lambda anchor, sid: receipts.append((anchor, sid)) or sid
 bg.claude_agents = lambda: []
 try:
     with tempfile.TemporaryDirectory() as tmp:
-        poller._spawn_diagnostic("scan-failure-diagnostic", "drainer: scan; failed", "Diagnose: scan failed",
+        poller.provider_health._spawn_diagnostic("scan-failure-diagnostic", "drainer: scan; failed", "Diagnose: scan failed",
                                  "BODY", "C:/repo", tmp, "opus")
         prompt_file = receipts[0][0] if receipts else ""
         body = open(prompt_file, encoding="utf-8").read() if os.path.exists(prompt_file) else None
@@ -91,7 +90,7 @@ check("prompt file holds the body, then the before-you-start section",
       body and body.startswith("BODY\n") and bg.DUPLICATE_CHECK_HEADING in body, True)
 
 
-# --------------------------------------------------------- agents-json reads: live_session_ids, worker_counts
+# --------------------------------------------------------- agents-json reads: live_session_ids, waiting_count
 AGENTS = [
     {"kind": "background", "id": "aaa", "sessionId": "aaa-1111-2222", "pid": 111, "status": "busy",
      "state": "working"},                                                                  # working -> not waiting
@@ -106,30 +105,28 @@ AGENTS = [
 
 print("\nlive_session_ids holds both the short id and the full guid of each live background session")
 check("short ids and guids of aaa/bbb/ccc, not the stopped ddd or the interactive session",
-      poller.live_session_ids(AGENTS), {"aaa", "aaa-1111-2222", "bbb", "bbb-1111-2222", "ccc"})
+      sessions.live_session_ids(AGENTS), {"aaa", "aaa-1111-2222", "bbb", "bbb-1111-2222", "ccc"})
 
 print("\nlive_session_ids fails safe to None when the scan fails")
-check("None when the scan returns None", poller.live_session_ids(None), None)
+check("None when the scan returns None", sessions.live_session_ids(None), None)
 
-print("\nworker_counts: waiting = any LIVE session not busy (bg OR interactive, any account); total = live only")
-check("(waiting=3, total=4) - the pid-less ddd counts toward neither", poller.worker_counts(AGENTS), (3, 4))
+print("\nwaiting_count: any LIVE session not busy (bg OR interactive, any account)")
+check("the pid-less ddd is left out", sessions.waiting_count(AGENTS), 3)
 
-print("\nworker_counts fails safe to None")
-check("None when the scan fails", poller.worker_counts(None), None)
+print("\nwaiting_count fails safe to None")
+check("None when the scan fails", sessions.waiting_count(None), None)
 
 
-# ---------------------------------------------------------------------------- dispatch rule: worker_room
-cfg = {"target_reviewable": 5, "max_concurrent": 18}
+# ---------------------------------------------------------------------------- how many more may wait
+cfg = {"target_reviewable": 5}
 
-print("\nworker_room: what is left of target_reviewable, and of max_concurrent")
-check("nothing open -> all of both", poller.worker_room(0, 0, cfg), (5, 18))
-check("2 waiting of 4 -> 3 more may wait, 14 more fit", poller.worker_room(2, 4, cfg), (3, 14))
-check("at target, with slots free", poller.worker_room(5, 8, cfg), (0, 10))
-check("over target reads below 0", poller.worker_room(7, 9, cfg), (-2, 9))
-check("at the cap, with nothing waiting", poller.worker_room(0, 18, cfg), (5, 0))
-
-print("\nworker_room fails closed on an unreadable count")
-check("None -> no room (fail closed)", poller.worker_room(None, None, cfg), (0, 0))
+print("\nwaiting_room: what is left of target_reviewable")
+check("nothing waiting -> all of it", sessions.waiting_room(0, cfg), 5)
+check("2 waiting -> 3 more", sessions.waiting_room(2, cfg), 3)
+check("over target reads below 0", sessions.waiting_room(7, cfg), -2)
+check("an unreadable count -> none (fail closed)", sessions.waiting_room(None, cfg), 0)
+check("--max-launches takes its place", sessions.waiting_room(7, {**cfg, "max_launches": 1}), 1)
+check("but not that of an unreadable count", sessions.waiting_room(None, {**cfg, "max_launches": 1}), 0)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

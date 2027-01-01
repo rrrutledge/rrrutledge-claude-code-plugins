@@ -54,9 +54,9 @@ existing file), so beyond the built-in default, only paths you list here are
 trusted as destinations.
 
 `recoverable_delete_dirs` names folders where a deleted file can be brought
-back. An `rm` that removes only files is approved there (flags and exceptions:
-`program_forms._rm_ok`). List a folder only when you accept the folder's
-recovery window.
+back. An `rm` of the files and folders inside a listed folder is approved
+(flags and exceptions: `program_forms._rm_ok`). List a folder only when you
+accept the folder's recovery window.
 
 `trusted_marketplaces` names plugin marketplaces whose installs and updates run
 without a prompt (`program_forms.plugin_marketplace_call` gives the forms).
@@ -66,8 +66,10 @@ it lets a plugin depend on, so list one only when you trust everyone who can
 change it or those sources.
 
 `trusted_ssh_hosts` names your own computers, each by the host or `user@host`
-your `ssh` calls use. A command sent to one gets the decision it would get here
-(ssh_hosts.py). List a computer only when its ssh runs commands in bash (Git
+your `ssh` calls use. A command sent to one gets the decision a session there would
+get, under the config here (ssh_hosts.py says how), and `scp` may
+copy files between that computer and this one (program_forms._scp_ok). List a
+computer only when its ssh runs commands in bash (Git
 Bash on Windows, whose own default is cmd), since the hook reads them as bash,
 and when it keeps its repos at the same paths as this one.
 
@@ -124,6 +126,12 @@ def get_config():
             pass
         _CONFIG = data
     return _CONFIG
+
+
+def checkout():
+    """The checkout `auto_explain_repo` names, as a full path, or None with none set."""
+    repo = get_config().get('auto_explain_repo')
+    return os.path.abspath(os.path.expanduser(repo)) if repo else None
 
 
 def reset():

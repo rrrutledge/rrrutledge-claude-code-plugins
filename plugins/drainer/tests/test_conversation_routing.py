@@ -15,7 +15,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 PROVIDERS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)
 import provider_base  # noqa: E402
@@ -30,7 +29,9 @@ def load(path, name):
     return mod
 
 
-poller = load(POLLER, "run_poller")
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import sessions  # noqa: E402
 failures = []
 
 
@@ -101,41 +102,41 @@ print("\nopen_conversations: read from session-mgr's work record, under the drai
 KEY = f"slack|{CH}|{ROOT}"
 bg = provider_base.bg_session
 bg.WORK_STARTING = bg.datetime.timedelta(0)
-bg.record_work(poller.WORK_PREFIX + KEY, "guid-live")
-bg.record_work(poller.WORK_PREFIX + "gmail|t2", "guid-dead")
+bg.record_work(sessions.WORK_PREFIX + KEY, "guid-live")
+bg.record_work(sessions.WORK_PREFIX + "gmail|t2", "guid-dead")
 bg.record_work("safe-compounds:git push", "guid-live")
 live_scan = [{"sessionId": "guid-live", "pid": 1}]
 check("the live holder is found, with the drainer's prefix taken off, and nothing else",
-      poller.open_conversations(HERE, live_scan), {KEY: ("guid-live", "live")})
-check("a failed scan -> nothing held, every item launches", poller.open_conversations(HERE, None), {})
+      sessions.open_conversations(HERE, live_scan), {KEY: ("guid-live", "live")})
+check("a failed scan -> nothing held, every item launches", sessions.open_conversations(HERE, None), {})
 rt = workspace([("w1", "guid-live", {"conversationKey": KEY, "correspondent": "georg"}),
                 ("w3", "guid-live2", {"correspondent": "x@y.z"})])
 check("open_correspondents still reads the workers' items",
-      poller.open_correspondents(rt, {"guid-live", "guid-live2"}), {"georg", "x@y.z"})
+      sessions.open_correspondents(rt, {"guid-live", "guid-live2"}), {"georg", "x@y.z"})
 
 print("\nconversation_route: forward to a live holder, hold behind a new launch or a paused holder")
-check("live holder -> forward", poller.conversation_route(KEY, {KEY: ("g", "live")}, set()), "forward")
-check("paused holder -> held for it", poller.conversation_route(KEY, {KEY: ("g", "paused")}, set()), "paused")
-check("claimed by a launch this pass -> hold", poller.conversation_route(KEY, {}, {KEY}), "hold")
-check("a holder still starting -> hold", poller.conversation_route(KEY, {KEY: ("g", "starting")}, set()), "hold")
-check("unheld conversation -> dispatch", poller.conversation_route(KEY, {}, set()), None)
-check("no key -> dispatch", poller.conversation_route(None, {KEY: ("g", "live")}, {KEY}), None)
+check("live holder -> forward", sessions.conversation_route(KEY, {KEY: ("g", "live")}, set()), "forward")
+check("paused holder -> held for it", sessions.conversation_route(KEY, {KEY: ("g", "paused")}, set()), "paused")
+check("claimed by a launch this pass -> hold", sessions.conversation_route(KEY, {}, {KEY}), "hold")
+check("a holder still starting -> hold", sessions.conversation_route(KEY, {KEY: ("g", "starting")}, set()), "hold")
+check("unheld conversation -> dispatch", sessions.conversation_route(KEY, {}, set()), None)
+check("no key -> dispatch", sessions.conversation_route(None, {KEY: ("g", "live")}, {KEY}), None)
 check("a screen-flagged item gets its own worker",
-      poller.conversation_route(KEY, {KEY: ("g", "live")}, set(), True), None)
+      sessions.conversation_route(KEY, {KEY: ("g", "live")}, set(), True), None)
 check("a screen-flagged item is not held behind a paused holder",
-      poller.conversation_route(KEY, {KEY: ("g", "paused")}, set(), True), None)
+      sessions.conversation_route(KEY, {KEY: ("g", "paused")}, set(), True), None)
 check("a screen-flagged item is not held behind a same-pass launch",
-      poller.conversation_route(KEY, {}, {KEY}, True), None)
+      sessions.conversation_route(KEY, {}, {KEY}, True), None)
 
 print("\nforward_note: built from code values only, with a forward-slashed path")
-note = poller.forward_note("slack-x", "C:\\rt\\items\\slack-x.json", "needs-you")
+note = poller.launching.forward_note("slack-x", "C:\\rt\\items\\slack-x.json", "needs-you")
 check("names the item and its path", ("slack-x" in note, "C:/rt/items/slack-x.json" in note), (True, True))
 check("carries no backslash", "\\" in note, False)
 
 
 print("\nlaunched_peer: a worker launching this pass shows in the shared duplicate check")
 check("listed as launching this pass",
-      "- Slack: x (background, launching this pass, may not have started)" in poller.duplicate_check_section([poller.launched_peer("Slack: x")]),
+      "- Slack: x (background, launching this pass, may not have started)" in poller.provider_base.duplicate_check_section([poller.dispatch.launched_peer(poller.launch_holds.Hold(title="Slack: x"))]),
       True)
 
 launch_calls = []
@@ -143,10 +144,10 @@ launch_calls = []
 
 def seed_for(item, result=("abc12345", "abc12345"), **kw):
     """The seed spawn_worker writes for `item`, with the launch stubbed out to return `result`."""
-    real_spawn, bg = poller.ensure_session, sys.modules["bg_session"]
+    real_spawn, bg = poller.provider_base.ensure_session, sys.modules["bg_session"]
     real_agents = bg.claude_agents
     seed_for.returned = None
-    poller.ensure_session = lambda **k: launch_calls.append(k) or result
+    poller.provider_base.ensure_session = lambda **k: launch_calls.append(k) or result
     bg.claude_agents = lambda: []
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -155,14 +156,14 @@ def seed_for(item, result=("abc12345", "abc12345"), **kw):
                 json.dump({"id": "x1", "source": "slack", "subject": "Thread reply", "triage": "needs-you"}, f)
             local = os.path.join(tmp, "config")
             os.makedirs(local)
-            seed_for.returned = poller.spawn_worker(
+            seed_for.returned = poller.launching.spawn_worker(
                 "item-x1", json_file, tmp, os.path.join(tmp, "rt"), "sonnet", local, tmp,
                 {"_bucket": "needs-you", **item},
                 peers=[{"name": "Newsletter", "pid": 1, "kind": "interactive", "status": "idle"}], **kw)
             with open(os.path.join(tmp, "rt", "seeds", "item-x1.prompt.txt"), encoding="utf-8") as f:
                 return f.read()
     finally:
-        poller.ensure_session, bg.claude_agents = real_spawn, real_agents
+        poller.provider_base.ensure_session, bg.claude_agents = real_spawn, real_agents
 
 
 print("\nspawn_worker seed: the live sessions to compare against, and a conversation holder it couldn't reach")
@@ -181,11 +182,11 @@ launch_calls.clear()
 seed_for({"_source": "slack", "subject": "Thread reply"}, work=KEY, own_only=True)
 check("an unrouted item names its work, with no note",
       (launch_calls[0]["work"], launch_calls[0]["own_only"], launch_calls[0].get("note")),
-      (poller.WORK_PREFIX + KEY, True, None))
+      (sessions.WORK_PREFIX + KEY, True, None))
 launch_calls.clear()
 seed_for({"_source": "slack", "_handTo": "guid-live", "_conversationHolder": "Slack: t"},
          result=(poller.HANDED, "guid-live"), work=KEY)
-check("a routed item names its work", launch_calls[0]["work"], poller.WORK_PREFIX + KEY)
+check("a routed item names its work", launch_calls[0]["work"], sessions.WORK_PREFIX + KEY)
 check("with the forward note, which tells it to clear the source",
       ("item-x1" in launch_calls[0]["note"], "CLEAR" in launch_calls[0]["note"]), (True, True))
 check("a delivered note returns HANDED", seed_for.returned, poller.HANDED)

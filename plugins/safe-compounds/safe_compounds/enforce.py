@@ -16,6 +16,8 @@ enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
 import fnmatch
+import importlib.machinery
+import importlib.metadata
 import importlib.util
 import itertools
 import json
@@ -24,31 +26,35 @@ import pathlib
 import pkgutil
 import re
 import shlex
-import shutil
 import string
 import subprocess
 import tempfile
 
-from .approve import BATCH_SUFFIXES, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths, runs_unvetted_copy
+from .approve import (BATCH_SUFFIXES, PATH_SETTERS, fixed_script_index, per_user_paths,
+                      runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from . import engine, rules, session_mgr, terminal_tab
+from .evaluated import traces_with_ps4
+from . import engine, rules, session_mgr, ssh_hosts, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
                        SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
-                       is_launch_target_safe, sed_has_inplace_flag, start_positionals)
+                       gh_clone_as_git, is_launch_target_safe, sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     _expand_vars,
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
-    is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
-    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, on_another_computer, path_under,
-    read_script_file, resolve_against_cwd, stray_root_entry, stray_root_reason,
+    is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
+    is_within_claude_jobs_dir, local_script_path, mode_switch_block, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
+    read_script_file, record_assigned_vars, reset_allowed_edit_dirs, resolve_against_cwd, stray_root_entry,
+    stray_root_reason,
 )
-from .program_forms import WRITER_SPECS, _npx_ok, plugin_marketplace_call, writer_outputs
+from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
+                            writer_outputs)
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
-from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
+from .scripts import (INTERPRETERS, LANGUAGES, PYTHONS, SCRIPT_FILE_SUFFIXES,
+                      classify_interpreter_call, language_of, env_chdir_script,
                       extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
                       split_chdir_option)
 from .shell import (
@@ -271,35 +277,21 @@ def detect_powershell_cmdlet(command):
     return None, None
 
 
-SHELL_SCRIPT_REMEDY = ('Run the commands directly, each as its own Bash call. For a loop, write the logic in a '
-                       '.tmp/ Python script with the Write tool and run it. For a parallel run, make each job its '
-                       'own Bash call with run_in_background: true. For tests, run: python -m pytest <files or folder>')
-
-
-def _python_runs_inline_code(args):
-    """True when python's own options in `args` reach `-c` before `-m`.
-    `-` and `--` end the options."""
-    for word in args[:first_operand_index(args, 'python')]:
-        if word in ('-', '--'):
-            break
-        # -W and -X take the rest of their cluster as a value, as does the
-        # py launcher's -V:.
-        switch = re.match(r'-[^-WXVcm]*([cm])', word)
-        if switch:
-            return switch[1] == 'c'
-    return False
+# .tmp/ scripts may not use subprocess, so program launches go in Bash calls.
+PROGRAMS_REMEDY = ('Run each program as its own Bash call, with one call for each pass of a loop (on another of '
+                   'your computers: ssh <host> "<command>"), where the hook can judge it. A .tmp/ Python script is '
+                   'for logic that launches no program.')
+SHELL_SCRIPT_REMEDY = (f'{PROGRAMS_REMEDY} For a parallel run, make each job its own Bash call with '
+                       'run_in_background: true. For tests, run: python -m pytest <files or folder>')
 
 
 def detect_inline_script(command):
-    """The inline-code flag a python, node or shell segment uses, with its
+    """The inline-code flag a python, node, perl or shell segment uses, with its
     rewrite. A shell's script string is code the hook doesn't read, and any
     single-dash flag holding a `c` (`-c`, `-lc`) counts, wherever it follows
     the shell.
-    Python's inline code is a `-c` among the interpreter's own options, alone or
-    in a cluster, with the code attached or in the next word (`-c CODE`,
-    `-cCODE`, `-IcCODE`). A `-c` after the script, or after `-m <module>`
-    (pytest's config file), belongs to that script or module.
-    Node's inline code is `-e` or `-pe`.
+    An interpreter's inline code is found by its language record's `inline_flag`
+    (scripts.py).
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
     launches. When unwrap can't read what xargs runs, as with a second wrapper
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
@@ -320,20 +312,18 @@ def detect_inline_script(command):
             if word in SCRIPT_SHELLS:
                 if any(re.match(r'-[^-]*c', w) for w in words[1:]):
                     return f'{word} -c', SHELL_SCRIPT_REMEDY
-            elif word in ('python', 'python3', 'py', 'node'):
+            elif word in INTERPRETERS:
                 start = next((i for i, w in enumerate(words) if _program(w) == word), 0)
                 args = words[start + 1:]
-                if word != 'node':
-                    if _python_runs_inline_code(args):
-                        return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
-                elif '-e' in words or '-pe' in words:
-                    return 'node -e', 'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js'
+                record = language_of(word)
+                if flag := record['inline_flag'](args):
+                    return f"{record['commands'][0]} {flag}", record['rewrite']
     return None, None
 
 
 def detect_wrapper_picks_script(command):
     """True if `xargs` or `find -exec` supplies the script or `-m` module a
-    Python or node interpreter runs: the call names no script
+    python, node or perl interpreter runs: the call names no script
     (`xargs -n1 python`), or names the script or module with the `-I` replace
     string (`{}` for find). The hook never sees those names, while the same
     scripts named on the command line are each judged. A fixed script or module
@@ -342,7 +332,6 @@ def detect_wrapper_picks_script(command):
 
     The interpreter is also found behind a second wrapper under `xargs -I` that
     `unwrap` can't read (`xargs -I{} timeout 100 python {}`)."""
-    interpreters = ('python', 'python3', 'py', 'node')
     for seg in command_segments(command):
         seg = seg.replace('\\\n', '')  # bash drops a line continuation
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
@@ -358,24 +347,23 @@ def detect_wrapper_picks_script(command):
             behind = _words_past_wrappers(words)
             runs = [Run(behind, True, ())] if behind else []
         for run in runs or []:
-            if not run.appended or _program(run.tokens[0]) not in interpreters:
+            if not run.appended or _program(run.tokens[0]) not in INTERPRETERS:
                 continue
             args = run.tokens[1:]
-            language = 'node' if _program(run.tokens[0]) == 'node' else 'python'
+            language = LANGUAGES[_program(run.tokens[0])]
+            skipped, prefixes = language_of(_program(run.tokens[0]))['skips_script']
             at = first_operand_index(args, language)
             script = args[at] if at < len(args) else None
             flags = args[:at]
             module = next((f[2:] or script or '' for f in flags if f.startswith('-m')), '')
             if replace and replace in module:
                 return True
-            node_version = _program(run.tokens[0]) == 'node' and '-v' in flags
-            if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
-                                   for f in flags):
+            if any(f in skipped or f.startswith(prefixes) for f in flags):
                 continue
             # A script the call certainly names is checked with the words ahead of it. A script file
             # right after the interpreter is certainly the script even when its name can't be read (a
             # wildcard). Otherwise the placeholder anywhere in the arguments counts: an option no table lists
-            # (`--env-file x`) or a word with no script suffix (`node inspect`) can hide the script.
+            # (`--cpu-prof-dir x`) or a word with no script suffix (`node inspect`) can hide the script.
             index = fixed_script_index(run.tokens)
             if index is not None:
                 chosen = run.tokens[1:index + 1]
@@ -467,7 +455,7 @@ def detect_stdin_script(command):
     xargs or find -exec adds arguments to isn't one: those can name the script."""
     for run in _program_runs(command):
         program = _program(run.tokens[0])
-        if not run.appended and program in ('python', 'python3', 'py', 'node'):
+        if not run.appended and program in INTERPRETERS:
             if classify_interpreter_call(join(run.tokens), program)[0] == 'stdin':
                 return program
     return None
@@ -485,6 +473,44 @@ def _program_runs(command):
         if runs is None:
             runs = [Run(tokens, False, ())] if tokens else []
         yield from runs or []
+
+
+_LOCAL_STATUS = '__SAFE_COMPOUNDS_LOCAL_STATUS__'
+
+
+def detect_ssh_local_status(command):
+    """True when an `ssh` call to one of your own computers, a wrapper around it
+    included, has a `$?` this shell fills in after an earlier command of the
+    remote command: it reads as that command's status, and the other computer
+    is sent this shell's instead. A `$?` in single quotes or written `\\$?`
+    reaches the other computer as written."""
+    tok = ShellTokenizer(command)
+    marked, copied = [], 0
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_single and command.startswith('$$', tok.pos):  # the shell's PID; a `?` after it is literal
+            tok.advance(2)
+            continue
+        if not tok.in_single and command.startswith('$?', tok.pos):
+            marked += [command[copied:tok.pos], _LOCAL_STATUS]
+            copied = tok.pos + 2
+            tok.advance(2)
+            continue
+        tok.advance()
+    if not marked:
+        return False
+    for words in _runs_of(''.join(marked) + command[copied:], 'ssh'):
+        operands = ssh_hosts.split_ssh_args(words[1:])[1]
+        if len(operands) < 2 or not ssh_hosts.is_own(operands[0]):
+            continue
+        parts = list(ssh_hosts.command_parts(' '.join(operands[1:])))
+        if any(_LOCAL_STATUS in part for part in parts[1:]):
+            return True
+    return False
 
 
 _STDIN_SHELL_PROMPTS = re.compile(r'\b(curl|wget|case)\b')
@@ -878,21 +904,6 @@ def detect_complex_bash(command):
     if re.search(r'\bif\s+(\[|\[\[|test\b)', unquoted):
         return True, "if conditional"
 
-    for segment in split_segments(command):
-        pipes = 0
-        st = ShellTokenizer(segment)
-        while not st.at_end():
-            if st.update_quote_state():
-                st.advance()
-                continue
-            if st.consume_escape():
-                continue
-            if not st.in_quotes() and st.peek() == '|' and st.peek(1) != '|':
-                pipes += 1
-            st.advance()
-        if pipes >= 3:
-            return True, "complex pipeline with 3+ stages"
-
     for seg in split_segments(command):
         stripped = seg.strip()
         if stripped.startswith('{') and len(stripped) > 1 and stripped[1] in (' ', '\t', '"', "'"):
@@ -919,14 +930,13 @@ def _subprocess_in_tmp_python(command):
     """Return the .tmp/ Python script using subprocess that `command` runs,
     however it is launched: by an interpreter or as the program itself,
     directly, through a wrapper, or through `env -C`. Else None."""
-    interpreters = ('python', 'python3', 'py')
     filenames = []
     for run in _program_runs(command):
         words = [_expand_variables(word) for word in run.tokens]
         program = _program(words[0])
         if words[0].lower().endswith('.py'):
             filenames.append(words[0])
-        elif program in interpreters:
+        elif program in PYTHONS:
             filenames.append(_first_prefix(words, lambda text: extract_script_filename(text, program)))
     # unwrap doesn't read `env -C`, so that form is found from its `env` word,
     # first in the segment or behind another wrapper.
@@ -937,7 +947,7 @@ def _subprocess_in_tmp_python(command):
         start = next((i for i, word in enumerate(words) if _program(word) == 'env'), None)
         found = None if start is None else _first_prefix(
             list(map(_expand_variables, words[start:])), env_chdir_script)
-        if found and found[0] in interpreters:
+        if found and found[0] in PYTHONS:
             filenames.append(found[1].replace('\\', '/'))
     for filename in filenames:
         if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
@@ -950,7 +960,7 @@ def _subprocess_in_tmp_python(command):
 def detect_plugin_cache_reference(command):
     """True if a command segment references a path under the installed
     plugin cache (~/.claude/plugins/cache/...) other than running a plugin's
-    own script through its interpreter (PLUGIN_CACHE_INTERPRETERS) -- that's the normal,
+    own script through its interpreter (scripts.INTERPRETERS) -- that's the normal,
     supported way plugins invoke their own tooling and isn't included.
     Everything else (ls, cat, grep, find, cp, mv, ln, touch, chmod, ...)
     against a cache path either hits Claude Code's own "sensitive file"
@@ -961,7 +971,7 @@ def detect_plugin_cache_reference(command):
     installed plugin."""
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word and word not in PLUGIN_CACHE_INTERPRETERS and PLUGIN_CACHE_PATTERN.search(seg):
+        if word and word not in INTERPRETERS and PLUGIN_CACHE_PATTERN.search(seg):
             return True
     return False
 
@@ -1033,6 +1043,20 @@ def detect_claude_jobs_write(command):
                for _, dest, _ in _written_paths(command))
 
 
+def _in_folder(folder, sources):
+    """The path each of `sources` takes when copied, moved or linked into `folder`."""
+    return [os.path.join(folder, os.path.basename(s.rstrip('/\\'))) for s in sources]
+
+
+def detect_mode_switch_write(command):
+    """paths.mode_switch_block's reason for the first session mode switch a segment writes (the paths
+    _written_paths lists, and what each source becomes in a folder destination), or None. A folder at a
+    switch's path turns the mode on too, so mkdir counts; chmod creates nothing."""
+    targets = (target for word, dest, sources in _written_paths(command) if word != 'chmod'
+               for target in [dest, *(_in_folder(dest, sources) if is_folder(dest) else [])])
+    return next(filter(None, map(mode_switch_block, targets)), None)
+
+
 def detect_stray_root_write(command):
     """The first new folder a `mkdir` would put directly in home or a drive
     root (paths.stray_root_entry), or None."""
@@ -1046,7 +1070,10 @@ def detect_loose_project_file_write(command):
     on Write/Edit. A destination that is an existing folder is judged by the
     file each source would become in it. mkdir and copied folders make folders,
     which this leaves alone, and a folder an earlier mkdir in the command makes,
-    its parents included, counts as existing."""
+    its parents included, counts as existing. What exists on another computer
+    can't be seen from here, so its own hook makes this block."""
+    if on_another_computer():
+        return False
     made = set()
     for word, dest, sources in _written_paths(command):
         if word == 'mkdir':
@@ -1061,7 +1088,7 @@ def detect_loose_project_file_write(command):
             continue
         targets = [dest]
         if sources and (dest.rstrip('/\\') in made or is_folder(dest)):
-            targets = [os.path.join(dest, os.path.basename(s.rstrip('/\\'))) for s in files]
+            targets = _in_folder(dest, files)
         if any(is_new_loose_project_file(t) for t in targets):
             return True
     return False
@@ -1251,10 +1278,12 @@ def detect_spec_block(command):
     """The block message the shape engine gives a call to a program with a
     spec (engine.py), or None. Each segment is read as the words bash hands
     over, and a wrapper's command (`timeout 5 git ...`) is read from those
-    same words. A call counts as alone only when it is the whole command,
-    unwrapped. A segment whose words turn on a substitution or variable is
+    same words. A `gh repo clone` is read as the git call it runs
+    (commands.gh_clone_as_git). A call counts as alone only when it is the
+    whole command, unwrapped. A segment whose words turn on a substitution or variable is
     split as written, for engine.spelling_block."""
     segments = command_segments(command)
+    record_assigned_vars(segments)   # gh_clone_as_git asks which server they name
     for seg in segments:
         text = (strip_redirections(split_leading_assignments(seg)[1]) or seg).strip()
         words = engine.segment_words(text)
@@ -1265,8 +1294,10 @@ def detect_spec_block(command):
         if _program(words[0]) in engine.PROGRAMS:
             runs, alone = [words], len(split_segments(command, process_substitution=True)) == 1
         else:
-            runs, alone = [run.tokens for run in unwrap(words) or []], False
+            runs, alone = [run.tokens for run in unwrap(words) or []] or [words], False
         for run in runs:
+            if run and _program(run[0]) == 'gh':
+                run = gh_clone_as_git(run)
             if run and _program(run[0]) in engine.PROGRAMS:
                 message = engine.spelling_block(run, alone, readable)
                 if message:
@@ -1274,22 +1305,14 @@ def detect_spec_block(command):
     return None
 
 
-def _split_env_chdir(tokens):
-    """(DIR, the command's words) for `env -C DIR command` or `env --chdir`,
-    else ('', tokens)."""
-    if len(tokens) > 2 and _program(tokens[0]) == 'env':
-        return split_chdir_option(tokens[1:]) or ('', tokens)
-    return '', tokens
-
-
 def _env_folder_runs(command, read_env_folder=True):
-    """(the folder a leading `env -C` names, or '', the wrappers.Run) for each
+    """(the folder an `env -C` names, or '', the wrappers.Run) for each
     program `command` runs, past assignments, shell keywords and wrappers."""
     for seg in command_segments(command):
         text = split_leading_assignments(seg.strip().lstrip('({'))[1]
         folder, tokens = '', strip_command_prefixes(shell_tokenize(text))
         if read_env_folder:
-            folder, tokens = _split_env_chdir(tokens)
+            tokens, _, folder = _peel_wrappers(tokens)
         for run in unwrap(tokens) or [Run(tokens, False, ())]:
             if run.tokens:
                 yield folder, run
@@ -1376,7 +1399,7 @@ def detect_env_chdir_rewrite(command):
     """Return a block message for the first `env -C DIR` call, behind other
     wrappers too, that does the same job in a form the hook approves, else None:
     a program in `_FOLDER_OPTIONS` takes the folder as its own option, and a
-    `python` or `node` script runs under `env -C` only when neither DIR nor the
+    `python`, `node` or `perl` script runs under `env -C` only when neither DIR nor the
     script path has a `..` (`is_env_chdir_safe` in `scripts.py`). Any other call
     is left to the approval check."""
     for seg in command_segments(command):
@@ -1392,7 +1415,7 @@ def detect_env_chdir_rewrite(command):
                     return (f'BLOCKED: `env -C {folder} {program} ...` runs {program} in another folder, which '
                             f'{program} does itself. Re-send it as `{program} {option} <folder> ...`, with the '
                             'folder quoted as you had it.')
-                if target in ('node', 'python', 'python3', 'py'):
+                if target in INTERPRETERS:
                     script = extract_script_filename(shlex.join(run), target)
                     if script and (has_parent_part(folder) or has_parent_part(script)):
                         return (f'BLOCKED: `env -C {folder} {target} {script}` has `..` in a path, which a '
@@ -1519,7 +1542,7 @@ _GIT_DIR_OF_A_CHECKOUT = re.compile(r'GIT_DIR=(?:.*[/\\])?\.git(?:[/\\]worktrees
 
 
 def detect_git_dir_script(command):
-    """True if a python or node script that runs unread is given `GIT_DIR`
+    """True if a python, node or perl script that runs unread is given `GIT_DIR`
     naming a checkout's git folder (`.git`, or a linked worktree's
     `.git/worktrees/<name>`): through `env` behind any wrappers, as a leading
     assignment, or by an earlier `export`. `env -C <checkout>` points the script
@@ -1550,13 +1573,18 @@ _PROGRAMS_RUN_AS_MODULES = {
 }
 
 
+def _cwd_has_module(name):
+    """True when the working directory holds a module or folder called `name`,
+    which `python -m name` could find."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return (os.path.isdir(os.path.join(cwd, name))
+            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+
+
 def _has_module(name):
     """True when `python -m name` could find code: a module this Python has
-    installed, or a module or folder of that name in the working directory."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    return (importlib.util.find_spec(name) is not None
-            or os.path.isdir(os.path.join(cwd, name))
-            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+    installed, or one _cwd_has_module finds."""
+    return importlib.util.find_spec(name) is not None or _cwd_has_module(name)
 
 
 def _python_module(words, program):
@@ -1573,11 +1601,14 @@ def detect_program_run_as_module(command):
     program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
     (_has_module), else None. The call then fails as written, with any
     arguments, ones xargs adds included. The `py` launcher's version word
-    (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
-    it."""
+    (`py -3`) is dropped first, whichever version it names, since
+    `classify_interpreter_call` reads only `-3`. A command for another computer gives None, since this computer's
+    modules say nothing about what is installed there."""
+    if on_another_computer():
+        return None
     for run in _program_runs(command):
         program, words = _program(run.tokens[0]), list(run.tokens)
-        if program not in ('python', 'python3', 'py'):
+        if program not in PYTHONS:
             continue
         if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
             words = [words[0], *words[2:]]
@@ -1587,19 +1618,66 @@ def detect_program_run_as_module(command):
     return None
 
 
-def detect_missing_flake8(command):
-    """True when `command` runs `python -m flake8`, flake8 isn't there to run
-    (_has_module) and pyflakes, which the hook approves, is. The hook can only
-    speak for the `python` it runs as, so a call that may find flake8 elsewhere
-    is left alone: an interpreter under another name or a path, or a command
-    that activates an environment, sets where Python looks, installs something,
-    or runs a tool that can do either."""
-    if re.search(r'activate|install|PATH=|PYTHONHOME=', command):
-        return False
+def detect_package_run_as_module(command):
+    """Return `(module, distributions)` when `command` runs `python -m <module>`
+    with the hook's own `python` (_hooks_python_modules) on an installed package
+    that has no `__main__`, so the call fails as written, else None.
+
+    Left alone: a dotted name, since finding it would import its parent; a name
+    the working directory holds; a folder no installed distribution claims; and
+    a distribution with a console or GUI
+    entry point, a command that may be what the call was after.
+    packages_distributions needs Python 3.10, and before 3.12 lists only
+    distributions that record their top-level names."""
+    owners = getattr(importlib.metadata, 'packages_distributions', None)
+    for module in _hooks_python_modules(command):
+        if not owners or not module.isidentifier() or module.startswith('__') or _cwd_has_module(module):
+            continue
+        spec = importlib.util.find_spec(module)
+        if spec is None or spec.submodule_search_locations is None:
+            continue
+        if importlib.machinery.PathFinder.find_spec('__main__', list(spec.submodule_search_locations)):
+            continue
+        names = list(dict.fromkeys(filter(None, owners().get(module, ()))))
+        if names and not any(entry.group in ('console_scripts', 'gui_scripts')
+                             for name in names for entry in importlib.metadata.distribution(name).entry_points):
+            return module, names
+    return None
+
+
+def detect_icacls_second_name(command):
+    """True when an `icacls` run is given two file names. It takes one name and
+    then `/` switches, so the call fails as written with `Invalid parameter`.
+    Only a word that starts like a path counts as a name, so a switch, an empty
+    or unreadable variable, a comment or a `&` is left alone."""
+    for words in _runs_of(command, 'icacls'):
+        args = [_expand_variables(word) for word in words[1:3]]
+        if len(args) == 2 and all(re.match(r'[\w.~\\]', word) or is_slash_folder_path(word) for word in args):
+            return True
+    return False
+
+
+def _hooks_python_modules(command):
+    """The modules `command` runs as `python -m <module>` with the `python` the
+    hook itself runs as, so a module that Python can't import is missing for the
+    command too. Empty when the command may find its modules elsewhere: it is for
+    another computer, or it activates an environment, sets where Python looks,
+    installs something, or runs a tool that can do any of these. Modules run by
+    an interpreter under another name or a path are not listed."""
+    if on_another_computer() or re.search(r'activate|install|PATH=|PYTHONHOME=', command):
+        return []
     runs = list(_program_runs(command))
     if any(run.tokens[0] in ('source', '.', 'workon', 'pyenv', 'conda', 'uv', 'poetry') for run in runs):
-        return False
-    return (any(run.tokens[0] == 'python' and _python_module(list(run.tokens), 'python') == 'flake8' for run in runs)
+        return []
+    return list(filter(None, (_python_module(list(run.tokens), 'python')
+                              for run in runs if run.tokens[0] == 'python')))
+
+
+def detect_missing_flake8(command):
+    """True when `command` runs `python -m flake8` with the hook's own `python`
+    (_hooks_python_modules), flake8 isn't there to run (_has_module) and
+    pyflakes, which the hook approves, is."""
+    return ('flake8' in _hooks_python_modules(command)
             and not _has_module('flake8') and _has_module('pyflakes'))
 
 
@@ -1706,16 +1784,17 @@ def detect_full_path_program(command):
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
     (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
-    unjudged where the rules trust the folder; the PER_USER_PROGRAMS files in
-    approve.py are the exception, judged by name. Asking for the name sends the
+    unjudged where the rules trust the folder; the exceptions, judged by name,
+    are the PER_USER_PROGRAMS files and the programs approve._is_path_program
+    names. Asking for the name sends the
     same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
-    as bash does. A command for another computer gives None, since this
-    computer's PATH says nothing about what a name runs there."""
-    if on_another_computer():
+    as bash does. A command that arrives over ssh
+    gives None, since the bare name may not be found there;
+    approve._is_path_program covers it."""
+    if over_ssh():
         return None
-    search = os.environ.get('PATH', '')
     for words in _program_words(command):
         token = words[0]
         if token == ASSIGNMENT_ONLY or not re.search(r'[/\\]', token):
@@ -1727,10 +1806,9 @@ def detect_full_path_program(command):
         local = local_script_path(token)
         if not local or not os.path.isfile(local):
             continue
+        if is_file_name_runs(name, local):
+            return token, name
         try:
-            found = shutil.which(name, path=search)
-            if found and os.path.samefile(found, local):
-                return token, name
             if name in ('python', 'python3') and _keeps_default_python(words, name):
                 default = _default_py()
                 if default and os.path.samefile(default, local):
@@ -1740,10 +1818,31 @@ def detect_full_path_program(command):
     return None
 
 
-# Programs with their own argument rules, which `start` may be handed: script
+# A `PATH` assignment with a drive letter opening one of its folders.
+_DRIVE_LETTER_PATH = re.compile(r'PATH\+?=(.*[;:])?[A-Za-z]:[\\/]', re.DOTALL)
+
+
+def detect_drive_letter_path(command):
+    """True when `command` sets `PATH`, ahead of a command or through one of
+    PATH_SETTERS, to a value holding a drive-letter folder. Git Bash splits `PATH`
+    at every `:`, so `C:\\Windows` arrives as a folder `C`, taken from the working
+    directory, and a folder `\\Windows`. Some such values still find their
+    program, but the `/c/...` form always does and the hook can check it."""
+    # The second walk keeps an `env` whose options the first can't read.
+    for run in (*(run for seg in command_segments(command) for run in _program_runs(seg.strip().lstrip('({ '))),
+                *(run for _, run in _env_folder_runs(command, read_env_folder=False))):
+        given = [*run.env_set, *itertools.takewhile(lambda word: re.match(r'\w+\+?=', word), run.tokens)]
+        if _program(run.tokens[0]) in PATH_SETTERS:
+            given += run.tokens[1:]
+        if any(map(_DRIVE_LETTER_PATH.match, given)):
+            return True
+    return False
+
+
+# Programs with their own argument rules, which `start` or `explorer` may be handed: script
 # interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
-_DIRECT_ONLY_PROGRAMS = ({'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad', 'onedrive'}
+_DIRECT_ONLY_PROGRAMS = ({*INTERPRETERS, 'pythonw', 'pyw', 'notepad', 'onedrive'}
                          | HEADLESS_BROWSER_NAMES)
 
 
@@ -1780,23 +1879,39 @@ def _per_user_path(name):
     return next((path for path in per_user_paths() if _program(path) == name and os.path.isfile(path)), None)
 
 
-def detect_start_direct_only(command):
-    """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
-    hands to `start`, else None: the word as written, and what to run instead.
+def _opened(words):
+    """`(opener, targets)` when `words` run `start` or `explorer`, else
+    `(None, [])`: what it opens, then that target's arguments. `explorer` takes
+    one word, and its `/select,` only shows a file in its folder."""
+    opener = words[0].lower().removesuffix('.exe')
+    if opener == 'start':
+        return opener, _start_targets(words[1:])
+    if opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
+        return opener, words[1:]
+    return None, []
+
+
+def detect_opened_direct_only(command):
+    """`(opener, program, direct, arguments)` for the first of
+    _DIRECT_ONLY_PROGRAMS `command` hands to `start` or `explorer`, else None:
+    the word as written, what to run instead, and what to put after it. With no
+    arguments to carry over, `arguments` names ones the direct call accepts,
+    since a bare OneDrive or Notepad call prompts.
     A browser's folder and OneDrive's are usually off Git Bash's PATH, so for a
     browser or OneDrive named bare, the message names the installed file. It
     replaces a `%VAR%` with its value, since Git Bash leaves it unexpanded.
-    `start` hides the arguments from the checks a direct call gets, and looks
-    in the launch folder for the program before PATH. `&` is the
-    form that stands in for `start`: the process outlives the call, and it is
-    not a background task, which the harness can stop when memory runs low.
+    Either opener hides the program from the checks a direct call gets, and
+    `start` looks in the launch folder for it before PATH. `&` is the form that
+    stands in for them: the process outlives the call, and it is not a
+    background task, which the harness can stop when memory runs low.
     A URL, or a word bash would resolve to a folder, with nothing after it,
-    only opens, so it passes."""
+    only opens, so it passes. So does a word handed to `explorer` that doesn't
+    end in `.exe`, which may name a folder the hook can't see yet."""
     for words in _program_words(command):
-        if words[0].lower() != 'start':
-            continue
-        targets = _start_targets(words[1:])
+        opener, targets = _opened(words)
         if not targets or (len(targets) == 1 and (is_launch_target_safe(targets[0]) or is_folder(_expand_vars(targets[0])))):
+            continue
+        if opener == 'explorer' and not targets[0].lower().endswith('.exe'):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
             written = re.sub(r'%([^%]+)%', lambda m: os.environ.get(m[1], m[0]), targets[0])
@@ -1805,7 +1920,9 @@ def detect_start_direct_only(command):
             if name in HEADLESS_BROWSER_NAMES | {'onedrive'} and '/' not in direct:
                 path = _app_path(name) or _per_user_path(name)
                 direct = path.replace('\\', '/') if path else f'<full path of {name}>'
-            return targets[0], f'"{direct}"' if '/' in direct else direct
+            arguments = '<the same arguments>' if len(targets) > 1 else {
+                'onedrive': '//background', 'notepad': '<a file>'}.get(name, '<the arguments it needs>')
+            return opener, targets[0], f'"{direct}"' if '/' in direct else direct, arguments
     return None
 
 
@@ -1817,28 +1934,22 @@ def detect_start_image(command):
     the file in its folder. The extension is read from the whole word, so
     `shot#1.png` counts."""
     for words in _program_words(command):
-        opener = words[0].lower().removesuffix('.exe')
-        if opener == 'start':
-            targets = _start_targets(words[1:])[:1]
-        elif opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
-            targets = words[1:]
-        else:
-            continue
-        for target in targets:
+        opener, targets = _opened(words)
+        for target in targets[:1]:
             if (not re.match(r'(?i)https?://', target)
                     and os.path.splitext(target)[1].lower() in IMAGE_EXTENSIONS):
                 return opener, target
     return None
 
 
-# This repo's marketplace, whose updates go through ship-plugin's sync.
-_OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
+# Russell's own marketplaces, whose updates go through ship-plugin's sync: the MARKETPLACES in its ship.py.
+_OWN_MARKETPLACES = ('rrrutledge-claude-code-plugins', 'personal-ai-pod')
 
 
 def detect_own_marketplace_update(command):
-    """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
-    it by hand, else None. None too where ship-plugin isn't installed."""
-    updates = (('marketplace update', _OWN_MARKETPLACE), ('update', _OWN_MARKETPLACE))
+    """The path of ship-plugin's ship.py when `command` updates one of Russell's own marketplaces or a plugin
+    from one by hand, else None. None too where ship-plugin isn't installed."""
+    updates = [(call, name) for call in ('marketplace update', 'update') for name in _OWN_MARKETPLACES]
     if not any(_program(words[0]) == 'claude' and plugin_marketplace_call(words[1:]) in updates
                for words in _launched_runs(command)):
         return None
@@ -1870,8 +1981,8 @@ def enforce_bash(command, written=None):
         return ('BLOCKED: Command contains an unquoted Windows drive path (e.g. C:\\Users\\...). The '
                 'shell strips unquoted backslashes, so the program receives "C:Users..." -- a '
                 'drive-relative path that lands files in the wrong directory and prompts on later '
-                'cleanup. Rewrite the path either in double quotes ("C:\\Users\\...") or with forward '
-                'slashes (C:/Users/...), then re-run.')
+                'cleanup. Rewrite the path with forward slashes, in quotes if it holds spaces: C:/Users/..., '
+                'or /c/Users/... for a program that reads `C:` as a host name. Then re-run.')
 
     html_escape = detect_html_escape(command if written is None else written)
     if html_escape:
@@ -1919,19 +2030,23 @@ def enforce_bash(command, written=None):
 
     sync_script = detect_own_marketplace_update(command)
     if sync_script:
-        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run exactly '
-                f'`python "{sync_script}" --sync-only` as its own command: it '
-                'updates every Claude account on this machine and runs each plugin\'s post-update steps.')
+        host, where = ((' --host <host>', 'here, with the host your ssh call names (a key or port it '
+                        'needs goes in `~/.ssh/config`),') if on_another_computer()
+                       else ('', 'exactly'))
+        return (f'BLOCKED: This updates plugins from one of Russell\'s own marketplaces by hand. Run {where} '
+                f'`python "{sync_script}" --sync-only{host}` as its own command: it '
+                'updates every Claude account on the machine and runs each plugin\'s post-update steps.')
 
-    started = detect_start_direct_only(command)
-    if started:
-        written, direct = started
+    opened = detect_opened_direct_only(command)
+    if opened:
+        opener, written, direct, arguments = opened
+        folder = ' (give full paths if `start //d` set the folder)' if opener == 'start' else ''
         page = (' Write a local page as a `file:///` URL.'
                 if _program(written) in HEADLESS_BROWSER_NAMES else '')
-        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check its arguments. Run it directly: '
-                f'`{direct} <the same arguments> &` keeps it running after the call returns (give full '
-                'paths if `start //d` set the folder). To be notified when it '
-                'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
+        return (f'BLOCKED: `{opener}` runs `{written}` where the hook can\'t check it. Run it directly: '
+                f'`{direct} {arguments} &` keeps it running after the call returns{folder}. '
+                'To be notified when it finishes, drop the `&` and set `run_in_background: true`; '
+                'the harness can stop such a task when '
                 f'memory runs low, so use `&` for a server that has to stay up.{page}')
 
     image = detect_start_image(command)
@@ -1948,6 +2063,11 @@ def enforce_bash(command, written=None):
                 if module == 'py_spy' else '')
         return (f'BLOCKED: `python -m {module}` fails: `{program}` is a program and no Python module. '
                 f'Run the program with the same arguments: `{program} <args>`.' + hint)
+
+    if detect_icacls_second_name(command):
+        return ('BLOCKED: `icacls` takes one name per call, so a second name fails with `Invalid parameter`. '
+                'Run one `icacls` call per name, keeping the switches on each: `icacls A; icacls B` to read '
+                'permissions. Send each permission change as its own Bash call.')
 
     if detect_missing_flake8(command):
         return ('BLOCKED: `python -m flake8` fails: flake8 isn\'t installed. Run `python -m pyflakes <files>`, '
@@ -1967,6 +2087,11 @@ def enforce_bash(command, written=None):
     if spec_block:
         return spec_block
 
+    if detect_ssh_local_status(command):
+        return ('BLOCKED: this shell fills in the `$?` in your `ssh` command before sending it, so the other '
+                'computer would print the status of this shell, not of the command ahead of it there. Write it '
+                'as `\\$?`, or single-quote the remote command when it holds no `\'` and no other `$`.')
+
     # Ahead of the full-path block, which would only ask for the bare name `cmd`.
     inner = detect_cmd_c(command)
     if inner is not None:
@@ -1978,6 +2103,12 @@ def enforce_bash(command, written=None):
                 'no cmd wrapper needed.' + hint +
                 ' To see the Windows form of a PATH list, run: cygpath -w -p \'<list>\'.'
                 ' For bash equivalents of Windows commands see the PowerShell cmdlet map in the hook.')
+
+    if detect_drive_letter_path(command):
+        return ('BLOCKED: this `PATH` names a folder by drive letter, and Git Bash splits `PATH` at every `:`, '
+                'the one after a drive letter included. Write each folder the Git Bash way, joined by `:`, and '
+                'give the list through `env`: `env "PATH=/c/Windows/System32:/c/Program Files/Git/cmd" '
+                '<command>`. A Windows program still receives the Windows form.')
 
     full_path = detect_full_path_program(command)
     if full_path:
@@ -2015,6 +2146,10 @@ def enforce_bash(command, written=None):
                 '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
                 'directory (or the session scratchpad dir) instead. The one exception is a background '
                 'job\'s jobs/<id>/tmp under a .claude-* config folder.')
+
+    mode_switch = detect_mode_switch_write(command)
+    if mode_switch:
+        return mode_switch
 
     stray = detect_stray_root_write(command)
     if stray:
@@ -2078,9 +2213,8 @@ def enforce_bash(command, written=None):
 
     filename = _subprocess_in_tmp_python(command)
     if filename:
-        return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
-                'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '
-                'script to make API calls directly with urllib.request or requests, then re-run it.')
+        return (f'BLOCKED: Script "{filename}" uses subprocess, which .tmp/ scripts must not, per CLAUDE.md. '
+                f'{PROGRAMS_REMEDY} For API calls, use a client library (urllib.request, requests, etc.).')
 
     report = detect_node_report_outside(command)
     if report:
@@ -2094,7 +2228,7 @@ def enforce_bash(command, written=None):
     if detect_git_dir_script(command):
         return ('BLOCKED: `GIT_DIR` points this script at another checkout, and the hook approves that as a '
                 'folder, not as a variable. Run the script from that checkout instead, with `env` as the '
-                'first word and no variable set: `env -C <checkout> python <script> ...` (or `node`). Give the '
+                'first word and no variable set: `env -C <checkout> python <script> ...` (or `node` or `perl`). Give the '
                 'checkout, the script and any file argument as full paths with no `..`. <checkout> is the '
                 'folder holding `.git`; for `.git/worktrees/<name>`, the `gitdir` file there names '
                 '`<checkout>/.git`.')
@@ -2105,7 +2239,7 @@ def enforce_bash(command, written=None):
                 f'{inline_alternative}')
 
     if detect_wrapper_picks_script(command):
-        return ('BLOCKED: `xargs` or `find -exec` is choosing which script Python or node runs, and the hook '
+        return ('BLOCKED: `xargs` or `find -exec` is choosing which script Python, node or perl runs, and the hook '
                 'never sees those file names. Name each script as its own command instead, listing the files '
                 'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
@@ -2130,7 +2264,7 @@ def enforce_bash(command, written=None):
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
     if interpreter:
-        suffix = 'js' if interpreter == 'node' else 'py'
+        suffix = language_of(interpreter)['temp_suffix']
         return (f'BLOCKED: "{interpreter}" is reading its code from stdin, which can\'t be safety-checked. '
                 f'Don\'t feed code through stdin: write it to .tmp/<name>.{suffix} with the Write tool and run '
                 f'that file directly: {interpreter} .tmp/<name>.{suffix}. To check the version, run: '
@@ -2144,17 +2278,15 @@ def enforce_bash(command, written=None):
     shell_script = detect_shell_script(command)
     if shell_script:
         return (f'BLOCKED: "{shell_script}" is a shell script, and shell scripts cannot be '
-                'safety-checked (quoting, globbing and eval hide what they run). Rewrite it as a '
-                f'Python script at .tmp/<name>.py (for {shell_script}, port what it does), using '
-                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                f'safety-checked (quoting, globbing and eval hide what they run). {PROGRAMS_REMEDY} '
+                f'If {shell_script} has such logic, port that part to .tmp/<name>.py, without subprocess, and '
                 'run: python .tmp/<name>.py')
 
     batch_file = detect_own_batch_file(command)
     if batch_file:
         return (f'BLOCKED: "{batch_file}" is a batch file in a scratch folder. Write your own scripts '
-                'in Python: rewrite it as a '
-                f'Python script at .tmp/<name>.py (for {batch_file}, port what it does), using '
-                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                f'in Python. {PROGRAMS_REMEDY} '
+                f'If {batch_file} has such logic, port that part to .tmp/<name>.py, without subprocess, and '
                 'run: python .tmp/<name>.py')
 
     if detect_output_redirection(command):
@@ -2186,6 +2318,14 @@ def enforce_bash(command, written=None):
                 '  • For file operations: Use paths relative to the current directory.\n\n'
                 'The Bash tool\'s working directory is already set correctly. Just run commands directly.')
 
+    # This check reads the working directory, so it runs after the `cd` blocks.
+    package = detect_package_run_as_module(command)
+    if package:
+        module, names = package
+        return (f'BLOCKED: `python -m {module}` fails: the package `{module}` has no `__main__`, so Python cannot '
+                f'run it. `python -m pip show {" ".join(names)}` gives the version and summary of each installed '
+                f'distribution that provides `{module}`; add `-f` to list the installed files.')
+
     script_exec = detect_exec_of_script(command)
     if script_exec:
         return script_exec
@@ -2196,6 +2336,12 @@ def enforce_bash(command, written=None):
                 'commands with variable assignments must be written as Python scripts to .tmp/ instead. This '
                 'makes them analyzable by the hook and easier to debug. Write a Python script that sets the '
                 'variable and runs the commands, then run: python .tmp/script_name.py')
+
+    # A variable doesn't carry to the next Bash call, so a PS4 set in one call never reaches tracing in another.
+    if traces_with_ps4(command_segments(command)):
+        return ('BLOCKED: This call sets PS4 and turns tracing on, and bash runs any command written in PS4 as it '
+                'traces. Drop the PS4 setting and run `set -x; <commands>`. If PS4 ran a command, run that command as its own Bash '
+                'call first.')
 
     var_name = detect_simple_expansion(command)
     if var_name:
@@ -2230,39 +2376,74 @@ def detect_wrapped_block(command):
     """The block reason for a command that a wrapper or shell keyword runs
     (`timeout 5 git ...`, `then ...`), else None. A wrapper splits a call the
     way `&&` does, and the blocks, most of which read a segment's first word,
-    apply to what follows it. Each wrapped segment is swapped for what it runs
-    and the whole call is judged again, so the check for a shell reading stdin
-    still sees the `curl` that feeds it: `curl ... | timeout 60 bash` prompts,
-    as `curl ... | bash` does.
+    apply to what follows it. Each wrapped segment is swapped for what it runs and judged again with the
+    text around it, so the check for a shell reading stdin still sees the
+    `curl` that feeds it:
+    `curl ... | timeout 60 bash` prompts, as `curl ... | bash` does.
 
     PowerShell is refused behind any wrapper the hook can read. A segment given
-    a variable or run under `env -C` is otherwise left as written, since the
-    blocks would judge it without the variable or the folder change. `xargs` and
+    a variable is otherwise left as written, since the blocks would judge it
+    without the variable. A pipeline that holds `env -C DIR` is judged on its
+    own, from DIR, so relative paths are read as the command will read them,
+    and the rest of the call is judged from the working directory. `xargs` and
     `find` stay in the segment, for the checks on what they feed."""
+    marks = []
+    split_segments(command, boundaries=marks)
     unwrapped = command
-    for seg, words in zip(split_segments(command), command_segments(command)):
-        words = words.replace('\\\n', '')
-        written = shell_tokenize(words)
-        inner = words.strip().lstrip(' \t\r\n&({')
-        # A `)` with no `(` left to match closes a group around the command.
-        while inner.endswith(')') and inner.count(')') > inner.count('('):
-            inner = inner[:-1].rstrip()
-        rest, plain = _peel_wrappers(shell_tokenize(inner))
-        if not rest:
-            continue
-        if _program(written[0]) not in _POWERSHELL_PROGRAMS and any(
-                _program(run.tokens[0]) in _POWERSHELL_PROGRAMS for run in _program_runs(shlex.join(rest))):
-            return _POWERSHELL_REASON
-        if plain and rest != written:
-            unwrapped = unwrapped.replace(seg.strip(), shlex.join(rest), 1)
+    for start, end in zip([0, *(mark[1] for mark in marks)], [*(mark[0] for mark in marks), len(command)]):
+        pipeline = command[start:end]
+        swapped, folder = pipeline, ''
+        for seg, words in zip(split_segments(pipeline), command_segments(pipeline)):
+            words = words.replace('\\\n', '')
+            written = shell_tokenize(words)
+            inner = words.strip().lstrip(' \t\r\n&({')
+            # A `)` with no `(` left to match closes a group around the command.
+            while inner.endswith(')') and inner.count(')') > inner.count('('):
+                inner = inner[:-1].rstrip()
+            rest, plain, changed_to = _peel_wrappers(shell_tokenize(inner))
+            if not rest:
+                continue
+            if _program(written[0]) not in _POWERSHELL_PROGRAMS and any(
+                    _program(run.tokens[0]) in _POWERSHELL_PROGRAMS for run in _program_runs(shlex.join(rest))):
+                return _POWERSHELL_REASON
+            if plain and rest != written:
+                swapped = swapped.replace(seg.strip(), shlex.join(rest), 1)
+                folder = folder or changed_to
+        if folder:
+            message = _block_from_folder(swapped, folder)
+            if message:
+                return message
+        elif swapped != pipeline:
+            unwrapped = unwrapped.replace(pipeline, swapped, 1)
     return enforce_bash(unwrapped) if unwrapped != command else None
+
+
+def _block_from_folder(command, folder):
+    """enforce_bash's reason for `command` as run in `folder`, else None. A
+    folder that isn't there yet (an earlier command makes it) leaves the
+    command judged from the working directory."""
+    before = os.environ.get('CLAUDE_CWD')
+    target = local_script_path(os.path.expanduser(folder))
+    try:
+        if target and os.path.isdir(target):
+            os.environ['CLAUDE_CWD'] = target
+        message = enforce_bash(command)
+    finally:
+        if before is None:
+            os.environ.pop('CLAUDE_CWD', None)
+        else:
+            os.environ['CLAUDE_CWD'] = before
+        # The allowed edit folders are read once per run from the working folder's settings, so reset them.
+        reset_allowed_edit_dirs()
+    return message and (f'{message}\n(The blocked call runs in `{folder}` through `env -C`, so point what '
+                        'you send instead at that folder.)')
 
 
 def _peel_wrappers(words):
     """(`words` past leading shell keywords, group openers, assignments and
-    wrappers other than `xargs`, False when one of those set a variable or
-    changed folder)."""
-    plain = True
+    wrappers other than `xargs`, False when one of those set a variable, the
+    folder `env -C` changes to or '')."""
+    plain, folder = True, ''
     while words:
         program = _program(words[0])
         if words[0][:1] in ('(', '{'):
@@ -2273,10 +2454,10 @@ def _peel_wrappers(words):
         elif program in WRAPPERS and program != 'xargs':
             options = wrapper_options(program, words)
             if options is None:
-                folder, inner = _split_env_chdir(words)
-                if not folder:
+                found = program == 'env' and _drop_env_chdir(words)
+                if not found:
                     break
-                words, plain = inner, False
+                folder, words = os.path.join(folder, found[0]), found[1]
             else:
                 i, env_set, _ = options
                 words, plain = words[i:], plain and not env_set
@@ -2284,4 +2465,15 @@ def _peel_wrappers(words):
             words = words[1:]
         else:
             break
-    return words, plain
+    return words, plain, folder
+
+
+def _drop_env_chdir(words):
+    """(DIR, `words` without its `-C DIR` or `--chdir`) for an `env` call whose
+    other words before that option are env's own, else None."""
+    for i in range(1, len(words)):
+        found = split_chdir_option(words[i:])
+        if found:
+            options = wrapper_options('env', [*words[:i], 'command'])
+            return (found[0], [*words[:i], *found[1]]) if options and options[0] == i else None
+    return None

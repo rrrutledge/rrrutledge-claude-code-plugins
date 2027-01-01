@@ -23,13 +23,14 @@ Set three environment variables (never in a file):
 
 - **`SLACK_BOT_TOKEN`** — the Slack API token (for a personal user token, the `xoxc-` value).
 - **`SLACK_COOKIE_D`** — the `d` session cookie value (the `xoxd-…` companion to an `xoxc` token).
+  On a device-bound browser session the stored value is `<d>; dbd=<dbd>`, everything that follows `d=` in the Cookie header.
 - **`SLACK_TEAM_ID`** — the workspace's team id.
 
-**Secrets stay machine-local.** The plugin code is shared via the marketplace; the token/cookie are
-per-machine, so the workspace is only reachable where you've set them. For a browser-sniffed user token,
-the token and cookie expire periodically — when `--check` reports `invalid_auth`, re-sniff both from the
-browser (the token from `localStorage.localConfig_v2.teams[<teamId>].token`, the cookie from
-DevTools → Application → Cookies → `d`) and re-set the env vars. There is no refresh-token flow.
+**Secrets stay machine-local.**
+The plugin code is shared via the marketplace; the token/cookie are per-machine, so the workspace is only reachable where you've set them.
+
+For first setup of a browser-issued pair, the token is `localStorage.localConfig_v2.teams[<teamId>].token` and the cookies are under DevTools → Application → Cookies.
+An error containing `auto-refresh did not fix it` names what to do in parentheses.
 
 ## Scripts
 
@@ -184,8 +185,10 @@ Run the check below before authoring the new message.
 
     python ~/.claude/drainer/launch-drainer.py --mode poller --repo <drainer project> --channel=<C> --now --resume-me
 
-`--repo` is the project the scheduled DrainerKeeper task drains (on this machine, `C:/Users/russe/Dev/personal-ai-pod`).
-Act on its `on-demand:` line:
+`--repo` is the project the scheduled DrainerKeeper task drains: the `--repo` value in the output of `schtasks //query //tn DrainerKeeper //xml`.
+On a computer with no such task, it is `C:/Users/russe/Dev/rrrutledge/personal-ai-pod`.
+Run it in the background, since it can wait several minutes for a running dispatch pass to finish.
+When it exits, act on its `on-demand:` line:
 
 - **The drain has nothing for Russell:** the line reads "nothing to drain" or files the item as fyi or junk, so check the history, below.
 - **A worker was launched:** the line reads "launched", and that worker resumes this session once its item is done.

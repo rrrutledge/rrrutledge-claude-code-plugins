@@ -8,7 +8,7 @@ import os
 import re
 import shlex
 
-from .paths import is_null_device
+from .paths import is_null_device, on_another_computer
 
 # Sentinel returned by first_word for a pure variable assignment (no command).
 ASSIGNMENT_ONLY = '__assignment__'
@@ -161,12 +161,14 @@ def split_options(args, valued, switches=frozenset(), keeps_equals=False, option
 _BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
 _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
 # Inside double quotes, a `$` right before one of these starts no expansion, so
-# bash keeps it as written. Backslash is left out: a line continuation after the
-# `$` would join it to the next line's name.
+# bash keeps it as written. It also keeps one before a backslash, quoted or not,
+# unless the backslash ends the line: bash then joins the next line to the `$`,
+# which can spell a variable name.
 _LITERAL_AFTER_DOLLAR = frozenset('"\'/).|,:;^]}=+%&<>~ \t\n')
 # The same outside quotes, where `$'` and `$"` open a quoted string of their own
 # and '' is the end of the segment.
 _LITERAL_AFTER_UNQUOTED_DOLLAR = _LITERAL_AFTER_DOLLAR - set('"\'') | {''}
+_BACKSLASH_WITHIN_LINE = re.compile(r'\\[^\n]')
 # Unquoted, these make bash run something else or expand to other words (globs).
 _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
 # What bash_words(wildcards=True) puts where an unquoted `*` or `?` stood, so a
@@ -182,8 +184,9 @@ EXPANSIONS = {**WILDCARDS, '[': '', '{': '', '}': ''}
 BRACE_LIST = re.compile(r'{o}.*,.*{c}|{o}[^{o}{c}]*\.\.[^{o}{c}]*{c}'.format(o=EXPANSIONS['{'], c=EXPANSIONS['}']), re.DOTALL)
 
 def unmark_wildcards(word):
-    """`word` with each WILDCARDS mark turned back into its `*` or `?`."""
-    for char, mark in WILDCARDS.items():
+    """`word` with each WILDCARDS or EXPANSIONS mark turned back into its
+    character."""
+    for char, mark in EXPANSIONS.items():
         word = word.replace(mark, char)
     return word
 
@@ -195,7 +198,7 @@ CD_WORDS = frozenset({'cd', 'pushd', 'popd'})
 # for the segments after them.
 VARIABLE_SETTERS = frozenset({
     ASSIGNMENT_ONLY, 'export', 'unset', 'read', 'source', '.', 'declare', 'typeset', 'local',
-    'readonly', 'eval', 'mapfile', 'readarray',
+    'readonly', 'eval', 'mapfile', 'readarray', 'for', 'select', 'getopts',
 }) | CD_WORDS
 
 # Shell keywords that introduce a command on the same segment (`then git status`).
@@ -220,16 +223,58 @@ def strip_command_prefixes(words):
     return words
 
 
-def _is_checked_node_path_export(words):
-    """True for `export NODE_PATH=<one folder>`, full or relative to the
-    folder the command runs in, where paths.is_node_path_folder passes it."""
-    if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
+def _is_findable_path_value(value):
+    """True for a PATH value, as written, that adds nowhere new to find a
+    program: each `:` entry is `$PATH` or `${PATH}`, or a folder
+    paths.is_admin_or_inherited_folder passes, written out or starting with
+    `$HOME`. No other variable passes, since its value can hold a `:` (a
+    Windows path's drive colon included) that bash splits into entries nobody
+    checked. `$HOME` also fails when another segment sets any variable or
+    changes folder, since not every way of changing HOME is read. The value may be in
+    one pair of double quotes. Any other quote, a backslash, a backtick or `%`
+    fails, since the text then isn't what bash reads, and so does `;`, which a
+    Windows program reads as one more separator."""
+    from .paths import _expand_vars, is_admin_or_inherited_folder
+    if len(value) > 1 and value[0] == value[-1] == '"':
+        value = value[1:-1]
+    if re.search(r'''["'\\`%;]''', value):
+        return False
+
+    def passes(entry):
+        if entry in ('$PATH', '${PATH}'):
+            return True
+        home = re.match(r'(\$HOME|\$\{HOME\})(?=/|$)', entry)
+        if '$' in entry[home.end() if home else 0:] or (home and variables_may_change()):
+            return False
+        folder = _expand_vars(entry)
+        return '$' not in folder and is_admin_or_inherited_folder(folder)
+
+    return all(map(passes, value.split(':')))
+
+
+def is_checked_export(segment):
+    """True for an `export` of one code-loading variable whose value passes a
+    check:
+
+    - `export <MODULE_PATH_VARIABLES name>=<one folder>`, full or relative to the folder the
+      command runs in, where paths.is_module_folder passes it.
+    - `export PATH=<value>` where _is_findable_path_value passes it, so a name
+      looked up afterwards finds only what could already be found, in an order
+      the command chooses. A trusted-location folder, which `env PATH=` takes
+      for one script that runs unread, fails here, since an export applies to every command
+      name looked up after it."""
+    written = [segment[start:end] for start, end in raw_words(segment)]
+    if len(written) == 2 and written[0] == 'export' and written[1].startswith('PATH='):
+        return _is_findable_path_value(written[1][len('PATH='):])
+    words = strip_command_prefixes(segment.split())
+    from .paths import MODULE_PATH_VARIABLES, is_module_folder
+    if len(words) != 2 or words[0] != 'export' or not words[1].startswith(
+            tuple(f'{name}=' for name in MODULE_PATH_VARIABLES)):
         return False
     value = bash_words(words[1].partition('=')[2])
     if value is None or len(value) != 1:
         return False
-    from .paths import is_node_path_folder
-    return is_node_path_folder(value[0])
+    return is_module_folder(value[0])
 
 
 def _is_cd_to_cwd(segment):
@@ -248,23 +293,35 @@ def _is_cd_to_cwd(segment):
     return is_same_folder(target, os.environ.get('CLAUDE_CWD', os.getcwd()))
 
 
+def _printf_sets_variable(segment):
+    """True when `printf`'s first argument is `-v`, glued or not, or can't be
+    read. One that starts with plain text is the format."""
+    body = split_leading_assignments(strip_redirections(segment) or segment)[1]
+    args = [body[start:end] for start, end in raw_words(body)][1:]
+    if not args or re.match(r'''"?[^-"'$\\`*?[{]''', args[0]):
+        return False
+    option = bash_words(args[0])
+    return option is None or ''.join(option).startswith('-v')
+
+
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
-    for the segments after it. `export NODE_PATH=<folder whose scripts run
-    unread>` doesn't count (_is_checked_node_path_export), and neither
-    does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
+    for the segments after it. A checked `export` doesn't count
+    (is_checked_export), and neither does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
     no variable that loads code (OLDPWD is already treated as unknown), so a
-    later python or node segment can still be read."""
+    later python, node or perl segment can still be read."""
     words = strip_command_prefixes(segment.split())
     if not words:
         return False
     if _is_cd_to_cwd(segment):
         return False
-    if _is_checked_node_path_export(words):
+    if is_checked_export(segment):
         return False
     word = first_word(' '.join(words))
     if word == 'printf':
-        return '-v' in words
+        return _printf_sets_variable(' '.join(words))
+    if word == 'wait':  # `-p` names a variable
+        return not all(re.fullmatch(r'%?\d+|\$!|-[fn]+', arg) for arg in words[1:])
     if word == 'set':
         return '-a' in words or 'allexport' in words
     return word in VARIABLE_SETTERS
@@ -286,7 +343,7 @@ def variables_may_change():
 # Set per hook run: True when every segment that sets a variable is an `export`
 # of names that load no code (approve.only_harmless_exports). Such a command
 # can't change which code an interpreter loads, so command_words (scripts.py)
-# reads past it for a python or node command; a `$` word still can't be read,
+# reads past it for a python, node or perl command; a `$` word still can't be read,
 # since the value is unknown.
 _exports_are_harmless = False
 
@@ -301,8 +358,8 @@ def exports_are_harmless():
 
 
 def _variable_value(name):
-    from .paths import HOOK_ONLY_VARS, assigned_vars
-    if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS or name in assigned_vars():
+    from .paths import unknown_variable
+    if _variables_may_change or name in ('OLDPWD', '_') or unknown_variable(name):
         return None
     if name == 'PWD':
         return os.environ.get('CLAUDE_CWD', os.getcwd())
@@ -359,7 +416,7 @@ def _ansi_c_string(segment, start):
     return None, None
 
 
-def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
+def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False, expand_variables=True, slash_home=False):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
     Applies what bash does before the program sees its arguments: quote removal,
@@ -368,12 +425,13 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
     Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
     does a `$` that starts no expansion: in double quotes, one before a
     _LITERAL_AFTER_DOLLAR character, and unquoted, one before a
-    _LITERAL_AFTER_UNQUOTED_DOLLAR character or at the end of the segment.
+    _LITERAL_AFTER_UNQUOTED_DOLLAR character or at the end of the segment, and
+    in either, one before a backslash that doesn't end the line.
     A `$'...'` string is decoded for the escapes the `_ANSI_C_ESCAPES` comment
     names, and leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
-    Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
-    variable or `~` after set_variables_may_change(True), an unquoted value that
+    Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, `$_`, a
+    variable paths.unknown_variable names, a variable or `~` after set_variables_may_change(True), an unquoted value that
     word splitting would break up or filename matching would rewrite, any other
     `$` form, `~+` / `~-` / `~user`, a
     backtick, an unquoted operator, brace or glob, or an unclosed quote.
@@ -383,6 +441,10 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
     EXPANSIONS mark, for a caller that judges where bash could rewrite a word.
     With `keep_quoted`, a variable in double quotes stays as its `$` text, since
     bash fills it in without splitting the word, and an unquoted one is unsure.
+    Without `expand_variables`, any variable bash would fill in is unsure, so
+    the words hold only `$` text bash keeps as written.
+    With `slash_home`, a leading `~` is spelled `/c/...`, as Git Bash hands it to
+    a program built for it, for a caller that reads a `:` as more than a drive.
     """
     marks = EXPANSIONS if expansions else WILDCARDS if wildcards else {}
     words, current, in_word, quote = [], [], False, None
@@ -420,15 +482,14 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
             i = end
             continue
         if c == '$' and segment[i + 1:i + 2] not in (
-                _LITERAL_AFTER_DOLLAR if quote else _LITERAL_AFTER_UNQUOTED_DOLLAR):
+                _LITERAL_AFTER_DOLLAR if quote else _LITERAL_AFTER_UNQUOTED_DOLLAR
+        ) and not _BACKSLASH_WITHIN_LINE.match(segment, i + 1):
             match = _BASH_VARIABLE.match(segment, i)
-            if keep_quoted and quote and (match or segment.startswith('\\"', i + 1)):
-                # A `$` before an escaped quote starts no variable.
-                kept = match.group() if match else c
-                current.append(kept)
-                i += len(kept)
+            if keep_quoted and quote and match:
+                current.append(match.group())
+                i = match.end()
                 continue
-            if not match or keep_quoted:
+            if not match or keep_quoted or not expand_variables:
                 return None
             value = _variable_value(match.group(1) or match.group(2))
             if value is None or (quote is None and (not value or re.search(r'[\s*?\[]', value))):
@@ -463,7 +524,7 @@ def bash_words(segment, wildcards=False, expansions=False, keep_quoted=False):
             home = _variable_value('HOME') if i + 1 == n or segment[i + 1] in '/ \t\n' else None
             if home is None:
                 return None
-            current.append(home)
+            current.append(re.sub(r'^([A-Za-z]):', r'/\1', home).replace('\\', '/') if slash_home else home)
             in_word = True
         else:
             current.append(c)
@@ -829,6 +890,35 @@ def rewrite_for_judging(cmd, keep_groups=False, group_jobs=False):
     return text, unsure, backgrounded
 
 
+def _double_bracket_end(cmd, pos, before):
+    """The index just past the `]]` that closes a `[[` at cmd[pos], or `pos` when
+    none starts there. `before` is the text of its segment so far: bash reads
+    `[[` as a test only where a command can start. A `;`, newline, lone `&` or
+    process substitution before the `]]` gives `pos`, so what follows is split
+    as any other text. The closing `]]` is one with whitespace before it and
+    whitespace, `;`, `&`, `|`, a parenthesis, a redirection or the end after it.
+    Any other `]]` gives `pos`, since bash may end the test there, and so does
+    any test on another computer, whose shell may not know `[[`."""
+    if on_another_computer() or not re.match(r'\[\[\s', cmd[pos:pos + 3]) or not all(word in SHELL_BODY_KEYWORDS for word in before.split()):
+        return pos
+    tok = ShellTokenizer(cmd)
+    tok.pos = pos + 2
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if not tok.update_quote_state() and not tok.in_quotes():
+            if re.match(r'\s\]\](?=[\s;&|()<>]|$)', cmd[tok.pos:tok.pos + 4]):
+                return tok.pos + 3
+            if tok.peek() in ';\n' or cmd[tok.pos:tok.pos + 2] in ('<(', '>(', ']]'):
+                return pos
+            if tok.peek() == '&':
+                if tok.peek(1) != '&':
+                    return pos
+                tok.advance()
+        tok.advance()
+    return pos
+
+
 def split_segments(cmd, process_substitution=False, boundaries=None):
     """Split a compound command into segments on &&, ||, ;, |, and bare newline
     operators, only when those operators appear outside quotes -- matching real
@@ -836,7 +926,8 @@ def split_segments(cmd, process_substitution=False, boundaries=None):
     A backslash-newline line continuation is consumed whole by consume_escape()
     before reaching this check, so it stays part of the current segment instead
     of splitting -- exactly like a `\\<newline>`-continued command runs as one
-    statement in bash.
+    statement in bash. The `&&`, `||` and `|` inside a `[[ ... ]]` belong to the
+    test, so it stays whole (_double_bracket_end).
 
     With process_substitution=True (the trust check only), a `<(...)` after a
     data-reading command is split out as its own segments; anything else with
@@ -865,6 +956,11 @@ def split_segments(cmd, process_substitution=False, boundaries=None):
             continue
 
         if not tok.in_quotes():
+            test_end = _double_bracket_end(cmd, tok.pos, ''.join(current)) if cmd.startswith('[[', tok.pos) else tok.pos
+            if test_end > tok.pos:
+                current.append(cmd[tok.pos:test_end])
+                tok.pos = test_end
+                continue
             two = cmd[tok.pos:tok.pos + 2]
             if process_substitution and two in ('<(', '>('):
                 # The inner command runs as a real process, so it is judged as

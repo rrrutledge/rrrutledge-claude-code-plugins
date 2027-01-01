@@ -23,7 +23,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 PROVIDERS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 ADAPTER = os.path.join(PROVIDERS, "trello-adapter.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller and the adapter import their siblings by bare name
@@ -36,7 +35,10 @@ def _load(mod_name, path):
     return mod
 
 
-poller = _load("run_poller", POLLER)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import reconcile  # noqa: E402
+import sessions  # noqa: E402
 trello = _load("trello_adapter", ADAPTER)
 Provider = trello.Provider
 
@@ -210,7 +212,7 @@ def write_session(rt, iid_, guid, launched_ago_s=3 * GRACE_S):
 
 def run(rt, providers, live=()):
     requeued = []
-    real_seen_state = poller.seen_state
+    real_seen_state = sessions.seen_state
 
     class Result:
         stdout = ""
@@ -225,11 +227,11 @@ def run(rt, providers, live=()):
             return r
         return real_seen_state(*args)
 
-    poller.seen_state = fake_seen_state
+    sessions.seen_state = fake_seen_state
     try:
-        n = poller.reconcile_unhandled(rt, CFG, providers, live=set(live) if live is not None else None)
+        n = reconcile.reconcile_unhandled(rt, CFG, providers, live=set(live) if live is not None else None)
     finally:
-        poller.seen_state = real_seen_state
+        sessions.seen_state = real_seen_state
     return n, requeued
 
 
@@ -254,7 +256,7 @@ n, requeued = run(rt, [make_provider(FakeUtils(LISTS, CARDS_NOW))])
 check("the uncleared startable card is re-queued", requeued, [(trello.Provider.name, ID_CRASHED)])
 check("the cleared card's old id is NOT re-queued", ID_CLEARED_OLD in [r[1] for r in requeued], False)
 check("and the cleared id is memoized handled",
-      json.load(open(os.path.join(rt, poller.HANDLED_FILE), encoding="utf-8")),
+      json.load(open(os.path.join(rt, reconcile.HANDLED_FILE), encoding="utf-8")),
       {"trello": [ID_CLEARED_OLD]})
 
 print("\nreconcile: the same card WITH a live worker is left alone")
@@ -269,8 +271,8 @@ rt = trello_workspace()
 n, requeued = run(rt, [make_provider(FakeUtils(LISTS, CARDS_NOW, fail=True))])
 check("trello skipped on fetch failure", (n, requeued), (0, []))
 check("and nothing is memoized (the whole provider was skipped)",
-      os.path.exists(os.path.join(rt, poller.HANDLED_FILE))
-      and json.load(open(os.path.join(rt, poller.HANDLED_FILE), encoding="utf-8")).get("trello"),
+      os.path.exists(os.path.join(rt, reconcile.HANDLED_FILE))
+      and json.load(open(os.path.join(rt, reconcile.HANDLED_FILE), encoding="utf-8")).get("trello"),
       None)
 
 # --------------------------------------------------------------------- finished cards close their worker
@@ -325,13 +327,13 @@ def finished_run(workers, agents, resumed=None):
         open(path, "w").close()
         os.utime(path, (time.time() - written_ago,) * 2)
         transcripts[guid] = path
-    stopped, real = [], (poller.bg_session.stop_session, poller.bg_session.transcript_file)
-    poller.bg_session.stop_session = lambda short, cfg_dir: stopped.append(short)
-    poller.bg_session.transcript_file = transcripts.get
+    stopped, real = [], (poller.capacity.bg_session.stop_session, poller.capacity.bg_session.transcript_file)
+    poller.capacity.bg_session.stop_session = lambda short, cfg_dir: stopped.append(short)
+    poller.capacity.bg_session.transcript_file = transcripts.get
     try:
-        n = poller.close_finished_workers(rt, [make_provider(CardUtils(FIN_CARDS))], agents)
+        n = reconcile.close_finished_workers(rt, [make_provider(CardUtils(FIN_CARDS))], agents)
     finally:
-        poller.bg_session.stop_session, poller.bg_session.transcript_file = real
+        poller.capacity.bg_session.stop_session, poller.capacity.bg_session.transcript_file = real
     return n, sorted(stopped)
 
 
@@ -354,17 +356,17 @@ check("a background worker mid-turn is left running", stopped, [])
 n, stopped = finished_run({G[0]: (C_DONE, 3 * DAY_S)}, None)
 check("a failed session scan stops nothing", (n, stopped), (0, []))
 
-real_resolver = poller.holder_resolver
+real_resolver = sessions.holder_resolver
 try:
-    poller.holder_resolver = lambda: lambda r: [(r, 0), (G[1], 0)]
+    sessions.holder_resolver = lambda: lambda r: [(r, 0), (G[1], 0)]
     n, stopped = finished_run({G[0]: (C_DONE, 3 * DAY_S)}, [agent(G[0]), agent(G[1])],
                               resumed={G[1]: 3 * DAY_S})
     check("a resumed worker is stopped under its newest session", stopped, [G[1][:8]])
-    poller.holder_resolver = lambda: lambda r: [(r, 0), (G[2], 1)]
+    sessions.holder_resolver = lambda: lambda r: [(r, 0), (G[2], 1)]
     n, stopped = finished_run({G[0]: (C_DONE, 3 * DAY_S)}, [agent(G[2])], resumed={G[2]: 3 * DAY_S})
     check("a session the worker handed off to is never stopped", stopped, [])
 finally:
-    poller.holder_resolver = real_resolver
+    sessions.holder_resolver = real_resolver
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

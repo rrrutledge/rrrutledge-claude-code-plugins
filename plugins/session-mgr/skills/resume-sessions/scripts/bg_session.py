@@ -16,8 +16,8 @@ Two facts about background sessions shape this module:
     from daemon to daemon indefinitely. The launch env therefore re-reads the User variables,
     credentials among them, from the registry (_launch_env).
   - There is one daemon per Claude account (CLAUDE_CONFIG_DIR), and `claude agents` lists only the
-    sessions of the account it runs under. So a launch passes the current account explicitly
-    (_launch_env), and anything counting or checking sessions across the machine reads every account
+    sessions of the account it runs under. So a launch passes its account explicitly
+    (launch_config_dir, _resume_account), and anything counting or checking sessions across the machine reads every account
     (claude_agents). list_agents reads one account.
 
 Stdlib only: the drainer imports it straight from the installed plugin, and session-mgr's hook and
@@ -35,7 +35,8 @@ import sys
 import threading
 import time
 
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bounded_process import NO_WINDOW, run_subprocess_bounded  # noqa: E402
 # For a `claude -p` call that is never resumed: its cache writes use the 5-minute TTL, which bills
 # less than the 1-hour default of a subscription's main conversation. Sessions that wait on Russell
 # keep the default, so a pause doesn't expire their context.
@@ -47,28 +48,28 @@ ONE_SHOT_CACHE_FLAGS = ["--settings", '{"promptCacheTtl": "5m"}']
 # the drainer's parallel launch threads, find-orphans - so the lock has two layers. _RECORDS_LOCK makes
 # one process's threads take turns, and its outermost holder also locks a byte of RECORDS_LOCK_PATH,
 # which every other process respects. Windows drops that file lock when its holder dies, so a crash
-# leaves nothing stale. A wait past RECORDS_LOCK_WAIT goes ahead unlocked, so a stuck holder never holds
-# up a session's start; the wait sits well inside the timeout hooks.json gives session-mgr's hooks (a hold
-# lasts milliseconds). The drainer checks for the name records_lock to decide it may launch in parallel.
+# leaves nothing stale. A wait past RECORDS_LOCK_WAIT goes ahead unlocked, so a stuck holder delays
+# a session's start by at most that long (a hold lasts milliseconds). Keep it well inside the timeout
+# hooks.json gives the SessionEnd hook, which end-session.py enforces.
 _RECORDS_LOCK = threading.RLock()
 RECORDS_LOCK_PATH = os.path.expanduser("~/.claude/session-mgr/records.lock")
 RECORDS_LOCK_WAIT = 5
 _records_lock_depth = 0
 
 
-def _lock_records_file():
-    """The lock file's handle once its first byte is locked, or None when it can't be (off Windows, an
-    unopenable file, or a wait past RECORDS_LOCK_WAIT)."""
+def lock_file(path, wait=0):
+    """The handle of the lock file at `path` once its first byte is locked, or None when it can't be (off Windows,
+    an unopenable file, or held for more than `wait` seconds). unlock_file, or the process ending, releases it."""
     try:
         import msvcrt
     except ImportError:
         return None
     try:
-        os.makedirs(os.path.dirname(RECORDS_LOCK_PATH), exist_ok=True)
-        fh = open(RECORDS_LOCK_PATH, "a+")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fh = open(path, "a+")
     except OSError:
         return None
-    deadline = time.monotonic() + RECORDS_LOCK_WAIT
+    deadline = time.monotonic() + wait
     while True:
         try:
             fh.seek(0)
@@ -77,13 +78,11 @@ def _lock_records_file():
         except OSError:
             if time.monotonic() >= deadline:
                 fh.close()
-                print(f"session-mgr: waited {RECORDS_LOCK_WAIT}s for {RECORDS_LOCK_PATH}; writing without it, "
-                      "so a write made beside it may be lost.", file=sys.stderr)
                 return None
             time.sleep(0.01)
 
 
-def _unlock_records_file(fh):
+def unlock_file(fh):
     import msvcrt
     try:
         fh.seek(0)
@@ -98,14 +97,19 @@ def records_lock():
     """Hold the records lock across processes. Re-entrant within a thread."""
     global _records_lock_depth
     with _RECORDS_LOCK:
-        fh = _lock_records_file() if _records_lock_depth == 0 else None
+        fh = None
+        if _records_lock_depth == 0:
+            fh = lock_file(RECORDS_LOCK_PATH, RECORDS_LOCK_WAIT)
+            if not fh and os.name == "nt":
+                print(f"session-mgr: could not lock {RECORDS_LOCK_PATH} within {RECORDS_LOCK_WAIT}s; writing without it, "
+                      "so a write made beside it may be lost.", file=sys.stderr)
         _records_lock_depth += 1
         try:
             yield
         finally:
             _records_lock_depth -= 1
             if fh:
-                _unlock_records_file(fh)
+                unlock_file(fh)
 
 
 def _load_record(path):
@@ -177,26 +181,11 @@ DEFAULT_CONFIG_DIR = "~/.claude"
 # builds itself as accounts come into use - nothing names an account up front. It sits beside the
 # live-session registry, which every account's sessions share.
 ACCOUNTS_PATH = os.path.expanduser("~/.claude/session-mgr/accounts.json")
-
-
-def run_bounded(args, timeout, input=None, **kw):
-    """Run `args` with a hard `timeout`, killing the whole process tree on expiry (a lone kill can leave
-    a grandchild holding the output pipes open, so the wait never ends). `input` is text for its stdin.
-    Returns a CompletedProcess; a timeout comes back as returncode 1."""
-    proc = subprocess.Popen(args, stdin=None if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", **kw)
-    try:
-        out, err = proc.communicate(input=input, timeout=timeout)
-        return subprocess.CompletedProcess(args, proc.returncode, out, err)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
-                       creationflags=NO_WINDOW)
-        try:
-            out, err = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            out, err = "", ""
-        return subprocess.CompletedProcess(args, 1, out or "", (err or "") + f"\ntimed out after {timeout}s")
+# The accounts dedicated to some of the work, written by hand as {name: config dir}. A named account runs what is
+# launched under its name and the sessions it already holds; every other account is GENERAL. The names have a file
+# of their own because an older installed session-mgr rewrites accounts.json as a plain list.
+ACCOUNT_NAMES_PATH = os.path.expanduser("~/.claude/session-mgr/account-names.json")
+GENERAL = "general"
 
 
 # ------------------------------------------------------------------------------------------ accounts
@@ -242,8 +231,8 @@ def _user_env_all():
 
 
 def current_config_dir():
-    """The config dir of the account new sessions launch on: the User-level CLAUDE_CONFIG_DIR that
-    `claude-account main|backup` last wrote, or None for the main account (the default dir). A
+    """The config dir of the current account (general_config_dir says when general sessions launch there): the
+    User-level CLAUDE_CONFIG_DIR that `claude-account main|backup` last wrote, or None for the main account (the default dir). A
     long-lived launcher - the scheduled poller, or a session started before the switch - inherited
     whatever was current when it started, so the registry is read fresh every time."""
     known, value = _user_env("CLAUDE_CONFIG_DIR")
@@ -281,9 +270,14 @@ def remember_account(config_dir):
 def account_config_dirs():
     """Every account's config dir to read sessions from, as the CLAUDE_CONFIG_DIR value to run under:
     None for the main account first, then each other account's dir that exists here - every account
-    remember_account has recorded, plus whatever is current or inherited."""
+    remember_account has recorded or account_names registers, plus whatever is current or inherited. A names
+    file with a mistake leaves its accounts out here; account_names says what it stops."""
+    try:
+        named = account_names().values()
+    except ValueError:
+        named = ()
     dirs, seen = [None], {_norm(DEFAULT_CONFIG_DIR)}
-    for d in (*_known_accounts(), current_config_dir(), os.environ.get("CLAUDE_CONFIG_DIR")):
+    for d in (*_known_accounts(), *named, current_config_dir(), os.environ.get("CLAUDE_CONFIG_DIR")):
         if d and os.path.isdir(os.path.expanduser(d)) and _norm(d) not in seen:
             seen.add(_norm(d))
             dirs.append(os.path.expanduser(d))
@@ -304,6 +298,56 @@ def _account_env(config_dir, base=None):
 def _same_account(a, b):
     """True when two config dir values (None = main) name the same account."""
     return _norm(a or DEFAULT_CONFIG_DIR) == _norm(b or DEFAULT_CONFIG_DIR)
+
+
+def account_names():
+    """The registered accounts, `{name: config dir}`. Bad JSON, a missing folder, or the main account's folder,
+    where general sessions fall back to, raises ValueError. That stops launches under a name, and resumes
+    that have to find which account holds the session, until it is fixed: read as no name, it would move a named account's sessions and history onto the general one."""
+    try:
+        with open(ACCOUNT_NAMES_PATH, encoding="utf-8-sig") as f:
+            names = {name: os.path.expanduser(d) for name, d in json.load(f).items()}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        raise ValueError(f"{ACCOUNT_NAMES_PATH} can't be read as {{name: folder}}, so no session can be placed: {e}") from e
+    for name, d in names.items():
+        if not os.path.isdir(d) or _same_account(d, None):
+            raise ValueError(f"{ACCOUNT_NAMES_PATH} gives '{name}' the folder {d}, which is missing or is the main "
+                             "account's, so no session can be placed")
+    return names
+
+
+def account_name(config_dir):
+    """The name `config_dir` (None = main) is registered under, or GENERAL, which the main account always is."""
+    if _same_account(config_dir, None):
+        return GENERAL
+    return next((name for name, d in account_names().items() if _same_account(d, config_dir)), GENERAL)
+
+
+def general_config_dir():
+    """The config dir (None = main) general sessions run on: the current account, or the main one while the
+    current one is named. A mistake in the names file leaves general work running, on the current account."""
+    current = current_config_dir()
+    try:
+        return current if account_name(current) == GENERAL else None
+    except ValueError:
+        return current
+
+
+def launch_config_dir(account):
+    """The config dir (None = main) a fresh launch under `account` runs on. A name nobody registered runs as
+    GENERAL and says so, so work can be given a name before its account exists."""
+    names = {} if account == GENERAL else account_names()
+    if account not in (GENERAL, *names):
+        _say(f"no account is registered as '{account}' in {ACCOUNT_NAMES_PATH}, so this runs on the general account")
+    return names.get(account) or general_config_dir()
+
+
+def session_account(session_guid):
+    """The name of the account holding `session_guid`'s transcript, or GENERAL."""
+    holder = transcript_account(session_guid)
+    return GENERAL if holder is False else account_name(holder)
 
 
 def transcript_account(session_guid):
@@ -341,24 +385,26 @@ def _carry_history(session_guid, source, dest):
 
 
 def _resume_account(session_guid):
-    """The config dir (None = main) a resume of `session_guid` runs on: the current account, with the
-    history carried over from the account holding it (_carry_history), or the holding account when the
-    session is running there. False, with the reason in `last_launch_error`, when that account's sessions
+    """The config dir (None = main) a resume of `session_guid` runs on: the named account holding it, or for
+    any other session the general account, with the history carried over from the account holding it
+    (_carry_history), or the holding account when the session is running there. False, with the reason in `last_launch_error`, when that account's sessions
     can't be listed or the history can't be carried; the session then stays as it was for a later try."""
-    current, holder = current_config_dir(), transcript_account(session_guid)
+    current, holder = general_config_dir(), transcript_account(session_guid)
     if holder is False or _same_account(holder, current):
         return current
+    if account_name(holder) != GENERAL:
+        return holder
     agents = list_agents(holder)
     if agents is None:
         _launch_failed(f"could not tell whether {session_guid} is running on {holder or DEFAULT_CONFIG_DIR}, "
-                       "so it was not moved to the current account")
+                       "so it was not moved to the general account")
         return False
     if live_agent(session_guid, agents):
         return holder
     try:
         _carry_history(session_guid, holder, current)
     except OSError as e:
-        _launch_failed(f"could not move {session_guid} to the current account: {e}")
+        _launch_failed(f"could not move {session_guid} to the general account: {e}")
         return False
     return current
 
@@ -404,8 +450,8 @@ def find_job(short_id, session_guid=None):
 
 def _service_command(verb, short_id, config_dir, *flags, timeout=60):
     try:
-        return run_bounded(["claude", verb, short_id, *flags], timeout=timeout,
-                           env=_account_env(config_dir, _launch_env()), creationflags=NO_WINDOW)
+        return run_subprocess_bounded(["claude", verb, short_id, *flags], timeout=timeout,
+                                      env=_account_env(config_dir, _launch_env()), creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         return subprocess.CompletedProcess(["claude", verb, short_id], 1, "", str(e))
 
@@ -427,12 +473,12 @@ def _already_merged(commit, worktree):
     merge that deletes the remote branch leaves the commits on no remote, so `claude rm` calls them
     unpushed though main holds the work."""
     try:
-        status = run_bounded(["git", "-C", worktree, "status", "--porcelain"], timeout=120,
-                             creationflags=NO_WINDOW)
+        status = run_subprocess_bounded(["git", "-C", worktree, "status", "--porcelain"], timeout=120,
+                                        creationflags=NO_WINDOW)
         if status.returncode or status.stdout.strip():
             return False
-        prs = run_bounded(["gh", "pr", "list", "--state", "merged", "--search", commit, "--json", "headRefOid"],
-                          timeout=60, cwd=worktree, creationflags=NO_WINDOW)
+        prs = run_subprocess_bounded(["gh", "pr", "list", "--state", "merged", "--search", commit, "--json", "headRefOid"],
+                                     timeout=60, cwd=worktree, creationflags=NO_WINDOW)
         return prs.returncode == 0 and any(pr["headRefOid"] == commit for pr in json.loads(prs.stdout))
     except (OSError, ValueError):
         return False
@@ -512,8 +558,8 @@ def list_agents(config_dir):
     with none running (both measured on Claude Code 2.1.356)."""
     env = {**_account_env(config_dir), "CLAUDE_CODE_OAUTH_TOKEN": "placeholder-listing-needs-no-sign-in"}
     try:
-        res = run_bounded([shutil.which("claude") or "claude", "agents", "--json"], timeout=30, env=env,
-                          creationflags=NO_WINDOW)
+        res = run_subprocess_bounded([shutil.which("claude") or "claude", "agents", "--json"], timeout=30, env=env,
+                                     creationflags=NO_WINDOW)
         agents = json.loads(res.stdout or "[]") if res.returncode == 0 else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -622,7 +668,7 @@ def send_note(address, message, cwd):
     # A sender running inside a session must not hand the call that session's identity.
     env = _account_env(config_dir, _launch_env())
     try:
-        res = run_bounded(
+        res = run_subprocess_bounded(
             # Delivery is one SendMessage call with no judgment in it, so the smallest model makes it.
             [claude, "-p", "--model", "haiku", "--permission-mode", "manual",
              "--output-format", "stream-json", "--verbose", "--setting-sources", "",
@@ -715,7 +761,7 @@ def _run_claude_bg(args, cwd, env):
     and reports the reason (_launch_failed): what claude said on stderr (stdout when stderr is empty)
     with its exit code, or why it never ran."""
     try:
-        res = run_bounded(args, timeout=120, cwd=canonical_cwd(cwd), env=env, creationflags=NO_WINDOW)
+        res = run_subprocess_bounded(args, timeout=120, cwd=canonical_cwd(cwd), env=env, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         _launch_failed(f"could not run claude: {e}")
         return None
@@ -727,7 +773,7 @@ def _run_claude_bg(args, cwd, env):
     return None
 
 
-def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
+def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False, account=GENERAL):
     """Launch a headless background Claude session with `claude --bg`, or wake an existing one in place,
     and return its short session id (hand it to write_receipt), or None when the launch fails or the id can't be parsed
     (`last_launch_error` then says why).
@@ -742,7 +788,7 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
         on its own; only the final irreversible steps wait.
       - `--` precedes the seed because `--disallowedTools` is variadic and would otherwise swallow the
         seed as another tool name, leaving the session idle with no prompt.
-      - The call runs on the current account (_launch_env) and hands the session current values
+      - A fresh launch runs on `account` (launch_config_dir), and hands the session current values
         through `--settings` (_settings_env), since the session's own env comes from the daemon.
       - `scratch_only` is for a session whose only direct writes are scratch: files under the
         repo's gitignored `.tmp/` (draft bodies, scripts, its own runtime state), never repo-tracked
@@ -751,8 +797,8 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
         for that one session. The setting rides in the job's saved launch flags, so a respawn keeps
         it. Every other launch keeps the guard, so a handoff that edits source still isolates.
     `resume` takes an existing session's full guid and brings that session back in the background with its
-    full history, on the current account. A history another account holds is carried
-    over first (_resume_account, which also says when it stays put). `seed` may then be None to reopen
+    full history, on the account _resume_account picks, whatever `account` says. A history that moves to
+    another account is carried over first. `seed` may then be None to reopen
     it with nothing queued, and `model`/`name` None to keep the ones it already has.
     Two ways that resume can go:
       - A background job already on the account the resume runs on, reopened with nothing queued, is
@@ -770,7 +816,7 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
     A resume of a guid that an earlier resume already continued under a new one continues the newest
     (latest_session), and a successful resume clears the session's paused record (record_resume).
     """
-    account = current_config_dir()
+    account = general_config_dir() if resume else launch_config_dir(account)
     remember_account(account)  # before any history moves there, so it is still found if the launch fails
     if resume:
         resume = latest_session(resume)
@@ -786,7 +832,7 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
                 return None
             if not live_agent(resume, agents) and not respawn_session(short_id, owner):
                 return None
-            record_resume(resume)
+            record_resume(resume, continued_as=resume)
             return short_id
     args = ["claude", "--bg", "--remote-control", "--permission-mode", "manual"]
     env = _account_env(account, _launch_env())
@@ -892,12 +938,35 @@ ORPHAN_WAKE_LEAD = "The drainer woke this session."
 # work key a caller named at launch -> the sessions launched on it, oldest first (record_work, read by
 # work_holders).
 PAUSED_PATH = os.path.expanduser("~/.claude/session-mgr/paused.json")
+# guid -> the sessions it arranged to be resumed by (record_wait); record_resume, drop_waits and end_waits_on
+# say when a wait ends. A pause alone doesn't say a session waits, since many pause only to keep a worktree their successor works in, so
+# find-orphans.py wakes one only on a wait recorded here. The waits have a file of their own because a running
+# session keeps the session-mgr version it started with, and a version that doesn't know a key of paused.json
+# drops it when it writes. It sits beside paused.json (_waits_path).
+WAITS_FILE = "waits.json"
 # How long a paused record counts. A paused session is meant to be resumed, but one whose resume never
 # comes must not hold its work forever.
 PAUSE_HOLD = datetime.timedelta(days=3)
-# How long a handoff link and a guard-off record are kept. A link only carries a hold while the session
-# it names is live, so for links this bounds the record's size, not how long anything is held.
+# How long a handoff link, a guard-off record, and the wait of a session that isn't paused are kept. A link
+# only carries a hold while the session it names is live, so for links this bounds the record's size, not how
+# long anything is held. A paused session's waits, and its pause with them, stay until the waits end.
 HANDOFF_KEEP = datetime.timedelta(days=30)
+
+
+def _waits_path():
+    return os.path.join(os.path.dirname(PAUSED_PATH), WAITS_FILE)
+
+
+def _entries(record, field):
+    """`record`, a map of lists whose entries each name a session in `field`, without any malformed entry. The
+    poller reads these every cycle, unattended, so a hand-edited one is dropped here, once, and never reaches a
+    reader or a write."""
+    return {k: [e for e in links if isinstance(e, dict) and isinstance(e.get(field), str) and e[field]]
+            for k, links in (record if isinstance(record, dict) else {}).items() if isinstance(links, list)}
+
+
+def _load_waits():
+    return {g: on for g, on in _entries(_load_record(_waits_path()), "on").items() if on}
 
 
 def _load_paused():
@@ -907,14 +976,8 @@ def _load_paused():
     except (OSError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}
-    # The poller reads the handoff links every cycle, unattended, so a hand-edited link is dropped here,
-    # once, and never reaches a reader or a write.
-    handoffs = data.get("handoffs") if isinstance(data.get("handoffs"), dict) else {}
-    handoffs = {g: [e for e in kids if isinstance(e, dict) and isinstance(e.get("to"), str) and e["to"]]
-                for g, kids in handoffs.items() if isinstance(kids, list)}
-    work = data.get("work") if isinstance(data.get("work"), dict) else {}
-    work = {k: [e for e in launches if isinstance(e, dict) and isinstance(e.get("session"), str) and e["session"]]
-            for k, launches in work.items() if isinstance(launches, list)}
+    handoffs = _entries(data.get("handoffs"), "to")
+    work = _entries(data.get("work"), "session")
     return {"paused": dict(data.get("paused") or {}), "successors": dict(data.get("successors") or {}),
             "handoffs": handoffs, "unguarded": dict(data.get("unguarded") or {}), "work": work}
 
@@ -930,13 +993,16 @@ def _iso_at(entry, key):
 
 def _update_paused(mutate):
     """Apply `mutate` to the record and write it back, dropping pauses past PAUSE_HOLD, which no
-    longer count, and handoff links past HANDOFF_KEEP. Best effort."""
+    longer count (one with a recorded wait stays, so it can still be woken), and handoff links past
+    HANDOFF_KEEP. Best effort."""
     now = datetime.datetime.now(datetime.timezone.utc)
     cutoff, keep = now - PAUSE_HOLD, now - HANDOFF_KEEP
 
     def mutate_and_prune(data):
         mutate(data)
-        data["paused"] = {g: e for g, e in data["paused"].items() if (_iso_at(e, "pausedAt") or cutoff) > cutoff}
+        waits = _load_waits()
+        data["paused"] = {g: e for g, e in data["paused"].items()
+                          if g in waits or (_iso_at(e, "pausedAt") or cutoff) > cutoff}
         handoffs = {g: [e for e in kids if (_iso_at(e, "at") or keep) > keep] for g, kids in data["handoffs"].items()}
         data["handoffs"] = {g: kids for g, kids in handoffs.items() if kids}
         work = {k: [e for e in launches if (_iso_at(e, "at") or keep) > keep] for k, launches in data["work"].items()}
@@ -946,20 +1012,37 @@ def _update_paused(mutate):
 
 
 def record_pause(session_guid, name, cwd):
-    """Record that `session_guid` closed paused."""
+    """Record that `session_guid` closed paused. A session whose history already continues under a new
+    id (a resume that ran before it finished closing) is not waiting, so it is left unrecorded."""
     entry = {"pausedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(), "name": name or "",
              "cwd": cwd}
-    _update_paused(lambda d: d["paused"].__setitem__(session_guid, entry))
+
+    def mutate(d):
+        if latest_session(session_guid, d["successors"]) == session_guid:
+            d["paused"][session_guid] = entry
+    _update_paused(mutate)
 
 
 def record_resume(session_guid, continued_as=None):
     """Record that `session_guid` is no longer paused (it was resumed, or closed for good), and when a
-    resume continued it under a new guid, `continued_as` is that guid's successor."""
+    resume continued it under a new guid, `continued_as` is that guid's successor, which goes on waiting on every
+    session but the one that ran the resume."""
+    others = _unanswered(_load_waits().get(session_guid, []))
+
     def mutate(d):
         d["paused"].pop(session_guid, None)
         if continued_as and continued_as != session_guid:
             d["successors"][session_guid] = continued_as
     _update_paused(mutate)
+    drop_waits(session_guid)
+    if continued_as and others:
+        _update_waits(continued_as, lambda own: own + others)
+
+
+def _unanswered(waits):
+    """`waits` without those that the session running this answers, itself or for one it carries on from."""
+    me, holders = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").split("-", 1)[0], holder_resolver()
+    return [w for w in waits if me not in {ident.split("-", 1)[0] for ident, _ in holders(w["on"])}]
 
 
 def record_unguarded(session_guid):
@@ -996,12 +1079,58 @@ def record_handoff(session_guid, handed_to):
 
 
 def drop_handoff(session_guid, short_id):
-    """Remove the link `session_guid` recorded to the session whose short id is `short_id`, for a launch
-    declared a side quest after the fact (launch_marker.py keep-open)."""
+    """Remove the link and the wait `session_guid` recorded on the session whose short id is `short_id`, for
+    a launch declared a side quest after the fact (launch_marker.py keep-open)."""
     def mutate(d):
         kids = [e for e in d["handoffs"].get(session_guid) or [] if e["to"].split("-", 1)[0] != short_id]
         d["handoffs"][session_guid] = kids
     _update_paused(mutate)
+    end_waits_on(session_guid, {short_id})
+
+
+def _update_waits(session_guid, change):
+    """Replace `session_guid`'s waits with `change` of them, dropping the waits past HANDOFF_KEEP of
+    every session that isn't paused."""
+    keep, paused = datetime.datetime.now(datetime.timezone.utc) - HANDOFF_KEEP, _load_paused()["paused"]
+
+    def mutate(waits):
+        waits[session_guid] = change(waits.get(session_guid) or [])
+        for guid in list(waits):
+            waits[guid] = [e for e in waits[guid] if guid in paused or (_iso_at(e, "at") or keep) > keep]
+            if not waits[guid]:
+                del waits[guid]
+    update_record(_waits_path(), mutate, load=lambda _path: _load_waits())
+
+
+def drop_waits(session_guid):
+    """Forget every session `session_guid` waits on: it was resumed, closed for good, handed its work off, or was told no
+    answer came."""
+    if session_guid in _load_waits():
+        _update_waits(session_guid, lambda waits: [])
+
+
+def end_waits_on(session_guid, short_ids):
+    """Forget the waits of `session_guid`, under the id it now has, on the sessions `short_ids`."""
+    _update_waits(latest_session(session_guid),
+                  lambda waits: [e for e in waits if e["on"].split("-", 1)[0] not in short_ids])
+
+
+def record_wait(session_guid, awaited, title, elsewhere=False):
+    """Record that `session_guid` arranged to be resumed by the session `awaited` (full guid or short id),
+    known to people as `title`. It counts once the session pauses. `elsewhere` marks a session on another
+    computer: `awaited` is then the stand-in id schedule-resume.py makes for it, which the resume command names
+    with --answers."""
+    entry = {"on": awaited, "title": title or "", "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if elsewhere:
+        entry["elsewhere"] = True
+    _update_waits(session_guid, lambda waits: [e for e in waits if e["on"] != awaited] + [entry])
+
+
+def waiting_sessions():
+    """`{guid: (paused record, [wait, ...])}` for every paused session with a recorded wait, however long
+    ago it paused."""
+    paused = _load_paused()["paused"]
+    return {g: (paused[g], waits) for g, waits in _load_waits().items() if g in paused}
 
 
 def holder_resolver(data=None):
@@ -1052,8 +1181,20 @@ def paused_sessions(agents):
 # that key to launch, and session-mgr alone answers whether anything already holds that work: the
 # sessions launched on the key, followed through their resumes and handoffs.
 # How long a launch holds its work as "starting": a session that new may not be listed or reachable
-# yet, so it can't take a note, and a second launch on its work would be a duplicate.
+# yet, and a second launch on its work would be a duplicate.
 WORK_STARTING = datetime.timedelta(minutes=5)
+
+
+def just_continued(session_guid):
+    """Whether `session_guid` goes on under a new id that started within WORK_STARTING, whatever resumed it. Another
+    resume then would start a second copy beside the one running."""
+    latest = latest_session(session_guid)
+    _, job = find_job(latest.split("-", 1)[0], latest)
+    started = _iso_at(job or {}, "createdAt")
+    return (latest != session_guid and bool(started)
+            and datetime.datetime.now(datetime.timezone.utc) - started < WORK_STARTING)
+
+
 # Which holder wins when several launches on one key hold it, best first; on a tie the earlier launch
 # keeps the work, so a launch made beside a holder that couldn't take a note never takes it over.
 WORK_RANK = {"live": 0, "starting": 1, "handoff": 2, "paused": 3}
@@ -1154,15 +1295,22 @@ def live_peers(agents, parent_id):
     return lines[-MAX_PEERS:], parent_title
 
 
-def duplicate_check_section(agents, parent_id=None):
+def duplicate_check_section(agents, parent_id=None, account=GENERAL, reader=None):
     """The before-you-start section of a launch prompt or wake note: STATUS_CHECK, then the live sessions to
     compare against (the newest MAX_PEERS, the parent left out and named) and the paused ones with the guid
     a resume takes, pointing at duplicate-sessions.md. When the scan failed (`agents` is None) or there is
-    nothing to list, it is STATUS_CHECK alone."""
-    peers, parent_title = live_peers(agents, parent_id) if agents is not None else ([], "")
+    nothing to list, it is STATUS_CHECK alone. `account` is the one the session runs on: under a registered
+    name it is shown that account's sessions alone. `reader` is the guid of the session the section is for,
+    left out of the list, when it is itself still recorded as paused."""
+    peers, parent_title = [], ""
     if agents is not None:
+        paused = {guid: e for guid, e in paused_sessions(agents).items() if guid != reader}
+        if account != GENERAL and account in account_names():
+            agents = [a for a in agents if account_name(a.get("configDir")) == account]
+            paused = {guid: e for guid, e in paused.items() if session_account(guid) == account}
+        peers, parent_title = live_peers(agents, parent_id)
         peers += [f"- {' '.join((e.get('name') or '').split()) or '(untitled)'} (paused, resume id {guid})"
-                  for guid, e in paused_sessions(agents).items()]
+                  for guid, e in paused.items()]
     if not peers and not parent_title:
         return DUPLICATE_CHECK.format(peers_part="")
     parent_line = DUPLICATE_PARENT_LINE.format(title=parent_title) + "\n" if parent_title else ""
@@ -1171,9 +1319,9 @@ def duplicate_check_section(agents, parent_id=None):
         peers="\n".join(peers) or "(no other live sessions)"))
 
 
-def add_duplicate_check(path, parent_id=None):
+def add_duplicate_check(path, parent_id=None, account=GENERAL):
     """Append the before-you-start section to the brief or prompt file at `path`, from a fresh `claude
-    agents` scan, with `parent_id` (the launching session) named as the parent.
+    agents` scan, with `parent_id` (the launching session) named as the parent, for a session on `account`.
     A file that already holds the section keeps it, so a launcher that placed it ahead of a tail that must
     stay last (ensure-session.py's resume instruction or worker contract, the drainer's resume instruction)
     keeps that order. A failed scan still adds STATUS_CHECK; any other failure adds nothing and never
@@ -1183,7 +1331,7 @@ def add_duplicate_check(path, parent_id=None):
             body = f.read()
         if re.search("^" + re.escape(DUPLICATE_CHECK_HEADING) + "$", body, re.M):
             return
-        section = duplicate_check_section(claude_agents(), parent_id)
+        section = duplicate_check_section(claude_agents(), parent_id, account)
         with open(path, "w", encoding="utf-8") as f:
             f.write(body.rstrip() + "\n" + section)
     except Exception:
@@ -1194,32 +1342,49 @@ def add_duplicate_check(path, parent_id=None):
 # A session woken after it ended without being closed, and not waiting on Russell, gets this in place of a
 # launch prompt: the same
 # before-you-start section every launch prompt carries, between a wake-only opening and the wake-only
-# choice of what to do next. (schedule-resume.py's wake note is a different one: it tells a paused session
-# the work it waited on is done.)
+# choice of what to do next. A session that paused to wait on another, which never resumed it, gets the same
+# note with its own opening and outcomes (NO_ANSWER_INTRO, NO_ANSWER_OUTCOMES). (schedule-resume.py's wake note is a different one: it
+# tells a paused session its wait is over.)
 
 ORPHAN_WAKE_INTRO = """# You were woken
 
 This session ended without being closed, and time has passed since its last turn.
 Do the checks below before anything else."""
+NO_ANSWER_INTRO = """# You were woken without an answer
+
+You closed paused, waiting on {titles}.
+Nothing you wait on has resumed you: each session has ended, has done nothing for {days} days, is itself waiting on you, or is on another computer and hasn't answered in {days} days.
+No answer or report came with this note, so find out for yourself whether the work you waited on was done.
+Do the checks below before anything else, and read any card you or that session commented on."""
 ORPHAN_WAKE_OUTCOMES = """
 Then do exactly one of these:
 - The work is done or no longer needed: say so in one line, and close this session the way your instructions say to.
 - You can carry on without Russell: carry on from where things stand now.
 - You still need something from Russell: restate in a few lines what you need from him and why, written for someone reading it cold, and end your message with a line of its own: `blocked: <what you need from Russell>`.
 """
+NO_ANSWER_OUTCOMES = ORPHAN_WAKE_OUTCOMES + """- A session still has to answer or finish first: ask it again and close paused, by the steps in `{doc}`.
+- A card now holds the wait: close, since the card brings the work back.
+"""
+RESUME_DOC = os.path.join(os.path.dirname(DUPLICATE_DOC), "resume-on-completion.md")
 
 
-def orphan_wake_note(agents):
+def orphan_wake_note(agents, account=GENERAL, no_answer_from=(), reader=None):
     """The prompt for a session woken after it ended without being closed: ORPHAN_WAKE_INTRO, the
-    before-you-start section against `agents` (a `claude agents` scan), then ORPHAN_WAKE_OUTCOMES."""
-    return ORPHAN_WAKE_INTRO + duplicate_check_section(agents) + ORPHAN_WAKE_OUTCOMES
+    before-you-start section against `agents` (a `claude agents` scan) for a session on `account`, then
+    ORPHAN_WAKE_OUTCOMES. `no_answer_from` holds the titles of the sessions that never answered a paused one,
+    which picks NO_ANSWER_INTRO and NO_ANSWER_OUTCOMES, and `reader` is that session's guid."""
+    intro, outcomes = ORPHAN_WAKE_INTRO, ORPHAN_WAKE_OUTCOMES
+    if no_answer_from:
+        intro = NO_ANSWER_INTRO.format(titles=", ".join(f"`{t}`" for t in no_answer_from), days=PAUSE_HOLD.days)
+        outcomes = NO_ANSWER_OUTCOMES.replace("{doc}", RESUME_DOC.replace("\\", "/"))
+    return intro + duplicate_check_section(agents, account=account, reader=reader) + outcomes
 
 
 def linked_worktree(path):
     """`(worktree root, main checkout)` when the folder `path` is in a linked git worktree, else None."""
     try:
-        res = run_bounded(["git", "-C", path, "rev-parse", "--path-format=absolute", "--show-toplevel",
-                           "--git-dir", "--git-common-dir"], timeout=30, creationflags=NO_WINDOW)
+        res = run_subprocess_bounded(["git", "-C", path, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                                      "--git-dir", "--git-common-dir"], timeout=30, creationflags=NO_WINDOW)
     except OSError:
         return None
     if res.returncode:
@@ -1289,12 +1454,19 @@ HANDED = "handed"
 
 
 def hand_over(key, note, cwd, anchor=None):
-    """Deliver `note` to the running session holding the work `key` (work_holders: "live" or
-    "handoff"). On a verified delivery, writes that session's id to `<anchor>.session` when there is an
-    anchor and returns the id; else None."""
+    """Deliver `note` to the session holding the work `key` (work_holders), one still starting included when
+    it can be reached. One that has recorded its pause gets nothing: it is about to stop, and the note would
+    be lost. On a verified delivery, writes that
+    session's id to `<anchor>.session` when there is an anchor and returns the id; else None."""
     agents = claude_agents() or []
     ident, state = work_holders(key, agents).get(key) or (None, None)
-    address = state in ("live", "handoff") and session_address(ident, agents)
+    if state not in ("live", "starting", "handoff") or paused_record(ident):
+        return None
+    return _deliver(ident, agents, note, cwd, anchor)
+
+
+def _deliver(ident, agents, note, cwd, anchor):
+    address = session_address(ident, agents)
     if not address or not send_note(address, note, cwd):
         return None
     if anchor:
@@ -1303,19 +1475,35 @@ def hand_over(key, note, cwd, anchor=None):
     return ident
 
 
+def _hand_to_continuation(resume, seed, cwd, anchor):
+    """Send `seed` to the running session that an earlier resume continued `resume` under, and return its
+    guid once the delivery is verified, else None. The session `resume` itself is never sent it: one
+    running under its own guid may be about to close paused, and a message to it would be lost, as it would to
+    a continuation that has recorded its own pause."""
+    latest = latest_session(resume)
+    if latest == resume or paused_record(latest) or not _deliver(latest, claude_agents(), seed, cwd, anchor):
+        return None
+    _update_waits(latest, _unanswered)
+    return latest
+
+
 def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None,
-                   scratch_only=False, work=None, note=None, own_only=False):
+                   scratch_only=False, work=None, note=None, own_only=False, account=GENERAL):
     """Seed and launch one session - the one launch path for ensure-session.py and every in-process
     caller. Exactly one of `brief`/`prompt_file`, or `resume` alone, or `resume` with one of them as a
     follow-up. A fresh launch's file gets the before-you-start section first (add_duplicate_check, the
     session running this named as the parent), whether the session's instructions come as `brief` or
-    `prompt_file`.
+    `prompt_file`. It runs on `account` (launch_config_dir).
 
     A fresh launch can name its `work`, a key only the caller can form. Given a `note` too, the note
     goes to the running session holding that work (hand_over) and nothing starts once it is delivered;
     otherwise the launch goes ahead in the same call, so a note never waits to be re-sent. A session
     that launches is recorded on the key (record_work, with `own_only`), so the next launch on it finds
-    it. A holder still starting (WORK_STARTING) can't take a note yet, so a launch beside it goes ahead.
+    it. A holder too new to be reached can't take a note yet, so a launch beside it goes ahead.
+
+    A resume with a follow-up whose session is already running under a new guid, as when find-orphans gave
+    up on the wait this resume answers, hands it the follow-up and starts nothing, on the
+    conditions _hand_to_continuation holds.
 
     Returns `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief or prompt
     file, or the new session's guid (short id if unlisted) when there is no file; `(HANDED, holder id)`
@@ -1326,9 +1514,13 @@ def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, 
         if holder:
             return HANDED, holder
     if anchor and not resume:
-        add_duplicate_check(anchor, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"))
+        add_duplicate_check(anchor, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"), account=account)
     seed = brief_seed(brief) if brief else prompt_seed(prompt_file, lead) if prompt_file else None
-    short_id = spawn_bg(seed, model, cwd, name, resume=resume, scratch_only=scratch_only)
+    if resume and seed:
+        holder = _hand_to_continuation(resume, seed, cwd, anchor)
+        if holder:
+            return HANDED, holder
+    short_id = spawn_bg(seed, model, cwd, name, resume=resume, scratch_only=scratch_only, account=account)
     if not short_id:
         return None, None
     receipt = write_receipt(anchor, short_id) if anchor else session_guid(short_id) or short_id

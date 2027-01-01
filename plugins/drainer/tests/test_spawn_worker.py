@@ -7,7 +7,6 @@ argument once made every worker spawn crash with a TypeError.
 Run directly:
     python plugins/drainer/tests/test_spawn_worker.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -16,12 +15,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 failures = []
 
@@ -38,13 +35,13 @@ bg_session = sys.modules["bg_session"]  # session-mgr's launcher, loaded by prov
 GUID = "abc123ef-1111-2222-3333-444455556666"
 
 
-def spawn(triage, config_repo, bg_id="abc123ef", agents=(), kind=None):
+def spawn(triage, config_repo, sent_back=None, bg_id="abc123ef", agents=(), kind=None):
     """Run spawn_worker against a temp runtime dir with spawn_bg captured and `claude agents` stubbed
     to `agents` (so the receipt is deterministic and no real claude runs); return
     (error, prompt, summary_exists, calls, receipt)."""
     calls = []
 
-    def fake_spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
+    def fake_spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False, **_):
         calls.append({"seed": seed, "model": model, "cwd": cwd, "name": name, "scratch_only": scratch_only})
         return bg_id
 
@@ -59,8 +56,8 @@ def spawn(triage, config_repo, bg_id="abc123ef", agents=(), kind=None):
             json.dump({"id": "x1", "source": "trello", "subject": "Jordan Avery", "triage": triage, "kind": kind}, f)
         error = None
         try:
-            poller.spawn_worker("item-x1", json_file, tmp, runtime, "sonnet", local_dir, config_repo,
-                                {"_source": "trello", "subject": "Jordan Avery"})
+            poller.launching.spawn_worker("item-x1", json_file, tmp, runtime, "sonnet", local_dir, config_repo,
+                                {"_source": "trello", "subject": "Jordan Avery", "_sentBack": sent_back})
         except Exception as e:  # the regression under test: any exception here aborts the whole dispatch pass
             error = e
         prompt_file = os.path.join(runtime, "seeds", "item-x1.prompt.txt")
@@ -97,6 +94,10 @@ error, prompt, summary_exists, calls, receipt = spawn(
     "needs-you", "C:/cfg/repo", agents=[{"kind": "background", "id": "abc123ef", "sessionId": GUID}])
 check("does not raise", error, None)
 check("receipt holds the full guid", receipt, GUID)
+
+print("\nspawn_worker points a worker at the notes only on an item sent back from another computer")
+check("sent back", "`sentBack`" in spawn("needs-you", "C:/cfg/repo", sent_back="notes")[1], True)
+check("any other", "`sentBack`" in prompt, False)
 
 print("\nspawn_worker tells a work-then-reply worker to do the ask before drafting")
 error, prompt, summary_exists, calls, receipt = spawn("needs-you", "C:/cfg/repo", kind="work-then-reply")

@@ -2,7 +2,8 @@
 title and snippets of a hit, and the three things it skips - this session's own transcript, a session
 about the same captured item, and a live-session listing that merely names the item's subject - and
 its provider-records search: only an enabled provider that keeps records is searched; its time limits:
-a source that stalls or fails is named, with what it found; and the multi-process session scan.
+a source that stalls or fails is named, with what it found; the multi-process session scan; and the search of
+another computer's sessions, answered by run-poller.py --search.
 
 Run directly:
     python plugins/drainer/tests/test_search_around.py
@@ -102,8 +103,8 @@ class Provider(ProviderBase):
 '''
 with tempfile.TemporaryDirectory() as tmp:
     repo = Path(tmp)
-    (repo / ".claude").mkdir()
-    (repo / ".claude" / "drainer.local.md").write_text(
+    (repo / "drainer-local").mkdir()
+    (repo / "drainer-local" / "config.md").write_text(
         "---\nproviders:\n  sheet: {}\n  plain: {}\n  broken: {}\n  gone: {}\nlocal_dir: local\n---\n", encoding="utf-8")
     adapters = repo / "local" / "providers"
     adapters.mkdir(parents=True)
@@ -142,10 +143,9 @@ def report(found, problem):
     return found.get("items", []) + ([problem] if problem else [])
 
 
-search_around.SOURCE_LIMIT = 0.5
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
-    printed = search_around.run_sources([(stuck, report), (quick, report), (broken, report)])
+    printed = search_around.run_sources([(stuck, report), (quick, report), (broken, report)], 0.5)
 release.set()
 text = out.getvalue()
 check("every source printed", printed, [True, True, True])
@@ -176,6 +176,56 @@ with tempfile.TemporaryDirectory() as tmp:
     run = subprocess.run([sys.executable, str(runner), os.path.dirname(search_around.__file__), str(projects)],
                          capture_output=True, text=True, timeout=60)
     check("worker processes scan every transcript", (run.stdout.strip(), run.stderr), ("['s03', 's17'] 20 20", ""))
+
+    for i in range(2):
+        write_session(projects / "home" / ".claude" / "projects", f"far{i}", f"Far {i}",
+                      [("user", "the item far-item-1" if i else "x"), ("assistant", "sent the AcmeCorp form")])
+    poller = os.path.join(os.path.dirname(search_around.__file__), "run-poller.py")
+    env = {**os.environ, "USERPROFILE": str(projects / "home"), "HOME": str(projects / "home")}
+    env.pop("CLAUDE_CONFIG_DIR", None)
+
+    def ask(computer, flags, request, timeout):
+        """What `computer` answers: run-poller.py run here with a home folder of its own."""
+        out = subprocess.run([sys.executable, poller, "--repo", str(projects), *flags], input=json.dumps(request),
+                             env=env, capture_output=True, text=True, timeout=60)
+        return search_around.computers.read_answer(out.stdout) or print(out.stdout, out.stderr)
+
+    def far_report(ask):
+        search_around.computers.ask = ask
+        found, problem = {}, None
+        try:
+            search_around.search_sessions_on({"host": "far"}, ["AcmeCorp"], "far-item-1", found)
+        except RuntimeError as e:
+            problem = f"failed: {e}"
+        return search_around.report_sessions(found, problem, name="FAR", host="far")
+
+    lines = far_report(ask)
+    check("another computer's sessions are searched, less the item's own", lines[0],
+          "== Claude sessions on FAR, last 14 days: 1 with a match")
+    check("a hit names its transcript there",
+          [lines[1].startswith("- Far 0 [far0]"), lines[2].startswith("    transcript on far: "),
+           lines[2].endswith("far0.jsonl")] if len(lines) > 2 else lines, [True, True, True])
+    check("no answer: not searched", far_report(lambda *a, **kw: None),
+          ["== Claude sessions on FAR: not searched, failed: it gave no answer"])
+
+
+def slow_search(compiled, exclude_id, found):
+    found.update(done=3, total=9, hits=[{"title": "T", "id": "i", "mtime": 1.8e9, "path": "p", "matched": ["b", "a"],
+                                         "snippets": []}])
+    release.wait()
+
+
+release = threading.Event()
+search_around.search_sessions = slow_search
+search_around.computers.ask = lambda computer, flags, request, timeout: json.loads(json.dumps(
+    search_around.answer_search({**request, "limit": 0.2})))
+found = {}
+search_around.search_sessions_on({"host": "far"}, ["a"], None, found)
+release.set()
+check("a scan there that runs out of time reports what it found and how far it got",
+      search_around.report_sessions(found, None, name="FAR", host="far")[:2],
+      ["== Claude sessions on FAR, last 14 days: 1 with a match",
+       "   (timed out after 0.2s, so the rest is unchecked; searched the newest 3 of 9 transcripts)"])
 
 if failures:
     print(f"\n{len(failures)} failure(s)")

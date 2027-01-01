@@ -8,20 +8,23 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    HOME_FOLDER_VARIABLES, is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
-    is_one_trusted_folder, is_trusted_location_program, local_script_path,
+    HOME_FOLDER_VARIABLES, is_admin_only_program, is_admin_or_inherited_folder, is_file_name_runs, is_full_local_path,
+    is_home_config_dir, is_module_folder, is_null_device, MODULE_PATH_VARIABLES, is_on_inherited_path, is_one_trusted_folder,
+    is_per_user_python_folder, is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
 )
+from .evaluated import runs_text_as_code
 from .go_tests import is_go_test_safe
 from .scripts import (
-    check_batch_segment, check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
+    check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
+    check_prove_segment, CONTENT_CHECKED_SUFFIXES, INTERPRETERS, PYTHONS, SCRIPT_FILE_SUFFIXES, direct_script_language,
     classify_interpreter_call, is_env_chdir_safe,
     is_unread_script_call,
 )
 from . import tofu_tests
 from .shell import (
     BRACE_LIST, EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, bash_words, command_token, find_url_with_unquoted_glob,
-    find_redirections, first_word, literal_words, raw_words, shell_tokenize, split_leading_assignments, strip_redirections,
-    unmark_wildcards,
+    find_redirections, first_word, is_checked_export, literal_words, raw_words, shell_tokenize, split_leading_assignments,
+    strip_redirections, unmark_wildcards,
 )
 from .wildcards import write_out_wildcards
 
@@ -62,7 +65,8 @@ READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
 # One input list can stop every session at once, which is accepted for that reason.
 # Each is approved only bare, with no word of its own after it but the `xargs -I`
 # replace string. `respawn` and `rm` stay out: input could add `--all` or
-# `--discard-unpushed`.
+# `--discard-unpushed`. A `stop` or `kill` that names its session id may also run
+# under another of the user's account folders (is_harmless_setting).
 REVERSIBLE_FOR_UNSEEN_ARGS = (('claude', 'stop'), ('claude', 'kill'))
 
 
@@ -136,7 +140,7 @@ def files_written_by(segments):
     `tee` writes the files it names. Redirections aren't counted: enforce.py
     blocks every one that writes a file before any approval.
 
-    A python or node script that runs unread counts as writing none. It may
+    A python, node or perl script that runs unread counts as writing none. It may
     write anything, but it is already approved to do whatever a rewritten file
     could make an earlier call do."""
     written = []
@@ -174,14 +178,8 @@ def leaves_test_files_alone(seg):
     return all(takes_unseen_args(c) or _is_tofu(c) for c in _launched(seg))
 
 
-# Script suffixes whose own checkers read the file's contents, so where the
-# file sits doesn't decide whether it's safe. Matched case-sensitively, as the
-# script dispatch in is_segment_trusted does.
-CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 # Batch files, whose contents are checked too. Windows runs them in any letter case.
 BATCH_SUFFIXES = ('.cmd', '.bat')
-# Suffixes that mark the word after an interpreter as a script file.
-SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 
 
 # Programs that install under the home folder, which the user can write, and are
@@ -199,24 +197,66 @@ def per_user_paths():
     return [os.path.join(os.path.expanduser('~'), program) for program in PER_USER_PROGRAMS]
 
 
-def _is_per_user_program(seg):
-    """True when the program `seg` starts with is the full path of a
-    PER_USER_PROGRAMS file once bash expands it, so `~` and `$HOME` count where
-    bash would read them as the home folder."""
+def _program_word(seg):
+    """The word `seg` runs as its program, as bash hands it over, so `~` and
+    `$HOME` count where bash would read them as the home folder; else None."""
     body = split_leading_assignments(strip_redirections(seg) or '')[1]
     start, end = next(raw_words(body), (0, 0))
     program = bash_words(body[start:end])
-    if not program or not is_full_local_path(program[0]):
-        return False
-    local = local_script_path(program[0])
+    return program[0] if program else None
+
+
+def _is_per_user_program(seg):
+    """True when the program `seg` starts with (_program_word) is a
+    PER_USER_PROGRAMS file, named by its full path. A command that arrives over
+    ssh starts in the home folder, so there it may also be named from that
+    folder. `find -execdir`, which would run such a name from another folder,
+    prompts for it anyway, since none of these programs may take unseen
+    arguments (is_run_trusted)."""
+    word = _program_word(seg)
+    named = word and (is_full_local_path(word) or (over_ssh() and re.search(r'[/\\]', word)))
+    local = local_script_path(word) if named else None
     return local is not None and os.path.normcase(local) in {
         os.path.normcase(os.path.normpath(path)) for path in per_user_paths()}
 
 
+def _is_path_program(seg):
+    """True for a command whose program, given by a path (_program_word), is
+    judged by its name:
+
+    - a python in a folder PATH names, by its full path. The session can already
+      run what is there, as sets_path's accepted risk has it. Over ssh
+      (paths.over_ssh) one relative to the folder the command runs in, the home
+      folder ssh starts in, counts too, and so does one in the per-user Python
+      folder whether or not PATH names it. Elsewhere a relative one prompts,
+      since `find -execdir` would run it from another folder. When the command is
+      judged for another computer, this computer's PATH and home folder stand
+      for the other's, just as the folder rules let this computer's disk stand
+      for the other's (ssh_hosts.py).
+    - over ssh, on the computer that runs it, any program that is the file its
+      bare name runs there, by its full path. A relative one prompts: `find
+      -execdir` would run it from another folder, and it passes the reads that
+      may run there, while a python doesn't (is_run_trusted)."""
+    word = _program_word(seg)
+    if not word or not re.search(r'[/\\]', word):
+        return False
+    local = local_script_path(word)
+    if local is None or not is_full_local_path(local):
+        return False
+    name = os.path.basename(local).removesuffix('.exe')
+    folder = os.path.dirname(local)
+    if name in PYTHONS:
+        if (over_ssh() or is_full_local_path(word)) and is_on_inherited_path(folder):
+            return True
+        if over_ssh() and is_per_user_python_folder(folder):
+            return True
+    return over_ssh() and is_full_local_path(word) and not on_another_computer() and is_file_name_runs(name, local)
+
+
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
-    folders, trusted locations (is_trusted_location_program) and
-    PER_USER_PROGRAMS. The rest of the checks judge a program
+    folders, trusted locations (is_trusted_location_program),
+    PER_USER_PROGRAMS and the programs _is_path_program names. The rest of the checks judge a program
     by its file name, and a file elsewhere the user can write could carry any
     name.
 
@@ -229,7 +269,8 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES) or token.lower().endswith(BATCH_SUFFIXES):
         return False
-    return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(seg))
+    return not (is_admin_only_program(token) or is_trusted_location_program(seg) or _is_per_user_program(seg)
+                or _is_path_program(seg))
 
 
 # Built-in command groups of `gh` and `glab`. The first word after the program
@@ -242,10 +283,11 @@ def runs_unvetted_copy(seg):
 HELP_GROUPS = {
     'gh': frozenset({
         'agent-task', 'alias', 'api', 'attestation', 'auth', 'browse', 'cache', 'codespace', 'completion',
-        'config', 'gist', 'gpg-key', 'issue', 'label', 'licenses', 'org', 'pr', 'preview', 'project', 'release',
-        'repo', 'ruleset', 'run', 'search', 'secret', 'ssh-key', 'status', 'variable', 'workflow',
-        # gh's other names for agent-task, attestation, codespace and ruleset
-        'agent', 'agent-tasks', 'agents', 'at', 'cs', 'rs'}),
+        'config', 'discussion', 'event', 'gist', 'gpg-key', 'issue', 'label', 'licenses', 'org', 'pr', 'preview',
+        'project', 'release', 'repo', 'ruleset', 'run', 'search', 'secret', 'skill', 'ssh-key', 'status',
+        'variable', 'workflow',
+        # gh's other names for agent-task, attestation, codespace, ruleset and skill
+        'agent', 'agent-tasks', 'agents', 'at', 'cs', 'rs', 'skills'}),
     'glab': frozenset({'mr', 'issue', 'ci', 'repo', 'release', 'label', 'milestone', 'variable'}),
 }
 
@@ -297,22 +339,18 @@ def _is_trusted_value_folder(folder):
 
 
 def _is_path_entry(folder):
-    """True for a PATH entry that is admin-only (is_admin_only_program), or is
-    a full path with no `~` or `%` that the session's PATH already names or
-    that sits in a trusted location. An empty entry, which means the working
+    """True for a PATH entry that is admin-only or already on the session's PATH
+    (is_admin_or_inherited_folder), or is a full path with no `~` or `%` that
+    sits in a trusted location. An empty entry, which means the working
     directory, fails, as does a variable or a relative folder."""
-    if is_admin_only_program(folder.rstrip('/') + '/x'):
-        return True
-    if re.search(r'[~%]', folder) or not is_full_local_path(folder):
-        return False
-    return is_on_inherited_path(folder) or _is_trusted_value_folder(folder)
+    return is_admin_or_inherited_folder(folder) or ('%' not in folder and _is_trusted_value_folder(folder))
 
 
 def is_checked_folder_assignment(word):
     """True for an assignment whose name is in the code-loading set but whose
     every folder passes a check, so a script that runs unread may be given it:
 
-    - `NODE_PATH=<folder>` where is_node_path_folder passes the folder.
+    - a MODULE_PATH_VARIABLES name where is_module_folder passes the folder.
 
     - `PATH=<folder>[:<folder>...]` where every folder passes _is_path_entry,
       so a name looked up on it finds only what an administrator installed,
@@ -324,8 +362,8 @@ def is_checked_folder_assignment(word):
       (_is_trusted_value_folder), so a program loads its user config and
       modules from a trusted location."""
     name, _, value = word.partition('=')
-    if name == 'NODE_PATH':
-        return is_node_path_folder(value)
+    if name in MODULE_PATH_VARIABLES:
+        return is_module_folder(value)
     if name == 'PATH':
         return ';' not in value and all(_is_path_entry(folder) for folder in value.split(':'))
     return name.upper() in HOME_FOLDER_VARIABLES and _is_trusted_value_folder(value)
@@ -337,12 +375,15 @@ def sets_path(seg):
     finds first, so a PATH the command chooses for itself would turn a
     trusted name into any file the command points at. `env` giving its command
     a PATH whose folders all pass (is_checked_folder_assignment) doesn't
-    count; is_run_trusted judges what it runs. A writable
+    count; is_run_trusted judges what it runs. Neither does an `export` of
+    folders that could already be found (is_checked_export). A writable
     folder already on PATH is an accepted risk: anything that can plant a file
     there can already edit the shell profile."""
     names, rest = split_leading_assignments(seg)
     if 'PATH' in names:
         return True
+    if is_checked_export(seg):
+        return False
     words = shell_tokenize(rest)
     return bool(words) and words[0] in PATH_SETTERS and any(
         re.match(r'^PATH\+?=', w) and not (words[0] == 'env' and is_checked_folder_assignment(w))
@@ -353,8 +394,13 @@ def check_shell_keyword(word, seg, trusted):
     """Judge a segment led by a shell keyword (if/then/for/...): True for a
     purely structural keyword, otherwise the full verdict on the command the
     keyword introduces, or False when the keyword isn't the segment's leading
-    word. The keyword itself is never judged as a command name. None when
-    `word` is not a keyword."""
+    word. The keyword itself is never judged as a command name. A loop over the
+    positional parameters (`for x do ...`) holds its first command in the same
+    segment, so that command gets the verdict. None when `word` is not a
+    keyword."""
+    loop = re.match(r'\s*(?:for|select)\s+\w+\s+do\b(.*)', seg, re.DOTALL)
+    if loop:
+        return is_segment_trusted(loop[1], trusted)
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
@@ -365,8 +411,8 @@ def check_shell_keyword(word, seg, trusted):
 
 # Programs is_segment_trusted sends to their own checker by name, ahead of the
 # trusted set and tool_rules.json. Keep in step with that dispatch.
-OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'py', 'sed', 'start', 'explorer', 'powershell', 'pwsh',
-                     'taskkill', 'wt', 'find', 'pytest'}
+OWN_CHECKER_NAMES = {'curl', *INTERPRETERS, 'sed', 'start', 'explorer', 'powershell', 'pwsh',
+                     'taskkill', 'wt', 'find', 'pytest', 'prove'}
 
 
 def has_own_checker(word):
@@ -414,15 +460,17 @@ INERT_PYTHON_SETTINGS = {
     'PYTHONUTF8': r'[01]',
     'PYTHONUNBUFFERED': r'[01]',
     'PYTHONDONTWRITEBYTECODE': r'[01]',
+    'PYTHONHASHSEED': r'random|[0-9]{1,10}',
 }
 
 
 def is_inert_python_setting(name, value):
     """True for an `export` of a PYTHON* variable that only sets how the
-    interpreter prints or caches (stream encoding, UTF-8 mode, unbuffered
-    output, no .pyc files) and cannot make it load code. PYTHONIOENCODING
-    passes only as a plain `encoding[:errorhandler]`, so no path or dotted
-    name reaches the codec lookup. Every other PYTHON* name, PYTHONWARNINGS
+    interpreter prints, caches or hashes (stream encoding, UTF-8 mode,
+    unbuffered output, no .pyc files, the string hash seed) and cannot make it
+    load code. PYTHONIOENCODING passes only as a plain
+    `encoding[:errorhandler]`, so no path or dotted name reaches the codec
+    lookup. Every other PYTHON* name, PYTHONWARNINGS
     (a category can import a module) among them, stays in the code-loading set."""
     pattern = INERT_PYTHON_SETTINGS.get(name.upper())
     return bool(pattern and re.fullmatch(pattern, value))
@@ -449,7 +497,7 @@ def is_switch_off_setting(name, value):
 def only_harmless_exports(segments):
     """True when every segment of `segments` that can set a variable or change
     the folder (shell.sets_variables) is an `export NAME=value ...` that loads
-    no code, so a later python or node segment can still be read
+    no code, so a later python, node or perl segment can still be read
     (shell.exports_are_harmless).
 
     A name passes when sets_only_inert_variables does, or when it is one of
@@ -457,8 +505,9 @@ def only_harmless_exports(segments):
     (is_inert_python_setting). A value with a `$`,
     backtick, `%`, `~`, wildcard, brace or parenthesis fails, since its words
     aren't what the text says. Any other setter (`cd`, `unset`, `source`, a
-    bare assignment) fails. NODE_PATH is left to sets_variables, which doesn't
-    count the one form of it that passes."""
+    bare assignment) fails. MODULE_PATH_VARIABLES and PATH
+    exports are left to sets_variables, which doesn't count the ones
+    shell.is_checked_export passes."""
     from .shell import sets_variables
 
     def harmless(seg):
@@ -498,7 +547,7 @@ def fixed_script_index(tokens):
 
 def takes_appended_args_unread(run):
     """The words of `run`, from the interpreter through the script, when it is a
-    python or node script that takes the arguments a wrapper appends without the
+    python, node or perl script that takes the arguments a wrapper appends without the
     hook judging them, else None. The script runs unread from a trusted script
     folder (is_unread_script_call), so the hook approves it whatever arguments it
     names, and hidden ones add nothing to that.
@@ -509,7 +558,7 @@ def takes_appended_args_unread(run):
     different file than the call names, and neither does one with find's `{}` in
     the words returned. The caller checks them for the `xargs -I` replace
     string."""
-    if run.appended is not True or not run.tokens or run.tokens[0] not in ('node', 'python', 'python3', 'py'):
+    if run.appended is not True or not run.tokens or run.tokens[0] not in INTERPRETERS:
         return None
     index = fixed_script_index(run.tokens)
     if index is None:
@@ -530,15 +579,63 @@ def _takes_reversible_args(run):
     return run.tokens[:2] if bare else None
 
 
+HARMLESS_VARIABLES = frozenset({'TZ', 'LANG', 'NO_COLOR', 'FORCE_COLOR'})
+# Characters bash hands over as written inside an assignment, so a value of these
+# can't split into another command. `%` stays out: ffmpeg expands it in a report
+# path, so the file written could differ from the one judged.
+PLAIN_VALUE = re.compile(r'[\w@+=:,./-]*')
+
+
+def _is_report_setting(value):
+    """True for an FFREPORT value made of `level=N` and `file=<path>` parts whose
+    paths the session may write, as `ffprobe -o` requires. ffmpeg and ffprobe
+    replace that file with their log; with no `file=` the log lands in the
+    working folder."""
+    for part in value.split(':'):
+        key, _, setting = part.partition('=')
+        if key == 'file':
+            if not program_forms._writable(setting):
+                return False
+        elif key != 'level' or not setting.isdigit():
+            return False
+    return True
+
+
+def is_harmless_setting(word, tokens):
+    """True for an assignment that changes neither which code runs nor what a
+    program may write: a name in HARMLESS_VARIABLES, an LC_ name, or an
+    FFREPORT that passes _is_report_setting. The value must be a PLAIN_VALUE.
+
+    Also true for a CLAUDE_CONFIG_DIR given to a `claude` call that reads
+    (program_forms.is_claude_read) or stops a session
+    (REVERSIBLE_FOR_UNSEEN_ARGS), `tokens` being that command. A config folder
+    can name commands Claude runs, so it must be one of the user's own account
+    folders (paths.is_home_config_dir)."""
+    name, _, value = word.partition('=')
+    if name == 'CLAUDE_CONFIG_DIR':
+        return (bool(tokens) and _program(tokens[0]) == 'claude'
+                and (('claude', *tokens[1:2]) in REVERSIBLE_FOR_UNSEEN_ARGS
+                     or program_forms.is_claude_read(tokens[1:]))
+                and is_home_config_dir(value))
+    if not PLAIN_VALUE.fullmatch(value):
+        return False
+    if name == 'FFREPORT':
+        return _is_report_setting(value)
+    return name in HARMLESS_VARIABLES or bool(re.fullmatch(r'LC_[A-Z]+', name))
+
+
 def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
-    whole-command block checks. A command given a variable prompts, as a
-    variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
-    LD_PRELOAD can each run another program), except a python or node script
+    whole-command block checks. A harmless variable (is_harmless_setting) is
+    set aside and the command judged without it, unless the run takes arguments
+    the hook can't see, since `xargs -I` input can rewrite an assignment. A
+    command given any other variable prompts, as a variable set before a plain
+    command is blocked (PATH, GIT_SSH_COMMAND and LD_PRELOAD can each run
+    another program), except a python, node or perl script
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
-    no interpreter reads reaches only it. It may also be given a NODE_PATH,
+    no interpreter reads reaches only it. It may also be given a MODULE_PATH_VARIABLES name,
     PATH or home folder variable that passes is_checked_folder_assignment, or one of
     the switch-off settings (is_switch_off_setting).
 
@@ -561,13 +658,18 @@ def is_run_trusted(run, trusted, words):
 
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds. When
-    `words` is known and bash would expand nothing in it, a python or node call
+    `words` is known and bash would expand nothing in it, a python, node or perl call
     is judged on text quoted from `words`, so a quoted `?` or `*` stays
     literal. A run holding a `$` or `~` doesn't qualify: `words` carries the
     expanded value, which would reach the debug log and the AI script check.
-    Any other run is judged on its rebuilt text (`wrappers.join`)."""
+    An `ssh` run is judged on its words, each one quoted. Any other run is
+    judged on its rebuilt text (`wrappers.join`)."""
+    # The values as bash hands them over, so a `$HOME` in a config folder is read.
+    given = words.env_set if words and len(words.env_set) == len(run.env_set) else run.env_set
+    env_set = [w for w, value in zip(run.env_set, given) if run.appended or not is_harmless_setting(
+        value if w.startswith('CLAUDE_CONFIG_DIR=') else w, run.tokens)]
     if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
-        if run.env_set:
+        if env_set:
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
@@ -580,7 +682,11 @@ def is_run_trusted(run, trusted, words):
         if words is None or any(EXPANSIONS[char] in word for word in words.tokens for char in '[{}'):
             return False
         text = shlex.join(map(unmark_wildcards, words.tokens))
-    elif (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
+    elif run.tokens and _program(run.tokens[0]) == 'ssh':
+        # These tokens are bash's words (_is_written_segment_trusted), so quoting
+        # every one keeps a `*` or `~` that ssh sends from being read here.
+        text = shlex.join(run.tokens)
+    elif (words is not None and _program(run.tokens[0]) in INTERPRETERS
             and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())
             and not any(re.search(r'[$~]', token) for token in run.tokens)):
         text = shlex.join(words.tokens)
@@ -588,9 +694,9 @@ def is_run_trusted(run, trusted, words):
         text = wrappers.join(run.tokens)
     if enforce_bash(text):
         return False
-    names = [word.partition('=')[0] for word in run.env_set
+    names = [word.partition('=')[0] for word in env_set
              if not is_checked_folder_assignment(word) and not is_switch_off_setting(*word.split('=', 1))]
-    if run.env_set and not (
+    if env_set and not (
             sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
     if run.appended:
@@ -621,7 +727,7 @@ def find_unquoted_url_block(segments):
     interpreter or script."""
     for seg in segments:
         word = first_word(seg)
-        if word in ('node', 'python', 'python3', 'py') or word.endswith(CONTENT_CHECKED_SUFFIXES):
+        if word in INTERPRETERS or word.endswith(CONTENT_CHECKED_SUFFIXES):
             url = find_url_with_unquoted_glob(seg)
             if url:
                 return (
@@ -672,6 +778,9 @@ def _is_written_segment_trusted(seg, trusted):
     seg = seg.strip()
     if not seg or seg.startswith('#'):
         return True
+
+    if runs_text_as_code(seg):
+        return False
 
     if not commands.is_output_redirection_safe(seg):
         return False
@@ -730,6 +839,13 @@ def _is_written_segment_trusted(seg, trusted):
     if runs is not None:
         if runs is False:
             return False
+        # What ssh sends is judged, so its runs are built from the words bash
+        # hands over: shlex keeps the backslash of a `\$` that bash drops.
+        if any(run.tokens and _program(run.tokens[0]) == 'ssh' for run in runs):
+            sent = bash_words(seg, expand_variables=False)
+            runs = wrappers.unwrap(sent) if sent else None
+            if not runs:
+                return False
         words = engine.segment_words(seg)
         word_runs = wrappers.unwrap(words) if words else None
         if not word_runs or len(word_runs) != len(runs):
@@ -740,18 +856,17 @@ def _is_written_segment_trusted(seg, trusted):
         if program != 'find':
             return True
 
-    if word == 'curl':
+    if word.lower().removesuffix('.exe') == 'curl':
         return commands.is_curl_safe(seg)
-    if word == 'node':
-        return check_node_segment(seg)
-    if word in ('python', 'python3', 'py'):
-        return check_python_segment(seg, word)
+    if word in INTERPRETERS:
+        return check_interpreter_segment(seg, word)
     if word == 'pytest':
         return check_pytest_segment(seg)
-    if word.endswith('.py'):
-        return check_direct_script_segment(seg, 'python')
-    if word.endswith(('.js', '.mjs', '.ts')):
-        return check_direct_script_segment(seg, 'javascript')
+    if word == 'prove':
+        return check_prove_segment(seg)
+    language = direct_script_language(word)
+    if language:
+        return check_direct_script_segment(seg, language)
     if word == 'go' and is_go_test_safe(seg):
         return True
     if word == 'sed':
@@ -760,7 +875,9 @@ def _is_written_segment_trusted(seg, trusted):
         words = engine.segment_words(seg)
         return bool(words) and engine.allows(words)
     if word in commands.SUBCOMMAND_TOOLS:
-        return commands.check_subcommand_tool(word, seg)
+        # A tool that also has a rule in program_forms.py (reg) passes on either one.
+        return commands.check_subcommand_tool(word, seg) or (
+            word in program_forms.CHECKERS and program_forms.is_program_form_safe(word, seg))
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
     if archives.tool_name(word):

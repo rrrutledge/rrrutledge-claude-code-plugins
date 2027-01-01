@@ -24,7 +24,7 @@ Before anything else:
   For each, give Russell a one-step fix:
   - Name the provider, when it last drained (`last_ok_ts`) and how many cycles it's been failing.
   - Quote `last_error` and read it as the action to take, keyed off `last_error_kind`:
-    - **`auth`** (transient - self-heals once creds are refreshed): name the likely credential and how to refresh it. gmail → re-run the gmail skill's one-time OAuth sign-in (`node gmail-auth.js` via browser-chauffeur) to refresh its cached token; slack → `SLACK_BOT_TOKEN` / `SLACK_COOKIE_D`; outlook-graph → re-auth the ms-graph token cache; trello → `TRELLO_API_KEY` / `TRELLO_TOKEN`.
+    - **`auth`** (transient - self-heals once creds are refreshed): name the likely credential and how to refresh it. gmail → re-run the gmail skill's one-time OAuth sign-in (`node gmail-auth.js` via browser-chauffeur) to refresh its cached token; slack → do what the error names in parentheses (the `slack` skill's Auth section); outlook-graph → re-auth the ms-graph token cache; trello → `TRELLO_API_KEY` / `TRELLO_TOKEN`.
       Where it's a User-scope env var, refresh it; where it's a cached OAuth token, re-run the sign-in - either way the next poller cycle recovers on its own.
     - **`config`** (a helper script/util couldn't be located - won't self-heal): flag it distinctly as a deploy problem, not an expired credential - the adapter can't find its `*.js`/util, likely a missing or mis-pointed plugin install.
     - **`timeout`** (a helper ran past its time limit and was killed - transient, retried next cycle): not a credential; note it and watch the next cycle, and look closer only if it repeats while the machine was busy launching sessions or otherwise healthy.
@@ -37,12 +37,13 @@ Before anything else:
 - **Heartbeat** - the `_poller` entry (`{ last_run_ts, last_drained_ts }`) is the poller's own liveness, stamped every cycle.
   Flag it ONLY when it's many hours stale and the machine wasn't just asleep - that means DrainerKeeper stopped firing or a poller instance hung (check `schtasks /query /tn DrainerKeeper /v` and running `pythonw`).
 
+- **Named accounts that can't take work** - when the runtime facts list any, report each: `auth` means Russell has to sign in to that account again, on the computer the line names or else this one, `usage-limit` clears by itself at the time given, and a mistake in the names file is his to have fixed.
 - **Computers out of reach** - when the runtime facts list any, report each with the time it last answered and the items its sessions hold, named from each one's `items/<id>.json`.
   Its items wait for it (`engine/poller-core.md`, "Workers on another computer").
   Tell Russell to turn it on, or to take it out of the `computers:` block, which puts its items in the next digest.
 
 This is informational - there's nothing to clear.
-It just makes a silently-dead provider or computer impossible to miss.
+It just makes a silently-dead provider, account, or computer impossible to miss.
 Then continue to the queue below.
 
 ## 1. Gather (deterministic - just read state)
@@ -76,7 +77,7 @@ Present the block verbatim from the runtime facts, at the spot step 4 places it 
 Surface the numbers only; the pending items behind them are the poller's, per the note at the top of this file.
 When a source reads "unavailable this run", say so plainly and move on - a listing that failed to load is a gap in the barometer, not a zero.
 
-The barometer is a per-machine toggle (`show_backlog_depth` in `drainer.local.md`, on by default).
+The barometer is a per-machine toggle (`show_backlog_depth` in `drainer-local/config.md`, on by default).
 When the runtime facts say it's turned off, skip this step and leave the section out of the digest entirely - no heading, no placeholder.
 Stuck-provider health (step 0) is separate and always runs.
 
@@ -199,6 +200,7 @@ An item dropped from the queue while its source object is still sitting in the i
 - **Dispatch execution work, don't run it in this session.**
   The digest summarizes, proposes, and clears.
   When the review surfaces a real task to *do* - a reply to draft, a PR to ship, a workflow to build, anything Russell raises mid-review - hand it off to a fresh session, per worker-core step 3's inline/subagent/handoff routing.
+  Work that carries on an item whose record has an `account` launches with `--account <that name>`, and a change to Russell's own tooling with `--account general` (`session-mgr:handoffs`).
   This session already holds the whole day's triaged queue, so an execution task's skills loaded on top of it would ride along on every later round.
   This session sends and posts nothing; any send follows worker-core's "Sending", in the session the work moved to.
 - **Clear nothing without Russell's review** - this is the whole point of the digest being interactive.

@@ -66,6 +66,12 @@ Role fields, on an option, positional or subcommand entry:
     changes_config     marks a use that writes config (see sets_config)
     default            on a positional, the value its role judges when the
                        call leaves it out (`git init` makes its repo in `.`)
+    when_option        option names: the role applies only when the call
+                       carries one, a value read as options included
+    unless_option      option names: the role is lifted when the call carries
+                       one after the subcommand, as written (a global `-p`
+                       is another option, and a value read as options never
+                       lifts a role)
     forms              a list of these field groups, each applied on its own
 
 The roles:
@@ -79,11 +85,24 @@ The roles:
                        them differently
     new_repo           the value, a folder the call makes a repo in, must sit
                        in the working directory or a trusted location; with
-                       `dev_checkout`, it may also be the checkout folder of
-                       the repo the first positional names
-                       (paths.is_dev_checkout); with `new_worktree`, it is
+                       `dev_checkout`, a GitHub repo the first positional
+                       names may also go in its checkout folder
+                       (paths.is_clone_in_place), and a refused one blocks
+                       with `message`, which names that folder, unless
+                       a clone there would be refused too, the clone is bare,
+                       or the call runs on another computer; with
+                       `new_worktree`, it is
                        noted as a worktree the session made
-                       (paths.note_new_worktree)
+                       (paths.note_new_worktree), and a refused one blocks
+                       with `message`, which sends it to `.claude/worktrees`,
+                       unless it is already there or on another computer; with
+                       `new_project`, a refused one blocks with `message`,
+                       which sends a throwaway repo to `.tmp`, unless it is a
+                       `~/Dev/<owner>/<repo>` folder or its place can't be
+                       told. This block also applies to a call run on another
+                       computer over ssh, judged from this computer's disk,
+                       since the other computer isn't asked about every command
+                       (ssh_hosts.py says when)
     deletes, forces    prompt, unless `check` passes
     sets_config        on an option, its `key=value` (a bare `key` sets it to
                        true) goes to the config rule; on a positional, the
@@ -119,7 +138,9 @@ Where a call lands, in this order:
   unlisted word where a subcommand with nested ones and no positionals
   expects its nested subcommand.
 - A role that refuses prompts.
-- A live check runs, and the call is approved if it passes.
+- A live check runs, and the call is approved if it passes. A check that finds
+  the call would fail as written records a block, which the hook gives in place
+  of the prompt.
 
 A value read from the next word that itself starts with `-` is also read as
 options in its place, and each listed option that reading finds is judged
@@ -138,8 +159,9 @@ from . import checks
 from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
-from .paths import (convert_msys_path_to_windows, from_folder, is_dev_checkout, is_in_trusted_location,
-                    is_path_within_cwd, note_new_worktree)
+from .paths import (convert_msys_path_to_windows, dev_checkout, from_folder, is_clone_in_place, is_dev_checkout,
+                    is_in_trusted_location, is_outside_dev_projects, is_under_claude_worktrees, note_new_worktree,
+                    on_another_computer, resolve_against_cwd)
 from .shell import BRACE_LIST, EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -354,7 +376,7 @@ def _parse(spec, marked, lenient=False):
         if use.separate and re.match(r'--?[A-Za-z0-9]', use.value):
             shadow = Call()
             table = _Table(spec, owner if owner is not spec else {'options': spec.get('global_options', {})})
-            if not lenient and table.options.get(use.value, {}).get('role') == 'writes':
+            if not lenient and any(form.get('role') == 'writes' for form in _forms(table.options.get(use.value, {}))):
                 raise _Stop('prompt', f'{use.name} takes {use.value} as its value here, but the program may '
                             'read it as the option that writes a file')
             _read_options(spec, table, [use.value], 0, False, shadow, owner, lenient=True)
@@ -390,6 +412,11 @@ def _judge_form(spec, form, value, call, pending, kind):
     """Apply one form's role to `value`; raise _Stop when it refuses."""
     if not _applies(form, value):
         return
+    needed = form.get('when_option')
+    if needed and not any(use.name in needed for use, _ in call.uses + call.shadow_uses):
+        return
+    if any(use.name in form.get('unless_option', ()) and owner is not spec for use, owner in call.uses):
+        return
     why = form.get('why', '')
     if value is not None:
         if form.get('match') and not re.fullmatch(form['match'], value):
@@ -422,10 +449,24 @@ def _judge_form(spec, form, value, call, pending, kind):
             raise _Stop('prompt', f'{value} is outside where a command may write. {why}'.strip())
     elif role == 'new_repo':
         if value is not None:
+            words = call.positional_words()
+            bare = any(use.name in ('--bare', '--mirror') for use, _ in call.uses)   # no checkout
+            source = words[0] if form.get('dev_checkout') and words and not bare else ''
+            checkout = dev_checkout(source)
+            if checkout and len(words) == 1:
+                value = os.path.basename(checkout)   # the folder git makes when the call names none
             path = call.located(value)
-            if not (is_path_within_cwd(path) or is_in_trusted_location(path)
-                    or (form.get('dev_checkout') and len(call.positional_words()) > 1
-                        and is_dev_checkout(path, call.positional_words()[0]))):
+            if not (is_clone_in_place(path, source) or is_in_trusted_location(path)):
+                # A repo on another computer can't be read here, so that computer's hook blocks it.
+                if form.get('new_worktree') and not (on_another_computer() or is_under_claude_worktrees(path)):
+                    raise _Stop('block', form['message'].format(value=value))
+                if checkout and is_dev_checkout(checkout, source) and not on_another_computer():
+                    raise _Stop('block', form['message'].format(checkout=checkout))
+                if form.get('new_project') and is_outside_dev_projects(path):
+                    # As `~`, so a call run on another computer isn't shown this one's home folder.
+                    home = re.escape(os.path.normpath(os.path.expanduser('~')))
+                    shown = re.sub(home + r'(?=$|[\\/])', '~', os.path.normpath(resolve_against_cwd(convert_msys_path_to_windows(path))))
+                    raise _Stop('block', form['message'].format(value=shown))
                 raise _Stop('prompt', f'{value} would make a repo outside the working directory and the '
                             'trusted locations')
             if form.get('new_worktree'):

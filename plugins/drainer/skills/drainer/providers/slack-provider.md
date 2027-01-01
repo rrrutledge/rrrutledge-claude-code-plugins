@@ -9,7 +9,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 
 > This is the Web-API counterpart to the Gmail-REST `gmail-provider.md` / Graph `outlook-graph-provider.md`.
 
-## Config (in `.claude/drainer.local.md` → `providers.slack`)
+## Config (in `drainer-local/config.md` → `providers.slack`)
 - `skip_posts` (optional) - `[<user id>:<text prefix>, ...]`, for a bot post that never needs Russell while the rest of its channel does.
   An unread message by that user whose text starts with the prefix never reaches triage or the digest.
   The poller marks a channel, DM, or thread read when everything unread in it is skipped.
@@ -17,8 +17,7 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
   An item's **unread span** is every unread message apart from these matches, and the item is keyed to the newest of them.
   A prefix holds no comma.
 
-Auth is by environment variables.
-Credentials: `SLACK_BOT_TOKEN` (the Slack API token - for a personal user token, the `xoxc-` value), `SLACK_COOKIE_D` (the `d` session cookie - required for a browser `xoxc` token, which is `invalid_auth` without it, and for the `client.*` endpoints), and `SLACK_TEAM_ID` (the workspace's team id) in the environment.
+Auth is by the three environment variables in the `slack` skill's Auth section.
 
 The `slack` `slack.js` lives at `<slack-skill>/scripts/slack.js` - run it with `node`.
 
@@ -34,19 +33,19 @@ A new message/reply produces a new `ts`, so the conversation re-surfaces next cy
 
 **A known contact is never junk.**
 `slack.js --list-unread` stamps each DM/group-DM/thread item with `knownContact`: true when the conversation already has a message from Russell in it.
-`run-poller.py`'s `_apply_slack_overrides` enforces this deterministically after triage - a `knownContact` item triage bucketed `junk` is forced to `needs-you`/`reply` (not `fyi`, which also poll-time-clears silently).
+`judging.py`'s `apply_slack_overrides` enforces this deterministically after triage - a `knownContact` item triage bucketed `junk` is forced to `needs-you`/`reply` (not `fyi`, which also poll-time-clears silently).
 A first-ever message from a stranger can still be triaged junk normally.
 
 **No REPORT-PHISHING action here.**
-The phishing rubric in `../engine/triage.md` is email-shaped; Slack has no report-phishing capability to route to, so `_apply_slack_overrides` also clears any `phishing` kind on a Slack item to `null` after triage.
+The phishing rubric in `../engine/triage.md` is email-shaped; Slack has no report-phishing capability to route to, so `apply_slack_overrides` also clears any `phishing` kind on a Slack item to `null` after triage.
 Judge the content the same way triage always does - the marker itself just has no effect on this provider.
 
 ## AUTH-GLANCE
 Run `node slack.js --check`.
 If it prints "Signed in as …" you're connected.
-If it errors with `invalid_auth` / `not_authed`, the token or the `d` cookie expired or was revoked.
-For a browser-sniffed user token, re-sniff **both** from the browser (the token from `localStorage.localConfig_v2.teams[<teamId>].token`; the `d` cookie from DevTools → Application → Cookies) and re-set `SLACK_BOT_TOKEN` / `SLACK_COOKIE_D`.
-There is no refresh-token flow; never surface a raw auth error to the user.
+For an auth error, follow the `slack` skill's Auth section.
+An `xoxp`/`xoxb` app token has no browser session to read, so reissue it in the Slack app settings.
+Never surface a raw auth error to the user.
 
 ## SITUATIONAL-CHECK (do this BEFORE drafting any reply)
 The captured item is the message as it arrived; the conversation may have moved on.

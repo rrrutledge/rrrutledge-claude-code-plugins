@@ -62,6 +62,8 @@ FIND_VALUE_TESTS = frozenset({'-maxdepth', '-mindepth', '-type', '-name', '-inam
 # -n and -L are not among them: after -I they make xargs append input.
 INPUT_REPLACE_BARE = _flags('-0 --null -r --no-run-if-empty -t --verbose')
 _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
+# The wrappers read past to find which call runs first and what a segment does.
+LEAD_WRAPPERS = ('time', 'timeout')
 
 # Shells and `source` run a script string, file or stdin the hook can't read,
 # and the other runners here launch a command through options not listed in
@@ -233,6 +235,20 @@ def wrapper_options(program, tokens):
             return None
         i += 1
     return i, env_set, replace
+
+
+def without_wrappers(words, programs):
+    """`words` with a leading call of each of `programs`, `time` or `timeout`,
+    dropped in the order given, its options and duration with it: they only
+    measure or limit the call. One is kept as written when its options can't be
+    read (`time -o` writes a file), or when it is named by a path, which can run
+    any script. Every other wrapper is kept."""
+    for program in programs:
+        if words and words[0] == program:
+            options = wrapper_options(program, words)
+            if options:
+                words = words[options[0]:]
+    return words
 
 
 def _unwrap_find(tokens, env_set):

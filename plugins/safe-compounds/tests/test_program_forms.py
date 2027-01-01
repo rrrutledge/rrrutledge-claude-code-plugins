@@ -6,6 +6,7 @@ import pytest
 
 from safe_compounds import enforce, paths, procs, program_forms, shell, trust
 from safe_compounds.approve import is_segment_trusted
+from _runner import make_folder_link
 from test_units import set_config
 
 
@@ -25,7 +26,7 @@ def repo(tmp_path, monkeypatch):
 
 
 APPROVED = [
-    'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
+    'rm .tmp', 'rm -f .tmp', 'rm -fv outside/.tmp', 'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
     'rm -f tests/test_x.py.tmp.*', 'rm .tmp/*.png', 'rm -fv .tmp/shot-?.png', 'rm -f run.log*',
     'rm --force -- ./*.log',
     'claude mcp list', 'claude doctor',
@@ -72,6 +73,7 @@ APPROVED = [
     'date', 'date +%Y-%m-%d', 'date -u -d "2020-01-01" +%s', 'date -Iseconds',
     'hostname', 'hostname -f',
     'powercfg //list', 'powercfg -q SCHEME_CURRENT SUB_PROCESSOR', 'powercfg //getactivescheme',
+    'powercfg //qh SCHEME_CURRENT SUB_BUTTONS LIDACTION',
     'powercfg //aliases', 'powercfg -devicequery wake_armed', 'powercfg.exe //requests', 'powercfg "-?" query',
     'powercfg //setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SCHEDPOLICY 5',
     'powercfg //setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1 100',
@@ -86,7 +88,7 @@ PROMPTED = [
     'find * -name x', 'find ?x -type f', 'find . -del*', 'find src* -delete', 'find src* -fprint out',
     'find . -exec echo {} +* ";"', 'find src/{a,b}*', 'find $UNSET_DIR/a*', 'find src/[ab]*',
     'rm -rf ~/Documents', 'rm -rf ../other', 'rm -rf .', 'rm -rf .git', 'rm -rf .tmp', 'rm -rf *',
-    'rm *.log', 'rm', 'rm -rf ../granted/x',
+    'rm *.log', 'rm', 'rm -rf ../granted/x', 'rm -r .tmp', 'rm -d .tmp', 'rm -R outside/.tmp', 'rm -f ~/.tmp',
     'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*', 'rm -rf dist/app*',
     'rm -d dist/app*', 'rm -f build/*', 'rm -f build/??', 'rm -f .env*', 'rm -f conf/.*', 'rm -f -- -x*',
     'rm -f *x', 'rm -f src/*/x.tmp', 'rm -f x* ../other/y*', 'rm -f ../other/x*', 'rm -f ~/x*',
@@ -256,6 +258,21 @@ def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):
     assert program_forms.is_program_form_safe('rm', f'rm -rf "{granted}"') is False
 
 
+def test_plain_rm_removes_a_tmp_link_as_a_link(repo, tmp_path):
+    (tmp_path / 'real-tmp').mkdir()
+    (repo / 'wt').mkdir()
+    make_folder_link(tmp_path / 'real-tmp', repo / 'wt' / '.tmp')
+    assert program_forms.is_program_form_safe('rm', 'rm wt/.tmp') is True
+    assert program_forms.is_program_form_safe('rm', 'rm -r wt/.tmp') is False
+
+
+def test_plain_rm_spares_a_tmp_link_leading_to_the_working_directory(repo, tmp_path, monkeypatch):
+    (tmp_path / 'real-tmp' / 'wt').mkdir(parents=True)
+    make_folder_link(tmp_path / 'real-tmp', repo / 'outside' / '.tmp')
+    monkeypatch.setenv('CLAUDE_CWD', str(repo / 'outside' / '.tmp' / 'wt'))
+    assert program_forms.is_program_form_safe('rm', f'rm "{(repo / "outside" / ".tmp").as_posix()}"') is False
+
+
 def test_rm_inside_another_repo_spares_repo_roots(tmp_path):
     other = tmp_path / 'other'
     (other / '.git').mkdir(parents=True)
@@ -295,9 +312,16 @@ def test_kill_approves_a_bash_pid_only_when_its_windows_process_is_ours(monkeypa
     ('rm "{synced}/a.pdf"', True),
     ('rm -f .tmp/shot.png "{synced}/sub/a.pdf"', True),
     ('rm -fv "{synced}"/*.pdf', True),
-    ('rm -r "{synced}/sub"', False),
-    ('rm -rf "{synced}/a.pdf"', False),
-    ('rm -d "{synced}/sub"', False),
+    ('rm -r "{synced}/sub"', True),
+    ('rm -rf "{synced}/a.pdf"', True),
+    ('rm -d "{synced}/sub"', True),
+    ('rm -r "{synced}"', False),
+    ('rm -r "{synced}/"', False),
+    ('rm -r "{synced}/."', False),
+    ('rm -r "{synced}"/*', False),
+    ('rm -r "{synced}/sub" "{synced}-other"', False),
+    ('rm -r "{synced}/project"', False),
+    ('rm -r "{synced}/sub/.tmp"', False),
     ('rm "{synced}/../a.pdf"', False),
     ('rm "{synced}/sub/../a.pdf"', True),
     ('rm "{synced}-other/a.pdf"', False),
@@ -310,11 +334,25 @@ def test_rm_in_a_recoverable_delete_dir(tmp_path, monkeypatch, command, approved
     monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path, keep_last=False: False)
     synced = tmp_path / 'synced'
     (synced / 'sub').mkdir(parents=True)
+    (synced / 'project' / '.git').mkdir(parents=True)
     command = command.format(synced=synced.as_posix())
     set_config(recoverable_delete_dirs=[str(synced)])
     assert is_segment_trusted(command, trust.get_trusted()) is approved
     set_config()
     assert is_segment_trusted(command, trust.get_trusted()) is False
+
+
+def test_rm_r_in_a_recoverable_delete_dir_prompts_past_the_scan_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [])
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path, keep_last=False: False)
+    monkeypatch.setattr(program_forms, '_REPO_SCAN_LIMIT', 1)
+    folder = tmp_path / 'synced' / 'sub'
+    folder.mkdir(parents=True)
+    for name in ('a', 'b'):
+        (folder / name).touch()
+    set_config(recoverable_delete_dirs=[str(tmp_path / 'synced')])
+    assert is_segment_trusted(f'rm -r "{folder.as_posix()}"', trust.get_trusted()) is False
+    set_config()
 
 
 @pytest.mark.parametrize('value', ['~/synced', '/', ['synced'], ['.']])
@@ -363,6 +401,14 @@ def test_ssh_keygen_creates_only_where_neither_file_exists(repo, taken, approved
         (repo / '.tmp' / taken).write_text('old')
     command = 'ssh-keygen -t ed25519 -N "" -f .tmp/new_key'
     program_forms.note_lead_segment([command])
+    assert program_forms.is_program_form_safe('ssh-keygen', command) is approved
+
+
+@pytest.mark.parametrize('remote, approved', [('0', True), ('1', False)])
+def test_no_call_leads_on_another_computer(repo, monkeypatch, remote, approved):
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', remote)
+    command = 'ssh-keygen -t ed25519 -N "" -f .tmp/new_key'
+    program_forms.note_lead_segment(['test -e .tmp/new_key', command])
     assert program_forms.is_program_form_safe('ssh-keygen', command) is approved
 
 
@@ -419,6 +465,8 @@ def test_icacls_change_leads_the_command(home):
     change = f"icacls '{key}' //inheritance:r //grant:r 'alex:F'"
     assert _icacls_approved(change, f"icacls '{key}'") is True
     assert _icacls_approved(change, change) is False
+    program_forms.note_lead_segment([f'timeout 5 {change}'])
+    assert program_forms.is_program_form_safe('icacls', change) is True
     program_forms.note_lead_segment([f'mv other {key}', change])
     assert program_forms.is_program_form_safe('icacls', change) is False
 
@@ -473,3 +521,14 @@ def test_inheritance_e_undoes_the_approved_icacls_change(tmp_path):
 def test_claude_install_or_update_from_a_trusted_marketplace(command, ok, monkeypatch):
     monkeypatch.setattr(program_forms, 'get_config', lambda: {'trusted_marketplaces': ['listed']})
     assert program_forms._claude_ok(command.split()[1:]) is ok
+
+
+def test_an_account_folder_that_links_out_prompts(repo, tmp_path, monkeypatch):
+    home = tmp_path / 'home'
+    home.mkdir()
+    (repo / '.claude-x').mkdir()
+    make_folder_link(repo / '.claude-x', home / '.claude-linked')
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    command = f'env CLAUDE_CONFIG_DIR={home.as_posix()}/.claude-linked claude auth status'
+    assert not is_segment_trusted(command, set())

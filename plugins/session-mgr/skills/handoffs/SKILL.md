@@ -25,7 +25,7 @@ Four levers, by how completely each drops the loaded context:
   Rarely the best tool, since a fresh session is cleaner and keeps a seed.
 
 Reach for one of these at a phase boundary - a deliverable shipping, a phase changing, or a long idle wait coming up - rather than carrying a bloated context onward, since those are the moments a reset pays for itself.
-Russell's session-lifecycle hook (`~/OneDrive/Claude/scripts/session-lifecycle.py`, wired in his `settings.json`) makes the check automatic, at the moment input arrives, since an incoming message that takes the work in a new direction is the natural break.
+Russell's session-lifecycle hook (`~/claude-config/global/session-lifecycle.py`, wired in his `settings.json`) makes the check automatic, at the moment input arrives, since an incoming message that takes the work in a new direction is the natural break.
 Once a session's context reaches 200K tokens, every turn opens with a one-line call on the incoming message: a new line of work, or a new step along the same one, hands off with the message in the brief, and a refinement that still needs the loaded detail carries on.
 Past 400K the call is made: hand off this turn, after handling any result the session was waiting on; when a short brief can't carry the remaining work, ask Russell to type `/compact <what to keep>` instead.
 
@@ -39,11 +39,10 @@ Two rules make the choice concrete:
 
 ## Blocked on another in-flight session -> spawn the blocker now, resume when it's done
 
-When a session's remaining work is blocked on a **specific other session finishing**, don't sit open waiting.
-The test, and when it fires, is `resume-on-completion.md`'s "When this pattern applies" (linked below).
-Launch a session to do the blocking work right now with `--resume-me`, so the launcher writes this session's resume command into its brief; when that work is genuinely done (Russell has confirmed/submitted/merged it), that session runs the resume command and the blocked session comes back with full history to finish the rest.
-The session doing the blocking work is usually one this session spawns for it; it can also be one already running that work, per the variants in `resume-on-completion.md`.
-An idle session clutters Russell's session list and, for a drainer worker, holds one of the limited drain slots for nothing - which is exactly what this avoids.
+When a session's next step is blocked on a **specific other session's answer or finished work**, `resume-on-completion.md`'s "When this pattern applies" (linked below) says when to close paused and when to stay open.
+Launch a session to do the blocking work right now and hand it this session's resume command, per that doc's steps; when that work is genuinely done (Russell has confirmed/submitted/merged it), that session runs the resume command and the blocked session comes back with full history to finish the rest.
+The session doing the blocking work is usually one this session spawns for it; it can also be one already running, with the answer or that work, per the variants in `resume-on-completion.md`.
+An idle session clutters Russell's session list and, for a drainer worker, counts toward the sessions waiting for Russell for nothing - which is exactly what this avoids.
 Full pattern, both delivery cases, and the safety reasoning: `${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/resume-on-completion.md`.
 Splitting one job across several worker sessions that report back to a coordinator is the `session-mgr:coordinate-workers` skill.
 This is only for an identifiable session to resume against.
@@ -98,6 +97,7 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/scripts/ensure-session.py" 
 `--title` names the session in `claude agents`, the `/resume` picker, and the Claude app's session list.
 The launcher prints the new session's short id and full guid.
 Those ids are for commands; when you tell Russell about the session, name it by its `--title`, since the title is all he sees in the Claude UI.
+Add `--account general` when the handoff builds Russell's own tooling: his drainer config, skills, or scripts (`--account` in the launcher's docstring).
 A drainer worker that already resolves the drainer plugin can call the drainer's `spawn-handoff.py` with the same flags instead; it forwards to the same launcher.
 
 A background session inherits the environment of Russell's `claude daemon`, not the launching shell's, so a value a session needs goes in the User environment in the registry (`HKCU\Environment`), which the launcher reads.

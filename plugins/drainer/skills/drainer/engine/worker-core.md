@@ -89,7 +89,8 @@ When it is closed, stage nothing, close the cards that only existed to wait on t
 When the check can't decide, ask Russell to look.
 
 **`business_days.py` picks the day of every nudge.**
-A nudge is any message that presses someone for something Russell has already asked them for or is already owed - a follow-up, a reminder, a check-in - on any channel and for any source.
+A nudge is a message Russell starts, on any channel and for any source, that presses someone to act for him: a follow-up, reminder, or check-in on something he has already asked them for or is already owed, or a new request for work to someone he leads, since a request from the boss presses too.
+A message answering one someone wrote to him is a reply rather than a nudge, including one that gives them work they asked for, so it takes no nudge day.
 Before you set a nudge's date, and again before you stage a nudge, read **`engine/nudge-dates.md`** and use the day it gives.
 
 For an unknown mechanism internal to the user's organization, consult the user's designated internal knowledge source first (if their `context.md` names one) before asking the user directly.
@@ -107,7 +108,8 @@ Every one of these systems is searched:
   Pass one `--term` per person, company, and platform name and per item identifier, the sender's brand, the sender's email address, and the person it's addressed to included; leave out Russell's own name and the mail and chat platforms, which every session carries.
   Give a name in its shortest distinctive form too (a first name, a brand's leading word), since notes written in a session use the short form.
   Read each hit's snippets and comments, and open the card or the session's transcript for the full record.
-  A source the output marks failed or timed out is unchecked beyond the results it shows: search it directly, or report it as unchecked.
+  A hit on another computer names the SSH host and the transcript's path there: write a script that prints the part you need, and run it there with `cat .tmp/<name>.py | ssh -o BatchMode=yes <host> "<python> -"`, `<python>` being that computer's `python` in the config's `computers:` block.
+  A source the output marks failed, timed out, or not searched is unchecked beyond the results it shows: search it directly, or report it as unchecked.
 
 Ask the user only when no readable system holds the answer, and work out which system would hold the record before a turn ends on that question.
 A worker that finds nothing reports where it looked and the searches it ran ("not found in Gmail, Outlook, Slack, meeting transcripts, the boards, the provider records, or recent sessions").
@@ -248,6 +250,7 @@ Route each piece of work by where it belongs:
 
 **Route every change to a repo-tracked file through a handoff - a skill, script, doc, or config edit, §7's source fixes included.**
 You run with Claude Code's background worktree guard off so your `.tmp/` scratch writes land in place; a handoff runs with it on, which keeps a source edit in its own worktree.
+A change to Russell's own tooling launches with `--account general`, per the `session-mgr:handoffs` skill.
 
 **Reset this item's own context at a boundary - the session-lifecycle hook tells you when.**
 Once the session has grown enough, the hook injects the live token count and the hand-off/compact/continue call at the start of your next turn, and it fires again as the session keeps growing.
@@ -358,11 +361,11 @@ A Trello card whose Start has arrived follows the trello provider's DUE-CARD sec
 The rule lives in `session-mgr`'s `skills/resume-sessions/third-party-wait.md`.
 
 **Blocked on another in-flight session's work → resume-on-completion, don't sit open.**
-The test: **if my next step cannot start until a session I launched or a named peer finishes, I hand that session the resume command and close paused now.**
-The block is a **specific, identifiable session** doing work this item depends on - a peer session Russell redirected you to let finish first (find it with `ListAgents`), or a fresh session you spawn for that work; a third party's work takes the tracker card above.
+The test, and the cases where the session stays open, are in `resume-on-completion.md`'s "When this pattern applies".
+The block is a **specific, identifiable session** holding an answer or doing work this item depends on - a peer session Russell redirected you to let finish first (find it with `ListAgents`), or a fresh session you spawn for that work; a third party's work takes the tracker card above.
 A Russell-only step that happens *inside* that session belongs to that session's wait: this session still closes paused, and the resume brings it back for the reply reporting the work done.
 Follow the **resume-on-completion** pattern in `session-mgr` (`skills/resume-sessions/resume-on-completion.md`), then close via `close-session.py --pause`, which stops the session instead of removing it so the resume finds its worktree.
-Only `--resume-me` on the launch plus `close-session.py --pause` makes the other session wake this one.
+The other session wakes this one when it was handed the resume command (`--resume-me` on a launch, or by hand to a running peer) and this one closed with `close-session.py --pause`.
 **Leave the card un-cleared**, its Start untouched or moved to the check-back date per `resume-on-completion.md` step 3 (`providers/trello-provider.md`, CAPTURE and DUE-CARD outcome 4): the resumed session CLEARs it once the work finishes.
 **The resumed session is still this item's worker:** §3's routing and its context-reset rule still apply to it.
 

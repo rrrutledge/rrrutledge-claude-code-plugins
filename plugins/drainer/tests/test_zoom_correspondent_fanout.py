@@ -23,7 +23,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 ADAPTER = os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers", "zoom-adapter.py")
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
 
@@ -31,9 +30,9 @@ spec = importlib.util.spec_from_file_location("zoom_adapter", ADAPTER)
 adapter_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter_mod)
 
-pspec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(pspec)
-pspec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
+import sessions  # noqa: E402
 
 OWNER = ["Russell", "Russ", "Rutledge"]
 TOPIC = "2026 InnerSource Summit Planning"
@@ -82,7 +81,7 @@ def test_no_item_is_held():
     print("test: no zoom item has a hold identity, so a whole meeting dispatches in one pass")
     p = make_provider()
     check("every item's hold identity is None",
-          all(poller.hold_identity(p, it) is None for it in meeting_items(p)))
+          all(sessions.hold_identity(p, it) is None for it in meeting_items(p)))
 
 
 def test_stable_ids_stay_distinct():

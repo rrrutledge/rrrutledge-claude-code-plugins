@@ -29,7 +29,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # The neutral priority band - the rank of any drained item carrying no priority label (all email/Slack,
 # and every Trello card the job-board poller didn't tag). The trello adapter assigns it to unlabeled
-# cards and run-poller falls back to it in the cross-source sort, so both agree on where "no priority"
+# cards and dispatch.py falls back to it in the cross-source sort, so both agree on where "no priority"
 # sits. Which fit tiers rank above or below neutral is defined in one place: the trello adapter's
 # _PRIORITY_BAND.
 NEUTRAL_PRIORITY_BAND = 1
@@ -46,7 +46,7 @@ def band_rank(it):
     tuple; only job-search cards carry a non-neutral value in any band (the trello adapter stamps
     `_priority_band`/`_level_band`/`_referral_band` - see its _PRIORITY_BAND, _level_band, _referral_band
     for what each value means). To reorder the whole queue - e.g. put referral back ahead of level -
-    change the tuple HERE; both sort sites (trello-adapter._enumerate and run-poller's cross-source
+    change the tuple HERE; both sort sites (trello-adapter._enumerate and dispatch.py's cross-source
     needs-you sort) and the band-ranking test read it, so the policy lives at one spot. Each caller
     appends its own trailing date key (the adapter's `_sort_dt`, the poller's `received`), which breaks
     the final tie most-recent-first. `_due_rank` is the negated Due epoch seconds of a card in the due
@@ -55,6 +55,23 @@ def band_rank(it):
             it.get("_due_rank", 0),
             it.get("_level_band", 0),
             it.get("_referral_band", 0))
+
+
+def config_path(repo):
+    """Where `repo`'s drainer config is: `drainer-local/config.md`, outside `.claude/` because Claude Code asks
+    before every edit there. A repo that only has `.claude/drainer.local.md` is read from it."""
+    path = os.path.join(repo, "drainer-local", "config.md")
+    old = os.path.join(repo, ".claude", "drainer.local.md")
+    return old if not os.path.isfile(path) and os.path.isfile(old) else path
+
+
+def config_text(repo):
+    """The text of `repo`'s drainer config, or "" when it can't be read."""
+    try:
+        with open(config_path(repo), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 def spawn_silent(prompt_file, model, cwd):
@@ -107,82 +124,15 @@ class ListingSkipped(ProviderError):
         super().__init__(message, kind="skipped")
 
 
-# Bounded subprocess calls - the shared fix for a whole class of hangs discovered live on 2026-09-24.
-#
-# `subprocess.run(..., timeout=X, capture_output=True)` on Windows has a hang buried in its own stdlib
-# implementation: when the timeout fires, `subprocess.run` kills the process and then calls
-# `communicate()` a SECOND time with NO timeout at all, to drain whatever output is left, before
-# re-raising TimeoutExpired. If the killed child doesn't release its stdout/stderr pipes promptly, that
-# second call blocks forever - and every caller in this codebase that passes `timeout=` to
-# `subprocess.run` is exposed to it, not just node helpers. It first surfaced as a wedged node/ImapFlow
-# child in the gmail adapter (pipes stayed open 45+ minutes after being killed); the same signature
-# (MainThread blocked in `communicate -> _communicate -> join` against an alive-but-idle, 0%-CPU child)
-# then recurred independently ~20 minutes later in run-poller.py's headless `claude -p` triage call - a
-# completely different code path, confirming this is a property of the pattern, not of node.exe.
 # A hung child stalls the feed cycle or dispatch pass that called it. The keeper kills a feed cycle at
 # `feed_timeout`, but a dispatch pass has no such kill, so bounding each child is what keeps dispatch
-# moving.
-#
-# `run_subprocess_bounded` is used everywhere in this codebase a subprocess call needs a
-# timeout: it runs the child via `Popen` directly instead of `subprocess.run(timeout=...)`, so the
-# post-kill drain gets its own short, separately-bounded timeout. Total wall-clock time is always capped
-# at `timeout + drain_timeout`, no matter what the child does after being killed.
+# moving. session-mgr's bounded_process.py, loaded below, does the bounding.
 NODE_TIMEOUT_SECONDS = 90
 
-# For a provider's enumerate, the first call of a cycle and so the one that may have to renew a sign-in
-# through the browser: room for browser-chauffeur's connect to recover and the page to load after it.
+# For any call that may have to renew a sign-in through the browser: room for browser-chauffeur's connect to
+# recover and the page to load after it. slack.js can need that on any call, since a device-bound Slack
+# cookie expires about every 30 minutes, so `run_node` gives it this bound by default.
 BROWSER_SIGN_IN_TIMEOUT_SECONDS = 200
-
-# How long to wait, after killing a timed-out child, for its stdout/stderr pipes to actually drain.
-# Deliberately separate from the caller's own timeout and deliberately short: it bounds the worst case at
-# that timeout + this, no matter how long the killed child takes to release its pipes.
-DRAIN_TIMEOUT_SECONDS = 10
-
-
-def run_subprocess_bounded(args, timeout, drain_timeout=DRAIN_TIMEOUT_SECONDS, check=False, **kw):
-    """Run `args` bounded end-to-end at `timeout + drain_timeout`, no matter what the child does.
-
-    Deliberately does NOT use `subprocess.run(..., timeout=...)` - see the module comment above for why
-    that hangs unboundedly on Windows once a killed child fails to release its stdout/stderr pipes
-    promptly. Popen here gives the post-kill drain its own short, separately-bounded timeout instead.
-
-    Kills the whole process tree (`taskkill /F /T`), not just the immediate child, in case the child (or
-    a library it uses) spawns its own child process - a lone `proc.kill()` would only terminate the
-    immediate process and could leave a grandchild alive, still holding the pipe open and reproducing the
-    same hang one level down.
-
-    `input=` (stdin text) is supported like `subprocess.run`. `check=True` raises
-    `subprocess.CalledProcessError` on a nonzero exit, mirroring `subprocess.run(check=True)`, so an
-    existing caller that relies on that contract (e.g. drainer_config._git) can drop in unchanged.
-
-    Never raises `subprocess.TimeoutExpired` itself (a real timeout instead comes back as an ordinary
-    failed CompletedProcess, same as `run_node`'s existing contract) - a caller that needs to tell a
-    timeout apart from any other nonzero exit reads the `timed_out` attribute this stamps onto the
-    returned CompletedProcess (absent, i.e. falsy via getattr, on the non-timeout path).
-    """
-    input_data = kw.pop("input", None)
-    stdin = subprocess.PIPE if input_data is not None else kw.pop("stdin", None)
-    proc = subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, encoding="utf-8", errors="replace", **kw)
-    try:
-        stdout, stderr = proc.communicate(input=input_data, timeout=timeout)
-        result = subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                        capture_output=True, creationflags=NO_WINDOW)
-        try:
-            stdout, stderr = proc.communicate(timeout=drain_timeout)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout, stderr = "", ""
-        result = subprocess.CompletedProcess(
-            args, 1, stdout=stdout or "",
-            stderr=((stderr or "") + f"\ntimed out after {timeout}s: "
-                    f"{' '.join(str(a) for a in args)}")[:500])
-        result.timed_out = True
-    if check and result.returncode != 0:
-        raise subprocess.CalledProcessError(result.returncode, args, result.stdout, result.stderr)
-    return result
 
 
 def write_json_atomic(path, data):
@@ -220,12 +170,13 @@ def run_node(args, **kw):
     """Every adapter's IMAP/REST/API call goes through here, so a single stalled node helper (a hung socket
     read, an IMAP server that accepts the connection but never answers) would otherwise be able to block a
     run_node call - and with it the whole poller cycle, since every provider enumerates sequentially in one
-    process. See `run_subprocess_bounded` above for the bound this relies on. Bounded at `timeout`
-    (NODE_TIMEOUT_SECONDS unless the caller passes one) + DRAIN_TIMEOUT_SECONDS: the call fails after that,
+    process. Bounded by session-mgr's bounded_process.py at `timeout`
+    (the caller's, else the default chosen below) + its short drain limit: the call fails after that,
     the adapter's own `res.returncode != 0` check raises ProviderError like any other node-helper failure,
     per-provider isolation keeps the rest of the cycle draining, and the next cycle just retries.
     """
-    timeout = kw.pop("timeout", NODE_TIMEOUT_SECONDS)
+    default = BROWSER_SIGN_IN_TIMEOUT_SECONDS if os.path.basename(args[0]) == "slack.js" else NODE_TIMEOUT_SECONDS
+    timeout = kw.pop("timeout", default)
     return run_subprocess_bounded(["node", *args], timeout=timeout, creationflags=NO_WINDOW, **kw)
 
 
@@ -449,6 +400,7 @@ def _load_session_mgr(name, skill="resume-sessions"):
 
 
 bg_session = _load_session_mgr("bg_session")
+run_subprocess_bounded = _load_session_mgr("bounded_process").run_subprocess_bounded
 spawn_bg = bg_session.spawn_bg
 ensure_session = bg_session.ensure_session
 if "scratch_only" not in inspect.signature(ensure_session).parameters:
@@ -468,6 +420,23 @@ write_receipt = bg_session.write_receipt
 prompt_seed = bg_session.prompt_seed
 session_name = bg_session.session_name
 claude_agents = bg_session.claude_agents
+# The Claude accounts registered under a name, `{name: config dir}`: none on an older session-mgr.
+account_names = getattr(bg_session, "account_names", lambda: {})
+
+
+def named_account(item):
+    """The registered account an item's work runs on, or None for the general one, which also takes a name
+    nobody has registered."""
+    name = item.get("account")
+    return name if name and name in account_names() else None
+
+
+def launch_on(item):
+    """The `account` keyword for a session-mgr call about a session on `item`: none for the general account."""
+    name = named_account(item)
+    return {"account": name} if name else {}
+
+
 # An older session-mgr has no one-shot cache flags, so those calls keep the default cache.
 ONE_SHOT_CACHE_FLAGS = getattr(bg_session, "ONE_SHOT_CACHE_FLAGS", [])
 # The launch-time duplicate check every launched session gets. The two plugins update separately, so an
@@ -571,6 +540,12 @@ def self_directed(item):
     self-directed, so this reads False for them and the triage signal built on it stays email-only without
     any per-source branching."""
     return bool(item.get("fromMe") and item.get("toMe"))
+
+
+def written_by_owner(item):
+    """True for an inbox message Russell wrote, to himself or to anyone else (`ProviderBase.mark_own_mail`). A
+    bare `fromMe` is not enough: a Teams chat carries it to say he sent the chat's last message."""
+    return self_directed(item) or bool(item.get("ownMail"))
 
 
 # The header lines the email helpers' show output carries (ms-graph `mail.js --show`, gmail
@@ -738,24 +713,24 @@ def relay_correspondent(item, get_body):
     two distinct cases, both resolved here so `correspondent()` stays a plain two-way dispatch:
       - a RELAY: a shared no-reply that fronts many real people and so does not identify who wrote
         (e.g. Securus/JPay). Its identity has to be extracted from the subject/preview/body instead.
-      - a SELF-NOTE (`fromMe` and `toMe` both set): every self-note shares the account owner's own
-        address, so using that address as-is would collapse them all into one correspondent. Content
+      - Russell's OWN MAIL (a self-note, or `ownMail`): it all shares his own few
+        addresses, so using the address as-is would collapse it all into one correspondent. Content
         extraction is the wrong tool here too (recurring or near-duplicate subjects, e.g. two "Research
-        plane ticket prices" notes sent seconds apart, would collide) - a self-note has no correspondent.
+        plane ticket prices" notes sent seconds apart, would collide) - his own mail has no correspondent.
 
     Returns one of three things:
       - a namespaced identity string when the item is from a known relay and the correspondent's name is
         extractable from its subject / preview / body (e.g. Securus's "Message from: SAM RIVERA"),
-      - None when there is no identity - a relay whose name can't be extracted, or a self-note -
+      - None when there is no identity - a relay whose name can't be extracted, or his own mail -
         rather than the shared From address, which would wrongly collapse two different real people
-        (or every self-note) onto one key,
+        (or all his own mail) onto one key,
       - False when the sender is a plain direct sender, so the caller uses the ordinary from-address
         identity.
 
     The tag namespaces the extracted name so it can never collide with a real from-address, and the body
     (`get_body()`, an expensive per-item fetch) is consulted only after the cheap in-memory subject and
     preview both miss."""
-    if item.get("fromMe") and item.get("toMe"):
+    if written_by_owner(item):
         return None
     sender = item.get("fromAddress") or item.get("from") or ""
     for relay in RELAY_CORRESPONDENTS:
@@ -840,7 +815,7 @@ def parse_email_auth(from_address, auth_results, received_spf=None):
     spoofing that mailbox's From, since DKIM/DMARC there only prove the message came from *some*
     outlook.com sender (the signing domain is shared). A self-addressed message that passes both DMARC
     and compauth is genuinely from the owner's own mailbox - the basis the poller uses to mark an
-    authenticated self-email (see run-poller's `_self_authenticated`)."""
+    authenticated self-email (see judging's `_self_authenticated`)."""
     ar = " ; ".join(a for a in (auth_results or []) if a)
     spf_hdr = " ; ".join(s for s in (received_spf or []) if s)
     if not ar and not spf_hdr:
@@ -899,13 +874,16 @@ def parse_email_auth(from_address, auth_results, received_spf=None):
     }
 
 
+SEEN_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen-state.js")
+
+
 def load_seen(runtime_dir, source):
     """The `{id: {triage}}` map of every item the poller has already recorded for `source` in
     `<runtime_dir>/seen.json`; a missing or corrupt file reads as `{}` (fail-safe).
 
     An id is recorded here the moment the poller acts on the item - dispatches a worker for a needs-you or
     auto-handle item, or queues an fyi/junk item for the digest. An item the poller held (a correspondent
-    still being worked, or the open-worker budget was full) is left UNrecorded and waits on the pending list for a later dispatch pass,
+    still being worked, or poller-core step 5 held it) is left UNrecorded and waits on the pending list for a later dispatch pass,
     so exactly the not-yet-started items are the ones absent from this map. `collect_new` in the poller
     reads it to drop already-seen items from a cycle; the digest reads it to count the not-yet-started
     backlog the same way, off persisted state rather than any live-process scan. Stdlib-only, so both the
@@ -963,7 +941,9 @@ def load_providers(provider_names, search_dirs, cfg=None, on_error=None):
             spec.loader.exec_module(mod)
             prov = mod.Provider()
             if cfg is not None:
+                prov.own_addresses = cfg.get("own_addresses") or ()
                 prov.configure(cfg)
+                prov.account = prov._str_knob(prov._config_block(cfg.get("repo")), "account")
             providers.append(prov)
         except ProviderError as e:
             if on_error:
@@ -1002,6 +982,18 @@ class ProviderBase:
     # never even fetched for the count).
     count_in_backlog = True
 
+    # The `account:` line of the provider's block in drainer-local/config.md, set by load_providers.
+    account = None
+
+    # Every email address that is Russell's: the top-level `own_addresses:` line of drainer-local/config.md, set by
+    # load_providers.
+    own_addresses = ()
+
+    def account_for(self, item):
+        """The name of the Claude account `item`'s work runs on, or None for the general one. A provider whose
+        items don't all share the source's own account overrides this."""
+        return self.account
+
     def configure(self, cfg):
         """Optional hook: receive the parsed drainer config (incl. `repo`) after construction. Adapters
         that drain user-configured targets (e.g. trello boards) override this; inbox adapters ignore it."""
@@ -1009,16 +1001,11 @@ class ProviderBase:
 
     def _config_block(self, repo, name=None):
         """The indented body of `providers.<name>` (default: this provider's) in the repo's
-        drainer.local.md, or "" when there is no repo, file, or block."""
+        drainer-local/config.md, or "" when there is no repo, file, or block."""
         if not repo:
             return ""
-        try:
-            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            return ""
         out, in_block = [], False
-        for line in text.splitlines():
+        for line in config_text(repo).splitlines():
             if re.match(rf"^  {re.escape(name or self.name)}\s*:\s*(?:#.*)?$", line):
                 in_block = True
                 continue
@@ -1052,6 +1039,24 @@ class ProviderBase:
         """Return a list of candidate item dicts (newest-first, up to `limit`). A provider that skips its
         listing this cycle raises ListingSkipped rather than returning an empty list."""
         raise NotImplementedError
+
+    def mark_own_mail(self, msgs):
+        """An inbox listing with the mail Russell wrote marked, from any of `own_addresses`: `fromMe` and `toMe`
+        both set on a note to himself, one whose every recipient is an address of his, and `ownMail` on any
+        other. `fromOtherAddress` marks one sent from an address other than the mailbox's own. A Junk listing
+        stays unmarked: forging the owner's From is a common spam trick, and a mark argues for keeping it.
+        A listing with no `recipients`, from an older mail script, keeps the script's own `toMe`."""
+        own = {a.lower() for a in self.own_addresses}
+        for m in msgs:
+            sender = (m.get("fromAddress") or "").lower()
+            if not m.get("fromMe") and sender in own:
+                m["fromMe"] = m["fromOtherAddress"] = True
+            if m.get("fromMe"):
+                if "recipients" in m:
+                    to = [a.lower() for a in m["recipients"]]
+                    m["toMe"] = bool(to) and all(a in own or a == sender for a in to)
+                m["ownMail"] = not m["toMe"]
+        return msgs
 
     def skipped(self):
         """Items the last enumerate set aside as never to be read. They are in none of its results; a
@@ -1128,14 +1133,18 @@ class ProviderBase:
     def triage_signal(self, item):
         """A compact per-item signal the TRIAGE step weighs on top of the content, merged into the triage
         payload, or None when this source contributes none. The default surfaces the self-directed flag
-        (`{"selfEmail": True}` when the item is both FROM and TO the account owner) so triage never has to
+        (`{"selfEmail": True}` for a self-note, per `self_directed`) so triage never has to
         infer that a note is Russell-to-Russell by matching the From line against context.md - a self-note
         is flagged deterministically off the enumerate fields. It lives in the base (not an email-only
         override like screen_signal) because it needs no per-item fetch: `self_directed` reads fields the
         enumerate already carried, and a source with no such fields reads False, so platform sources
-        inherit None without any branching. An adapter with an additional triage signal overrides this and
+        inherit None without any branching. Mail he wrote to anyone else (`mark_own_mail`) gets
+        `{"ownMail": True, "recipients": [...]}` instead, so triage can tell a note to himself from mail to someone
+        else. An adapter with an additional triage signal overrides this and
         merges the base result in. Called only for items being triaged, so it stays cheap."""
-        return {"selfEmail": True} if self_directed(item) else None
+        if self_directed(item):
+            return {"selfEmail": True}
+        return {"ownMail": True, "recipients": item.get("recipients") or []} if item.get("ownMail") else None
 
     def screen_signal(self, item):
         """A compact per-item signal the security screen weighs ON TOP OF the content, or None when this
@@ -1162,7 +1171,7 @@ class ProviderBase:
         """A stable identity for WHO an item is from. The ack sweep sends one ack per person and skips a
         person with a worker open; a source with `holds_by_correspondent` also holds dispatch on it. A
         direct sender keys on their from-address; a sender whose address shouldn't be used as-is (a relay
-        fronting many real people, or a self-note) is resolved by `relay_correspondent` instead - see its
+        fronting many real people, or his own) is resolved by `relay_correspondent` instead - see its
         docstring. None means there is no identity."""
         relay = relay_correspondent(item, lambda: self._fetch_body(item))
         return relay if relay is not False else from_identity(item)
@@ -1182,7 +1191,7 @@ class ProviderBase:
         """The subject part of a batch worker's session title, given the batch's items as enumerated,
         lead first; called only for a launch holding more than one item. The poller puts the source label
         in front, as it does for one item's subject. A subject also marks the conversation as a named batch,
-        which forwarding caps (see BATCH_MAX in run-poller.py). None (the default) titles the launch by its
+        which forwarding caps (see BATCH_MAX in dispatch.py). None (the default) titles the launch by its
         lead item's title plus "(+N more)"."""
         return None
 

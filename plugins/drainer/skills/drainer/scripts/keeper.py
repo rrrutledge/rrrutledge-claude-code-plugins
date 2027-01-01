@@ -8,7 +8,7 @@ also holds a single-instance lock, so a second start from any other path exits a
 
 Two threads:
   - the dispatch loop (the main thread) runs `dispatch()` every `dispatch_interval` seconds, and at once
-    whenever a feed cycle finishes, so new items wait seconds for a slot. The first pass waits for the
+    whenever a feed cycle finishes, so a dispatch pass reaches new items within seconds. The first pass waits for the
     first feed cycle to end, however it ends, so the list it works includes what the sources hold now.
     It waits at most `first_feed_wait` seconds, so a slow cycle holds up the saved list only that long;
   - the feed thread runs the feed command as a subprocess, starting each cycle `feed_interval` seconds
@@ -164,9 +164,7 @@ def run(runtime_dir, dispatch, feed_cmd, *, dispatch_interval=60, feed_interval=
                     log(f"feed cycle killed after {feed_timeout}s")
             except Exception as e:  # a failed start is retried next interval, never fatal
                 log(f"feed cycle failed to start: {e}")
-            # The version check runs here, between feed cycles: its plugin update can take 30 seconds and
-            # can replace the directory a running cycle executes from, so it waits for no cycle to be
-            # running and never holds up a dispatch pass.
+            # Checked between feed cycles, so a recycle never waits for one.
             try:
                 if should_recycle and should_recycle():
                     reason.append("a newer drainer version is installed")

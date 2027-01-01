@@ -3,10 +3,13 @@
 The **engine and the providers** ship in this plugin and are generic.
 A machine adds only two local things: a settings file and a `context.md`.
 
-## 1. Settings - `.claude/drainer.local.md`
-The single per-machine config (the plugin-settings pattern).
-Copy `templates/drainer.local.example.md` to `.claude/drainer.local.md` and fill in: which `providers` are active (by name), per-provider config (e.g. Trello `boards`, label vocab), and `local_dir`; the template's comments describe each knob.
+## 1. Settings - `drainer-local/config.md`
+The single per-machine config.
+Copy `templates/config.example.md` to `drainer-local/config.md` and fill in: which `providers` are active (by name), per-provider config (e.g. Trello `boards`, label vocab), and `local_dir`; the template's comments describe each knob.
 **You decide whether to version it** - keep it in a repo, in this project, or uncommitted.
+
+It lives outside `.claude/` because Claude Code asks before every edit there.
+For a project whose settings are in `.claude/drainer.local.md`, follow `SKILL.md` step 1.
 
 ## 2. context.md (the local brain)
 Copy `templates/context.example.md` to `<local_dir>/context.md` and fill in **your** world: who you are, the systems you act in, your internal knowledge source (if any), and your tracker board.
@@ -16,6 +19,18 @@ It also goes into **every triage prompt**, where it is the largest fixed cost - 
 
 Gate only sections that are unambiguously about one source.
 Most of the file is world knowledge that informs classifying anything, and it should stay untriggered: a section wrongly withheld doesn't announce itself, it shows up as triage quietly deciding without knowing something.
+
+## Accounts
+To run some of the work on a Claude account of its own, register the account under a name on this computer (`--account` in the docstring of session-mgr's `ensure-session.py`), then name it where the work comes from:
+
+- **Everything from one source:** `account: <name>` in the source's block in `drainer-local/config.md`, with the block written out over several lines.
+- **The cards on one Trello board:** `account: <name>` on the board in `trello-boards.yaml`, four spaces in.
+
+To let another computer in the `computers:` block open that work too, sign in to the account there, then register the same name there.
+Give the account's folder the same path on both computers, since sessions are matched to an account by that path.
+Keep the name registered on this computer too.
+
+`engine/poller-core.md`, "Which account an item runs on", says what the name does.
 
 ## Triggers
 A `context.md` section, or a provider's `## AUTO-HANDLE` section (`docs/writing-a-provider.md`, "Standing rules"), can carry a `**Trigger:**` line that sends it to triage only when something in the current batch could match:
@@ -30,7 +45,7 @@ An AUTO-HANDLE trigger matches only that provider's items.
 A section with no trigger, or one whose trigger can't be parsed, is always sent: a bad trigger costs a wasted prompt, never a rule that silently stops applying.
 
 ## Providers
-The providers in `providers/` cover the shipped sources (email, Teams, Slack, Trello, Zoom, and more); enable the ones you want in `drainer.local.md` and give any config they need.
+The providers in `providers/` cover the shipped sources (email, Teams, Slack, Trello, Zoom, and more); enable the ones you want in `drainer-local/config.md` and give any config they need.
 They're generic: you sign in as yourself.
 To add a source that isn't there yet, including one specific to this machine, write a new provider - see `docs/writing-a-provider.md`.
 
@@ -45,7 +60,7 @@ All in this marketplace.
 
 ## A new machine, start to finish
 1. `claude plugin install drainer@rrrutledge-claude-code-plugins`.
-2. `cp templates/drainer.local.example.md .claude/drainer.local.md`; enable the providers you want and fill in their config (set `local_dir`).
+2. `mkdir -p drainer-local && cp templates/config.example.md drainer-local/config.md`; enable the providers you want and fill in their config (set `local_dir`).
 3. Create `<local_dir>/context.md` from `templates/context.example.md`.
 4. Wire credentials into your OS store; ensure the sibling skills are installed.
 5. Run a source by hand (`run-poller.py --dry-run`, then `--once`) until it's trustworthy.

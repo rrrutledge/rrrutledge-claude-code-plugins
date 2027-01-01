@@ -12,8 +12,10 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import tempfile
 
+from . import session_mgr
 from .log import log_debug
 
 
@@ -231,6 +233,14 @@ def on_another_computer():
     return os.environ.get('SAFE_COMPOUNDS_REMOTE') == '1'
 
 
+def over_ssh():
+    """True when the command being judged arrives over ssh: it runs on another
+    computer, or another computer asked this one about it (answer.py). ssh's
+    shell can have a shorter PATH than a session's, so a program may have to be
+    named by its full path."""
+    return on_another_computer() or os.environ.get('SAFE_COMPOUNDS_OVER_SSH') == '1'
+
+
 def is_path_within_cwd(path, keep_last=False):
     """True if `path` is within (or equal to) CLAUDE_CWD. Nothing is when that
     folder is too broad to grant anything (is_broad_folder)."""
@@ -368,6 +378,27 @@ SAVED_FILE_PATTERN = re.compile(
 ALT_CONFIG_DIR_PREFIX = '.claude-'
 
 
+def is_claude_config_name(name):
+    """True for the folder name `.claude` or `.claude-<anything>`."""
+    return name == '.claude' or name.startswith(ALT_CONFIG_DIR_PREFIX)
+
+
+def is_home_config_dir(path):
+    """True if `path` is a full literal path to an existing Claude config folder
+    directly in home, both as written and where it ends up, so a folder in a repo
+    or a link that leads elsewhere fails. The name and place alone mark it as one
+    of the user's own accounts."""
+    folder = path.rstrip('/\\')
+    name = re.split(r'[\\/]', folder)[-1]
+    home = os.path.expanduser('~')
+    if not (is_claude_config_name(name) and is_full_local_path(folder)
+            and is_same_folder(folder, os.path.join(home, name)) and is_folder(folder)):
+        return False
+    homes, places = final_places(home), final_places(folder)
+    return bool(places) and all(
+        any(is_same_folder(place, os.path.join(base, name)) for base in homes) for place in places)
+
+
 def _in_jobs_folder(place):
     """True if a folder named `.claude` or `.claude-<anything>` (`.claude-backup`
     is the config folder this machine's sessions use) is followed by `jobs`
@@ -380,7 +411,7 @@ def _in_jobs_folder(place):
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
     segs = _canonical(place).split('/')
-    return any((segs[i] == '.claude' or segs[i].startswith(ALT_CONFIG_DIR_PREFIX)) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
+    return any(is_claude_config_name(segs[i]) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
 def is_within_claude_jobs_dir(path):
@@ -430,6 +461,14 @@ def is_folder(path):
     return os.path.isdir(_on_disk(path))
 
 
+def is_own_config(path):
+    """True if `path` ends up at this plugin's own config file, by exact name,
+    directly in the `.claude` folder in the home folder. A link at that name is
+    followed, so the file it leads to is the config. The config's path override
+    (config.py) is not read."""
+    return path_under(path, os.path.expanduser('~/.claude/safe-compounds-config.json'))
+
+
 LOOSE_PROJECT_FILE_REMEDY = (
     'where Claude Code keeps its transcripts. Put the file in .tmp/ in the current directory instead. '
     'If it truly has to be there, create it from a Python script in .tmp/.'
@@ -444,6 +483,32 @@ def is_new_loose_project_file(path):
     """
     segs = _canonical(_abs_against_cwd(path)).split('/')
     return len(segs) >= 4 and segs[-4:-2] == ['.claude', 'projects'] and not file_exists(path)
+
+
+def mode_switch_block(path):
+    """The reason to refuse a write of `path` when it is a session mode's switch file
+    (~/.claude/<name>-mode, session-mgr's modes.switch), else None. Setting one by hand tells no open
+    session the mode came on, and `modes.py on <name>` tells them all. None too where session-mgr isn't
+    installed, since there is no command to name. Removing a switch stays unblocked: `modes.py off`
+    rejects the name of a retired mode, so its file can only be removed by hand."""
+    config = os.path.expanduser('~/.claude')
+    folders = {_canonical(folder) for folder in (config, *final_places(config))}
+    places = (_canonical(place).rpartition('/') for place in (_abs_against_cwd(path), *final_places(path)))
+    found = next(filter(None, (re.fullmatch(r'([\w-]+)-mode', file_name)
+                               for folder, _, file_name in places if folder in folders)), None)
+    if not found:
+        return None
+    script = session_mgr.plugin_file('session-mgr', os.path.join('skills', 'modes', 'scripts', 'modes.py'))
+    if not script:
+        return None
+    name = found[1]
+    if on_another_computer():
+        run = f'Run `modes.py on {name}` from the session-mgr plugin installed on the computer this command runs on'
+    else:
+        run = f'Run `python "{os.path.normpath(script).replace(os.sep, "/")}" on {name}`'
+    return (f'BLOCKED: This sets the `{name}` session mode switch by hand, so open sessions are never told the '
+            f'mode came on. {run}, with a 600000 ms timeout. For a mode the installed session-mgr doesn\'t define yet, run '
+            f'`modes.py on {name}` from the checkout that adds it.')
 
 
 def is_null_device(path):
@@ -481,8 +546,8 @@ def is_path_within_trusted_destination(path, keep_last=False):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
     safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/link/mkdir,
-    `unzip -n`, `ffmpeg -n` and Write/Edit may write to even though they're outside
-    the repo."""
+    `scp`, curl, `unzip -n`, `ffmpeg -n` and Write/Edit may write to
+    even though they're outside the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
     return path_under(path, *bases, keep_last=keep_last)
@@ -531,6 +596,12 @@ def _session_id():
 
 def worktrees_file():
     return os.environ.get('SAFE_COMPOUNDS_WORKTREES', WORKTREES_FILE)
+
+
+def is_under_claude_worktrees(path):
+    """True if `path` is a `.claude/worktrees` folder or is below one."""
+    normalized = '/' + path.replace('\\', '/').rstrip('/')
+    return normalized.endswith('/.claude/worktrees') or '/.claude/worktrees/' in normalized + '/'
 
 
 def reset_pending_worktree_paths():
@@ -830,8 +901,7 @@ def git_work_tree_top(path, keep_last=False):
     Making a repo is a write: git's `new_repo` role (specs/git.json) lets
     `git init`, `clone` and `worktree add` make one only in the working
     directory or a trusted location, so a command can't turn another folder
-    into a work tree. `clone` may also make a GitHub repo's own checkout
-    (is_dev_checkout)."""
+    into a work tree. is_clone_in_place says where a `clone` differs."""
     if re.search(r'[$%*?\[{`]', path):
         return None
     tops = {_work_tree_top_of(place) for place in final_places(path, keep_last=keep_last)}
@@ -866,20 +936,42 @@ _GITHUB_REPO = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@g
                           r'([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?')
 
 
-def is_dev_checkout(path, source):
-    """True if `path` is where the GitHub repo at URL `source` gets checked
-    out: `~/Dev/<owner>/<repo>`, names matched without case, as GitHub matches
-    them. Links are followed, so a link leading elsewhere doesn't count. git
-    clones only into a new or empty folder, so a clone there replaces nothing."""
+def dev_checkout(source):
+    """Where the GitHub repo at URL `source` gets checked out,
+    `~/Dev/<owner>/<repo>`, or None when `source` names no GitHub repo."""
     match = _GITHUB_REPO.fullmatch(source)
-    real = one_place(path)
-    if not match or not real or match[2].endswith('.'):
+    return f'~/Dev/{match[1]}/{match[2]}' if match and not match[2].endswith('.') else None
+
+
+def is_dev_checkout(path, source):
+    """True if `path` is the dev_checkout of `source`, names matched without
+    case, as GitHub matches them. Links below `~/Dev` are followed, so a link
+    leading elsewhere doesn't count. git clones only into a new or empty
+    folder, so a clone there replaces nothing."""
+    checkout, real = dev_checkout(source), one_place(path)
+    if not checkout or not real:
         return False
-    owner_folder, repo = os.path.split(real)
-    dev, owner = os.path.split(owner_folder)
     home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
-    return (os.path.normcase(dev) == os.path.normcase(home_dev)
-            and [owner.lower(), repo.lower()] == [match[1].lower(), match[2].lower()])
+    return _canonical(real) == _canonical(os.path.join(home_dev, checkout.removeprefix('~/Dev/')))
+
+
+def is_outside_dev_projects(path):
+    """True if `path` is known to end up somewhere other than a project's own
+    folder, `~/Dev/<owner>/<repo>`; False too when its one place can't be told."""
+    real = one_place(path)
+    if not real:
+        return False
+    home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
+    return _canonical(os.path.dirname(os.path.dirname(real))) != _canonical(home_dev)
+
+
+def is_clone_in_place(path, source):
+    """True if a repo may be made at `path` for where it sits: in the working
+    directory, or, for a clone of a GitHub repo at URL `source` below `~/Dev`,
+    in its own checkout folder alone (is_dev_checkout)."""
+    if dev_checkout(source) and path_under(path, '~/Dev'):
+        return is_dev_checkout(path, source)
+    return is_path_within_cwd(path)
 
 
 def is_in_git_work_tree(path, keep_last=False):
@@ -936,13 +1028,25 @@ def assigned_vars():
     return _assigned_vars
 
 
-def _expand_vars(path):
+def unknown_variable(name):
+    """True when this process's value of `name` may differ from the one the
+    command reads: the command assigns it, only the hook holds it, or the
+    command arrives over ssh, whose shell holds its own values. HOME and PWD
+    are taken to match there, as the folder rules take another computer's disk
+    to."""
+    return (name in _assigned_vars or name in HOOK_ONLY_VARS
+            or (over_ssh() and name not in ('HOME', 'PWD')))
+
+
+def _expand_vars(path, from_config=False):
     """Expand environment variables, reading an unset HOME as the home folder
     (Windows often leaves HOME unset in the hook's own environment). A path
-    naming a variable the command assigns or one only the hook holds is left
-    unexpanded, and so is a leading ~ when the command assigns HOME."""
+    from the command naming an unknown_variable is left unexpanded, and so is
+    a leading ~ when the command assigns HOME. A `from_config` entry names this
+    computer's folders, so it expands even for a command run elsewhere."""
     names = {a or b for a, b in re.findall(r'\$\{?([A-Za-z_]\w*)|%([^%]+)%', path)}
-    if names & (_assigned_vars | HOOK_ONLY_VARS) or (path.startswith('~') and 'HOME' in _assigned_vars):
+    unknown = names & (_assigned_vars | HOOK_ONLY_VARS) if from_config else any(map(unknown_variable, names))
+    if unknown or (path.startswith('~') and 'HOME' in _assigned_vars):
         return '$' + path
     if 'HOME' not in os.environ:
         path = re.sub(r'\$\{HOME\}|\$HOME\b', lambda _: os.path.expanduser('~').replace('\\', '/'), path)
@@ -983,7 +1087,7 @@ def is_in_trusted_script_dir(filename):
     if is_in_trusted_location(expanded):
         return True
     for entry in config.get_config().get('trusted_script_dirs', []):
-        entry = _expand_vars(os.path.expanduser(entry))
+        entry = _expand_vars(os.path.expanduser(entry), from_config=True)
         if (os.path.isabs(entry) or entry.startswith(('/', '\\'))) and path_under(path, entry):
             return True
     return False
@@ -1068,12 +1172,37 @@ def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
     return is_trusted(folder)
 
 
-def is_node_path_folder(folder):
-    """True when `folder`, a NODE_PATH value, names one folder whose scripts
-    run without a read of their contents (is_in_trusted_script_dir). NODE_PATH
-    only adds a place node looks for modules, so such a folder adds no code
-    that couldn't already run unread."""
+# Variables that only add a place an interpreter looks for modules.
+MODULE_PATH_VARIABLES = ('NODE_PATH', 'PERL5LIB')
+
+
+def is_module_folder(folder):
+    """True when `folder`, a MODULE_PATH_VARIABLES value, names one folder whose
+    scripts run without a read of their contents (is_in_trusted_script_dir). So a
+    folder that passes adds no code that couldn't already run unread."""
     return is_one_trusted_folder(folder, is_in_trusted_script_dir)
+
+
+# Where python.org's install manager puts python on Windows, under the home
+# folder. Over ssh a python here is judged as `python` even off PATH
+# (approve._is_path_program), so a file planted here under that name,
+# on any system, runs unasked. A task whose program is a python here, or in a
+# version folder beside it (is_per_user_python_install), is started unasked too.
+PER_USER_PYTHON_FOLDER = 'AppData/Local/Python/bin'
+
+
+def is_per_user_python_folder(folder):
+    """True when `folder`, a full path with no `..`, is PER_USER_PYTHON_FOLDER."""
+    own = os.path.join(os.path.expanduser('~'), PER_USER_PYTHON_FOLDER)
+    return os.path.normcase(os.path.normpath(folder)) == os.path.normcase(os.path.normpath(own))
+
+
+def is_per_user_python_install(folder):
+    """True when `folder` is `pythoncore-<version>` beside PER_USER_PYTHON_FOLDER,
+    where the install manager puts each version. A task names its python there."""
+    parent, name = os.path.split(os.path.normpath(folder))
+    return name.startswith('pythoncore-') and is_per_user_python_folder(
+        os.path.join(parent, os.path.basename(PER_USER_PYTHON_FOLDER)))
 
 
 def is_on_inherited_path(folder):
@@ -1084,6 +1213,27 @@ def is_on_inherited_path(folder):
     own = os.environ.get('PATH', '').split(os.pathsep)
     return local is not None and os.path.normcase(os.path.normpath(local)) in {
         os.path.normcase(os.path.normpath(entry)) for entry in own if os.path.isabs(entry)}
+
+
+def is_file_name_runs(name, local):
+    """True when the bare `name`, looked up on PATH, runs the file `local`. A file
+    found in the working directory, which Windows searches first and bash
+    doesn't, never counts."""
+    try:
+        found = shutil.which(name, path=os.environ.get('PATH', ''))
+        return (found is not None and is_on_inherited_path(os.path.dirname(found) or '.')
+                and os.path.samefile(found, local))
+    except OSError:
+        return False
+
+
+def is_admin_or_inherited_folder(folder):
+    """True for a folder a PATH may name without adding anywhere new to find a
+    program: an admin-only folder (is_admin_only_program), or a full path with
+    no `~` or `%` that the session's PATH already names."""
+    if is_admin_only_program(folder.rstrip('/') + '/x'):
+        return True
+    return not re.search(r'[~%]', folder) and is_full_local_path(folder) and is_on_inherited_path(folder)
 
 
 def is_admin_only_program(path):

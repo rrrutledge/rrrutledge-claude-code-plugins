@@ -64,12 +64,19 @@ A real, named organization, repo, or person carries this cost even when the gene
 **Check:** an illustrative example offered to clarify or ground a rule - "e.g. X", "such as A, B, C", "for example …", a named sample case - standing in for a stronger general statement; a real, named organization, repo, or person embedded as illustration, present even when the general statement is otherwise strong.
 Innocent: the Check lines' own surface-form evidence, which is a reviewer's detection cue rather than guidance being illustrated; a genuinely closed, finite set with no further members possible; and a change-explanation (see above), where naming the actual instance is what lets the reader evaluate the specific decision in front of them.
 
+**Give the reader only the information they lack.**
+Build what you tell someone from what is new to them, and leave the rest with them: what their own role or work already tells them, and what they have already said, seen, or been told.
+Leave out what they already know even when the request you're drafting from includes it.
+**Check:** a sentence telling the reader about their own system, work, or decision, how to do something they know how to do, or a fact an earlier exchange gave them.
+Innocent: a reminder of something old enough to have faded, and a restatement another rule calls for.
+
 **No helper tail.**
 Stop the moment the point is made.
-Treat any sentence after the main point as guilty until proven necessary: cut reassurance, offers, hedges, restated context, and invitations to react.
+This is the closing-sentence case of **Give the reader only the information they lack**.
+Treat any sentence after the main point as guilty until proven necessary: cut reassurance, offers, hedges, and invitations to react.
 An offer or invitation to react routed through the reader to someone else is still a tail even though it reads as answering the reader's own stated offer rather than one you're extending yourself; redirection doesn't exempt it.
-A closing nudge to use access or instructions the reader asked for is a tail too, since they already know to use them; inviting a look at a deliverable they haven't seen stays governed by `message-rules`.
-**Check:** does this sentence hand the reader something they don't already have? Watch for a close starting "happy to", "let me know if you'd like", "if you'd rather", "hope this helps", "feel free to", a closing nudge to use what was just handed over; a final paragraph restating what was already said; unrequested reassurance; an offer or invitation addressed past the reader to a third party.
+A closing nudge to use access or instructions the reader asked for is a tail too; inviting a look at a deliverable they haven't seen stays governed by `message-rules`.
+**Check:** watch for a close starting "happy to", "let me know if you'd like", "if you'd rather", "hope this helps", "feel free to", a closing nudge to use what was just handed over; a final paragraph restating what was already said; unrequested reassurance; an offer or invitation addressed past the reader to a third party.
 Innocent: a genuinely open decision, asked directly and stopped there.
 
 **Skill prose carries only the steps that need the running Claude session.**

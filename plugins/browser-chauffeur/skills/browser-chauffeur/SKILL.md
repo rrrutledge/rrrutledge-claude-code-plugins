@@ -31,7 +31,7 @@ So when a live session (an orchestrator working with the user, a skill like mess
 The subagent's isolated context absorbs the whole driving conversation, and the orchestrator gets back only the result.
 
 **Spawn one subagent per coherent browser task, and let it run the entire Phase 0-5 loop inside its own context.**
-A "task" is a whole flow (stage this message, submit this application, extract this value), not a single step.
+A "task" is a whole flow (stage this message, stage this application, extract this value), not a single step.
 Splitting one flow across several subagents buys almost nothing (a screenshot bills about 1,600 tokens regardless of size) and costs real re-orientation, since each fresh subagent has to re-read the page to learn where it is.
 Keep the loop together; split only at the seams below.
 
@@ -47,6 +47,7 @@ A browser subagent ends by returning one of two structured results, and it never
 
 - **`DONE`** - the task finished.
   Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and any paths that **Screenshots with every button request** calls for.
+  A flow staged at a final button leaves its tab open and also returns what pressing it takes: the `findTab` predicate, the button's name, the values that identify what is being committed, and the frame when the button sits in one.
 - **`HELP_NEEDED`** - the run reached a gate only the user can clear: a login wall, a CAPTCHA (except as **A human check on a site that asks agents to identify themselves** says), MFA to a phone or authenticator app, an unresolvable consent wall, or an in-page action that cannot be done headless.
   Return the reason, the URL and a stable tab locator (the `findTab` predicate, so the same tab is re-findable), exactly what the user must do, and how far the run got.
   Also return any paths that **Screenshots with every button request** calls for.
@@ -60,7 +61,7 @@ A code emailed to a mailbox under **Readable mailboxes** is fetched, not returne
 **Screenshots with every button request.**
 In the same turn that a session reports a form staged, or asks the user to approve or press a button on a form the run has filled any of, the user gets screenshots of that form.
 This covers every button on such a form, whether or not pressing it is irreversible.
-The screenshots show every filled field; take them per **Screenshots for the User's Phone**.
+The screenshots show every filled field, and a value the run keeps out of them is covered per **Redacted Screenshots**; take them per **Screenshots for the User's Phone**.
 The screenshots carry the user's personal details, so the session talking to the user sends them to the user alone with `SendUserFile` (display `render`), ahead of any prompt that waits for an answer, and sends fresh ones whenever the form changes.
 Every file the form uploads or attaches goes in that same `SendUserFile` call, so the user reviews all the input together, and goes again when the file changes.
 A run inside a subagent returns the paths of the screenshots and files to the session above it; a session without `SendUserFile` gives each image's path, and opens each other file and gives its path.
@@ -70,14 +71,16 @@ The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops 
 The user then presses the button, or says to press it.
 An inline run stages and waits the same way.
 
-**A go-ahead the orchestrator relays is the user's go-ahead, and the subagent presses on it.**
-It arrives in the orchestrator's brief or `SendMessage`, to the subagent that staged the flow or to a continuation subagent, and carries both:
+**The session that hears the user's go-ahead presses the button itself, inline.**
+A subagent's harness counts a message from another agent as no approval from the user, so the press stays with the session the user said it to.
+That session:
 
-- **The user's words, quoted verbatim**, saying to commit this action.
-- **The exact staged target**: the `findTab` predicate, the button, and the values that identify what is being committed.
+1. Reconnects to the persistent browser and takes the staged tab with `findTab`.
+   The tab a subagent staged belongs to this session (**Running in a subagent**).
+2. Presses with a script that first re-reads the staged target from the live page and clicks only when it matches.
+3. Verifies the result per Key Rules, **Verifying a change**.
 
-The script that clicks first re-reads that target from the live page and clicks only when it matches, in a run relaying a go-ahead and an inline run alike.
-A target that differs ends as a `DONE` with a fail outcome naming the difference.
+When the target differs or the tab is gone, tell the user what changed, stage the flow again, and ask for a new go-ahead.
 Each go-ahead covers one press.
 A skill whose own contract is stage-only keeps its run at the staged state.
 
@@ -102,12 +105,12 @@ Human gates are already natural seams, since the run pauses there anyway.
 Invoke the browser-chauffeur skill and run this one browser task inside your own context: <task>.
 Run the full Phase 0-5 loop yourself - launch/reuse the browser, orient, execute, verify, recover.
 End by returning DONE or HELP_NEEDED, carrying what the skill's "The return contract" section lists for each.
-Handle emailed sign-in codes per the skill's "Email-delivered MFA codes" section, stop at the final irreversible button until I relay the user's go-ahead for it as "The return contract" describes, and hand every gate only the user can clear back to me as HELP_NEEDED, whatever the rest of this brief says about asking - returning HELP_NEEDED is how you ask.
+Handle emailed sign-in codes per the skill's "Email-delivered MFA codes" section, stop at the final irreversible button and return DONE with what pressing it takes, and hand every gate only the user can clear back to me as HELP_NEEDED, whatever the rest of this brief says about asking - returning HELP_NEEDED is how you ask.
 ```
 
 ### When to run inline instead
 
-Run browser-chauffeur directly in the current context for a quick, bounded check (a single screenshot, one status read) where spawning a subagent costs more than it saves, and when you are already inside a subagent (do not nest another).
+Run browser-chauffeur directly in the current context for a quick, bounded check (a single screenshot, one status read) where spawning a subagent costs more than it saves, for the press of a staged final button (**The return contract**), and when you are already inside a subagent (do not nest another).
 
 ## Prerequisite Check
 
@@ -697,6 +700,11 @@ Take one image per problem, and Read each before handing it over to confirm the 
 A full-page screenshot of a long form is unreadable on a phone.
 For a form, pass `{ selector: 'form' }` (or the selector of the element wrapping it) so the images hold just the form's fields.
 Send every image it returns, in order, and Read each first to confirm it shows the fields it should.
+
+**Redacted Screenshots** - Hide a sensitive value from a screenshot by taking it inside `withRedactions(page, targets, capture)` from `browser-chauffeur-helpers`, so the value sits under a black box that reads as your redaction.
+`capture` is any screenshot call, the ones above included (aim `captureEvidence` outside the covered targets), and each target is `{ text }` or `{ selector }` (HELPERS.md says what each covers).
+Keep a secret out of the script file: target it by `selector`, or by a `text` the script reads from the page.
+Target only the values the run keeps out of the image, so the user can review everything else, and Read each image to confirm every one is covered.
 
 **Virtualized Grid Scrolling** - To render off-screen rows in a virtualized grid/list (Vaadin Grid, react-window, ag-grid, and similar - they mount only visible rows and recycle DOM nodes as you scroll), call the component's own scroll-to API directly via `page.evaluate()`: `grid.scrollToIndex(n)` for Vaadin Grid, or the analogous method on whichever virtualization library the page uses. Verify the target content actually appears in `document.body.innerText` afterward before moving on. Scroll, locate the row's control, and click it with a locator all in the same script run - a virtualized grid's scroll position and recycled row contents can shift between runs, so measuring a position in one script and clicking it in the next can land on a different row than intended. When the resulting action is destructive or hard to undo, read back its confirmation dialog (or resulting state) to confirm it names the item you meant before proceeding.
 

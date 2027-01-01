@@ -65,7 +65,7 @@ check("a status event with a text message is skipped, not a crash",
       delivered(status + stream(TO, MSG, {"success": True}), TO, MSG), True)
 
 print("\nsend_note: one SendMessage-only call under the session's account, true on a verified delivery")
-real_run = bg_session.run_bounded
+real_run = bg_session.run_subprocess_bounded
 calls = []
 
 
@@ -77,20 +77,20 @@ def fake_run(returncode):
 
 
 try:
-    bg_session.run_bounded = fake_run(0)
+    bg_session.run_subprocess_bounded = fake_run(0)
     check("delivered", bg_session.send_note((PIPE, account), MSG, account), True)
     args, prompt, env = calls[-1]
     check("only the SendMessage tool", args[args.index("--tools") + 1], "SendMessage")
     check("the prompt carries the address and the note", (TO in prompt, MSG in prompt), (True, True))
     check("writes the 5-minute prompt cache", args[args.index("--settings") + 1], '{"promptCacheTtl": "5m"}')
     check("runs under the session's account", env["CLAUDE_CONFIG_DIR"], account)
-    bg_session.run_bounded = fake_run(1)
+    bg_session.run_subprocess_bounded = fake_run(1)
     check("a failed call -> not delivered", bg_session.send_note((PIPE, None), MSG, account), False)
 finally:
-    bg_session.run_bounded = real_run
+    bg_session.run_subprocess_bounded = real_run
 
-print("\nrun_bounded: text for stdin reaches the child")
-echo = bg_session.run_bounded([sys.executable, "-c", "import sys; print(sys.stdin.read())"], 30, input="hello")
+print("\nrun_subprocess_bounded: text for stdin reaches the child")
+echo = bg_session.run_subprocess_bounded([sys.executable, "-c", "import sys; print(sys.stdin.read())"], 30, input="hello")
 check("echoed", echo.stdout.strip(), "hello")
 
 if failures:

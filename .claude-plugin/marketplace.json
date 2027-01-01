@@ -108,7 +108,7 @@
     {
       "name": "drainer",
       "source": "./plugins/drainer",
-      "description": "Drain human-touch queues (email, Teams, Slack, Trello outreach) to zero with one shared loop: read each item, do the action it implies, draft any reply in your voice (staged for your review), and clear it. Per-machine sources and context come from .claude/drainer.local.md."
+      "description": "Drain human-touch queues (email, Teams, Slack, Trello outreach) to zero with one shared loop: read each item, do the action it implies, draft any reply in your voice (staged for your review), and clear it. Per-machine sources and context come from drainer-local/config.md."
     },
     {
       "name": "ms-rest",
@@ -133,7 +133,7 @@
     {
       "name": "ship-plugin",
       "source": "./plugins/ship-plugin",
-      "description": "Ship a PR in any GitHub repo in one command: merge it and fast-forward the main checkout. For a PR in this repo, also wait for the auto-bump on main and update every installed plugin from this marketplace at its recorded scope, including plugin-specific post-steps."
+      "description": "Ship a PR in any GitHub repo in one command: merge it and fast-forward the main checkout."
     }
   ]
 }

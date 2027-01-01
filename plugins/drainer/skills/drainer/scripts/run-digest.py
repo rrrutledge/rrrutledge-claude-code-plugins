@@ -14,8 +14,8 @@ the once-a-day acknowledgement sweep (`ack_sweep.daily_sweep`), and on a day it 
 48 business hours it launches the separate ack review session (`engine/ack-review.md`).
 
 Usage:
-    python run-digest.py --repo C:/Users/russe/Dev/personal-ai-pod              # launch the digest session
-    python run-digest.py --repo C:/Users/russe/Dev/personal-ai-pod --dry-run    # print the brief only
+    python run-digest.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod              # launch the digest session
+    python run-digest.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --dry-run    # print the brief only
 """
 import argparse
 import datetime
@@ -25,18 +25,19 @@ import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPT_DIR)
-PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 sys.path.insert(0, SCRIPT_DIR)
+import drainer_config  # noqa: E402  (the shipped providers folder)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
+import headless  # noqa: E402
 from provider_base import (run_node, ensure_session, load_providers,  # noqa: E402
-                           ProviderError, load_seen)  # shared subprocess + background-session launch + adapter loader + seen-state reader
+                           ProviderError, SEEN_STATE)  # shared subprocess + background-session launch + adapter loader + seen-state reader
+import provider_base  # noqa: E402  (load_seen, which several modules call)
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
 import computers  # noqa: E402  (what each other computer last answered)
 import opening  # noqa: E402  (which session modes that judge the work are on)
 import auto_sent  # noqa: E402  (the digest's fixed "Sent without you" section)
 import reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
 
-SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 # Page-size ceiling for each provider's own list call when the backlog barometer counts pending items -
 # the same generous bound the poller enumerates with, so the count reflects the whole current listing.
 ENUMERATE_PAGE_SIZE = 500
@@ -63,6 +64,16 @@ def silent_computers(runtime_dir):
     return "\n".join(lines)
 
 
+def stopped_accounts(runtime_dir):
+    """A line for each named account that can't take work, here or on another computer in reach by its last
+    status, with why (headless.account_states). "" when none is."""
+    stopped = {"": headless.account_states(runtime_dir)[1],
+               **{name: (record.get("status") or {}).get("stopped_accounts") or {}
+                  for name, record in computers.load_all(runtime_dir).items() if not computers.out_of_reach(record)}}
+    return "\n".join(f"    {name}{f' on {at}' if at else ''}: {why}"
+                     for at, accounts in stopped.items() for name, why in accounts.items())
+
+
 def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent_ids):
     """Write the digest session's prompt file: a pointer to digest-core.md plus the few runtime
     facts it can't infer (where the queue/state live, the providers dir), the pre-computed
@@ -82,6 +93,8 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
                         f"it verbatim as the read-only barometer, do not recompute):\n{backlog_block}\n\n")
     silent = silent_computers(runtime_dir)
     silent_fact = f"- Computers out of reach (digest-core step 0):\n{silent}\n\n" if silent else ""
+    stopped = stopped_accounts(runtime_dir)
+    stopped_fact = f"- Named accounts that can't take work (digest-core step 0):\n{stopped}\n\n" if stopped else ""
     reported_fact = ""
     if auto_sent_ids:
         reported_fact = (f"- Sent without you reported command (digest-core step 1c): `python "
@@ -95,12 +108,12 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
             f"- runtime_dir: `{runtime_dir}` (holds digest-queue.json, seen.json, and items/).\n"
             f"- repo: `{repo}`.\n"
             f"- seen-state helper: `{SEEN_STATE}` (run with node).\n"
-            f"- providers dirs: `{PROVIDERS_DIR}` and `{os.path.join(cfg['local_dir'], 'providers')}` "
+            f"- providers dirs: `{drainer_config.PROVIDERS_DIR}` and `{os.path.join(cfg['local_dir'], 'providers')}` "
             "(machine-local providers) - each item's `source` names its `<source>-provider.md` in one of "
             "these (read it for CLEAR and JUNK-LEARNING).\n"
             f"- provider-health file: `{os.path.join(runtime_dir, 'provider-health.json')}` - read it FIRST "
             "(digest-core step 0) and surface any stuck provider; missing/empty means all healthy.\n"
-            + silent_fact + backlog_fact +
+            + silent_fact + stopped_fact + backlog_fact +
             "- Sent without you, built from send-confidence's log (digest-core step 1c):\n"
             f"{auto_sent_block}\n\n"
             + reported_fact +
@@ -145,8 +158,8 @@ def compute_backlog(runtime_dir, cfg):
 
     "Not yet started" is the source's live listing minus the ids the poller has already recorded in
     seen.json - the items it dispatched a worker for (needs-you / auto-handle) or queued for the digest
-    (fyi / junk). The poller leaves an item it merely held (a correspondent still being worked, or the
-    open-worker budget full) UNrecorded, so exactly the items with no worker yet launched are what remains.
+    (fyi / junk). The poller leaves an item it merely held (a correspondent still being worked, or
+    poller-core step 5 held it) UNrecorded, so exactly the items with no worker yet launched are what remains.
     This is the poller's own `collect_new` measure read from persisted state, so it needs no live-process
     scan: an item Russell already has a worker on is recorded and drops out. Zero AI and no body capture -
     each provider's `pending_summary` reads its envelope-only listing. A provider that can't list this run
@@ -156,13 +169,13 @@ def compute_backlog(runtime_dir, cfg):
     (a source's own listing is skipped entirely when it opts out via count_in_backlog)."""
     load_errors = {}
     providers = load_providers(
-        cfg["providers"], provider_search_dirs(PROVIDERS_DIR, cfg["local_dir"]), cfg=cfg,
+        cfg["providers"], provider_search_dirs(drainer_config.PROVIDERS_DIR, cfg["local_dir"]), cfg=cfg,
         on_error=lambda name, msg, kind: load_errors.__setitem__(name, (msg, kind)))
     sources, total, capped_total = [], 0, False
     for prov in providers:
         if not getattr(prov, "count_in_backlog", True):
             continue  # a standing-noise scanner (e.g. the Junk-folder net), not a work queue to drain
-        seen_ids = set(load_seen(runtime_dir, prov.name))  # the ids the poller has already started/queued
+        seen_ids = set(provider_base.load_seen(runtime_dir, prov.name))  # the ids the poller has already started/queued
         try:
             s = prov.pending_summary(exclude_ids=seen_ids, limit=ENUMERATE_PAGE_SIZE)
             sources.append({"name": prov.name, "count": s["count"], "capped": s.get("capped", False),
@@ -268,6 +281,8 @@ def print_brief(runtime_dir, cfg, repo):
               f"        {it.get('from')} | {it.get('subject')}")
     if silent := silent_computers(runtime_dir):
         print(f"  Computers out of reach:\n{silent}")
+    if stopped := stopped_accounts(runtime_dir):
+        print(f"  Named accounts that can't take work:\n{stopped}")
     print(measure_backlog(runtime_dir, cfg) or "Backlog depth: turned off (show_backlog_depth: false).")
     print(measure_auto_sent(q)[0])
     try:

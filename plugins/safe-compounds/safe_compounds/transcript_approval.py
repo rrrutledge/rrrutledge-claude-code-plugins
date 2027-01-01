@@ -14,6 +14,11 @@ entry, keyed by its shape, holds:
 
     program              a Bash entry: the program, run by its bare name
     words                the subcommand words that follow it, exactly
+    slash_switches       true for a Windows program whose switches start `/`:
+                         the program's case and `.exe` don't matter, and the
+                         subcommand word and each listed switch may be spelled
+                         `/x`, `//x` or `-x` in any case (`_slash_words`);
+                         `words` and `options` list them as lowercase `/x`
     global_options       options that may come before `words`, each taking a
                          value (gh's `-R owner/repo pr comment`); also listed
                          in `options`
@@ -119,7 +124,8 @@ A web request entry holds `program`, `tier`, and
                          aside (`/unsubscribe.php`)
 
 It matches a `curl` POST in the shape `curl_judge.parse_request` reads (one
-URL, literal bodies, harmless flags and headers), `-L` allowed: the server at
+URL, literal bodies, harmless flags and headers) that writes no file but
+/dev/null (curl_files.written_files), `-L` allowed: the server at
 that URL can redirect the request, POST and literal body, to any other host,
 and the checks see only the first URL. Its target is the URL's host; "How it
 decides" says how the conversation names it. The call reads nothing from the
@@ -174,7 +180,8 @@ that would really prompt pays for it. It approves only when every step passes:
    prompt. The command has exactly one refused segment, which leads the
    command (so no earlier segment pipes it input or changes a file it reads),
    matches no entry's words (`matches_segment`), holds only literal words
-   (`_words`), carries no input redirection and writes no file but /dev/null,
+   (`_words`), carries no input redirection and writes no file but /dev/null, by
+   redirection or by `curl`'s own options,
    and isn't run outside the sandbox. Every file it sends (`read_body_files`)
    is a `.tmp` text file of at most 4000 characters, read from the folder the
    call runs in, and its text goes to the AI. The call as the AI sees it fits
@@ -237,12 +244,13 @@ import functools
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 import urllib.parse
 from urllib.parse import unquote
 
-from . import ai, config, curl_judge
+from . import ai, config, curl_files, curl_judge
 from .log import log_debug
 from .paths import is_null_device, one_place, scratch_text
 from .shell import (find_redirections, literal_words, rewrite_for_judging, shell_tokenize,
@@ -252,7 +260,7 @@ from .shell import (find_redirections, literal_words, rewrite_for_judging, shell
 ENTRIES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'transcript_approvable.json')
 APPROVALS_FILE = os.path.expanduser('~/.claude/safe-compounds-transcript-approvals.jsonl')
 
-MODEL = 'claude-sonnet-5-5'
+MODEL = 'claude-sonnet-5-6'
 TIMEOUT = 20
 RESOLVER_TIMEOUT = 5
 _PUBLIC_MAIL = {'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com',
@@ -302,23 +310,43 @@ def _parse_bash(segment):
     if not words:
         return None
     for shape, entry in load_entries().items():
-        if 'program' not in entry or words[0] != entry['program']:
+        spelled = _slash_words(words, entry)
+        if 'program' not in entry or spelled[0] != entry['program']:
             continue
         read = (_read_api if 'api' in entry else _read_post if 'post_url_path' in entry
                 else _read_spec_form if 'spec_form' in entry else None)
         if read:
-            parsed = read(words, entry)
+            parsed = read(spelled, entry)
             if parsed is not None:
                 return shape, entry, parsed
             continue
-        end = _after_words(words, entry)
+        end = _after_words(spelled, entry)
         if end is None:
             continue
-        before = words[1:end - len(entry['words'])]
-        parsed = _read_args(before + words[end:], entry)
+        before = spelled[1:end - len(entry['words'])]
+        parsed = _read_args(before + spelled[end:], entry)
         if parsed is not None:
             return shape, entry, parsed
     return None
+
+
+def _slash_words(words, entry):
+    """`words` with a `slash_switches` entry's program, subcommand, and switch
+    names in the entry's spelling; a switch's value stays as written. Any other
+    entry's words come back unchanged."""
+    if not entry.get('slash_switches') or not words:
+        return words
+    options = entry['options']
+    read, is_value = [words[0].lower().removesuffix('.exe')], False
+    for word in words[1:]:
+        name = '/' + word.lstrip('/-').lower() if word.startswith(('/', '-')) else None
+        if not is_value and (name in entry['words'] or name in options):
+            read.append(name)
+            is_value = options.get(name) == 'value'
+        else:
+            read.append(word)
+            is_value = False
+    return read
 
 
 def _read_spec_form(words, entry):
@@ -361,7 +389,7 @@ def _read_args(args, entry):
         if arg == '--':
             positionals += args[i:]
             break
-        if arg.startswith('-') and arg != '-':
+        if arg in options or (arg.startswith('-') and arg != '-'):
             name, eq, value = arg.partition('=') if arg.startswith('--') else (arg, '', '')
             kind = options.get(name)
             if kind is None or (kind == 'switch' and eq):
@@ -503,10 +531,17 @@ def _api_body_files(flags):
                if name == '--field' and value.partition('=')[2].startswith('@')])
 
 
+def _curl_writes_a_file(words):
+    """True when the curl running `words` writes a file other than the null
+    device, or what it writes can't be told."""
+    files = curl_files.written_files(shlex.join(words))
+    return files is None or not all(is_null_device(path) for path in files)
+
+
 def _read_post(words, entry):
     """`_read_args`'s result for a web request entry's `curl` POST, or None."""
     request = curl_judge.parse_request(words, extra_short='L')
-    if request is None:
+    if request is None or _curl_writes_a_file(words):
         return None
     url = urllib.parse.urlsplit(request[0])
     if entry['post_url_path'] not in [part.split('.')[0] for part in url.path.lower().split('/')]:
@@ -526,7 +561,7 @@ def matches_segment(segment):
         return True
     _, rest = split_leading_assignments(segment)
     words = strip_command_prefixes(shell_tokenize(strip_redirections(rest).strip()))
-    return any(_after_words(words, entry) is not None for entry in load_entries().values())
+    return any(_after_words(_slash_words(words, entry), entry) is not None for entry in load_entries().values())
 
 
 def _mcp_call(tool, tool_input):
@@ -994,6 +1029,8 @@ def read_bash(segment, words):
         return None, [], 'a redirection feeds it input or writes a file'
     if words[0] == 'curl':
         request = curl_judge.parse_request(words, methods=('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'))
+        if request and _curl_writes_a_file(words):
+            return None, [], 'the curl writes a file'
         return (request[0].split('?')[0].split('#')[0].rstrip('/'), [], None) if request else (None, [], 'a curl shape the hook does not read')
     if words[0] not in API_PROGRAMS or words[1:2] != ['api']:
         return None, [], f'{words[0]} is not gh api, glab api or curl, which only talk to a server and print'

@@ -22,7 +22,14 @@ def isolated_ai_and_learned_store(tmp_path, monkeypatch):
 
     System temp is a trusted location, and pytest's tmp_path sits inside it, so
     system temp is moved to a folder of its own beside the test's files, as
-    test_characterization.run_hook does for the hook it runs."""
+    test_characterization.run_hook does for the hook it runs.
+
+    A flag lookup gets a longer time limit here than in a real session: a loaded
+    runner can take longer than the real limit just to start a program, and a
+    lookup that times out blocks nothing, which fails a test that expects a
+    block."""
+    from safe_compounds import unknown_flags
+    monkeypatch.setattr(unknown_flags, "_LOOKUP_SECONDS", 60)
     systmp = tmp_path / "systmp"
     systmp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(systmp))
@@ -39,6 +46,7 @@ def isolated_ai_and_learned_store(tmp_path, monkeypatch):
     monkeypatch.setenv("SAFE_COMPOUNDS_LOG", str(tmp_path / "hook-debug.log"))
     monkeypatch.setenv("SAFE_COMPOUNDS_NO_LAUNCH", "1")
     monkeypatch.setenv("SAFE_COMPOUNDS_NO_FLAG_LOOKUP", "1")
+    monkeypatch.setenv("SAFE_COMPOUNDS_NO_ASK", "1")
     monkeypatch.setenv("SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS", str(tmp_path / "transcript-approvals.jsonl"))
     monkeypatch.setenv("SAFE_COMPOUNDS_WORKTREES", str(tmp_path / "worktrees.jsonl"))
 

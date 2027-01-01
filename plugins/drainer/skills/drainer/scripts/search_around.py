@@ -13,6 +13,10 @@ except this session's own (CLAUDE_CODE_SESSION_ID) and any session whose first p
 Each hit prints the session's title, id, last-active time, the terms it matched, and one snippet per
 matched term.
 
+Sessions on the other computers: each one in the config's `computers:` block runs the same search on its own
+transcripts (`run-poller.py --search`, asked over SSH by computers.py) and prints under its own name, with each
+hit's transcript path there. One that gives no answer prints as "not searched".
+
 Trello: Trello's own card search over all of Russell's boards for each term (it matches names,
 descriptions, and comments), printing the card, its link, and its last activity, plus up to 3
 matching comments on each of the top `CARDS_WITH_COMMENTS` cards.
@@ -21,7 +25,7 @@ A failed Trello request prints as "(failed: ...)" and the other searches still r
 Sessions and cards rank by how many terms they matched, then by recency; the top `MAX_SHOWN` of each
 print.
 
-Provider records: every provider enabled in `--repo`'s drainer.local.md whose adapter keeps records of
+Provider records: every provider enabled in `--repo`'s drainer-local/config.md whose adapter keeps records of
 its own (a tracking sheet; see `ProviderBase.search_records`) is searched for the same terms, and each
 matching record prints in full, so an item that arrives on one source finds its record on another.
 
@@ -29,6 +33,7 @@ Time limit: sessions, Trello, and each provider are searched at once, and each o
 soon as it finishes.
 A source still running after `SOURCE_LIMIT` seconds prints what it has found so far under a "timed
 out" line, so the whole run ends inside the Bash tool's 120-second default.
+Another computer's scan stops after `LIMIT_THERE` seconds, so that what it found arrives in time.
 Transcripts are scanned newest first, so a timed-out session search has covered the most recent ones.
 
 CLI:
@@ -46,15 +51,18 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
+import computers
+import drainer_config
 from drainer_config import provider_search_dirs, read_config
-from provider_base import ProviderBase, find_skill_script, load_providers
+from provider_base import ProviderBase, config_path, find_skill_script, load_providers
 
-PROVIDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "providers")
 DAYS = 14
 CARDS_WITH_COMMENTS = 5
 MAX_SHOWN = 10
 SNIPPET_RADIUS = 160
 SOURCE_LIMIT = 90
+# How long another computer's scan may run: short of SOURCE_LIMIT by the time it can take to log in and start there.
+LIMIT_THERE = SOURCE_LIMIT - 35
 SCAN_PROCESSES = 8
 # Below this many transcripts, starting worker processes costs more than it saves.
 PARALLEL_FROM = 64
@@ -155,7 +163,7 @@ def scan_transcript(path, compiled, forms, exclude_id):
                 snippets[term] = _window(text, m)
     if not snippets:
         return None
-    return {"title": titles.get("custom-title") or titles.get("ai-title"), "matched": set(snippets),
+    return {"title": titles.get("custom-title") or titles.get("ai-title"), "matched": list(snippets),
             "snippets": list(dict.fromkeys(snippets.values()))}
 
 
@@ -177,7 +185,7 @@ def _scan_recent(entry, compiled, forms, exclude_id):
     except OSError:
         return None
     if hit:
-        hit.update(id=path.stem, mtime=mtime)
+        hit.update(id=path.stem, mtime=mtime, path=str(path))
     return hit
 
 
@@ -224,6 +232,28 @@ def search_sessions(compiled, exclude_id, found):
         with multiprocessing.get_context("spawn").Pool(processes) as pool:
             # In order, so the `done` count is always the newest `done` transcripts.
             collect(pool.imap(scan, recent))
+
+
+def answer_search(request):
+    """What `search_sessions_on` asked this computer for: `search_sessions`' findings, with the `problem` that cut the
+    scan short, if any."""
+    answer = {}
+
+    def report(found, problem):
+        answer.update(found, hits=list(found.get("hits", [])), problem=problem)
+
+    run_sources([(partial(search_sessions, compile_terms(request["terms"]), request["exclude_id"]), report)],
+                request["limit"])
+    return answer
+
+
+def search_sessions_on(computer, terms, exclude_id, found):
+    """Fill `found` with what `search_sessions` finds on `computer`, a `computers:` entry."""
+    answer = computers.ask(computer, ["--search"], {"terms": terms, "exclude_id": exclude_id, "limit": LIMIT_THERE},
+                           timeout=SOURCE_LIMIT - 5)
+    if answer is None:
+        raise RuntimeError("it gave no answer")
+    found.update(answer)
 
 
 def _rank_cards(cards):
@@ -291,7 +321,7 @@ def search_provider(name, cfg, terms, found):
         if kind != "missing":
             found["unloaded"] = message
 
-    for prov in load_providers([name], provider_search_dirs(PROVIDERS_DIR, cfg["local_dir"]),
+    for prov in load_providers([name], provider_search_dirs(drainer_config.PROVIDERS_DIR, cfg["local_dir"]),
                                cfg=cfg, on_error=on_error):
         if type(prov).search_records is not ProviderBase.search_records:
             found["hits"] = prov.search_records(terms)
@@ -301,9 +331,14 @@ def _shown(count):
     return f", top {MAX_SHOWN} shown" if count > MAX_SHOWN else ""
 
 
-def report_sessions(found, problem):
+def report_sessions(found, problem, name=None, host=None):
+    """`name` and `host` are those of the computer searched, when it is another one."""
+    where = f" on {name}" if name else ""
+    if name and "hits" not in found:
+        return [f"== Claude sessions{where}: not searched, {problem}"]
+    problem = problem or found.get("problem")
     hits = _rank_sessions(list(found.get("hits", [])))
-    lines = [f"== Claude sessions, last {DAYS} days: {len(hits)} with a match{_shown(len(hits))}"]
+    lines = [f"== Claude sessions{where}, last {DAYS} days: {len(hits)} with a match{_shown(len(hits))}"]
     if problem:
         searched = (f"; searched the newest {found['done']} of {found['total']} transcripts"
                     if "total" in found else "")
@@ -312,6 +347,8 @@ def report_sessions(found, problem):
         when = datetime.fromtimestamp(h["mtime"]).astimezone().strftime("%Y-%m-%d %I:%M %p %Z")
         lines.append(f"- {h['title'] or '(untitled)'} [{h['id'][:8]}], last active {when}, "
                      f"matched: {', '.join(sorted(h['matched']))}")
+        if name:
+            lines.append(f"    transcript on {host}: {h['path']}")
         lines.extend(f"    ...{s}..." for s in h["snippets"])
     return lines
 
@@ -348,9 +385,9 @@ def report_provider(name, found, problem):
     return lines
 
 
-def run_sources(sources):
+def run_sources(sources, limit):
     """Run every (search, report) source at once, each in its own thread, printing a source's report
-    when its search finishes, or after `SOURCE_LIMIT` seconds if it is still running.
+    when its search finishes, or after `limit` seconds if it is still running.
     `search(found)` fills the dict `found` as it goes; `report(found, problem)` returns the lines to
     print, `problem` naming a failure or timeout (None on success).
     Returns, per source, whether its report printed anything.
@@ -369,12 +406,12 @@ def run_sources(sources):
             printed[index] = True
 
     try:
-        for future in as_completed(list(pending), timeout=SOURCE_LIMIT):
+        for future in as_completed(list(pending), timeout=limit):
             error = future.exception()
             emit(future, f"failed: {error}" if error else None)
     except FuturesTimeout:
         for future in list(pending):
-            emit(future, f"timed out after {SOURCE_LIMIT}s, so the rest is unchecked")
+            emit(future, f"timed out after {limit}s, so the rest is unchecked")
     pool.shutdown(wait=False)
     return printed
 
@@ -384,7 +421,7 @@ def main(argv=None):
     p.add_argument("--term", action="append", required=True)
     p.add_argument("--item", help="the captured item json; sessions about this same item are skipped")
     p.add_argument("--repo", required=True,
-                   help="the merged-main config repo, whose .claude/drainer.local.md names the providers")
+                   help="the merged-main config repo, whose drainer-local/config.md names the providers")
     args = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     exclude_id = None
@@ -399,9 +436,7 @@ def main(argv=None):
         (partial(search_sessions, compiled, exclude_id), report_sessions),
         (partial(search_trello, compiled), report_trello),
     ]
-    others = len(sources)
-
-    config = os.path.join(args.repo, ".claude", "drainer.local.md")
+    config = config_path(args.repo)
     cfg, no_records = None, None
     try:
         if os.path.isfile(config):
@@ -410,20 +445,32 @@ def main(argv=None):
             no_records = f"not searched, no drainer config at {config}"
     except Exception as e:
         no_records = f"(failed: {e})"
+    if not cfg:
+        print("== Claude sessions on other computers: not searched, since no drainer config was read to name them\n",
+              flush=True)
+    terms = [t for t, _ in compiled]
+    for name, computer in (cfg["searched_computers"] if cfg else {}).items():
+        sources.append((partial(search_sessions_on, computer, terms, exclude_id),
+                        partial(report_sessions, name=name, host=computer["host"])))
+    others = len(sources)
     for name in cfg["providers"] if cfg else []:
-        sources.append((partial(search_provider, name, cfg, [t for t, _ in compiled]),
+        sources.append((partial(search_provider, name, cfg, terms),
                         partial(report_provider, name)))
 
-    printed = run_sources(sources)
+    printed = run_sources(sources, SOURCE_LIMIT)
     if not no_records and not any(printed[others:]):
         no_records = f"no provider enabled in {config} keeps records"
     if no_records:
         print(f"== Provider records: {no_records}", flush=True)
 
 
-if __name__ == "__main__":
-    main()
-    # A timed-out search is still running: end its scan processes and leave without waiting for it.
+def leave():
+    """End this process. A timed-out search is still running: end its scan processes and don't wait for it."""
     for child in multiprocessing.active_children():
         child.terminate()
     os._exit(0)
+
+
+if __name__ == "__main__":
+    main()
+    leave()

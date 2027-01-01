@@ -35,8 +35,8 @@ the call itself, so each program is asked in a form verified to only print:
 - `ssh-keygen`: `<flag> --sc-sentinel1 --sc-sentinel2`, one flag at a time.
   It reads every flag before it acts, and a made-up one only prints usage, so
   the sentinels stop it.
-- `ssh`: `<flag>` alone, one flag at a time. With no host it only prints
-  usage, and it names a flag it doesn't have.
+- `ssh`, `scp`: `<flag>` alone, one flag at a time. With no host or file it
+  only prints usage, and it names a flag it doesn't have.
 - The PDF tools in `_HELP_LISTED`: their parser takes a flag it doesn't know as
   a file name, so it never names one, but their help lists every flag and the
   kind of value each takes, so the call's flags are looked up there.
@@ -92,7 +92,7 @@ _GIT_SUBCOMMANDS = frozenset("""
     check-mailmap checkout cherry clean clone commit commit-tree config
     count-objects describe diff fetch for-each-ref format-patch fsck grep
     hash-object help init interpret-trailers log ls-files ls-remote ls-tree
-    merge merge-base merge-tree mktag mktree mv name-rev patch-id pull push
+    merge merge-base merge-file merge-tree mktag mktree mv name-rev patch-id pull push
     range-diff read-tree rebase reflog remote reset restore rm shortlog show
     show-branch show-ref sparse-checkout stash status switch symbolic-ref tag
     update-ref verify-commit verify-pack verify-tag version whatchanged
@@ -181,8 +181,11 @@ def _ask(program, args):
     return result.stdout + result.stderr
 
 
+_LOOKUP_SECONDS = 5
+
+
 def _run(command, folder, env):
-    return subprocess.run(command, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
+    return subprocess.run(command, capture_output=True, timeout=_LOOKUP_SECONDS, stdin=subprocess.DEVNULL,
                           cwd=folder, env=env, encoding='utf-8', errors='replace')
 
 
@@ -234,7 +237,7 @@ def _check_ssh(program, args):
     flag letter."""
     def judge(flag, asked):
         answer = _ask(program, [flag[:2]])
-        if re.search(r'^(?:ssh: )?(?:unknown|illegal) option -- ', answer, re.M):
+        if re.search(r'^(?:(?:ssh|scp): )?(?:unknown|illegal) option -- ', answer, re.M):
             return flag[:2], False
         return None, len(flag) == 2 and 'requires an argument' in answer
 
@@ -480,7 +483,7 @@ def _check_help_listed(program, args):
 
 
 _CHECKS = {
-    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git, 'ssh': _check_ssh, 'ssh-keygen': _check_ssh_keygen,
+    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git, 'ssh': _check_ssh, 'scp': _check_ssh, 'ssh-keygen': _check_ssh_keygen,
     **dict.fromkeys(('tofu', 'terraform', 'gofmt'), _check_go_flags),
     **dict.fromkeys(_REPLAYED, _check_replayed),
     **dict.fromkeys(_HELP_LISTED, _check_help_listed),
@@ -519,7 +522,7 @@ NOT_CHECKED = {
     'claude', 'curl',
     'decktape', 'docker', 'docker-compose', 'docx2pdf',
     'eslint',
-    'ffmpeg', 'fltmc', 'fsutil',
+    'ffmpeg', 'ffprobe', 'fltmc', 'fsutil',
     'gcc', 'gcloud', 'grype', 'gsutil',
     'heif-convert',
     'icacls', 'iconv',

@@ -10,7 +10,7 @@ re-implementing any registry/liveness logic here.
 
 Unlike every other source, this one has no draft/reply/CLEAR cycle - resuming the session
 itself, in the background, IS the whole action. See orphan-sessions-provider.md for the (empty)
-worker-facing contract, and run-poller.py for the dedicated spawn_resume() dispatch path and the
+worker-facing contract, launching.py for the dedicated spawn_resume() path, and run-poller.py for the
 deterministic pre-triage bypass (this source never reaches the AI triage call).
 
 id scheme: `orphan-<session_id>-<slug(ended_at or started_at)>` - see stable_id() for why that
@@ -26,7 +26,7 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (  # noqa: E402
-    NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, orphan_session_name, run_subprocess_bounded, slug)
+    account_names, bg_session, NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, orphan_session_name, run_subprocess_bounded, slug)
 
 # The scan waits on `claude agents` once per account and on respawn/stop calls of up to 60s each,
 # so its own bounds exceed any short limit; this covers them.
@@ -97,11 +97,13 @@ class Provider(ProviderBase):
                 "started_at": o.get("started_at"),
                 "ended_at": o.get("ended_at"),
                 "waiting": o.get("waiting"),
+                "noAnswerFrom": o.get("no_answer_from"),
                 "needsThisComputer": True,  # its history is here; another computer resumes its own
                 # Orders orphans against each other (most recently ended first) and decides
                 # which ones are recent enough to lead the needs-you queue - see order_needs
-                # in run-poller.py.
-                "received": o.get("ended_at") or o.get("started_at") or "",
+                # in dispatch.py. One whose wait got no answer carries no time, which reads as recent: it
+                # is newly an orphan, however long ago it paused.
+                "received": "" if o.get("no_answer_from") else o.get("ended_at") or o.get("started_at") or "",
             })
         return items
 
@@ -115,6 +117,10 @@ class Provider(ProviderBase):
         # adapter uses baking a card's go-live date into its id.
         stamp = slug(item.get("ended_at") or item.get("started_at"), 32) or "unknown"
         return f"orphan-{item.get('session_id')}-{stamp}"
+
+    def account_for(self, item):
+        """The named account already holding the session, where its resume stays."""
+        return bg_session.session_account(item["session_id"]) if account_names() else None
 
     def triage_text(self, item):
         """The session's own name, for a mode's check (opening.py): triage never runs on this source."""

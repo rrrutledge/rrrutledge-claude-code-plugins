@@ -7,7 +7,6 @@ once-a-day digest. A missing `imapflow` left three mail providers dark for days;
 Run directly:
     python plugins/drainer/tests/test_provider_config_failure.py
 """
-import importlib.util
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -15,13 +14,11 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
-POLLER = os.path.join(SCRIPTS, "run-poller.py")
 
 sys.path.insert(0, SCRIPTS)  # run-poller / provider_base import their siblings by bare name
 import provider_base  # noqa: E402
-spec = importlib.util.spec_from_file_location("run_poller", POLLER)
-poller = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(poller)
+from load_script import load_poller  # noqa: E402
+poller = load_poller()
 
 failures = []
 
@@ -51,24 +48,24 @@ check("empty stderr defaults to auth", provider_base.node_failure_kind(""), "aut
 check("None stderr defaults to auth", provider_base.node_failure_kind(None), "auth")
 
 
-# --- _config_alert_due: fire when never alerted or the cooldown has elapsed, else hold ------------
-print("\n_config_alert_due cooldown")
+# --- config_alert_due: fire when never alerted or the cooldown has elapsed, else hold ------------
+print("\nconfig_alert_due cooldown")
 
 now = datetime.now(timezone.utc)
 recent = (now - timedelta(minutes=5)).isoformat()
-stale = (now - timedelta(seconds=poller.CONFIG_FAILURE_ALERT_COOLDOWN_SECONDS + 60)).isoformat()
+stale = (now - timedelta(seconds=poller.provider_health.CONFIG_FAILURE_ALERT_COOLDOWN_SECONDS + 60)).isoformat()
 
-check("no health entry at all -> due", poller._config_alert_due({}, "gmail"), True)
+check("no health entry at all -> due", poller.provider_health.config_alert_due({}, "gmail"), True)
 check("provider present but never alerted -> due",
-      poller._config_alert_due({"gmail": {"consecutive_failures": 3}}, "gmail"), True)
+      poller.provider_health.config_alert_due({"gmail": {"consecutive_failures": 3}}, "gmail"), True)
 check("alerted 5 min ago -> NOT due (still in cooldown)",
-      poller._config_alert_due({"gmail": {"last_config_alert_ts": recent}}, "gmail"), False)
+      poller.provider_health.config_alert_due({"gmail": {"last_config_alert_ts": recent}}, "gmail"), False)
 check("alerted past the cooldown -> due again",
-      poller._config_alert_due({"gmail": {"last_config_alert_ts": stale}}, "gmail"), True)
+      poller.provider_health.config_alert_due({"gmail": {"last_config_alert_ts": stale}}, "gmail"), True)
 check("a malformed timestamp fails open (due), never silently muted",
-      poller._config_alert_due({"gmail": {"last_config_alert_ts": "not-a-date"}}, "gmail"), True)
+      poller.provider_health.config_alert_due({"gmail": {"last_config_alert_ts": "not-a-date"}}, "gmail"), True)
 check("cooldown is keyed per provider (outlook's recent alert doesn't mute gmail)",
-      poller._config_alert_due({"outlook-graph": {"last_config_alert_ts": recent}}, "gmail"), True)
+      poller.provider_health.config_alert_due({"outlook-graph": {"last_config_alert_ts": recent}}, "gmail"), True)
 
 
 # --- the gate the enumerate loop applies: config-kind + threshold reached + cooldown due ----------
@@ -80,14 +77,14 @@ print("\nescalation gate")
 
 def should_escalate(kind, consecutive, health, name="gmail", dry_run=False):
     return bool(kind == "config" and not dry_run
-                and consecutive >= poller.CONFIG_FAILURE_ALERT_THRESHOLD
-                and poller._config_alert_due(health, name))
+                and consecutive >= poller.provider_health.CONFIG_FAILURE_ALERT_THRESHOLD
+                and poller.provider_health.config_alert_due(health, name))
 
 
 check("first config failure (below threshold) does NOT escalate yet",
       should_escalate("config", 1, {}), False)
 check("config failure at the threshold escalates",
-      should_escalate("config", poller.CONFIG_FAILURE_ALERT_THRESHOLD, {}), True)
+      should_escalate("config", poller.provider_health.CONFIG_FAILURE_ALERT_THRESHOLD, {}), True)
 check("an auth failure never escalates, however many times it repeats",
       should_escalate("auth", 99, {}), False)
 check("a config failure still in cooldown does NOT re-escalate",

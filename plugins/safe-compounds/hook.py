@@ -47,8 +47,11 @@ proposer in the background (journal.start_proposer).
 The same entrypoint also takes the PermissionRequest event, which Claude Code
 sends only when it is about to show a prompt. For that event the hook first
 offers the call to transcript_approval.approves_general, the general path for
-a call no entry covers, and allows it when that approves; otherwise it starts
-the call's investigation (prompts.on_prompt) and decides nothing.
+a call no entry covers, and allows it when that approves. A Bash call that runs
+a script it just copied to another computer is then denied
+(ssh_hosts.find_copied_run_block); this block waits for this event, so it never
+overrides an allow rule. Otherwise the hook starts the call's investigation
+(prompts.on_prompt) and decides nothing.
 
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
@@ -63,7 +66,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import ai, checks, config, curl_judge, journal, paths, prompts, scripts, ssh_hosts, transcript_approval  # noqa: E402
+from safe_compounds import ai, checks, config, curl_judge, journal, paths, prompts, scripts, ssh_hosts, tasks, transcript_approval  # noqa: E402
 from safe_compounds.approve import (  # noqa: E402
     after_first_writer, files_written_by, find_test_beside_change_block, find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone,
     only_harmless_exports,
@@ -178,7 +181,8 @@ def untrusted_unless_blocked(segments, trusted):
 
 # Commands whose effect on the shell a second call wouldn't have, beyond the
 # ones shell.sets_variables knows. `export` is listed because sets_variables
-# passes the one NODE_PATH form, which a second call would still lose.
+# passes a checked export (shell.is_checked_export), which a second call would
+# still lose.
 _SHELL_STATE_WORDS = frozenset(
     {'exec', 'export', 'set', 'shopt', 'trap', 'umask', 'ulimit', 'alias', 'exit', 'return'})
 # A command with more boundaries than this prompts, since each one is tried.
@@ -275,6 +279,7 @@ def prepare_segments(judged, written=None):
     set_written_beside(files_written_by(after_first_writer(non_empty)))
     note_lead_segment(non_empty)
     ssh_hosts.note_feeds(written or judged)
+    tasks.note_registrations(written or judged)
     set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
     paths.record_assigned_vars(non_empty)
     return non_empty, get_trusted()
@@ -293,7 +298,8 @@ def bash_refused(command):
 
 def on_permission_request(data):
     """Claude Code is about to prompt for the call in `data`: allow it when the
-    general transcript path approves it, else start its investigation. Only a
+    general transcript path approves it, deny it when it runs a script it just
+    copied to another computer, else start its investigation. Only a
     call that would really prompt pays for the general path's AI call, and an
     error in that path counts as no approval."""
     reset_state(data)
@@ -307,6 +313,14 @@ def on_permission_request(data):
                 return
     except Exception:
         log_debug(f"transcript approval: general: failed, prompting:\n{traceback.format_exc()}")
+    if data.get('tool_name') == 'Bash':
+        command = (data.get('tool_input') or {}).get('command', '')
+        block = ssh_hosts.find_copied_run_block(command, lambda: bash_refused(command))
+        if block:
+            log_debug(f"DECISION: Deny at PermissionRequest (copy then run): {block[:80]}")
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',
+                                                     'decision': {'behavior': 'deny', 'message': block}}}))
+            return
     prompts.on_prompt(data)
 
 
@@ -360,8 +374,10 @@ def handle_bash(command):
             log_debug(f"DECISION: Deny (split into two calls): {block[:80]}")
             deny(block)
         log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
+        # ssh_hosts._read_decision looks for any unsafe verdict, a script's or not.
+        context = unsafe or ('judged unsafe' if paths.on_another_computer() and ai.judged_unsafe() else None)
         defer(f"{'script judged unsafe' if unsafe else 'segment not trusted'}: {untrusted[:300]}",
-              untrusted, context=unsafe, ask=describe_taskkill(non_empty),
+              untrusted, context=context, ask=describe_taskkill(non_empty),
               refused=refused_segments(non_empty, untrusted, trusted))
 
     # No $()-substitution re-check is needed here: enforce_bash() blocks any
@@ -383,7 +399,11 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         defer()
+    decide(data)
 
+
+def decide(data):
+    """Print the decision on one hook input, and exit."""
     if isinstance(data, dict) and data.get('hook_event_name') == 'PermissionRequest':
         try:
             on_permission_request(data)

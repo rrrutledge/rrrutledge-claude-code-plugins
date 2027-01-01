@@ -1,7 +1,7 @@
 {
   "name": "ship-plugin",
-  "version": "1.1.8",
-  "description": "Ship a PR in any GitHub repo - merge it and fast-forward the main checkout. For a rrrutledge-claude-code-plugins PR, also wait for the auto-bump on main and update every installed plugin from the marketplace at its recorded scope, with plugin-specific post-steps.",
+  "version": "1.4.1",
+  "description": "Ship a PR in any GitHub repo - merge it and fast-forward the main checkout.",
   "author": {
     "name": "Russell Rutledge"
   },

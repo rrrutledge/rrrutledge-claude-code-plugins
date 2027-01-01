@@ -20,6 +20,7 @@ from safe_compounds.shell import (  # noqa: E402
     expand_braces, has_unquoted_windows_drive_path, open_groups, rewrite_for_judging,split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
+from safe_compounds.evaluated import runs_text_as_code  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
@@ -39,11 +40,11 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read, detect_raw_trello_write,
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
-    _launched_runs, detect_program_run_as_module, detect_missing_flake8,
+    _launched_runs, detect_program_run_as_module, detect_missing_flake8, detect_package_run_as_module,
 )
 from safe_compounds.blocks import find_block  # noqa: E402
 from safe_compounds.scripts import (  # noqa: E402
-    check_node_segment, check_python_segment, get_block_reason, is_env_chdir_safe, is_unread_script_call,
+    check_interpreter_segment, get_block_reason, is_env_chdir_safe, is_unread_script_call,
     reset_block_reason,
 )
 from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
@@ -51,6 +52,7 @@ from safe_compounds import ai  # noqa: E402
 from safe_compounds import engine  # noqa: E402
 from safe_compounds import checks  # noqa: E402
 from safe_compounds import curl_judge  # noqa: E402
+from safe_compounds.curl_files import written_files  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
 from safe_compounds.worktree_tool import classify_enter_worktree, classify_exit_worktree  # noqa: E402
@@ -72,6 +74,17 @@ def set_config(**kwargs):
     config._CONFIG = base
 
 
+@pytest.mark.parametrize("command", [
+    "let x", "((x))", "unset 'a[$(id)]'", "wait -p 'a[$(id)]'", "mapfile 'a[$(id)]'", "readarray 'a[$(id)]'",
+    "getopts x 'a[$(id)]'", "declare -i x", "declare -n x", "typeset 'a[$(id)]=1'", "local 'a[$(id)]=1'",
+    "readonly 'a[$(id)]=1'", "b['$(id)']=1",
+    "compgen -F id", "mapfile -C id -c 1 a", "declare -a 'x=($(id))'",
+])
+def test_builtin_that_runs_its_text_as_code(command):
+    """These reach the AI judge, or a name trusted in settings, without this check."""
+    assert runs_text_as_code(command)
+
+
 class TestSplitSegments:
     def test_operators(self):
         assert split_segments("a && b || c ; d | e") == ["a ", " b ", " c ", " d ", " e"]
@@ -81,6 +94,17 @@ class TestSplitSegments:
 
     def test_double_quotes_protect_pipe(self):
         assert split_segments('echo "x | y"') == ['echo "x | y"']
+
+    def test_double_bracket_test_stays_whole(self):
+        assert split_segments("! [[ a && b || c =~ (d|e) ]] && f") == ["! [[ a && b || c =~ (d|e) ]] ", " f"]
+        assert split_segments("[[ a && b; c ]]") == ["[[ a ", " b", " c ]]"]
+        assert split_segments("[[ (a)]] && b ]]") == ["[[ (a)]] ", " b ]]"]
+        assert split_segments("[[ a\nb ]]") == ["[[ a", "b ]]"]
+        assert split_segments("echo [[ a && b ]]") == ["echo [[ a ", " b ]]"]
+
+    def test_double_bracket_test_splits_for_another_computer(self, monkeypatch):
+        monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+        assert split_segments("[[ a || b ]]") == ["[[ a ", " b ]]"]
 
     def test_bare_newline_splits_like_semicolon(self):
         # A bare (unquoted) newline terminates a statement in real bash,
@@ -514,6 +538,7 @@ class TestGitEngine:
         "git --version", "git -C dir", "git -C dir 2>/dev/null", "git status 2>/dev/null",
         "git reset --hard origin/main", "git -c core.pager=cat log", "git config user.name 'A B'",
         "git config --get core.pager", "git stash show -p", "git worktree list",
+        "git tag -d v1", "git tag --delete v1 v2",
     ])
     def test_allowed(self, cmd):
         assert git_decision(cmd) == 'allow', cmd
@@ -521,7 +546,7 @@ class TestGitEngine:
     @pytest.mark.parametrize("cmd", [
         "git reset --hard HEAD~2","git reset --hard origin/main -- x", "git -C /etc/other checkout .",
         "git checkout -f main", "git push --mirror origin", "git push --prune origin",
-        "git tag -d v1", "git switch -f main",
+        "git switch -f main",
     ])
     def test_role_prompts(self, cmd):
         assert git_decision(cmd) in ('prompt', 'fallback'), cmd
@@ -581,7 +606,7 @@ class TestGitEngine:
             assert reason and "finish the merge" in reason, cmd
         assert "`--force` in full" in enforce_bash("git worktree remove --forc /w")
         assert enforce_bash("git worktree remove /w") is None
-        assert enforce_bash("git worktree add -f /w branch") is None
+        assert enforce_bash("git worktree add -f .claude/worktrees/w branch") is None
         assert enforce_bash("git worktree list") is None
 
     def test_git_gh_blocks(self):
@@ -611,9 +636,32 @@ class TestGitEngine:
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
         assert git_decision("git init sub") == 'allow'
         assert git_decision("git clone https://example.com/r.git") == 'allow'
-        for cmd in ("git init ~/elsewhere", "git clone https://example.com/r.git ~/r",
+        for cmd in ("git clone https://example.com/r.git ~/r", "git init ~/Dev/octo-example/widgets",
                     "git init --template=t sub", "git init --separate-git-dir=.tmp/g sub"):
             assert git_decision(cmd) == 'prompt', cmd
+        for cmd in ("git init ~/elsewhere", "git -C ~/elsewhere init", "git init ~/Dev/scratch",
+                    "git init ~/Dev/octo-example/widgets/sub"):
+            assert git_decision(cmd) == 'block', cmd
+
+    def test_a_bare_init_in_the_home_folder_blocks(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        monkeypatch.setenv('USERPROFILE', str(tmp_path))
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision("git init") == 'block'
+
+    def test_a_misplaced_init_on_another_computer_blocks_naming_no_local_path(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+        verdict = engine.judge(engine.segment_words("git init ~/elsewhere"), alone=True)
+        assert verdict.decision == 'block'
+        assert str(tmp_path) not in verdict.reason and os.path.expanduser('~') not in verdict.reason
+
+    def test_an_init_whose_place_cant_be_told_prompts(self, tmp_path, monkeypatch):
+        (tmp_path / 'cwd').mkdir()
+        (tmp_path / 'far' / 'inner').mkdir(parents=True)
+        make_folder_link(tmp_path / 'far' / 'inner', tmp_path / 'link')
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / 'cwd'))
+        assert git_decision("git init ../link/../new") == 'prompt'
 
     @pytest.mark.parametrize('command', [
         "git clone -q https://github.com/octo-example/widgets.git ~/Dev/octo-example/widgets",
@@ -621,6 +669,7 @@ class TestGitEngine:
         "git clone git@github.com:octo-example/widgets.git ~/Dev/octo-example/widgets",
         "git clone ssh://git@github.com/octo-example/.github ~/Dev/octo-example/.github",
         "git -C ~/Dev clone https://github.com/octo-example/widgets octo-example/widgets",
+        "git -C ~/Dev/octo-example clone https://github.com/octo-example/widgets",
     ])
     def test_clone_into_the_repos_dev_checkout(self, tmp_path, monkeypatch, command):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
@@ -631,13 +680,49 @@ class TestGitEngine:
         "git clone https://github.com/octo-example/widgets ~/Dev/other/widgets",
         "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/other",
         "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets/deeper",
+        "git clone https://github.com/octo-example/widgets ~/Documents/widgets",
+        "git -C ~/Dev clone https://github.com/octo-example/widgets",
+        "git -C ~/Dev/octo-example/widgets clone https://github.com/octo-example/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/widgets",
+        "timeout 60 gh repo clone octo-example/widgets ~/Dev/widgets",
+        "echo hi && gh repo clone octo-example/widgets ~/Dev/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/widgets -- --depth 1",
+        "gh repo clone octo-example/widgets -- ~/Dev/widgets --depth 1",
+    ])
+    def test_a_misplaced_clone_blocks_with_its_own_folder(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert "`~/Dev/octo-example/widgets`" in (enforce_bash(command) or '')
+
+    @pytest.mark.parametrize('command', [
+        "git clone https://github.com/octo-example/widgets",
+        "gh repo clone octo-example/widgets",
+        "git clone https://github.com/octo-example/widgets widgets",
+    ])
+    def test_a_clone_made_from_dev_itself_blocks(self, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', os.path.expanduser('~/Dev'))
+        assert "`~/Dev/octo-example/widgets`" in (enforce_bash(command) or '')
+
+    @pytest.mark.parametrize('command', [
+        "git clone --mirror https://github.com/octo-example/widgets ~/backups/widgets.git",
+        "git clone --bare https://github.com/octo-example/widgets ~/backups/widgets.git",
+    ])
+    def test_a_clone_with_no_dev_checkout_is_not_blocked(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert enforce_bash(command) is None
+
+    def test_a_misplaced_clone_on_another_computer_prompts(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+        assert git_decision("git clone https://github.com/octo-example/widgets ~/Dev/widgets") == 'prompt'
+
+    @pytest.mark.parametrize('command', [
         "git clone https://example.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git clone https://github.com/octo-example/.. ~/Dev/octo-example/..",
         "git clone -c core.hooksPath=h https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git clone -u x https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "git init ~/Dev/octo-example/widgets",
-        "git -C ~/Dev/octo-example/widgets clone https://github.com/octo-example/widgets",
         "git -C ~/Documents clone",
+        "git -C ~/Dev/octo-example clone --bare https://github.com/octo-example/widgets",
     ])
     def test_other_clones_into_dev_prompt(self, tmp_path, monkeypatch, command):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
@@ -653,9 +738,12 @@ class TestGitEngine:
         assert paths.is_dev_checkout('~/Dev/o/r', url)
         make_folder_link(tmp_path / 'elsewhere', home / 'Dev' / 'o' / 'r')
         assert not paths.is_dev_checkout('~/Dev/o/r', url)
+        assert git_decision(f'git clone {url} ~/Dev/o/r') == 'prompt'
 
     @pytest.mark.parametrize('command', [
         "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets -- -q",
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets -- --depth 1",
         "gh repo clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
         "gh repo clone octo-example/widgets .tmp/w",
         "gh repo clone octo-example/widgets",
@@ -668,7 +756,6 @@ class TestGitEngine:
 
     @pytest.mark.parametrize('command', [
         "gh repo clone octo-example/widgets ~/Documents/widgets",
-        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets -- -q",
         "gh repo clone -u origin octo-example/widgets .tmp/w -- --depth 1",
         "gh repo clone octo-example/widgets ~/Documents/widgets --help=false",
         "gh repo clone octo-example/widgets ~/Documents/widgets -h=false",
@@ -720,7 +807,7 @@ class TestGitEngine:
         assert len(listings) == 2
         checks._remote_refs.cache_clear()
 
-    def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch):
+    def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch, capsys):
         def git(repo, *args):
             subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
                             *args], check=True, capture_output=True)
@@ -781,10 +868,33 @@ class TestGitEngine:
             assert git_decision(cmd) == 'allow', cmd
         for cmd in ("git push origin --delete teammate", "git push origin --delete fetched",
                     "git push origin --delete kept fetched",
-                    "git push origin --delete no-such-branch", "git push origin --delete main",
+                    "git push origin --delete main",
                     "git push --delete origin", "git push elsewhere --delete kept",
                     "git push -qd origin teammate", "git -c a.b=c push origin --delete kept"):
             assert git_decision(cmd) == 'prompt', cmd
+
+        # A delete naming a ref the remote lacks would fail, so the hook blocks it and says which.
+        from test_process_prompt import run_hook
+
+        def hook_answer(command):
+            answer = run_hook(command, capsys) or {}
+            return answer.get('permissionDecision'), answer.get('permissionDecisionReason', '')
+
+        decision, reason = hook_answer("git push origin --delete kept no-such-branch develop")
+        assert decision == 'deny'
+        assert 'no branch or tag `no-such-branch`, `develop`,' in reason
+        assert 'delete only `kept`' in reason
+        decision, reason = hook_answer("git push origin --delete no-such-branch")
+        assert decision == 'deny' and 'nothing left to delete' in reason
+        # A tag is there under its short name, so the delete is not blocked.
+        git(work, "push", "-q", "origin", "trunky:refs/tags/v1")
+        checks._remote_refs.cache_clear()
+        assert hook_answer("git push origin --delete v1")[0] is None
+        assert hook_answer("git push origin --delete tag v1")[0] is None
+        assert hook_answer("git push origin --delete féature")[0] is None
+        # The commands the block suggests act on the same repository as the call.
+        reason = hook_answer(f"git -C '{work.as_posix()}' push origin --delete no-such-branch")[1]
+        assert f"git -C {work.as_posix()} fetch --prune origin" in reason.replace("'", "")
         assert git_decision("git push origin :kept") == 'block'
         assert git_decision("git push origin --delete kept", alone=False) == 'block'
 
@@ -855,6 +965,52 @@ class TestCurl:
         set_config(curl_domains=["mycorp.example"])
         monkeypatch.setenv("SAFE_COMPOUNDS_DISABLE_AI", "1")
         assert is_curl_safe(cmd) is False
+
+
+class TestCurlWrittenFiles:
+    @pytest.mark.parametrize("cmd, files", [
+        ("curl -s https://x.example", []),
+        ("curl -s -o - -D - --trace % --stderr - https://x.example", []),
+        ("curl -sofile https://x.example", ["file"]),
+        ("curl --output=a --dump-head b -c c https://x.example", ["b", "c", "a"]),
+        ("curl --trace t --etag-save e --libcurl l --hsts h https://x.example", ["t", "e", "l", "h"]),
+        ("curl --output-dir d -o a https://x.example", ["d/a"]),
+        ("curl --output-dir d -o /a https://x.example", ["d//a"]),
+        ("curl -O https://x.example/p/name.txt", [".", "name.txt"]),
+        ("curl -s -w '%output{a}x%output{>>b}y' https://x.example", ["a", "b"]),
+        ("curl -s --ssl https://x.example", []),
+        ("curl --head -o a https://x.example", ["a"]),
+        ("curl -o=a https://x.example", ["=a"]),
+        ("curl -s -D /dev/stderr -o /dev/stdout https://x.example", []),
+        ("(curl -s -o a https://x.example)", ["a"]),
+        ("curl -d -o https://x.example", []),
+        ("curl -s https://x.example/s?q=a 2>/dev/null", []),
+        ('curl -H "Authorization: Bearer $NOT_SET_ANYWHERE" https://x.example', []),
+    ])
+    def test_files(self, cmd, files):
+        assert written_files(cmd) == files
+
+    @pytest.mark.parametrize("cmd", [
+        "curl -K cfg https://x.example",
+        "curl --conf cfg https://x.example",
+        "curl -w @format https://x.example",
+        "curl -w '%output{a' https://x.example",
+        "curl --expand-output '{{d}}' https://x.example",
+        "curl -o 'f_#1' 'https://x.example/{a,b}'",
+        "curl https://x.example -o {a,b}",
+        "curl https://x.example -o *",
+        'curl -o "$NOT_SET_ANYWHERE/a" https://x.example',
+        "curl https://x.example $NOT_SET_ANYWHERE",
+        'curl "$NOT_SET_ANYWHERE" https://x.example',
+        'curl -s"$NOT_SET_ANYWHERE" https://x.example',
+        'curl -w "$NOT_SET_ANYWHERE" https://x.example',
+        "curl -OJ https://x.example/a",
+        "curl -O --remote-header https://x.example/a",
+        "curl -O --expand-u 'https://x.example/{{n}}'",
+        "curl -O --expand-url 'https://x.example/{{n}}'",
+    ])
+    def test_cannot_tell(self, cmd):
+        assert written_files(cmd) is None
 
 
 class TestCurlAiJudge:
@@ -994,6 +1150,16 @@ class TestCurlAiJudge:
     ])
     def test_unquoted_globs_and_path_tricks_skip_ai(self, cmd):
         assert is_curl_safe(cmd) is False
+        assert self.prompts == []
+
+    def test_output_options_reach_judge(self):
+        cmd = self.SEARCH + ' -w "\\n%{http_code}\\n" -o .tmp/out.json'
+        assert is_curl_safe(cmd) is True
+        assert len(self.prompts) == 1
+
+    @pytest.mark.parametrize("extra", [" -o ~/.bashrc", " -w @format", " -w {a,https://evil.example}"])
+    def test_output_the_hook_refuses_skips_ai(self, extra):
+        assert is_curl_safe(self.SEARCH + extra) is False
         assert self.prompts == []
 
     def test_quoted_json_body_with_braces_reaches_judge(self):
@@ -1748,11 +1914,11 @@ class TestCheckNodeSegment:
         # `node --check <file>` only parses for syntax errors, never executes,
         # so it is auto-approved without reading or AI-judging the file.
         set_config()
-        assert check_node_segment("node --check path/to/some/script.js") is True
+        assert check_interpreter_segment("node --check path/to/some/script.js", 'node') is True
 
     def test_check_flag_with_extra_spacing(self):
         set_config()
-        assert check_node_segment("node  --check  foo.mjs") is True
+        assert check_interpreter_segment("node  --check  foo.mjs", 'node') is True
 
     def test_unquoted_windows_path_gets_actionable_block(self):
         # A bare C:\...\script.js argument gets its backslashes stripped by
@@ -1763,7 +1929,7 @@ class TestCheckNodeSegment:
         set_config()
         reset_block_reason()
         seg = r'node C:\definitely\not\a\real\path\script.js'
-        assert check_node_segment(seg) is False
+        assert check_interpreter_segment(seg, 'node') is False
         reason = get_block_reason()
         assert reason is not None
         assert "BLOCKED" in reason
@@ -1775,7 +1941,7 @@ class TestCheckNodeSegment:
         set_config()
         reset_block_reason()
         missing = (tmp_path / "script.js").as_posix()
-        assert check_node_segment(f'node "{missing}"') is False
+        assert check_interpreter_segment(f'node "{missing}"', 'node') is False
         reason = get_block_reason()
         assert reason is not None
         assert "BLOCKED" in reason
@@ -1788,7 +1954,7 @@ class TestCheckNodeSegment:
         set_config()
         reset_block_reason()
         seg = r'node "C:\definitely\not\a\real\path\script.js"'
-        assert check_node_segment(seg) is False
+        assert check_interpreter_segment(seg, 'node') is False
         reason = get_block_reason()
         assert reason is not None
         assert "unquoted" not in reason.lower()
@@ -1804,7 +1970,7 @@ class TestPluginCacheGlobBlock:
             script.write_text('print(1)\n')
         set_config()
         reset_block_reason()
-        assert check_python_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
+        assert check_interpreter_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
         return get_block_reason()
 
     def test_block_names_the_newest_version_by_number(self, tmp_path, monkeypatch):
@@ -1817,7 +1983,7 @@ class TestPluginCacheGlobBlock:
         (tmp_path / '.claude' / 'plugins' / 'cache').mkdir(parents=True)
         set_config()
         reset_block_reason()
-        assert check_python_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
+        assert check_interpreter_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
         assert 'matches no file' in get_block_reason()
 
     def test_home_folder_spelling_is_judged_like_tilde(self, tmp_path, monkeypatch):
@@ -1829,8 +1995,8 @@ class TestPluginCacheGlobBlock:
         set_config()
         home = str(tmp_path).replace('\\', '/')
         reset_block_reason()
-        assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/run.py go', 'python') is True
-        assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/x/run.py go', 'python') is False
+        assert check_interpreter_segment(f'python {home}/.claude/plugins/cache/*/p/*/run.py go', 'python') is True
+        assert check_interpreter_segment(f'python {home}/.claude/plugins/cache/*/p/*/x/run.py go', 'python') is False
         assert 'matches no file' in get_block_reason()
 
     def test_other_account_glob_is_judged_like_the_default(self, tmp_path, monkeypatch):
@@ -1843,11 +2009,11 @@ class TestPluginCacheGlobBlock:
         set_config()
         seg = 'python ~/.claude-other/plugins/cache/*/p/*/run.py go'
         reset_block_reason()
-        assert check_python_segment(seg, 'python') is True
+        assert check_interpreter_segment(seg, 'python') is True
         (cache / '1.1.0').mkdir()
         (cache / '1.1.0' / 'run.py').write_text('print(1)\n')
         reset_block_reason()
-        assert check_python_segment(seg, 'python') is False
+        assert check_interpreter_segment(seg, 'python') is False
         assert 'matches 2 cached copies' in get_block_reason()
 
     @pytest.mark.parametrize('copies', [
@@ -1954,7 +2120,7 @@ class TestScratchpadTrustedScriptDir:
         )
         assert paths.is_in_trusted_script_dir(path) is True
 
-    def test_check_node_segment_skips_ai_for_scratchpad_script(self):
+    def test_node_segment_skips_ai_for_scratchpad_script(self):
         # A script living in the scratchpad should be trusted by location
         # alone, with no AI content check (and thus no dependence on model
         # availability/latency for something already safe by convention).
@@ -1965,7 +2131,7 @@ class TestScratchpadTrustedScriptDir:
         with open(script_path, 'w', encoding='utf-8') as f:
             f.write("console.log('hi')\n")
         try:
-            assert check_node_segment(f'node "{script_path}"') is True
+            assert check_interpreter_segment(f'node "{script_path}"', 'node') is True
         finally:
             os.remove(script_path)
 
@@ -2105,7 +2271,7 @@ class TestTrustedScriptDirsAreAnchored:
         subprocess.run(['git', 'init', '-q', str(other)], check=True)
         script = other / 'build.py'
         script.write_text("print('hi')", encoding='utf-8')
-        assert check_python_segment(f'python "{script}"', 'python') is True
+        assert check_interpreter_segment(f'python "{script}"', 'python') is True
         assert get_block_reason() is None
 
 
@@ -2272,12 +2438,12 @@ class TestFinalPlaces:
 
 
 class TestThrowawayClone:
-    """Commands that discard work or delete refs pass in a clone that lives
+    """Commands that discard work pass in a clone that lives
     wholly in a temp folder (checks.throwaway_clone). Here only a `.tmp` folder
     counts as temp, since pytest's own folders all sit in system temp."""
 
     COMMANDS = ['reset -q --hard HEAD~1', 'checkout -f main', 'switch -f main',
-                'switch --discard-changes main', 'tag -d v1', 'clean -fdx',
+                'switch --discard-changes main', 'clean -fdx',
                 '-c core.longpaths=true reset -q --hard HEAD~1']
 
     @pytest.fixture(autouse=True)
@@ -2329,7 +2495,8 @@ class TestThrowawayClone:
 
 class TestResetHardForward:
     """`git reset --hard` outside a throwaway clone passes to a commit that
-    contains HEAD (checks.work_tree_discard)."""
+    contains HEAD, or to a local branch that wrote every commit it drops
+    (checks.work_tree_discard)."""
 
     @pytest.fixture(autouse=True)
     def _repo(self, tmp_path):
@@ -2337,7 +2504,7 @@ class TestResetHardForward:
         one before it, and `side` sharing only that one."""
         set_config()
         os.environ['CLAUDE_CWD'] = str(tmp_path)
-        repo = tmp_path / 'repo'
+        repo = self.repo = tmp_path / 'repo'
         _git('init', '-q', '-b', 'work', repo)
         for step in (['commit', '-qm', 'one'], ['branch', 'behind'], ['commit', '-qm', 'two'],
                      ['switch', '-qc', 'ahead'], ['commit', '-qm', 'three'],
@@ -2355,6 +2522,65 @@ class TestResetHardForward:
 
     def test_blocks_beside_another_command(self):
         assert git_decision('git -C repo reset --hard ahead', alone=False) == 'block'
+
+    def _squash_parent(self, *child_steps):
+        """`child` stacked on `parent`'s two commits, which `parent` then
+        squashes into one. Leaves `child` checked out."""
+        self._run(['switch', '-qc', 'parent'], ['commit', '-qm', 'first'], ['commit', '-qm', 'second'],
+                  ['switch', '-qc', 'child'], *child_steps,
+                  ['switch', '-q', 'parent'], ['reset', '-q', '--soft', 'work'], ['commit', '-qm', 'squashed'],
+                  ['switch', '-q', 'child'])
+
+    @pytest.mark.parametrize('target', ['parent', 'refs/heads/parent'])
+    def test_allowed_onto_the_squashed_parent(self, target):
+        self._squash_parent()
+        assert git_decision(f'git -C repo reset --hard {target}') == 'allow'
+
+    def test_prompts_when_the_child_has_its_own_commit(self):
+        self._squash_parent(['commit', '-qm', 'own'])
+        assert git_decision('git -C repo reset --hard parent') == 'prompt'
+
+    @pytest.mark.parametrize('target', ['parent~0', 'snapshot'])
+    def test_prompts_for_a_rewrite_named_other_than_by_its_branch(self, target):
+        self._squash_parent()
+        _git('-C', self.repo, 'tag', 'snapshot', 'parent')
+        assert git_decision(f'git -C repo reset --hard {target}') == 'prompt'
+
+    def test_prompts_when_a_tag_shares_the_branch_name(self):
+        self._squash_parent()
+        _git('-C', self.repo, 'tag', 'parent', 'work')
+        assert git_decision('git -C repo reset --hard parent') == 'prompt'
+
+    def _run(self, *steps):
+        for step in steps:
+            _git('-C', self.repo, *step, *(['--allow-empty'] if step[0] == 'commit' else []))
+
+    @pytest.mark.parametrize('wrote', [['cherry-pick', '--allow-empty', 'side'], ['revert', '--no-edit', 'HEAD']])
+    def test_allowed_for_a_commit_the_parent_wrote_another_way(self, wrote):
+        (self.repo / 'file').write_text('text')
+        self._run(['switch', '-qc', 'parent'], ['add', 'file'], ['commit', '-qm', 'file'], wrote,
+                  ['switch', '-qc', 'child'], ['switch', '-q', 'parent'], ['reset', '-q', '--hard', 'work'],
+                  ['switch', '-q', 'child'])
+        assert git_decision('git -C repo reset --hard parent') == 'allow'
+
+    def test_allowed_when_the_parent_rebased_before_the_child_branched(self):
+        self._run(['switch', '-qc', 'parent', 'side'], ['commit', '-qm', 'first'], ['commit', '-qm', 'second'],
+                  ['rebase', '-q', '--keep-empty', 'ahead'], ['switch', '-qc', 'child'],
+                  ['switch', '-q', 'parent'], ['reset', '-q', '--soft', 'ahead'], ['commit', '-qm', 'squashed'],
+                  ['switch', '-q', 'child'])
+        assert git_decision('git -C repo reset --hard parent') == 'allow'
+
+    @pytest.mark.parametrize('arrive', [['merge', '-q', 'feature'], ['rebase', '-q', 'feature'],
+                                        ['reset', '-q', '--hard', 'feature']])
+    def test_prompts_when_the_target_only_pointed_at_the_commits(self, arrive):
+        self._run(['switch', '-qc', 'feature'], ['commit', '-qm', 'mine'],
+                  ['switch', '-q', 'work'], arrive, ['reset', '-q', '--hard', 'HEAD~1'],
+                  ['switch', '-q', 'feature'])
+        assert git_decision('git -C repo reset --hard work') == 'prompt'
+
+    def test_prompts_for_a_branch_created_at_head_and_moved(self):
+        self._run(['branch', 'backup'], ['branch', '-f', 'backup', 'behind'])
+        assert git_decision('git -C repo reset --hard backup') == 'prompt'
 
 
 class TestGitWorkTreeIsTrusted:
@@ -2486,7 +2712,7 @@ class TestMissingScriptBlocks(object):
     def test_missing_relative_script_denies_with_full_path_instruction(self, tmp_path):
         set_config()
         os.environ['CLAUDE_CWD'] = str(tmp_path)
-        assert check_node_segment("node gmail.js --search=foo") is False
+        assert check_interpreter_segment("node gmail.js --search=foo", 'node') is False
         reason = get_block_reason()
         assert reason is not None
         assert "BLOCKED" in reason
@@ -2500,7 +2726,7 @@ class TestMissingScriptBlocks(object):
         os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
         (tmp_path / "script.js").write_text("console.log('hi')", encoding="utf-8")
         try:
-            check_node_segment("node script.js")
+            check_interpreter_segment("node script.js", 'node')
         finally:
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
         # AI is disabled so the verdict is undecided (falls through to a plain
@@ -2558,12 +2784,12 @@ class TestMissingScriptBlocks(object):
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
     def test_unmappable_posix_root_is_not_reported_missing(self):
         set_config()
-        assert check_python_segment('python /usr/share/no-such-tool.py', 'python') is False
+        assert check_interpreter_segment('python /usr/share/no-such-tool.py', 'python') is False
         assert get_block_reason() is None
 
     def test_posix_tmp_is_system_temp(self):
         set_config()
-        assert check_python_segment('python /tmp/no-such-tool.py', 'python') is True
+        assert check_interpreter_segment('python /tmp/no-such-tool.py', 'python') is True
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
@@ -2716,9 +2942,9 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         verdicts = [True, False, None, False]
         monkeypatch.setattr('safe_compounds.scripts.ask_ai_about_script',
                             lambda script, *a, **k: judged.append(script) or (verdicts[len(judged) - 1], ''))
-        assert [check_node_segment(seg) for _ in range(3)] == [True, False, False]
+        assert [check_interpreter_segment(seg, 'node') for _ in range(3)] == [True, False, False]
         # A syntax check runs the preload too.
-        assert check_node_segment(f'node {option} ./preload.js --check .tmp/live.js') is False
+        assert check_interpreter_segment(f'node {option} ./preload.js --check .tmp/live.js', 'node') is False
         assert judged == ["// preload"] * 4
         # An unread script earns no trust for the preload beside it.
         assert is_unread_script_call(seg) is False
@@ -2981,7 +3207,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
         ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
         ('cd .', False), ('cd -P .', True), ('cd ./sub', True), ('cd . 2>/dev/null', True),
-        ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
+        ('printf -vX hi', True), ("printf $'-v' X hi", True), ('printf "exit $?"', False), ('wait -p X', True), ('for X do', True),
+        ('wait', False), ('wait -n $!', False), ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
     ])
     def test_sets_variables(self, seg, sets):
         from safe_compounds.shell import sets_variables
@@ -3074,6 +3301,12 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / ".tmp" / "sub.py").write_text("import subprocess\nsubprocess.run(['x'])\n", encoding="utf-8")
         assert 'uses subprocess' in (enforce_bash(command) or '')
 
+    def test_shell_script_block_says_where_programs_run(self, cwd):
+        message = enforce_bash('bash deploy.sh') or ''
+        assert 'Run each program as its own Bash call' in message
+        # Without this word hook.deny names a folder outside .tmp/, where subprocess goes unjudged.
+        assert 'subprocess' in message
+
     def test_wrapped_tmp_script_without_subprocess_is_not_blocked(self, cwd):
         (cwd / ".tmp").mkdir()
         (cwd / ".tmp" / "ok.py").write_text("print(1)\n", encoding="utf-8")
@@ -3107,6 +3340,20 @@ class TestBashWords(object):
 
     def test_escapes(self):
         assert bash_words(r'a\ b "c\$d" "e\f"') == ['a b', 'c$d', 'e\\f']
+
+    @pytest.mark.parametrize('segment, word', [
+        (r'"a$\b"', r'a$\b'),
+        (r'"a\\$\{x"', r'a\$\{x'),
+        (r'"a$\""', 'a$"'),
+        (r'a$\b', 'a$b'),
+    ])
+    def test_dollar_before_backslash_is_literal(self, segment, word):
+        assert bash_words(segment) == [word]
+        assert bash_words(segment, keep_quoted=True) == [word]
+
+    @pytest.mark.parametrize('segment', ['"a$\\\nHOME"', 'a$\\\nHOME'])
+    def test_dollar_before_line_continuation_is_unsure(self, segment):
+        assert bash_words(segment) is None
 
     @pytest.mark.parametrize('body, text', [
         (r'\a\b\e\E\f\v', '\a\b\x1b\x1b\f\v'),
@@ -3182,7 +3429,7 @@ class TestUntrackedScriptRuns(object):
         script = repo / "sweep.py"
         script.write_text("print('hi')", encoding="utf-8")
         os.environ['CLAUDE_CWD'] = str(repo)
-        assert check_python_segment(f'python "{script}"', 'python') is True
+        assert check_interpreter_segment(f'python "{script}"', 'python') is True
         assert get_block_reason() is None
 
     def test_tracked_script_does_not_trip_untracked_block(self, tmp_path):
@@ -3195,7 +3442,7 @@ class TestUntrackedScriptRuns(object):
         os.environ['CLAUDE_CWD'] = str(repo)
         os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
         try:
-            check_python_segment(f'python "{script}"', 'python')
+            check_interpreter_segment(f'python "{script}"', 'python')
         finally:
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
         assert get_block_reason() is None
@@ -3207,7 +3454,7 @@ class TestUntrackedScriptRuns(object):
         script = repo / ".tmp" / "sweep.py"
         script.write_text("print('hi')", encoding="utf-8")
         os.environ['CLAUDE_CWD'] = str(repo)
-        assert check_python_segment(f'python "{script}"', 'python') is True
+        assert check_interpreter_segment(f'python "{script}"', 'python') is True
 
     def test_script_outside_any_repo_does_not_trip_untracked_block(self, tmp_path):
         set_config()
@@ -3216,7 +3463,7 @@ class TestUntrackedScriptRuns(object):
         os.environ['CLAUDE_CWD'] = str(tmp_path)
         os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
         try:
-            check_python_segment(f'python "{script}"', 'python')
+            check_interpreter_segment(f'python "{script}"', 'python')
         finally:
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
         assert get_block_reason() is None
@@ -3581,7 +3828,7 @@ class TestPluginCacheBlocking:
 
     def test_detects_ls_against_cache(self):
         cmd = (r'ls "C:\Users\russe\.claude\plugins\cache\repo\drainer\1.45.2\skills\drainer\providers" '
-               r'&& echo "---LOCAL---" && ls "C:\Users\russe\Dev\personal-ai-pod\drainer-local\providers"')
+               r'&& echo "---LOCAL---" && ls "C:\Users\russe\Dev\rrrutledge\personal-ai-pod\drainer-local\providers"')
         assert detect_plugin_cache_reference(cmd) is True
 
     def test_detects_cat_against_cache(self):
@@ -3602,7 +3849,7 @@ class TestPluginCacheBlocking:
 
     def test_does_not_flag_interpreter_running_a_plugin_script(self):
         # Running a plugin's own script straight from the cache (through one of
-        # PLUGIN_CACHE_INTERPRETERS) is the normal, supported way plugins invoke
+        # INTERPRETERS) is the normal, supported way plugins invoke
         # their own tooling -- only cp/mv/ln/touch/chmod-style file ops on a
         # cache path trip Claude Code's sensitive-file confirmation.
         cmd = 'python "C:/Users/x/.claude/plugins/cache/repo/drainer/1.39.0/skills/drainer/scripts/close-session.py"'
@@ -4100,6 +4347,74 @@ def test_flake8_block_leaves_other_interpreters_alone(monkeypatch, tmp_path, com
 def test_flake8_block_needs_flake8_missing_and_pyflakes_installed(monkeypatch, tmp_path, installed):
     _install_only(monkeypatch, tmp_path, *installed)
     assert not detect_missing_flake8('python -m flake8 src')
+
+
+def test_flake8_on_another_computer_is_not_blocked(monkeypatch, tmp_path):
+    _install_only(monkeypatch, tmp_path, 'pyflakes')
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+    assert not detect_missing_flake8('python -m flake8 src')
+
+
+def _installed_package(monkeypatch, tmp_path, files=(), entry_points=''):
+    """An installed distribution `demo-dist` holding the package `demopkg`, and
+    an empty working directory."""
+    site, cwd = tmp_path / 'site', tmp_path / 'cwd'
+    info = site / 'demo_dist-1.0.dist-info'
+    for folder in (site / 'demopkg', info, cwd):
+        folder.mkdir(parents=True)
+    for name in ('__init__.py', *files):
+        (site / 'demopkg' / name).write_text('')
+    (info / 'METADATA').write_text('Name: demo-dist\nVersion: 1.0\n')
+    (info / 'top_level.txt').write_text('demopkg\n')
+    (info / 'RECORD').write_text('demopkg/__init__.py,,\n')
+    (info / 'entry_points.txt').write_text(entry_points)
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setenv('CLAUDE_CWD', str(cwd))
+    return cwd
+
+
+@pytest.mark.parametrize('command', [
+    'python -m demopkg --version',
+    'git diff --stat; python -m demopkg 2>&1 | head',
+])
+def test_python_m_of_a_package_without_main_blocks(monkeypatch, tmp_path, command):
+    _installed_package(monkeypatch, tmp_path)
+    assert 'python -m pip show demo-dist' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('files, entry_points', [
+    (('__main__.py',), ''),
+    ((), '[console_scripts]\ndemo = demopkg:main\n'),
+    ((), '[gui_scripts]\ndemo = demopkg:main\n'),
+])
+def test_python_m_of_a_package_that_runs_or_has_a_command_is_left_alone(monkeypatch, tmp_path, files, entry_points):
+    _installed_package(monkeypatch, tmp_path, files, entry_points)
+    assert detect_package_run_as_module('python -m demopkg') is None
+
+
+def test_python_m_package_block_leaves_a_dotted_name_or_working_directory_module_alone(monkeypatch, tmp_path):
+    cwd = _installed_package(monkeypatch, tmp_path)
+    assert detect_package_run_as_module('python -m demopkg.sub') is None
+    (cwd / 'demopkg').mkdir()
+    assert detect_package_run_as_module('python -m demopkg') is None
+
+
+def test_python_m_of_a_folder_no_distribution_claims_is_left_alone(monkeypatch, tmp_path):
+    _installed_package(monkeypatch, tmp_path)
+    (tmp_path / 'site' / 'loose').mkdir()
+    assert detect_package_run_as_module('python -m loose') is None
+    assert detect_package_run_as_module('python -m nothing_by_this_name') is None
+
+
+def test_mode_switch_is_not_blocked_without_session_mgr(monkeypatch):
+    monkeypatch.setattr(paths.session_mgr, 'plugin_file', lambda plugin, tail: None)
+    assert paths.mode_switch_block('~/.claude/phone-mode') is None
+
+
+def test_mode_switch_block_names_no_local_path_on_another_computer(monkeypatch):
+    monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+    reason = paths.mode_switch_block('~/.claude/phone-mode')
+    assert 'on the computer this command runs on' in reason and 'python "' not in reason
 
 
 # Here rather than in the corpus: where PATH's `ssh` is this same file, the

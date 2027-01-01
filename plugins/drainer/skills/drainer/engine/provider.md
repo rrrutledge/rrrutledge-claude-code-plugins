@@ -1,7 +1,7 @@
 # drainer provider - the interface every provider implements
 
 The engine is source-agnostic: it operates on generic *items* and delegates every source-specific step to that item's **provider**.
-The providers a machine runs are listed in `.claude/drainer.local.md` → `providers`.
+The providers a machine runs are listed in `drainer-local/config.md` → `providers`.
 This file is the provider contract; `docs/writing-a-provider.md` walks through writing one against it.
 
 Classification is shared and lives in `engine/triage.md`; a provider implements how to enumerate, capture, and clear for its surface.
@@ -20,14 +20,14 @@ All providers share the one generic worker flow (`engine/worker-core.md`); there
 `<source>-adapter.py` defines `class Provider(ProviderBase)` (from `scripts/provider_base.py`).
 Every adapter defines these:
 
-- **`name`** - the source key as it appears in `drainer.local.md` → `providers`.
+- **`name`** - the source key as it appears in `drainer-local/config.md` → `providers`.
 - **`enumerate(limit)`** - return up to `limit` candidate item dicts (newest-first; Start-now-or-earlier for date-gated sources like Trello).
   Surface an auth failure clearly here (the poller skips the source on error).
 - **`stable_id(item)`** - a deterministic id, stable across cycles (the poller dedups on it via seen-state) and unique per object (key it on the source's own id with `tagged_id`).
 - **`capture(item, iid, runtime_dir)`** - write `<runtime_dir>/items/<iid>.json` (fields: `id`, `source`, `triage`, `kind`, `from`, `received`, `snippet`, deep-link `url`, `messageId`, body-file pointer) plus the body file, and return the `<iid>.json` path.
   The poller calls this for every dispatched item.
 
-`ProviderBase` gives every other hook a default an adapter overrides when its source supports it: among them `clear` (the poller's own clears, `engine/poller-core.md` steps 3, 5 and 6), `still_in_inbox_ids` (reconcile), `conversation_key` and `correspondent` (routing, holds, and batches; `correspondent` holds dispatch only when the adapter sets `holds_by_correspondent`, per `engine/poller-core.md` "Hold by correspondent"), `batch_title` (a batch worker's session title), `legacy_ids` (the old form of an id after an id scheme change), `triage_text`, `screen_signal`, `rescue`, `skipped` (items the listing set aside, which the poller only clears), and `search_records` (worker-core §2's search).
+`ProviderBase` gives every other hook a default an adapter overrides when its source supports it: among them `clear` (the poller's own clears, `engine/poller-core.md` steps 3, 5 and 6), `still_in_inbox_ids` (reconcile), `conversation_key` and `correspondent` (routing, holds, and batches; `correspondent` holds dispatch only when the adapter sets `holds_by_correspondent`, per `engine/poller-core.md` "Hold by correspondent"), `batch_title` (a batch worker's session title), `legacy_ids` (the old form of an id after an id scheme change), `triage_text`, `screen_signal`, `rescue`, `skipped` (items the listing set aside, which the poller only clears), `account_for` (the Claude account an item's worker runs on), and `search_records` (worker-core §2's search).
 Each hook's docstring in `provider_base.py` says what it does and what its default is.
 
 ## Prose (markdown) - what the worker reads
