@@ -216,40 +216,47 @@ def _assignments_and_command(segment):
     return assignments, [_text(word) or word.strip('"\'') for word in words]
 
 
-def _turns_tracing_on(segment):
-    """True for a `set` or `shopt` whose options, as written, turn tracing on."""
+def turns_on(segment, letter, name):
+    """True for a `set` or `shopt` whose options, as written, turn on the shell
+    option `set` calls `-<letter>` and `-o <name>`."""
     command, *options = _assignments_and_command(segment)[1] or ['']
     options = options[:options.index('--')] if '--' in options else options
     if command == 'shopt':
-        return 'xtrace' in options and all(any(re.match(rf'-\w*{flag}', o) for o in options) for flag in 'so')
+        return name in options and all(any(re.match(rf'-\w*{flag}', o) for o in options) for flag in 'so')
     return command == 'set' and any(
-        re.match(r'-\w*x', option) or (option == 'xtrace' and re.match(r'-\w*o', before))
+        re.match(rf'-\w*{letter}', option) or (option == name and re.match(r'-\w*o', before))
         for before, option in zip([''] + options, options))
 
 
-def _sets_ps4(segment):
-    """True when `segment` sets `PS4` for the commands after it: an assignment
-    with no command behind it, an `export` or `declare` that gives it a value,
-    or a builtin or `for` that fills the name. A `PS4=x cmd` is gone when `cmd`
-    ends, and `${PS4:=x}` leaves the value bash already gives `PS4`."""
+# Builtins whose `NAME=value` arguments set variables.
+DECLARERS = frozenset({'export', 'declare', 'typeset', 'local', 'readonly'})
+
+
+def variables_set(segment):
+    """`(name, value)` for each variable `segment` sets for the commands after
+    it: an assignment with no command behind it, an argument of a DECLARERS
+    builtin that gives a value, or a name a builtin or `for` fills, whose value
+    is None. A `NAME=x cmd` is gone when `cmd` ends, and `${NAME:=x}` isn't read."""
     assignments, words = _assignments_and_command(segment)
-    if not words:
-        return any(re.match(r'PS4\+?=', word) for word in assignments)
-    command, *args = words
-    if command == 'printf':
-        return args[:2] == ['-v', 'PS4'] or args[:1] == ['-vPS4']
+    command, *args = words or ['']
+    given = args if command in DECLARERS else [] if command else assignments
+    found = [(name[1], name[2]) for word in given if (name := re.match(r'(\w+)\+?=(.*)', word, re.DOTALL))]
+    names = []
     if command == 'for':
-        return args[:1] == ['PS4']
-    if command in ('export', 'declare', 'typeset', 'local', 'readonly'):
-        return any(re.match(r'PS4\+?=', arg) for arg in args)
-    return command in ('read', 'getopts', 'mapfile', 'readarray') and 'PS4' in args
+        names = args[:1]
+    elif command == 'printf' and args and args[0].startswith('-v'):
+        names = [args[0][2:]] if args[0][2:] else args[1:2]
+    elif command in ('read', 'getopts', 'mapfile', 'readarray'):
+        names = args
+    return found + [(name, None) for name in names]
 
 
 def traces_with_ps4(segments):
     """True when one of a command's `segments` turns tracing on and one sets
     `PS4`, whose text bash would then run as code. Each test reads what is
     written, so a form neither can read is left to runs_text_as_code."""
-    return any(map(_turns_tracing_on, segments)) and any(map(_sets_ps4, segments))
+    return any(turns_on(s, 'x', 'xtrace') for s in segments) and any(
+        name == 'PS4' for s in segments for name, _ in variables_set(s))
 
 
 def runs_text_as_code(segment):

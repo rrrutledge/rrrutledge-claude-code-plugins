@@ -65,17 +65,12 @@ def recommendation_and_reply(session_id, before=None):
     """The session's recommendation and what followed it, up to `before` when given, as the judges read them, or
     None when Russell never answered or the transcript is gone. The recommendation is all the session said
     before his first words."""
-    said = []
-    for path in sc.session_transcripts(session_id):
-        said += [(at, "SESSION", text) for at, text in sc.shown_in_transcript(path)]
-        said += [(at, "RUSSELL", text) for at, text in sc.said_in_transcript(path, sc.EPOCH)]
-    said = sorted((s for s in said if not before or s[0] < before), key=lambda s: s[0])
+    said = [s for s in sc.conversation(session_id) if not before or s[0] < before]
     first = next((i for i, s in enumerate(said) if s[1] == "RUSSELL"), 0)
     if not first:
         return None
     recommendation = "\n\n".join(text for _, _, text in said[:first])[-7000:]
-    after = "\n\n".join(f"{who}: {text[-1500:] if who == 'SESSION' else text}" for _, who, text in said[first:])
-    return f"RECOMMENDATION:\n{recommendation}\n\nWHAT FOLLOWED:\n{after}"
+    return f"RECOMMENDATION:\n{recommendation}\n\nWHAT FOLLOWED:\n{sc.conversation_text(said[first:])}"
 
 
 def _ask(system, user):
