@@ -87,19 +87,29 @@ class _Literal(str):
     """A token whose wildcard, brace or leading `~` was quoted, so `join` quotes it."""
 
 
+class _Wildcard(str):
+    """A token holding a wildcard bash may expand, so one word can become several."""
+
+
 def mark_literals(segment):
     """`segment`'s tokens, with each one marked that holds a `*`, `?`, `[`, `{`
     or leading `~` bash hands over as written, which only quoting does. Each
     word is read on its own, so one bash_words can't read leaves the others
-    marked. When the written words don't line up with the tokens, nothing is
-    marked."""
+    marked. Any other token with a `*`, `?` or `[` is marked a _Wildcard. When
+    the written words don't line up with the tokens, none counts as quoted."""
     tokens = shell_tokenize(segment)
     written = [segment[start:end] for start, end in raw_words(segment)]
     if len(written) != len(tokens):
-        return tokens
-    return [_Literal(token) if (token.startswith('~') or any(char in token for char in '*?[{'))
-            and bash_words(word, expansions=True) == [token] else token
-            for token, word in zip(tokens, written)]
+        written = [''] * len(tokens)
+
+    def mark(token, word):
+        if not re.search(r'^~|[*?\[{]', token):
+            return token
+        if bash_words(word, expansions=True) == [token]:
+            return _Literal(token)
+        return _Wildcard(token) if re.search(r'[*?\[]', token) else token
+
+    return list(map(mark, tokens, written))
 
 
 def join(tokens):
@@ -169,9 +179,10 @@ def _unwrap(tokens, appended, env_set):
         return False
     i, assignments, replace = options
     env_set = env_set + assignments
-    # Bash expands a brace group into more words, so in the wrapper's own words
-    # it can move where the command starts (`env -u {X,./evil.cmd} ls`).
-    if any(re.search(r'\{[^}]*(,|\.\.)', t) for t in tokens[1:i]):
+    # Bash can expand a brace group or a wildcard into more words, so in the
+    # wrapper's own words it can move where the command starts
+    # (`env -u {X,./evil.cmd} ls`).
+    if any(re.search(r'\{[^}]*(,|\.\.)', t) or isinstance(t, _Wildcard) for t in tokens[1:i]):
         return False
     if i >= len(tokens):
         return False if runs_input else []
