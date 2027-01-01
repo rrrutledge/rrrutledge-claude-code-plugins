@@ -12,6 +12,7 @@ from .paths import (
     is_home_config_dir, is_module_folder, is_null_device, MODULE_PATH_VARIABLES, is_on_inherited_path, is_one_trusted_folder,
     is_per_user_python_folder, is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
 )
+from .evaluated import runs_text_as_code
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
@@ -392,8 +393,13 @@ def check_shell_keyword(word, seg, trusted):
     """Judge a segment led by a shell keyword (if/then/for/...): True for a
     purely structural keyword, otherwise the full verdict on the command the
     keyword introduces, or False when the keyword isn't the segment's leading
-    word. The keyword itself is never judged as a command name. None when
-    `word` is not a keyword."""
+    word. The keyword itself is never judged as a command name. A loop over the
+    positional parameters (`for x do ...`) holds its first command in the same
+    segment, so that command gets the verdict. None when `word` is not a
+    keyword."""
+    loop = re.match(r'\s*(?:for|select)\s+\w+\s+do\b(.*)', seg, re.DOTALL)
+    if loop:
+        return is_segment_trusted(loop[1], trusted)
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
@@ -771,6 +777,9 @@ def _is_written_segment_trusted(seg, trusted):
     seg = seg.strip()
     if not seg or seg.startswith('#'):
         return True
+
+    if runs_text_as_code(seg):
+        return False
 
     if not commands.is_output_redirection_safe(seg):
         return False
