@@ -3,7 +3,8 @@ edit made straight to a live file into a pull request.
 
 The checkout stays on `main`, and the live files are the ones under LIVE. The edits made on this computer sit
 together on one local branch, `live-edit/<id>`, with one PR. Merging the PR sends the edit everywhere, and closing it
-puts main's version back.
+puts main's version back. Each PR gets one Claude session, where Russell reviews it and says whether to merge or close
+it (`start_review`).
 
 What the live files should hold is always git's own merge of that branch and main (`merged`), so a live file that
 differs from it was edited since the last sync. A file changed on both sides goes live when git merges it
@@ -18,11 +19,32 @@ import json
 import os
 import platform
 import subprocess
+import sys
 import tempfile
+from pathlib import Path
 
 LIVE = 'global'
 BRANCHES = 'live-edit/'
 NO_FILE = '0' * 40
+REVIEW_BRIEF = """# Review a live edit with Russell
+
+An edit was made straight to the live Claude config on this computer, and it is in use here now.
+The config sync opened a PR for it: {url}
+
+1. Read the PR, with its diff and its `headRefOid`.
+   When it is already merged or closed, say so and close this session.
+2. Ask Russell whether to merge or close the PR, in a message he can follow without knowing that this session or the PR exists.
+   Tell him that an edit made straight to the config on this computer is waiting for his decision, what it changes, and what that does.
+   Merging sends the edit to every computer, and closing puts main's version back here.
+   Link the PR, and say which you recommend and why.
+3. When he answers, read the PR's state and `headRefOid` again.
+   The sync can add a later edit to the PR, so when the head has moved, show him what was added and ask again.
+4. Carry out his answer:
+   - **Merge:** ship the PR with the `ship-plugin` skill, with `--repo "{repo}"`.
+   - **Close:** run `gh pr close {url}`, then the `ship-plugin` skill's `--sync-only` on this computer, which uses the edit's branch to take the edit out of the live files and then deletes the branch.
+   - **Change it first:** commit the change in a worktree, on a local branch with a name of its own, push it to the PR's branch `{branch}`, and ask again.
+5. Tell him the result, and close this session.
+"""
 
 
 class SyncError(Exception):
@@ -156,13 +178,34 @@ def ours(repo, edit, pr):
     return bool(commit_of(repo, pr['headRefOid'])) and contains(repo, edit, pr['headRefOid'])
 
 
-def open_pull_request(repo, branch, files):
+def open_pull_request(repo, branch, title, files):
     body = (f'These files were edited where they are live, on {platform.node()}, and the edit is in use there now:\n\n'
             + ''.join(f'- `{p}`\n' for p in sorted(files))
             + "\nMerging this sends the edit to every computer.\nClosing it puts main's version back.\n"
               '\nThe background sync (`ship.py --sync-only`) opened this, and adds any further edit made before it is settled.\n')
-    return _run(repo, ['gh', 'pr', 'create', '--head', branch, '--base', 'main', '--title',
-                       f'Live edit on {platform.node()}: {names(files)}', '--body', body]).stdout.strip().splitlines()[-1]
+    return _run(repo, ['gh', 'pr', 'create', '--head', branch, '--base', 'main', '--title', title,
+                       '--body', body]).stdout.strip().splitlines()[-1]
+
+
+def start_review(repo, ensure_session, branch, title, url):
+    """Start the Claude session where Russell reviews the PR at `url`, unless the PR has had one: session-mgr's
+    `ensure_session` script leaves `<brief>.session` beside the brief once a session starts. Returns rows."""
+    brief = Path(repo, '.tmp', branch.replace('/', '-') + '.md')
+    if os.path.exists(f'{brief}.session'):
+        return []
+    # With the calling session's id, the launch would count as that session handing its work over and closing. The other
+    # two are ship.py's, to stop sign-in prompts during a sync, and would stop them in every session the launch's Claude
+    # daemon starts.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('CLAUDE_CODE_SESSION_ID', 'GIT_TERMINAL_PROMPT', 'GCM_INTERACTIVE')}
+    try:
+        brief.parent.mkdir(exist_ok=True)
+        brief.write_text(REVIEW_BRIEF.format(url=url, branch=branch, repo=Path(repo).as_posix()), encoding='utf-8')
+        _run(repo, [sys.executable, str(ensure_session), '--title', title, '--cwd', str(repo), '--prompt-file', str(brief),
+                    '--model', 'sonnet'], env=env)
+    except (SyncError, OSError) as e:
+        return [(title, 'config', f'ERR: no session started to review {url}, and the next sync tries again: {e}')]
+    return [(title, 'config', f'opened a session to review {url}')]
 
 
 def drop(repo, branch, on_github):
@@ -174,9 +217,10 @@ def drop(repo, branch, on_github):
     git(repo, 'update-ref', '-d', f'refs/heads/{branch}')
 
 
-def sync(repo):
+def sync(repo, ensure_session=None):
     """Bring the checkout to origin's main around this computer's edits, and the edits' PR up to date. Returns ship.py's
-    (name, where, status) rows, and raises SyncError."""
+    (name, where, status) rows, and raises SyncError. `ensure_session` is the path of session-mgr's ensure-session.py;
+    without it no review session starts."""
     branch = git(repo, 'for-each-ref', '--format=%(refname:short)', f'refs/heads/{BRANCHES}').partition('\n')[0]
     edit = commit_of(repo, f'refs/heads/{branch}') if branch else None
     # Asked before the fetch, so that main holds the edit of a PR that reads as merged.
@@ -222,19 +266,21 @@ def sync(repo):
         edit = commit(repo, tree, [parent], f'Live edit: {names(left)}')
         branch, pr = BRANCHES + edit[:12], None
         git(repo, 'update-ref', f'refs/heads/{branch}', edit)
-    return rows + (publish(repo, branch, edit, pr, left, waiting) if edit else [])
+    return rows + (publish(repo, branch, edit, pr, left, waiting, ensure_session) if edit else [])
 
 
-def publish(repo, branch, edit, pr, left, waiting):
-    """Push the edit branch and open its PR, whichever is still to do. Returns rows."""
-    rows = []
+def publish(repo, branch, edit, pr, left, waiting, ensure_session):
+    """Push the edit branch, open its PR, and start the PR's review session, whichever is still to do. Returns rows."""
+    rows, title = [], f'Live edit on {platform.node()}: {names(left)}'
     if pr and not ours(repo, edit, pr):
         rows.append((names(left), 'config', f'waiting: somebody else has pushed to {pr["url"]}, so a later live edit '
                                             'gets its own PR once that one is settled'))
     elif edit != commit_of(repo, f'refs/remotes/origin/{branch}'):
         git(repo, 'push', '--quiet', 'origin', f'{edit}:refs/heads/{branch}')
-    url = pr['url'] if pr else open_pull_request(repo, branch, left)
+    url = pr['url'] if pr else open_pull_request(repo, branch, title, left)
     if not pr:
         rows.append((names(left), 'config', f'opened {url}'))
+    if ensure_session:
+        rows += start_review(repo, ensure_session, branch, title, url)
     return rows + [(names([p]), 'config', f"waiting: the live edit holds back main's change to this file until {url} "
                                           'is merged or closed') for p in sorted(waiting)]

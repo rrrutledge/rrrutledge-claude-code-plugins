@@ -50,7 +50,8 @@ computer's clone of the plugins repo, where the drainer hands workers their skil
 dependencies there; a clone on another branch is an `ERR`. One runs at a time on a computer; another waits.
 
 On a computer with a CONFIG_CHECKOUT, the clone whose `global/` folder ~/.claude links into, `--sync-only` first
-brings it to origin's main, and turns an edit made straight to a live file into a PR (config_sync.py).
+brings it to origin's main, and turns an edit made straight to a live file into a PR, with a Claude session where
+Russell reviews it (config_sync.py).
 
 An SSH login can't read the GitHub sign-in that a private marketplace and the CONFIG_CHECKOUT need, so a run started
 from one hands itself to the signed-in desktop there.
@@ -707,7 +708,8 @@ def sync_config():
     if not config_sync:  # the desktop didn't take the run
         return [('config', '-', 'ERR: needs the signed-in desktop, where the GitHub sign-in can be read')]
     try:
-        return config_sync.sync(CONFIG_CHECKOUT)
+        return config_sync.sync(CONFIG_CHECKOUT, newest_cached_file(
+            'session-mgr', 'skills/resume-sessions/scripts/ensure-session.py'))
     except Exception as e:  # the plugins still update
         kind = '' if isinstance(e, config_sync.SyncError) else f'{type(e).__name__}: '
         return [('config', '-', f'ERR: {kind}{e}')]
@@ -779,6 +781,8 @@ def run_sync(step):
     the errors among them."""
     # A sign-in prompt would hold the lock with nobody to answer it.
     os.environ.update(GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
+    # An ssh login's PATH lacks the folder claude installs to.
+    os.environ['PATH'] = os.environ.get('PATH', '') + os.pathsep + str(HOME / '.local' / 'bin')
     limit = threading.Timer(SYNC_TIMEOUT, give_up)
     limit.daemon = True
     try:
@@ -805,8 +809,6 @@ def sync_only():
 def sync():
     """Sync every account's plugins, then run the machine-wide post-steps once for each plugin any of
     them updated. Returns (plugin, scope-or-step, status) rows."""
-    # An ssh login's PATH lacks the folder claude installs to.
-    os.environ['PATH'] = os.environ.get('PATH', '') + os.pathsep + str(HOME / '.local' / 'bin')
     rows, updated, caches = [], set(), []
     for config_dir in account_dirs():
         try:
