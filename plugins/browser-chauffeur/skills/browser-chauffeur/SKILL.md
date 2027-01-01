@@ -86,10 +86,10 @@ A skill whose own contract is stage-only keeps its run at the staged state.
 
 ### The help-channel
 
-On `HELP_NEEDED`, the orchestrator (the live thread with the user) surfaces the request through `AskUserQuestion`, the same visible, blocking prompt this skill already uses, naming the site, the gate, and that the browser window is open on the right tab.
+On `HELP_NEEDED`, the orchestrator (the live thread with the user) surfaces the request through `AskUserQuestion`, the same visible, blocking prompt this skill already uses, naming the site, the gate, and that the browser window is open on the right tab (a texted code takes the question in **Texted codes**).
 The user acts directly in the persistent browser, except for a texted code, which they send in chat (**Texted codes**).
 When they answer, the orchestrator continues the subagent via SendMessage; the subagent picks up per **After the user resolves the blocker**, then resumes from Phase 2.
-If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with "the login is done; resume the flow at step N on the tab matching <predicate>", and the persistent tab makes either path work.
+If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with what the user answered (the login is done, or the texted code) and "resume the flow at step N on the tab matching <predicate>", and the persistent tab makes either path work.
 
 An orchestrator splitting work across several browser subagents builds every brief from the whole spawn brief below.
 The orchestrator's final report lists a page as not read for one of two reasons: the subagent's `DONE` named a cause no one can fix, or a stop under **A human check on a site that asks agents to identify themselves**.
@@ -506,7 +506,8 @@ After reset, the next task will launch a fresh browser and the user will need to
 
 ## User Intervention - Proper Alerting (MANDATORY)
 
-Sometimes the browser hits a blocker that only a human can resolve. Whether it's a CAPTCHA, a login page, an MFA prompt, or a cookie consent wall that can't be auto-dismissed, **the user has a step only they can take**: in the browser window, or, for a texted code, in chat (**Texted codes**).
+Sometimes the browser hits a blocker that only a human can resolve.
+Whether it's a CAPTCHA, a login page, an MFA prompt, or a cookie consent wall that can't be auto-dismissed, **the user has a step only they can take**: in the browser window, or, for a texted code, in chat (**Texted codes**).
 **A human check on a site that asks agents to identify themselves** is the exception, with its own section below.
 
 **NEVER just log to the terminal and hope the user sees it.** The user may not be watching terminal output, especially during long-running batch scripts. Every escalation in this skill reaches the user as a visible, blocking prompt, by one of two routes:
@@ -518,7 +519,7 @@ Sometimes the browser hits a blocker that only a human can resolve. Whether it's
 - **CAPTCHAs / human verification** - Cloudflare "Verify you are human", Zillow "Press & Hold", reCAPTCHA, hCaptcha, Arkose Labs. Cannot be solved programmatically, so escalate immediately rather than retrying.
   On a site that asks agents to identify themselves, follow the next section.
 - **Login pages** - no account is signed in, or the session expired mid-run (a signed-in wrong account is covered by **Wrong account - switch it yourself**). Escalate immediately.
-- **MFA prompts requiring the user's phone or authenticator app** - an SMS code, a push notification, a TOTP app. Nothing you can reach; escalate.
+- **MFA prompts requiring the user's phone or authenticator app** - an SMS code, a push notification, a TOTP app. Nothing you can reach; escalate (an SMS code per **Texted codes**).
 - **Unresolvable consent/terms walls** - cookie banners or terms pages that can't be auto-dismissed by the overlay dismissal pattern.
 
 ### A human check on a site that asks agents to identify themselves
@@ -556,7 +557,7 @@ A mailbox is readable when a skill or tool available in this session can search 
 The user's own instructions (their global or project `CLAUDE.md`, or the project's context files) name which mailboxes exist and how to read each; check them before deciding a code is unreachable.
 Look in the destination mailbox the page names, per step 2 of **Email-delivered MFA codes**.
 
-A code sent anywhere else (SMS, an authenticator app, a phone call, a mailbox with no way to read it from this session) is the unreachable case and escalates.
+A code sent anywhere else (SMS, an authenticator app, a phone call, a mailbox with no way to read it from this session) is the unreachable case and escalates, a texted one per **Texted codes**.
 
 ### Texted codes - ask for the code in chat, and type it yourself
 
@@ -568,7 +569,7 @@ A code texted to the user's phone is one they can read and answer with from wher
    Pass the code to your script as an argument, so it is written to no file.
 4. When the site rejects the code or it has expired, have the site send a new one and ask again.
 
-A subagent returns `HELP_NEEDED` naming the texted code as what it needs.
+A subagent returns `HELP_NEEDED` naming the texted code as what it needs, with the phone number as the page shows it.
 The orchestrator sends the code on in its SendMessage, or in the continuation subagent's brief, and the subagent enters it from step 3.
 
 ### Wrong account - switch it yourself, don't escalate
@@ -593,7 +594,7 @@ AskUserQuestion with options:
 
 Include in the question text: what site triggered the blocker, what kind of challenge it is (CAPTCHA, login, MFA), and that they need to switch to the browser window.
 
-For a texted code, ask them to type the code as their answer, with these options instead:
+For a texted code, the question is the one in **Texted codes** step 2: ask them to type the code as their answer, with these options:
 
 ```
 - "The text didn't arrive" - have the site send it again
@@ -622,7 +623,7 @@ When running a batch script that may encounter these blockers mid-run:
 - Keep that tab open until its result has been read, ahead of anything that can close it: your script's cleanup, `--close-owned`, `--hung-tabs`, and a `chauffeur.py` re-run, which sweeps tabs.
   When `connectOverCDP` stalls, read it with `node plugins/browser-chauffeur/skills/browser-chauffeur/templates/read-tab.js --cdp-port=<port> --url-contains=<part of the URL only your tab has>`.
   When the tab cannot be read, or what you read shows no result either way, ask the user what it shows.
-- Continue the flow from what the tab shows - the browser session should now be past the blocker.
+- Continue the flow from what the tab shows - the browser session should now be past the blocker, or, for a code sent in chat, ready for it (**Texted codes** step 3).
   Redo the gated action only when the tab shows it did not go through.
 - If the same blocker reappears, escalate again
 
