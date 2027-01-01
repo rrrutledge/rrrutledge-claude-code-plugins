@@ -1166,6 +1166,7 @@ CASES = [
     # --- schtasks / reg (case-insensitive Windows switches) ------------------
     {"id": "schtasks_query_lower", "tool": "Bash", "command": "schtasks /query /TN MyTask", "expect": "ALLOW"},
     {"id": "schtasks_query_capitalized", "tool": "Bash", "command": "schtasks /Query /TN MyTask", "expect": "ALLOW"},
+    {"id": "schtasks_run_unreadable_task_prompts", "tool": "Bash", "command": "schtasks //run //tn NoSuchTask-sc", "expect": "PROMPT"},
     {"id": "schtasks_change_prompts", "tool": "Bash", "command": "schtasks /Create /TN MyTask /TR notepad.exe /SC once", "expect": "PROMPT"},
     {"id": "schtasks_query_wildcard", "tool": "Bash", "command": "schtasks //query //tn Drainer*", "expect": "ALLOW"},
     {"id": "schtasks_change_disable", "tool": "Bash", "command": "schtasks //change //tn MyTask //disable", "expect": "ALLOW"},
