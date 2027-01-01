@@ -173,18 +173,34 @@ def launched(home, monkeypatch):
     return commands
 
 
+def resolver_rules(command):
+    switches = [a for a in command if a.startswith("--host-resolver-rules=")]
+    assert len(switches) == 1  # Chromium reads only the last of several
+    return switches[0].split("=", 1)[1].split(", ")
+
+
+@pytest.mark.parametrize("site", [None, SITE])
+def test_every_launch_blocks_a_site_that_bans_automation(launched, tmp_path, site):
+    c.launch_browser(9999, "about:blank", str(tmp_path / "p"), site)
+    rules = resolver_rules(launched[0])
+    for host in ("linkedin.com", "lnkd.in"):
+        for form in (host, f"*.{host}", f"{host}.", f"*.{host}."):
+            assert f"MAP {form} ~NOTFOUND" in rules
+
+
 def test_every_unlabeled_launch_blocks_the_site(launched, tmp_path):
     c.launch_browser(9999, "about:blank", str(tmp_path / "p"))
-    rules = next(a for a in launched[0] if a.startswith("--host-resolver-rules="))
-    assert "MAP amazon.com ~NOTFOUND" in rules
-    assert "MAP *.amazon.com ~NOTFOUND" in rules
-    assert "EXCLUDE *.aws.amazon.com" in rules
+    rules = resolver_rules(launched[0])
+    for form in ("amazon.com", "*.amazon.com", "amazon.com.", "*.amazon.com."):
+        assert f"MAP {form} ~NOTFOUND" in rules
+    for form in ("aws.amazon.com", "*.aws.amazon.com", "aws.amazon.com.", "*.aws.amazon.com."):
+        assert f"EXCLUDE {form}" in rules
     assert not any(a.startswith("--user-agent=") for a in launched[0])
 
 
-def test_the_labeled_launch_names_the_agent_and_blocks_nothing(launched, tmp_path):
+def test_the_labeled_launch_names_the_agent_and_reaches_the_site(launched, tmp_path):
     c.launch_browser(9999, "about:blank", str(tmp_path / "p"), SITE)
     agent = next(a for a in launched[0] if a.startswith("--user-agent="))
     assert agent.endswith(" Agent/TestAgent (runs on a test)")
     assert "Chrome/" in agent
-    assert not any(a.startswith("--host-resolver-rules=") for a in launched[0])
+    assert not any("amazon.com" in rule for rule in resolver_rules(launched[0]))

@@ -25,6 +25,8 @@ Site mode - the same, for a site whose terms ask agents to identify themselves:
   BROWSER_CHAUFFEUR_AGENT, so every request says an agent sent it. The other
   modes launch browsers that cannot reach such a site (sites.json lists them).
 
+No mode's browser can reach a site that sites.json marks bansAutomation.
+
 Fresh mode (one-off, temporary browser):
     python chauffeur.py --fresh --port 9222 --url https://example.com
 
@@ -843,14 +845,20 @@ def labeled_user_agent(browser_path: str) -> str:
             f"Chrome/{major}.0.0.0 Safari/537.36{edge} Agent/{AGENT_NAME}")
 
 
-def blocked_hosts_arg() -> str:
-    """The switch that makes every labeled site unreachable, whether a script, a
-    click, a redirect, or a typed address asks for it."""
+def blocked_hosts_arg(site: str | None) -> str:
+    """The switch that makes sites unreachable in the browser launched for `site`,
+    whether a script, a click, a redirect, or a typed address asks for them:
+    each site that bans automation, and in an unlabeled browser each site that
+    asks for a label."""
+    def every_form(host: str) -> list[str]:
+        # A rule without the trailing dot misses the fully qualified name.
+        return [host, f"*.{host}", f"{host}.", f"*.{host}."]
+
     rules = []
-    for site in LABELED_SITES:
-        rules += [f"MAP {site} ~NOTFOUND", f"MAP *.{site} ~NOTFOUND"]
-        for host in SITES[site].get("except", []):
-            rules += [f"EXCLUDE {host}", f"EXCLUDE *.{host}"]
+    for blocked, its in SITES.items():
+        if its.get("bansAutomation") or (its.get("requiresAgentLabel") and not site):
+            rules += [f"MAP {form} ~NOTFOUND" for form in every_form(blocked)]
+            rules += [f"EXCLUDE {form}" for host in its.get("except", []) for form in every_form(host)]
     return f"--host-resolver-rules={', '.join(rules)}"
 
 
@@ -863,7 +871,8 @@ def launch_browser(port: int, url: str, profile_dir: str, site: str | None = Non
         sys.exit(1)
 
     common_args = [
-        f"--user-agent={labeled_user_agent(browser_path)}" if site else blocked_hosts_arg(),
+        *([f"--user-agent={labeled_user_agent(browser_path)}"] if site else []),
+        blocked_hosts_arg(site),
         f"--remote-debugging-port={port}",
         f"--user-data-dir={profile_dir}",
         "--no-first-run",
