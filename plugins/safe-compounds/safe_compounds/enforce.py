@@ -30,11 +30,11 @@ import string
 import subprocess
 import tempfile
 
-from .approve import (BATCH_SUFFIXES, PATH_SETTERS, SCRIPT_FILE_SUFFIXES, fixed_script_index, per_user_paths,
+from .approve import (BATCH_SUFFIXES, PATH_SETTERS, fixed_script_index, per_user_paths,
                       runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from . import engine, rules, session_mgr, terminal_tab
+from . import engine, rules, session_mgr, ssh_hosts, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
                        SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
                        gh_clone_as_git, is_launch_target_safe, sed_has_inplace_flag, start_positionals)
@@ -52,9 +52,10 @@ from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
-from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
+from .scripts import (INTERPRETERS, LANGUAGES, PYTHONS, SCRIPT_FILE_SUFFIXES,
+                      classify_interpreter_call, language_of, env_chdir_script,
                       extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
-                      node_inline_flag, split_chdir_option)
+                      split_chdir_option)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -275,23 +276,12 @@ def detect_powershell_cmdlet(command):
     return None, None
 
 
-SHELL_SCRIPT_REMEDY = ('Run the commands directly, each as its own Bash call. For a loop, write the logic in a '
-                       '.tmp/ Python script with the Write tool and run it. For a parallel run, make each job its '
-                       'own Bash call with run_in_background: true. For tests, run: python -m pytest <files or folder>')
-
-
-def _python_runs_inline_code(args):
-    """True when python's own options in `args` reach `-c` before `-m`.
-    `-` and `--` end the options."""
-    for word in args[:first_operand_index(args, 'python')]:
-        if word in ('-', '--'):
-            break
-        # -W and -X take the rest of their cluster as a value, as does the
-        # py launcher's -V:.
-        switch = re.match(r'-[^-WXVcm]*([cm])', word)
-        if switch:
-            return switch[1] == 'c'
-    return False
+# .tmp/ scripts may not use subprocess, so program launches go in Bash calls.
+PROGRAMS_REMEDY = ('Run each program as its own Bash call, with one call for each pass of a loop (on another of '
+                   'your computers: ssh <host> "<command>"), where the hook can judge it. A .tmp/ Python script is '
+                   'for logic that launches no program.')
+SHELL_SCRIPT_REMEDY = (f'{PROGRAMS_REMEDY} For a parallel run, make each job its own Bash call with '
+                       'run_in_background: true. For tests, run: python -m pytest <files or folder>')
 
 
 def detect_inline_script(command):
@@ -299,12 +289,8 @@ def detect_inline_script(command):
     rewrite. A shell's script string is code the hook doesn't read, and any
     single-dash flag holding a `c` (`-c`, `-lc`) counts, wherever it follows
     the shell.
-    Python's inline code is a `-c` among the interpreter's own options, alone or
-    in a cluster, with the code attached or in the next word (`-c CODE`,
-    `-cCODE`, `-IcCODE`). A `-c` after the script, or after `-m <module>`
-    (pytest's config file), belongs to that script or module.
-    Node's inline code is an inline option among node's own, in any spelling
-    (scripts.node_inline_flag).
+    An interpreter's inline code is found by its language record's `inline_flag`
+    (scripts.py).
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
     launches. When unwrap can't read what xargs runs, as with a second wrapper
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
@@ -325,17 +311,12 @@ def detect_inline_script(command):
             if word in SCRIPT_SHELLS:
                 if any(re.match(r'-[^-]*c', w) for w in words[1:]):
                     return f'{word} -c', SHELL_SCRIPT_REMEDY
-            elif word in ('python', 'python3', 'py', 'node'):
+            elif word in INTERPRETERS:
                 start = next((i for i, w in enumerate(words) if _program(w) == word), 0)
                 args = words[start + 1:]
-                if word != 'node':
-                    if _python_runs_inline_code(args):
-                        return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
-                elif flag := node_inline_flag(args):
-                    return f'node {flag}', (
-                        'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js '
-                        '(print a result with console.log; a relative require path starts from the '
-                        "script's folder)")
+                record = language_of(word)
+                if flag := record['inline_flag'](args):
+                    return f"{record['commands'][0]} {flag}", record['rewrite']
     return None, None
 
 
@@ -350,7 +331,6 @@ def detect_wrapper_picks_script(command):
 
     The interpreter is also found behind a second wrapper under `xargs -I` that
     `unwrap` can't read (`xargs -I{} timeout 100 python {}`)."""
-    interpreters = ('python', 'python3', 'py', 'node')
     for seg in command_segments(command):
         seg = seg.replace('\\\n', '')  # bash drops a line continuation
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
@@ -366,19 +346,18 @@ def detect_wrapper_picks_script(command):
             behind = _words_past_wrappers(words)
             runs = [Run(behind, True, ())] if behind else []
         for run in runs or []:
-            if not run.appended or _program(run.tokens[0]) not in interpreters:
+            if not run.appended or _program(run.tokens[0]) not in INTERPRETERS:
                 continue
             args = run.tokens[1:]
-            language = 'node' if _program(run.tokens[0]) == 'node' else 'python'
+            language = LANGUAGES[_program(run.tokens[0])]
+            skipped, prefixes = language_of(_program(run.tokens[0]))['skips_script']
             at = first_operand_index(args, language)
             script = args[at] if at < len(args) else None
             flags = args[:at]
             module = next((f[2:] or script or '' for f in flags if f.startswith('-m')), '')
             if replace and replace in module:
                 return True
-            node_version = _program(run.tokens[0]) == 'node' and '-v' in flags
-            if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
-                                   for f in flags):
+            if any(f in skipped or f.startswith(prefixes) for f in flags):
                 continue
             # A script the call certainly names is checked with the words ahead of it. A script file
             # right after the interpreter is certainly the script even when its name can't be read (a
@@ -475,7 +454,7 @@ def detect_stdin_script(command):
     xargs or find -exec adds arguments to isn't one: those can name the script."""
     for run in _program_runs(command):
         program = _program(run.tokens[0])
-        if not run.appended and program in ('python', 'python3', 'py', 'node'):
+        if not run.appended and program in INTERPRETERS:
             if classify_interpreter_call(join(run.tokens), program)[0] == 'stdin':
                 return program
     return None
@@ -493,6 +472,44 @@ def _program_runs(command):
         if runs is None:
             runs = [Run(tokens, False, ())] if tokens else []
         yield from runs or []
+
+
+_LOCAL_STATUS = '__SAFE_COMPOUNDS_LOCAL_STATUS__'
+
+
+def detect_ssh_local_status(command):
+    """True when an `ssh` call to one of your own computers, a wrapper around it
+    included, has a `$?` this shell fills in after an earlier command of the
+    remote command: it reads as that command's status, and the other computer
+    is sent this shell's instead. A `$?` in single quotes or written `\\$?`
+    reaches the other computer as written."""
+    tok = ShellTokenizer(command)
+    marked, copied = [], 0
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_single and command.startswith('$$', tok.pos):  # the shell's PID; a `?` after it is literal
+            tok.advance(2)
+            continue
+        if not tok.in_single and command.startswith('$?', tok.pos):
+            marked += [command[copied:tok.pos], _LOCAL_STATUS]
+            copied = tok.pos + 2
+            tok.advance(2)
+            continue
+        tok.advance()
+    if not marked:
+        return False
+    for words in _runs_of(''.join(marked) + command[copied:], 'ssh'):
+        operands = ssh_hosts.split_ssh_args(words[1:])[1]
+        if len(operands) < 2 or not ssh_hosts.is_own(operands[0]):
+            continue
+        parts = list(ssh_hosts.command_parts(' '.join(operands[1:])))
+        if any(_LOCAL_STATUS in part for part in parts[1:]):
+            return True
+    return False
 
 
 _STDIN_SHELL_PROMPTS = re.compile(r'\b(curl|wget|case)\b')
@@ -927,14 +944,13 @@ def _subprocess_in_tmp_python(command):
     """Return the .tmp/ Python script using subprocess that `command` runs,
     however it is launched: by an interpreter or as the program itself,
     directly, through a wrapper, or through `env -C`. Else None."""
-    interpreters = ('python', 'python3', 'py')
     filenames = []
     for run in _program_runs(command):
         words = [_expand_variables(word) for word in run.tokens]
         program = _program(words[0])
         if words[0].lower().endswith('.py'):
             filenames.append(words[0])
-        elif program in interpreters:
+        elif program in PYTHONS:
             filenames.append(_first_prefix(words, lambda text: extract_script_filename(text, program)))
     # unwrap doesn't read `env -C`, so that form is found from its `env` word,
     # first in the segment or behind another wrapper.
@@ -945,7 +961,7 @@ def _subprocess_in_tmp_python(command):
         start = next((i for i, word in enumerate(words) if _program(word) == 'env'), None)
         found = None if start is None else _first_prefix(
             list(map(_expand_variables, words[start:])), env_chdir_script)
-        if found and found[0] in interpreters:
+        if found and found[0] in PYTHONS:
             filenames.append(found[1].replace('\\', '/'))
     for filename in filenames:
         if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
@@ -958,7 +974,7 @@ def _subprocess_in_tmp_python(command):
 def detect_plugin_cache_reference(command):
     """True if a command segment references a path under the installed
     plugin cache (~/.claude/plugins/cache/...) other than running a plugin's
-    own script through its interpreter (PLUGIN_CACHE_INTERPRETERS) -- that's the normal,
+    own script through its interpreter (scripts.INTERPRETERS) -- that's the normal,
     supported way plugins invoke their own tooling and isn't included.
     Everything else (ls, cat, grep, find, cp, mv, ln, touch, chmod, ...)
     against a cache path either hits Claude Code's own "sensitive file"
@@ -969,7 +985,7 @@ def detect_plugin_cache_reference(command):
     installed plugin."""
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word and word not in PLUGIN_CACHE_INTERPRETERS and PLUGIN_CACHE_PATTERN.search(seg):
+        if word and word not in INTERPRETERS and PLUGIN_CACHE_PATTERN.search(seg):
             return True
     return False
 
@@ -1413,7 +1429,7 @@ def detect_env_chdir_rewrite(command):
                     return (f'BLOCKED: `env -C {folder} {program} ...` runs {program} in another folder, which '
                             f'{program} does itself. Re-send it as `{program} {option} <folder> ...`, with the '
                             'folder quoted as you had it.')
-                if target in ('node', 'python', 'python3', 'py'):
+                if target in INTERPRETERS:
                     script = extract_script_filename(shlex.join(run), target)
                     if script and (has_parent_part(folder) or has_parent_part(script)):
                         return (f'BLOCKED: `env -C {folder} {target} {script}` has `..` in a path, which a '
@@ -1606,7 +1622,7 @@ def detect_program_run_as_module(command):
         return None
     for run in _program_runs(command):
         program, words = _program(run.tokens[0]), list(run.tokens)
-        if program not in ('python', 'python3', 'py'):
+        if program not in PYTHONS:
             continue
         if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
             words = [words[0], *words[2:]]
@@ -1840,7 +1856,7 @@ def detect_drive_letter_path(command):
 # Programs with their own argument rules, which `start` or `explorer` may be handed: script
 # interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
-_DIRECT_ONLY_PROGRAMS = ({'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad', 'onedrive'}
+_DIRECT_ONLY_PROGRAMS = ({*INTERPRETERS, 'pythonw', 'pyw', 'notepad', 'onedrive'}
                          | HEADLESS_BROWSER_NAMES)
 
 
@@ -2085,6 +2101,11 @@ def enforce_bash(command, written=None):
     if spec_block:
         return spec_block
 
+    if detect_ssh_local_status(command):
+        return ('BLOCKED: this shell fills in the `$?` in your `ssh` command before sending it, so the other '
+                'computer would print the status of this shell, not of the command ahead of it there. Write it '
+                'as `\\$?`, or single-quote the remote command when it holds no `\'` and no other `$`.')
+
     # Ahead of the full-path block, which would only ask for the bare name `cmd`.
     inner = detect_cmd_c(command)
     if inner is not None:
@@ -2206,9 +2227,8 @@ def enforce_bash(command, written=None):
 
     filename = _subprocess_in_tmp_python(command)
     if filename:
-        return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
-                'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '
-                'script to make API calls directly with urllib.request or requests, then re-run it.')
+        return (f'BLOCKED: Script "{filename}" uses subprocess, which .tmp/ scripts must not, per CLAUDE.md. '
+                f'{PROGRAMS_REMEDY} For API calls, use a client library (urllib.request, requests, etc.).')
 
     report = detect_node_report_outside(command)
     if report:
@@ -2258,7 +2278,7 @@ def enforce_bash(command, written=None):
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
     if interpreter:
-        suffix = 'js' if interpreter == 'node' else 'py'
+        suffix = language_of(interpreter)['temp_suffix']
         return (f'BLOCKED: "{interpreter}" is reading its code from stdin, which can\'t be safety-checked. '
                 f'Don\'t feed code through stdin: write it to .tmp/<name>.{suffix} with the Write tool and run '
                 f'that file directly: {interpreter} .tmp/<name>.{suffix}. To check the version, run: '
@@ -2272,17 +2292,15 @@ def enforce_bash(command, written=None):
     shell_script = detect_shell_script(command)
     if shell_script:
         return (f'BLOCKED: "{shell_script}" is a shell script, and shell scripts cannot be '
-                'safety-checked (quoting, globbing and eval hide what they run). Rewrite it as a '
-                f'Python script at .tmp/<name>.py (for {shell_script}, port what it does), using '
-                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                f'safety-checked (quoting, globbing and eval hide what they run). {PROGRAMS_REMEDY} '
+                f'If {shell_script} has such logic, port that part to .tmp/<name>.py, without subprocess, and '
                 'run: python .tmp/<name>.py')
 
     batch_file = detect_own_batch_file(command)
     if batch_file:
         return (f'BLOCKED: "{batch_file}" is a batch file in a scratch folder. Write your own scripts '
-                'in Python: rewrite it as a '
-                f'Python script at .tmp/<name>.py (for {batch_file}, port what it does), using '
-                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                f'in Python. {PROGRAMS_REMEDY} '
+                f'If {batch_file} has such logic, port that part to .tmp/<name>.py, without subprocess, and '
                 'run: python .tmp/<name>.py')
 
     if detect_output_redirection(command):

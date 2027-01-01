@@ -23,12 +23,12 @@ and recorded (and, for fyi/junk, queued for the daily digest), so a failed clear
 source, never lost.
 
 Usage:
-    python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod            # the keeper (the scheduled form)
-    python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --feed     # one feed cycle, no workers
-    python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --once     # one feed cycle, one dispatch pass
-    python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --dry-run  # triage report only
-    python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --channel=<C> [--now] [--resume-me]
-    python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --once --source <name> [--max-launches N]
+    python run-poller.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod            # the keeper (the scheduled form)
+    python run-poller.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --feed     # one feed cycle, no workers
+    python run-poller.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --once     # one feed cycle, one dispatch pass
+    python run-poller.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --dry-run  # triage report only
+    python run-poller.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --channel=<C> [--now] [--resume-me]
+    python run-poller.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --once --source <name> [--max-launches N]
 
 The forms another computer asks for over SSH, each reading a JSON request on stdin and printing one answer
 (computers.py): --status, --open and --stop, from its poller (engine/poller-core.md, "Workers on another computer"),

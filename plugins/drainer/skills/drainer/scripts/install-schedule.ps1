@@ -5,8 +5,8 @@
 # after the manual tryout is trusted. It registers a Windows Scheduled Task that runs the Python
 # poller every N minutes.
 #
-#   powershell -File install-schedule.ps1 -RepoDir C:/Users/russe/Dev/personal-ai-pod [-IntervalMinutes 5]
-#   powershell -File install-schedule.ps1 -RepoDir C:/Users/russe/Dev/personal-ai-pod -Remove
+#   powershell -File install-schedule.ps1 -RepoDir C:/Users/russe/Dev/rrrutledge/personal-ai-pod [-IntervalMinutes 5]
+#   powershell -File install-schedule.ps1 -RepoDir C:/Users/russe/Dev/rrrutledge/personal-ai-pod -Remove
 #
 # Runs as your interactive logon (LogonType Interactive), so the poller runs under your own user
 # profile and credentials.
