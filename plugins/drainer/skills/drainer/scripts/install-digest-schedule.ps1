@@ -6,9 +6,9 @@
 # launches ONE background Claude session (reachable from claude.ai/code and the phone) that empties the
 # fyi/junk queue, with Russell reviewing before anything is cleared.
 #
-#   powershell -File install-digest-schedule.ps1 -RepoDir C:/Users/russe/Dev/personal-ai-pod [-At 17:00]
-#   powershell -File install-digest-schedule.ps1 -RepoDir C:/Users/russe/Dev/personal-ai-pod -Remove
-#   powershell -File install-digest-schedule.ps1 -RepoDir C:/Users/russe/Dev/personal-ai-pod -DryRun
+#   powershell -File install-digest-schedule.ps1 -RepoDir C:/Users/russe/Dev/rrrutledge/personal-ai-pod [-At 17:00]
+#   powershell -File install-digest-schedule.ps1 -RepoDir C:/Users/russe/Dev/rrrutledge/personal-ai-pod -Remove
+#   powershell -File install-digest-schedule.ps1 -RepoDir C:/Users/russe/Dev/rrrutledge/personal-ai-pod -DryRun
 #
 # -DryRun prints what would be registered (command, arguments, StartBoundary, local fire time) and registers nothing.
 #
