@@ -108,8 +108,8 @@ def refresh_computers(cfg, merged=True, log=print):
             _forget_computer(runtime_dir, name, records[name].get("status") or {})
     reached = set()
     for name, computer in wanted.items():
-        got = computers.ask(computer, ["--status"], {"taken": records.get(name, {}).get("taken") or []},
-                            timeout=STATUS_TIMEOUT) or {}
+        request = {"taken": records.get(name, {}).get("taken") or [], "update": computers.update_mark(runtime_dir)}
+        got = computers.ask(computer, ["--status"], request, timeout=STATUS_TIMEOUT) or {}
         if got.get("update_errors"):
             log(f"plugin update on {name}: {got['update_errors']}")
         if save_status(runtime_dir, name, got.get("status")):

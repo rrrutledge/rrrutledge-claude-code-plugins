@@ -5,6 +5,7 @@ A request runs `run-poller.py` there over SSH, through the marketplace checkout'
 drainer and session-mgr versions running here or newer ones. The request goes in as JSON on stdin and the answer comes back as
 the last line starting with ANSWER_MARK. What a request or an answer holds is the caller's.
 """
+import contextlib
 import ctypes
 import json
 import os
@@ -130,20 +131,37 @@ def out_of_reach(record):
 
 # ---------------------------------------------------------------------------- this computer's plugins
 
-def update_plugins(runtime_dir):
-    """Start this computer's plugin update in the background when UPDATE_EVERY has passed since the last start.
-    Returns what went wrong, starting this one or in the last one, or None when it starts none."""
-    path = os.path.join(runtime_dir, UPDATE_FILE)
-    now = datetime.now(timezone.utc)
+def _last_update(runtime_dir):
+    """The record of this computer's last update start, or {} when none has started."""
     try:
-        with open(path, encoding="utf-8") as f:
-            last = datetime.fromisoformat(json.load(f)["at"])
-        if now - last < UPDATE_EVERY:
-            return None
-    except (OSError, ValueError, KeyError, TypeError):
-        pass  # none has started yet
+        with open(os.path.join(runtime_dir, UPDATE_FILE), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def update_mark(runtime_dir):
+    """What the other computers are sent so that they update when this one does: when its last update started, and
+    when each Claude account's installed plugins last changed, whatever changed them."""
+    changed = []
+    for config_dir in bg_session.account_config_dirs():
+        with contextlib.suppress(OSError):
+            changed.append(os.path.getmtime(os.path.expanduser(
+                f"{config_dir or bg_session.DEFAULT_CONFIG_DIR}/plugins/installed_plugins.json")))
+    return [_last_update(runtime_dir).get("at"), changed]
+
+
+def update_plugins(runtime_dir, mark=None):
+    """Start this computer's plugin update in the background when one is due: on a computer sent another's
+    update_mark, when that differs from the one the last start was for, and otherwise when UPDATE_EVERY has passed
+    since the last start. Returns what went wrong, starting this one or in the last one, or None when it starts none."""
+    last, now = _last_update(runtime_dir), datetime.now(timezone.utc)
+    if mark is not None and mark == last.get("mark"):
+        return None
+    if mark is None and last and now - datetime.fromisoformat(last["at"]) < UPDATE_EVERY:
+        return None
     try:
-        write_json_atomic(path, {"at": now.isoformat()})
+        write_json_atomic(os.path.join(runtime_dir, UPDATE_FILE), {"at": now.isoformat(), "mark": mark})
         # python.exe, since each console program a pythonw process starts opens a window of its own.
         python = os.path.join(os.path.dirname(sys.executable), "python.exe")
         _load_session_mgr("background_process").spawn_background([python, SHIP, "--sync-only"])
