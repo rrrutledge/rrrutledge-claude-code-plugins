@@ -889,8 +889,12 @@ def transcript_context(path, upto=None, before=None):
 
 
 def session_transcripts(session_id="*"):
-    """The transcript files of one session, or of every session, in every account's projects folder."""
-    return glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl"))
+    """The transcript files of one session, or of every session, in every account's projects folder, under this
+    computer's home and under each home in SEND_CONFIDENCE_HOMES (`os.pathsep` between them), where the caller
+    keeps copies of other computers' transcripts."""
+    copied = os.environ.get("SEND_CONFIDENCE_HOMES", "").split(os.pathsep)
+    return [path for home in [os.path.expanduser("~"), *filter(None, copied)]
+            for path in glob.glob(os.path.join(glob.escape(home), ".claude*", "projects", "*", f"{session_id}.jsonl"))]
 
 
 EPOCH = datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
