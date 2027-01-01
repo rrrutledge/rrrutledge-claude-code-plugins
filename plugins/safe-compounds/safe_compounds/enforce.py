@@ -1941,14 +1941,14 @@ def detect_start_image(command):
     return None
 
 
-# This repo's marketplace, whose updates go through ship-plugin's sync.
-_OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
+# Russell's own marketplaces, whose updates go through ship-plugin's sync: the MARKETPLACES in its ship.py.
+_OWN_MARKETPLACES = ('rrrutledge-claude-code-plugins', 'personal-ai-pod')
 
 
 def detect_own_marketplace_update(command):
-    """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
-    it by hand, else None. None too where ship-plugin isn't installed."""
-    updates = (('marketplace update', _OWN_MARKETPLACE), ('update', _OWN_MARKETPLACE))
+    """The path of ship-plugin's ship.py when `command` updates one of Russell's own marketplaces or a plugin
+    from one by hand, else None. None too where ship-plugin isn't installed."""
+    updates = [(call, name) for call in ('marketplace update', 'update') for name in _OWN_MARKETPLACES]
     if not any(_program(words[0]) == 'claude' and plugin_marketplace_call(words[1:]) in updates
                for words in _launched_runs(command)):
         return None
@@ -2032,7 +2032,7 @@ def enforce_bash(command, written=None):
         host, where = ((' --host <host>', 'here, with the host your ssh call names (a key or port it '
                         'needs goes in `~/.ssh/config`),') if on_another_computer()
                        else ('', 'exactly'))
-        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run {where} '
+        return (f'BLOCKED: This updates plugins from one of Russell\'s own marketplaces by hand. Run {where} '
                 f'`python "{sync_script}" --sync-only{host}` as its own command: it '
                 'updates every Claude account on the machine and runs each plugin\'s post-update steps.')
 

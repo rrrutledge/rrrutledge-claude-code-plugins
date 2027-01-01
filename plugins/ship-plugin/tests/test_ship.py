@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -78,7 +79,9 @@ class Base(unittest.TestCase):
         ship.account_dirs = lambda: [None]
         self.tmp = Path(tempfile.mkdtemp())
         ship.PLUGINS_HOME = self.tmp / 'plugins_home'
-        ship.CACHE = self.tmp / 'cache'
+        ship.PLUGINS_HOME.mkdir()
+        (ship.PLUGINS_HOME / 'known_marketplaces.json').write_text(json.dumps({ship.MARKETPLACE: {}}))
+        ship.CACHE = self.tmp / 'cache' / ship.MARKETPLACE
         ship.INSTALLED = self.tmp / 'installed_plugins.json'
         ship.HOME = self.tmp / 'home'
         ship.CONFIG_CHECKOUT = self.tmp / 'claude-config'
@@ -586,6 +589,23 @@ class Sync(Base):
         self.assertEqual(rows, [('b', 'user', 'ok')])
         self.assertFalse(fake.ran(['claude', 'plugin', 'update', f'a@{m}']))
 
+    def test_each_marketplace_an_account_uses_is_refreshed_and_updated(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'user'}], 'pod@personal-ai-pod': [{'scope': 'user', 'version': 'old'}],
+                              'c@other': [{'scope': 'user'}]})
+        fake = self.fake([])
+        self.assertEqual(ship.sync(), [('a', 'user', 'ok'), ('pod', 'user', 'ok')])
+        self.assertEqual([c[4] for c in fake.ran(['claude', 'plugin', 'marketplace', 'update'])], [m, 'personal-ai-pod'])
+
+    def test_a_plugin_with_no_version_is_current_at_its_marketplaces_commit(self):
+        manifest = ship.PLUGINS_HOME / 'marketplaces' / 'personal-ai-pod' / 'plugins' / 'pod' / '.claude-plugin' / 'plugin.json'
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"name": "pod"}')
+        self.fake([(['git', 'rev-parse', 'HEAD'], done('160fc49b2be8' + '0' * 28))])
+        for version, names in (('160fc49b2be8', []), ('f9c41f7b28ab', ['pod'])):
+            data = {'plugins': {'pod@personal-ai-pod': [{'scope': 'user', 'version': version}]}}
+            self.assertEqual([name for _, name, _, _ in ship.outdated(data, ship.PLUGINS_HOME)], names)
+
     def test_the_drainer_updates_last(self):
         m = ship.MARKETPLACE
         data = {'plugins': {f'{name}@{m}': [{}] for name in ('drainer', 'a', 'z')}}
@@ -785,6 +805,7 @@ class Sync(Base):
                 'spec.loader.exec_module(ship)\n'
                 f'ship.HOME, ship.SYNC_TIMEOUT = pathlib.Path({str(self.tmp)!r}), 2\n'
                 'ship.CONFIG_CHECKOUT = ship.HOME / "claude-config"\n'
+                'ship.CACHE = ship.HOME / "cache"\n'
                 'sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]\n'
                 # The sleeper is killed first, and the update would go on to its next step.
                 'ship.sync = lambda: [ship.subprocess.run(sleeper), ship.time.sleep(20)]\n'
@@ -849,6 +870,13 @@ class ConfigCheckout(Base):
         self.assertEqual(out, f'submitted --sync-only {ship.MARKETPLACE_SHIP}\nERR: x: gmail [user]\n')
 
     @unittest.skipUnless(os.name == 'nt', 'the desktop hand-off is for Windows')
+    def test_a_computer_with_no_config_checkout_hands_over_too(self):
+        ship.CONFIG_CHECKOUT.rmdir()
+        self.desktop(outside=True, code=0, output='ok: pod [user]')
+        self.fake([])
+        self.assertIn('submitted --sync-only', self.run_main('--sync-only')[1])
+
+    @unittest.skipUnless(os.name == 'nt', 'the desktop hand-off is for Windows')
     def test_when_the_desktop_takes_nothing_the_run_goes_on_here(self):
         self.desktop(outside=True, code=1, output='desktop_launch: nothing was launched.')
         self.fake([])
@@ -861,7 +889,8 @@ class ConfigCheckout(Base):
         self.fake([])
         self.assertNotIn('submitted', self.run_main('--sync-only')[1])
 
-    def ship_pr(self, *files, base='main', ssh=done('ok: gmail [user]\n'), slug='o/config'):
+    def ship_pr(self, *files, base='main', ssh=done('ok: gmail [user]\n'), slug='o/config',
+                here=lambda: 0):
         """Ship an already merged PR, by default in the config repo, whose block names one other computer."""
         self.cached('drainer', 'skills/drainer/scripts/drainer_config.py',
                     'parse_computers = lambda text: {"BOX": {"host": text.strip()}, "HALF_SET_UP": {"host": ""}}\n')
@@ -870,7 +899,7 @@ class ConfigCheckout(Base):
         config.write_text('box\n')
         synced = []
         self.addCleanup(setattr, ship, 'sync_only', ship.sync_only)
-        ship.sync_only = lambda: synced.append(True) or 0
+        ship.sync_only = lambda: synced.append(True) or here()
         merged = dict(pr_data('MERGED', merge_sha='m1'), files=[{'path': f} for f in files], baseRefName=base)
         fake = self.fake([(['git', 'worktree', 'list'], done('worktree /r\nbranch refs/heads/main\n')),
                           *checkout(slug, origin=f'https://github.com/{slug}.git'),
@@ -888,6 +917,26 @@ class ConfigCheckout(Base):
     def test_a_plugin_pr_updates_every_computer(self):
         code, out, here, there = self.ship_pr('plugins/gmail/x.js', slug=ship.PLUGINS_REPO)
         self.assertEqual((code, here, there), (0, 1, ['box']), out)
+
+    def test_a_plugin_pr_in_another_own_marketplace_updates_every_computer(self):
+        code, out, here, there = self.ship_pr('plugins/pod/x.md', slug='rrrutledge/personal-ai-pod')
+        self.assertEqual((code, here, there), (0, 1, ['box']), out)
+        self.assertFalse(ship.run.ran(['gh', 'run', 'list']))
+
+    def test_the_computers_update_at_once(self):
+        there_started, here_started = threading.Event(), threading.Event()
+
+        def ssh(cmd):
+            there_started.set()
+            return done('ok: there\n' if here_started.wait(10) else 'ERR: it ran alone\n')
+
+        def sync_here():
+            here_started.set()
+            return 0 if there_started.wait(10) else 1
+
+        code, out, _, _ = self.ship_pr('global/CLAUDE.md', ssh=ssh, here=sync_here)
+        self.assertEqual(code, 0, out)
+        self.assertIn('on BOX:\nok: there\n', out)
 
     def test_other_prs_update_none(self):
         for files, base in ((['README.md', 'docs/global/x.md'], 'main'), (['global/CLAUDE.md'], 'stack')):

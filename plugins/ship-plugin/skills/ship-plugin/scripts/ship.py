@@ -5,8 +5,8 @@ computer's Claude config and Claude Code plugins.
 This is the whole ship-plugin chain; its SKILL.md covers the two calls a script can't make for itself.
 Every step checks the PR's current state first, so rerunning after any stop resumes where it left off.
 
-  1. Resolve the PR (`--pr`, else the open PR for the current branch) and print its title and, in the
-     plugins repo, the plugins it touches.
+  1. Resolve the PR (`--pr`, else the open PR for the current branch) and print its title and, in a
+     repo that is one of MARKETPLACES, the plugins it touches.
   2. If the session sits in a worktree on the PR's branch, require it clean and pushed, since the
      worktree is discarded after the merge. From anywhere, stop when the local branch holds commits
      the PR lacks.
@@ -31,9 +31,9 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
      match an unrelated branch here.
   8. After a PR into `main` that changes a plugin or the live Claude config (below), run `--sync-only` here and
-     on each other computer in the config repo's `computers:` block, so the change is live on all of them. A
-     plugin change first waits for the version-bump run on the merge commit, since an update installs only a
-     version that moved. A computer that can't be reached gets a `note:`, and its next background update
+     on each other computer in the config repo's `computers:` block, all at once, so the change is live on all of
+     them. A change in the plugins repo first waits for the version-bump run on the merge commit, since an update
+     installs only a version that moved. A computer that can't be reached gets a `note:`, and its next background update
      brings the change.
 
 In the live config checkout itself, `--sync-only` does the work of steps 6 and 7 for `main` and the edit branches,
@@ -42,15 +42,17 @@ branch, step 6 puts it back on `main` first.
 
 The drainer also runs `--sync-only` in the background on each of its computers, which covers a PR merged on
 GitHub and a computer that was off. For every Claude account on the computer (the main one and each CLAUDE_CONFIG_DIR one
-session-mgr knows), it refreshes the marketplace and runs `claude plugin update` on each plugin that account
-has installed at a version other than the marketplace's, at its recorded scope and from its project's folder,
+session-mgr knows), it refreshes each of MARKETPLACES that account uses and runs `claude plugin update` on each plugin
+installed from one at a version other than the marketplace's, at its recorded scope and from its project's folder,
 then the plugin-specific post-steps (Node deps, browser-chauffeur shim, drainer launcher). It also pulls the
 computer's clone of the plugins repo, where the drainer hands workers their skill paths, and installs Node
 dependencies there; a clone on another branch is an `ERR`. One runs at a time on a computer; another waits.
 
 On a computer with a CONFIG_CHECKOUT, the clone whose `global/` folder ~/.claude links into, `--sync-only` first
-brings it to origin's main, and turns an edit made straight to a live file into a PR (config_sync.py). An SSH login
-can't read the GitHub sign-in that needs, so a run started from one hands itself to the signed-in desktop there.
+brings it to origin's main, and turns an edit made straight to a live file into a PR (config_sync.py).
+
+An SSH login can't read the GitHub sign-in that a private marketplace and the CONFIG_CHECKOUT need, so a run started
+from one hands itself to the signed-in desktop there.
 
 Usage:
   python ship.py [--pr <n>] [--repo <path>] [--admin]   the whole chain
@@ -82,6 +84,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 try:
@@ -91,6 +94,9 @@ except ImportError:  # piped over ssh, with no file beside it
 
 MARKETPLACE = 'rrrutledge-claude-code-plugins'
 PLUGINS_REPO = 'rrrutledge/rrrutledge-claude-code-plugins'
+# Russell's own marketplaces and their repos, which every computer keeps current. safe-compounds' enforce.py names them
+# too (_OWN_MARKETPLACES), to send an update by hand here.
+MARKETPLACES = {MARKETPLACE: PLUGINS_REPO, 'personal-ai-pod': 'rrrutledge/personal-ai-pod'}
 GH_REPO = PLUGINS_REPO  # the PR's repo; ship() sets it from the checkout's origin
 HOME = Path.home()
 PLUGINS_HOME = HOME / '.claude' / 'plugins'
@@ -432,18 +438,21 @@ def sync_base(repo, base, remote, merged):
 # --- the cache sync ---------------------------------------------------------------------------------
 
 def install_records(data):
-    """(qualified key, plugin name, install record) for every install from this marketplace."""
+    """(qualified key, plugin name, install record) for every install from one of MARKETPLACES."""
     return [(key, key.split('@', 1)[0], rec) for key, records in sorted(data.get('plugins', {}).items())
-            if key.endswith('@' + MARKETPLACE) for rec in records]
+            if key.partition('@')[2] in MARKETPLACES for rec in records]
 
 
-def marketplace_version(name, plugins_home):
-    """The version of `name` in the refreshed local marketplace clone, or None when it can't be read."""
-    manifest = plugins_home / 'marketplaces' / MARKETPLACE / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+def marketplace_version(key, plugins_home):
+    """The version of the plugin `key` names in the refreshed local clone of its marketplace, or None when it can't
+    be read. Claude gives a plugin that states no version the first 12 characters of the clone's commit."""
+    name, _, marketplace = key.partition('@')
+    clone = plugins_home / 'marketplaces' / marketplace
     try:
-        return json.loads(manifest.read_text(encoding='utf-8')).get('version')
+        manifest = json.loads((clone / 'plugins' / name / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
+    return manifest.get('version') or (git('rev-parse', 'HEAD', cwd=str(clone)) or '')[:12] or None
 
 
 def same_folder(a, b):
@@ -465,7 +474,7 @@ def outdated(data, plugins_home):
     folder. The drainer comes last: it restarts once its own update lands, and updates plugins as it starts."""
     out = set()
     for key, name, rec in install_records(data):
-        wanted, folder = marketplace_version(name, plugins_home), rec.get('projectPath') or ''
+        wanted, folder = marketplace_version(key, plugins_home), rec.get('projectPath') or ''
         if not (wanted and rec.get('version') == wanted) and (not folder or is_project(folder)):
             out.add((key, name, rec.get('scope', 'user'), folder))
     return sorted(out, key=lambda target: (target[1] == 'drainer', target))
@@ -645,17 +654,19 @@ def account_env(config_dir):
     return env
 
 
-def has_marketplace(plugins_home):
+def marketplaces_used(data, plugins_home):
+    """Which of MARKETPLACES an account has added, or has plugins from."""
     try:
         known = json.loads((plugins_home / 'known_marketplaces.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return False
-    return MARKETPLACE in known
+        known = {}
+    used = {key.partition('@')[2] for key, _, _ in install_records(data)}
+    return [m for m in MARKETPLACES if m in known or m in used]
 
 
 def sync_account(config_dir):
-    """Refresh the marketplace and update every plugin one account has installed from it, at its recorded
-    scope. Returns (rows, names updated, that account's cache of the marketplace)."""
+    """Refresh each of MARKETPLACES that one account uses and update every plugin it has installed from them, at its
+    recorded scope. Returns (rows, names updated, that account's cache of MARKETPLACE)."""
     plugins_home = Path(config_dir) / 'plugins' if config_dir else PLUGINS_HOME
     installed = plugins_home / 'installed_plugins.json' if config_dir else INSTALLED
     cache = plugins_home / 'cache' / MARKETPLACE if config_dir else CACHE
@@ -664,12 +675,12 @@ def sync_account(config_dir):
         rows = [] if config_dir else [('-', '-', f'ERR: no installed_plugins.json at {installed}')]
         return rows, set(), cache
     data = json.loads(installed.read_text(encoding='utf-8'))
-    if config_dir and not install_records(data) and not has_marketplace(plugins_home):
-        return [], set(), cache
     env = account_env(config_dir)
-    r = run(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE], env=env)
-    rows = [] if r.returncode == 0 else [('marketplace', f'-{where}', f'ERR: {last_line(r)}')]
-    updated = set()
+    rows, updated = [], set()
+    for marketplace in marketplaces_used(data, plugins_home):
+        r = run(['claude', 'plugin', 'marketplace', 'update', marketplace], env=env)
+        if r.returncode != 0:
+            rows.append((marketplace, f'marketplace{where}', f'ERR: {last_line(r)}'))
     data = json.loads(installed.read_text(encoding='utf-8'))
     for key, name, scope, folder in outdated(data, plugins_home):
         r = run(['claude', 'plugin', 'update', key, '--scope', scope], cwd=folder or None, env=env)
@@ -680,8 +691,8 @@ def sync_account(config_dir):
         if r.returncode == 0:
             updated.add(name)
         rows.append((name, scope + where, 'ok' if r.returncode == 0 else f'ERR: {note}'))
-    for name in sorted({name for _, name, _ in install_records(data)}):
-        deps = ensure_node_deps(name, cache)
+    for key, name in sorted({(key, name) for key, name, _ in install_records(data)}):
+        deps = ensure_node_deps(name, cache.parent / key.partition('@')[2])
         if deps:
             rows.append((name, f'node-deps{where}', deps))
     return rows, updated, cache
@@ -701,10 +712,10 @@ def sync_config():
 
 
 def sync_in_desktop():
-    """When this process is outside the signed-in Windows desktop, as an ssh login is, and there is a CONFIG_CHECKOUT
-    to sync, run `--sync-only` in the desktop and return its exit code. None when this process should run it."""
+    """When this process is outside the signed-in Windows desktop, as an ssh login is, run `--sync-only` in the desktop
+    and return its exit code. None when this process should run it."""
     script = newest_cached_file('session-mgr', 'skills/resume-sessions/scripts/desktop_launch.py')
-    if os.name != 'nt' or not script or not CONFIG_CHECKOUT.is_dir():
+    if os.name != 'nt' or not script:
         return None
     try:
         desktop = load_cached_module(script)
@@ -811,19 +822,18 @@ def print_sync(rows):
     for name, scope, status in rows:
         print(f'{status}: {name} [{scope}]')
     if not rows:
-        print(f'nothing to update: every plugin installed from {MARKETPLACE} is at its marketplace version')
+        print(f'nothing to update: every plugin installed from {" or ".join(MARKETPLACES)} is at its marketplace version')
 
 
 def sync_host(host):
-    """Run `--sync-only` on `host` by piping this file to its Python, and print what it prints."""
+    """Run `--sync-only` on `host` by piping this file to its Python. Returns its exit code and what it printed."""
     # ServerAliveInterval ends the call when the connection drops partway.
     r = run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '--', host,
              f'{REMOTE_PYTHON} --sync-only'], stdin=Path(__file__).read_text(encoding='utf-8'))
-    print(r.stdout, end='')
     # The sync itself exits 0 or 1 and always prints; anything else means its result never came back.
     if r.returncode not in (0, 1) or not r.stdout:
         raise ShipError(f'no result from the sync on {host}, which may have run in part: {last_line(r)}')
-    return r.returncode
+    return r.returncode, r.stdout
 
 
 def changes_config(pr, slug):
@@ -842,9 +852,9 @@ def bump_run(sha):
 
 
 def sync_every_computer():
-    """Run the background update now, on each other computer the config repo's `computers:` block names and then here,
-    last because a hung update ends this process. Returns 1 when one reported an error."""
-    code, others = 0, {}
+    """Run the background update now, here and on each other computer the config repo's `computers:` block names, all
+    at once. Returns 1 when one reported an error."""
+    others = {}
     script = newest_cached_file('drainer', 'skills/drainer/scripts/drainer_config.py')
     config = CONFIG_CHECKOUT / 'drainer-local' / 'config.md'
     if script and config.exists():
@@ -852,15 +862,19 @@ def sync_every_computer():
     else:
         print(f'note: only this computer is updated now, since the list of the others ({config}) or the drainer that '
               'reads it is missing here. Their next background update brings the change.')
-    for name, computer in others.items():
-        if computer['host']:
+    with ThreadPoolExecutor() as pool:
+        syncs = {name: pool.submit(sync_host, computer['host']) for name, computer in others.items() if computer['host']}
+        print('on this computer:')
+        code = sync_only()
+        for name, sync_there in syncs.items():
             print(f'on {name}:')
             try:
-                code = sync_host(computer['host']) or code
+                there, output = sync_there.result()
+                print(output, end='')
+                code = code or there
             except ShipError as e:
                 print(f'note: {e}. Its next background update brings the change.')
-    print('on this computer:')
-    return sync_only() or code
+    return code
 
 
 # --- entry point ------------------------------------------------------------------------------------
@@ -873,9 +887,10 @@ def ship(number, repo_arg, admin):
     GH_REPO = slug
     is_plugins = slug == PLUGINS_REPO
     pr = resolve_pr(number)
-    touched = plugins_touched([f['path'] for f in pr.get('files', [])]) if is_plugins else []
+    is_marketplace = slug in MARKETPLACES.values()
+    touched = plugins_touched([f['path'] for f in pr.get('files', [])]) if is_marketplace else []
     print(f'PR #{pr["number"]}: {pr["title"]}')
-    if is_plugins:
+    if is_marketplace:
         print(f'plugins: {", ".join(touched) or "none"}')
     in_worktree = linked_worktree_branch(repo)
     in_live = same_folder(repo, CONFIG_CHECKOUT)
@@ -916,10 +931,11 @@ def ship(number, repo_arg, admin):
     if own_branch:
         clean_up_local(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'], base)
     if touched and base == 'main':
-        conclusion = wait_for(lambda: bump_run(pr['mergeCommit']['oid']), BUMP_TIMEOUT, 'the version-bump run')
-        if conclusion != 'success':
-            print(f'note: the version-bump run ended as {conclusion}. Without a new version this update skips the '
-                  "change, and the next merge's bump brings it.")
+        if is_plugins:
+            conclusion = wait_for(lambda: bump_run(pr['mergeCommit']['oid']), BUMP_TIMEOUT, 'the version-bump run')
+            if conclusion != 'success':
+                print(f'note: the version-bump run ended as {conclusion}. Without a new version this update skips the '
+                      "change, and the next merge's bump brings it.")
         code = sync_every_computer()
         print('live: on each computer updated above, after a restart of Claude Code or /reload-plugins')
         return code
@@ -951,7 +967,9 @@ def main(argv=None):
         p.error('--host names a computer and goes with --sync-only alone')
     try:
         if args.host:
-            return sync_host(args.host)
+            code, output = sync_host(args.host)
+            print(output, end='')
+            return code
         if args.sync_only:
             return sync_only()
         return ship(args.pr, args.repo, args.admin)
