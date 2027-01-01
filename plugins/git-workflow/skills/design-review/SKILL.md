@@ -1,11 +1,12 @@
 ---
 name: design-review
-description: "Cold review of a code change's design before any code. Use when cutting a branch for code work, before the first line is written."
+description: "Cold review of a code change's design. Use when cutting a branch for code work, before the first line is written, or when code reaches review with no design note."
 ---
 
 # Design review
 
 A cold reviewer holds the design to Russell's own words, and to **The books** and **Russell's rules** in `design-reviewer-prompt.md`, before any code exists, so an over-built design costs a few sentences to fix.
+A branch that already holds code takes this same review on its design, and the code then follows the settled note.
 `pr-code-review` later measures the code against the note this review settles.
 
 `<review_miss>` below is `python "<this skill's folder>/../pr-code-review/scripts/review_miss.py"`.
@@ -59,7 +60,7 @@ Read those members before asking, per **Decide from the result** in `design-revi
 2. **Log the note:** `<review_miss> log --kind design-note --file <note>`.
 3. **Dispatch a fresh `git-workflow:code-reviewer` subagent on `model: sonnet`** with `design-reviewer-prompt.md`, giving it Russell's words with any proposal step 1 quotes beside them, the note's path, and this file's absolute path, and log its reply with `<review_miss> log --kind design-review --agent <the subagent's id>`.
    The agent looks up the `CLAUDE.md` rules it needs on its own, so the brief holds just these.
-4. **Settle each finding before writing code.**
+4. **Settle each finding before writing or changing code.**
    Take whichever design **Which design wins** in `design-reviewer-prompt.md` ranks ahead, or keep the note's design and add the reason to the note.
    The findings in bold here are the ones that prompt's Step 3 names.
    When the settled design, with every fix below in it, would behave differently from a proposal step 1 quotes, it goes to Russell as a question, both behaviors side by side; the design waits on his answer.
