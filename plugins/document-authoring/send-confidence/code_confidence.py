@@ -80,6 +80,9 @@ MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
 RELEASE_SPAN = datetime.timedelta(minutes=10)
 SCORE_TIMEOUT, CHECKS_TIMEOUT = 2 * 60, 30 * 60
 WAITS = 4
+# A command that writes a comment or review to a PR, and how soon after it the post appears.
+POSTS_ON_PR = re.compile(r"\bgh (pr (comment|review)\b|api\b.*(comments|reviews|replies))")
+POST_LAG = datetime.timedelta(minutes=2)
 # A commit message line carrying what Russell said, in another session, to ask for the commit.
 ASKED_RE = re.compile(r'^Russell asked: "(.*?)"[ \t\r]*$', re.M | re.S)
 
@@ -362,13 +365,31 @@ def spoke_in_session(session_id, opened):
     return times if paths else None
 
 
-def spoke_on_pr(pr):
-    """When Russell, who opened the PR, commented on it or reviewed it. An inline comment comes
-    inside a review."""
+def session_post_times(session_id):
+    """When the session ran a command that posts a comment or review on a PR."""
+    times = []
+    for path in sc.session_transcripts(session_id):
+        for line in sc._transcript_lines(path, None):
+            if b'"tool_use"' not in line or not POSTS_ON_PR.search(line.decode("utf-8", errors="replace")):
+                continue
+            entry = json.loads(line)
+            content = (entry.get("message") or {}).get("content")
+            if any(b.get("type") == "tool_use" and POSTS_ON_PR.search(str(b.get("input", {}).get("command")))
+                   for b in content if isinstance(b, dict)):
+                times.append(sc._parse_ts(entry.get("timestamp")))
+    return times
+
+
+def said_on_pr(pr, session_id=None):
+    """(time, words) for each comment and review left on the PR under the login of Russell, who opened it. An
+    inline comment comes inside a review. The session posts under his login too, so with `session_id`, what appears
+    right after that session ran a posting command is left out as its own."""
     said = [(c, c.get("createdAt")) for c in pr.get("comments") or []]
     said += [(r, r.get("submittedAt")) for r in pr.get("reviews") or []]
-    return [sc._parse_ts(at) for c, at in said
-            if at and (c.get("author") or {}).get("login") == pr["author"]["login"]]
+    his = [(sc._parse_ts(at), c.get("body") or "") for c, at in said
+           if at and (c.get("author") or {}).get("login") == pr["author"]["login"]]
+    posted = session_post_times(session_id) if his and session_id else []
+    return [(at, text) for at, text in his if not any(run <= at <= run + POST_LAG for run in posted)]
 
 
 def read_outcome(scored):
@@ -386,7 +407,7 @@ def read_outcome(scored):
         in_session = spoke_in_session(scored.get("session_id"), opened)
         if in_session is None:
             return "no-transcript", None
-        spoke = min(in_session + spoke_on_pr(pr), default=None)
+        spoke = min(in_session + [at for at, _ in said_on_pr(pr)], default=None)
         asked = [c for c in later if (spoke and sc._parse_ts(c["committedDate"]) > spoke)
                  or ASKED_RE.search(c.get("messageBody") or "")]
     return "merged", {"disposition": CHANGED if asked else MERGED_AS_IS,
@@ -467,7 +488,7 @@ class PullRequest:
         said = spoke_in_session(scored.get("session_id"), sc._parse_ts(read) if read else opened)
         if said is None:
             return "its session's transcript is gone, so what Russell said since can't be read"
-        return "Russell has spoken since it was scored" if said or spoke_on_pr(pr) else None
+        return "Russell has spoken since it was scored" if said or said_on_pr(pr) else None
 
     def send(self, scored):
         ship = sc._client_script("ship-plugin", "ship.py")
