@@ -19,7 +19,9 @@ and expansions read their text a second time, and bash then runs what is in it:
 
 `runs_text_as_code` judges by what is known to be inert, since the text can be
 spelled without a `$(` (`$'\\x24('`, or a `printf -v` escape). What it refuses
-prompts. A builtin that evaluates its arguments joins _CHECKS.
+prompts, except a `PS4` set in the same command that turns tracing on, which
+enforce.py BLOCKs (`traces_with_ps4`). A builtin that evaluates its arguments
+joins _CHECKS.
 """
 import fnmatch
 import re
@@ -198,6 +200,56 @@ _CHECKS = {
     **dict.fromkeys(('read', 'wait', 'unset', 'getopts'), _names_evaluate),
     **dict.fromkeys(('declare', 'typeset', 'local', 'readonly'), _declare_evaluates),
 }
+
+
+def _assignments_and_command(segment):
+    """The assignments ahead of `segment`'s command and the command's words,
+    read past a `(`, the shell keywords, `command`, `builtin` and `time -p`.
+    Where it isn't known what bash makes of a word, the word stays as written,
+    less its quotes."""
+    body = (strip_redirections(segment) or '').strip().lstrip('( \t\n')
+    words = strip_command_prefixes([body[start:end] for start, end in raw_words(body)])
+    assignments = []
+    while words and (words[0] in ('-p', '--') or re.match(r'\w+\+?=', words[0])):
+        assignments.append(words[0])
+        words = strip_command_prefixes(words[1:])
+    return assignments, [_text(word) or word.strip('"\'') for word in words]
+
+
+def _turns_tracing_on(segment):
+    """True for a `set` or `shopt` whose options, as written, turn tracing on."""
+    command, *options = _assignments_and_command(segment)[1] or ['']
+    options = options[:options.index('--')] if '--' in options else options
+    if command == 'shopt':
+        return 'xtrace' in options and all(any(re.match(rf'-\w*{flag}', o) for o in options) for flag in 'so')
+    return command == 'set' and any(
+        re.match(r'-\w*x', option) or (option == 'xtrace' and re.match(r'-\w*o', before))
+        for before, option in zip([''] + options, options))
+
+
+def _sets_ps4(segment):
+    """True when `segment` sets `PS4` for the commands after it: an assignment
+    with no command behind it, an `export` or `declare` that gives it a value,
+    or a builtin or `for` that fills the name. A `PS4=x cmd` is gone when `cmd`
+    ends, and `${PS4:=x}` leaves the value bash already gives `PS4`."""
+    assignments, words = _assignments_and_command(segment)
+    if not words:
+        return any(re.match(r'PS4\+?=', word) for word in assignments)
+    command, *args = words
+    if command == 'printf':
+        return args[:2] == ['-v', 'PS4'] or args[:1] == ['-vPS4']
+    if command == 'for':
+        return args[:1] == ['PS4']
+    if command in ('export', 'declare', 'typeset', 'local', 'readonly'):
+        return any(re.match(r'PS4\+?=', arg) for arg in args)
+    return command in ('read', 'getopts', 'mapfile', 'readarray') and 'PS4' in args
+
+
+def traces_with_ps4(segments):
+    """True when one of a command's `segments` turns tracing on and one sets
+    `PS4`, whose text bash would then run as code. Each test reads what is
+    written, so a form neither can read is left to runs_text_as_code."""
+    return any(map(_turns_tracing_on, segments)) and any(map(_sets_ps4, segments))
 
 
 def runs_text_as_code(segment):

@@ -34,6 +34,7 @@ from .approve import (BATCH_SUFFIXES, PATH_SETTERS, fixed_script_index, per_user
                       runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
+from .evaluated import traces_with_ps4
 from . import engine, rules, session_mgr, ssh_hosts, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
                        SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
@@ -2335,6 +2336,12 @@ def enforce_bash(command, written=None):
                 'commands with variable assignments must be written as Python scripts to .tmp/ instead. This '
                 'makes them analyzable by the hook and easier to debug. Write a Python script that sets the '
                 'variable and runs the commands, then run: python .tmp/script_name.py')
+
+    # A variable doesn't carry to the next Bash call, so a PS4 set in one call never reaches tracing in another.
+    if traces_with_ps4(command_segments(command)):
+        return ('BLOCKED: This call sets PS4 and turns tracing on, and bash runs any command written in PS4 as it '
+                'traces. Drop the PS4 setting and run `set -x; <commands>`. If PS4 ran a command, run that command as its own Bash '
+                'call first.')
 
     var_name = detect_simple_expansion(command)
     if var_name:
