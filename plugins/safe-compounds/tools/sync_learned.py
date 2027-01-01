@@ -92,7 +92,7 @@ OLD_STORE_KEYS = {key: name for name, key in SUBCOMMAND_SETS.items()} | {"GH_AI_
 # gh groups is_gh_command_safe decides itself, ahead of any pair.
 GH_OWN_GROUPS = {"search", "status", "browse", "auth", "api"}
 
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 STALE_CLAIM_SECONDS = 3600
 TEST_SECONDS = 1800
 MAX_COMMANDS_PER_PROGRAM = 12
@@ -670,7 +670,8 @@ def apply_proposals(proposals, files):
             _add_cases(cases, p)
             summary.append(describe(p))
     files[RULES_PATH] = json.dumps(tool_rules, indent=2, sort_keys=True) + "\n"
-    files[CASES_PATH] = json.dumps(cases, indent=1) + "\n"
+    # Sorted, so the cases of two programs rarely meet in a merge.
+    files[CASES_PATH] = json.dumps(sorted(cases, key=lambda c: c["id"]), indent=1) + "\n"
     return files, summary, notes
 
 

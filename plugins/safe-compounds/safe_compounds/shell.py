@@ -256,7 +256,7 @@ def is_checked_export(segment):
     """True for an `export` of one code-loading variable whose value passes a
     check:
 
-    - `export NODE_PATH=<one folder>`, full or relative to the folder the
+    - `export <MODULE_PATH_VARIABLES name>=<one folder>`, full or relative to the folder the
       command runs in, where paths.is_module_folder passes it.
     - `export PATH=<value>` where _is_findable_path_value passes it, so a name
       looked up afterwards finds only what could already be found, in an order
@@ -309,7 +309,7 @@ def sets_variables(segment):
     for the segments after it. A checked `export` doesn't count
     (is_checked_export), and neither does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
     no variable that loads code (OLDPWD is already treated as unknown), so a
-    later python or node segment can still be read."""
+    later python, node or perl segment can still be read."""
     words = strip_command_prefixes(segment.split())
     if not words:
         return False
@@ -343,7 +343,7 @@ def variables_may_change():
 # Set per hook run: True when every segment that sets a variable is an `export`
 # of names that load no code (approve.only_harmless_exports). Such a command
 # can't change which code an interpreter loads, so command_words (scripts.py)
-# reads past it for a python or node command; a `$` word still can't be read,
+# reads past it for a python, node or perl command; a `$` word still can't be read,
 # since the value is unknown.
 _exports_are_harmless = False
 

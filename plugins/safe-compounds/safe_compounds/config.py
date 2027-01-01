@@ -128,6 +128,12 @@ def get_config():
     return _CONFIG
 
 
+def checkout():
+    """The checkout `auto_explain_repo` names, as a full path, or None with none set."""
+    repo = get_config().get('auto_explain_repo')
+    return os.path.abspath(os.path.expanduser(repo)) if repo else None
+
+
 def reset():
     """Clear the cached config (used by tests)."""
     global _CONFIG
