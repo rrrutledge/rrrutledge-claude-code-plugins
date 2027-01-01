@@ -465,7 +465,7 @@ INERT_PYTHON_SETTINGS = {
 
 
 def is_inert_python_setting(name, value):
-    """True for an `export` of a PYTHON* variable that only sets how the
+    """True for setting a PYTHON* variable that only sets how the
     interpreter prints, caches or hashes (stream encoding, UTF-8 mode,
     unbuffered output, no .pyc files, the string hash seed) and cannot make it
     load code. PYTHONIOENCODING passes only as a plain
@@ -603,8 +603,9 @@ def _is_report_setting(value):
 
 def is_harmless_setting(word, tokens):
     """True for an assignment that changes neither which code runs nor what a
-    program may write: a name in HARMLESS_VARIABLES, an LC_ name, or an
-    FFREPORT that passes _is_report_setting. The value must be a PLAIN_VALUE.
+    program may write: a name in HARMLESS_VARIABLES, an LC_ name, an
+    FFREPORT that passes _is_report_setting, or a PYTHON* setting that
+    is_inert_python_setting passes. The value must be a PLAIN_VALUE.
 
     Also true for a CLAUDE_CONFIG_DIR given to a `claude` call that reads
     (program_forms.is_claude_read) or stops a session
@@ -621,7 +622,8 @@ def is_harmless_setting(word, tokens):
         return False
     if name == 'FFREPORT':
         return _is_report_setting(value)
-    return name in HARMLESS_VARIABLES or bool(re.fullmatch(r'LC_[A-Z]+', name))
+    return (name in HARMLESS_VARIABLES or bool(re.fullmatch(r'LC_[A-Z]+', name))
+            or is_inert_python_setting(name, value))
 
 
 def is_run_trusted(run, trusted, words):
