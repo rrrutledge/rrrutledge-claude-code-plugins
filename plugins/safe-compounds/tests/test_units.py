@@ -39,7 +39,7 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read, detect_raw_trello_write,
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
-    _launched_runs, detect_program_run_as_module, detect_missing_flake8,
+    _launched_runs, detect_program_run_as_module, detect_missing_flake8, detect_package_run_as_module,
 )
 from safe_compounds.blocks import find_block  # noqa: E402
 from safe_compounds.scripts import (  # noqa: E402
@@ -613,9 +613,32 @@ class TestGitEngine:
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
         assert git_decision("git init sub") == 'allow'
         assert git_decision("git clone https://example.com/r.git") == 'allow'
-        for cmd in ("git init ~/elsewhere", "git clone https://example.com/r.git ~/r",
+        for cmd in ("git clone https://example.com/r.git ~/r", "git init ~/Dev/octo-example/widgets",
                     "git init --template=t sub", "git init --separate-git-dir=.tmp/g sub"):
             assert git_decision(cmd) == 'prompt', cmd
+        for cmd in ("git init ~/elsewhere", "git -C ~/elsewhere init", "git init ~/Dev/scratch",
+                    "git init ~/Dev/octo-example/widgets/sub"):
+            assert git_decision(cmd) == 'block', cmd
+
+    def test_a_bare_init_in_the_home_folder_blocks(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        monkeypatch.setenv('USERPROFILE', str(tmp_path))
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision("git init") == 'block'
+
+    def test_a_misplaced_init_on_another_computer_blocks_naming_no_local_path(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
+        verdict = engine.judge(engine.segment_words("git init ~/elsewhere"), alone=True)
+        assert verdict.decision == 'block'
+        assert str(tmp_path) not in verdict.reason and os.path.expanduser('~') not in verdict.reason
+
+    def test_an_init_whose_place_cant_be_told_prompts(self, tmp_path, monkeypatch):
+        (tmp_path / 'cwd').mkdir()
+        (tmp_path / 'far' / 'inner').mkdir(parents=True)
+        make_folder_link(tmp_path / 'far' / 'inner', tmp_path / 'link')
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / 'cwd'))
+        assert git_decision("git init ../link/../new") == 'prompt'
 
     @pytest.mark.parametrize('command', [
         "git clone -q https://github.com/octo-example/widgets.git ~/Dev/octo-example/widgets",
@@ -3254,6 +3277,12 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / ".tmp" / "sub.py").write_text("import subprocess\nsubprocess.run(['x'])\n", encoding="utf-8")
         assert 'uses subprocess' in (enforce_bash(command) or '')
 
+    def test_shell_script_block_says_where_programs_run(self, cwd):
+        message = enforce_bash('bash deploy.sh') or ''
+        assert 'Run each program as its own Bash call' in message
+        # Without this word hook.deny names a folder outside .tmp/, where subprocess goes unjudged.
+        assert 'subprocess' in message
+
     def test_wrapped_tmp_script_without_subprocess_is_not_blocked(self, cwd):
         (cwd / ".tmp").mkdir()
         (cwd / ".tmp" / "ok.py").write_text("print(1)\n", encoding="utf-8")
@@ -4300,6 +4329,57 @@ def test_flake8_on_another_computer_is_not_blocked(monkeypatch, tmp_path):
     _install_only(monkeypatch, tmp_path, 'pyflakes')
     monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')
     assert not detect_missing_flake8('python -m flake8 src')
+
+
+def _installed_package(monkeypatch, tmp_path, files=(), entry_points=''):
+    """An installed distribution `demo-dist` holding the package `demopkg`, and
+    an empty working directory."""
+    site, cwd = tmp_path / 'site', tmp_path / 'cwd'
+    info = site / 'demo_dist-1.0.dist-info'
+    for folder in (site / 'demopkg', info, cwd):
+        folder.mkdir(parents=True)
+    for name in ('__init__.py', *files):
+        (site / 'demopkg' / name).write_text('')
+    (info / 'METADATA').write_text('Name: demo-dist\nVersion: 1.0\n')
+    (info / 'top_level.txt').write_text('demopkg\n')
+    (info / 'RECORD').write_text('demopkg/__init__.py,,\n')
+    (info / 'entry_points.txt').write_text(entry_points)
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setenv('CLAUDE_CWD', str(cwd))
+    return cwd
+
+
+@pytest.mark.parametrize('command', [
+    'python -m demopkg --version',
+    'git diff --stat; python -m demopkg 2>&1 | head',
+])
+def test_python_m_of_a_package_without_main_blocks(monkeypatch, tmp_path, command):
+    _installed_package(monkeypatch, tmp_path)
+    assert 'python -m pip show demo-dist' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('files, entry_points', [
+    (('__main__.py',), ''),
+    ((), '[console_scripts]\ndemo = demopkg:main\n'),
+    ((), '[gui_scripts]\ndemo = demopkg:main\n'),
+])
+def test_python_m_of_a_package_that_runs_or_has_a_command_is_left_alone(monkeypatch, tmp_path, files, entry_points):
+    _installed_package(monkeypatch, tmp_path, files, entry_points)
+    assert detect_package_run_as_module('python -m demopkg') is None
+
+
+def test_python_m_package_block_leaves_a_dotted_name_or_working_directory_module_alone(monkeypatch, tmp_path):
+    cwd = _installed_package(monkeypatch, tmp_path)
+    assert detect_package_run_as_module('python -m demopkg.sub') is None
+    (cwd / 'demopkg').mkdir()
+    assert detect_package_run_as_module('python -m demopkg') is None
+
+
+def test_python_m_of_a_folder_no_distribution_claims_is_left_alone(monkeypatch, tmp_path):
+    _installed_package(monkeypatch, tmp_path)
+    (tmp_path / 'site' / 'loose').mkdir()
+    assert detect_package_run_as_module('python -m loose') is None
+    assert detect_package_run_as_module('python -m nothing_by_this_name') is None
 
 
 def test_mode_switch_is_not_blocked_without_session_mgr(monkeypatch):

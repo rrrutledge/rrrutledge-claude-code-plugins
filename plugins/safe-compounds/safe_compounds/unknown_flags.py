@@ -92,7 +92,7 @@ _GIT_SUBCOMMANDS = frozenset("""
     check-mailmap checkout cherry clean clone commit commit-tree config
     count-objects describe diff fetch for-each-ref format-patch fsck grep
     hash-object help init interpret-trailers log ls-files ls-remote ls-tree
-    merge merge-base merge-tree mktag mktree mv name-rev patch-id pull push
+    merge merge-base merge-file merge-tree mktag mktree mv name-rev patch-id pull push
     range-diff read-tree rebase reflog remote reset restore rm shortlog show
     show-branch show-ref sparse-checkout stash status switch symbolic-ref tag
     update-ref verify-commit verify-pack verify-tag version whatchanged
@@ -181,8 +181,11 @@ def _ask(program, args):
     return result.stdout + result.stderr
 
 
+_LOOKUP_SECONDS = 5
+
+
 def _run(command, folder, env):
-    return subprocess.run(command, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
+    return subprocess.run(command, capture_output=True, timeout=_LOOKUP_SECONDS, stdin=subprocess.DEVNULL,
                           cwd=folder, env=env, encoding='utf-8', errors='replace')
 
 

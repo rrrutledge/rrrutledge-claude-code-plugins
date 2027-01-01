@@ -83,8 +83,8 @@ def test_launch_resumes_the_latest():
     bg_session.record_resume(A, continued_as=B)
     bg_session.record_pause(B, "x", "C:/repo")
     calls = []
-    real = (bg_session.run_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account)
-    bg_session.run_bounded = lambda args, **kw: calls.append(args) or type(
+    real = (bg_session.run_subprocess_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account)
+    bg_session.run_subprocess_bounded = lambda args, **kw: calls.append(args) or type(
         "R", (), {"returncode": 0, "stdout": "backgrounded · cccccccc · x", "stderr": ""})()
     bg_session._wake_account = lambda guid: False
     bg_session.session_guid = lambda short, agents=None: C
@@ -94,7 +94,7 @@ def test_launch_resumes_the_latest():
         open(note, "w").close()
         short, receipt = bg_session.ensure_session(cwd=TMP, prompt_file=note, resume=A)
     finally:
-        bg_session.run_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account = real
+        bg_session.run_subprocess_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account = real
     resumed = next((c[c.index("--resume") + 1] for c in calls if "--resume" in c), None)
     check("resumed the newest guid, not the old one", resumed == B, resumed)
     check("B is no longer paused", B not in bg_session.paused_sessions([]))
@@ -104,9 +104,9 @@ def test_launch_resumes_the_latest():
 def test_successor_from_job_record():
     print("test: a continuation too new for `claude agents` takes its guid from its job record")
     reset()
-    real = (bg_session.run_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account,
+    real = (bg_session.run_subprocess_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account,
             bg_session.find_job)
-    bg_session.run_bounded = lambda args, **kw: type(
+    bg_session.run_subprocess_bounded = lambda args, **kw: type(
         "R", (), {"returncode": 0, "stdout": "backgrounded · cccccccc · x", "stderr": ""})()
     bg_session._wake_account = lambda guid: False
     bg_session.session_guid = lambda short, agents=None: None
@@ -115,7 +115,7 @@ def test_successor_from_job_record():
     try:
         bg_session.spawn_bg("seed", None, TMP, None, resume=A)
     finally:
-        (bg_session.run_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account,
+        (bg_session.run_subprocess_bounded, bg_session._wake_account, bg_session.session_guid, bg_session._resume_account,
          bg_session.find_job) = real
     check("successor recorded from the job record", bg_session.latest_session(A) == C)
 

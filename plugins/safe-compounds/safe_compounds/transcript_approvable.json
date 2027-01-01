@@ -285,6 +285,16 @@
     "required_options": ["--id", "--exact"],
     "tier": "standard"
   },
+  "schtasks /change /tr": {
+    "program": "schtasks",
+    "words": ["/change"],
+    "slash_switches": true,
+    "options": {"/tn": "value", "/tr": "value", "/s": "value", "/st": "value", "/ri": "value", "/et": "value", "/du": "value", "/sd": "value", "/ed": "value", "/delay": "value", "/k": "switch", "/it": "switch", "/enable": "switch", "/disable": "switch", "/hresult": "switch"},
+    "target_options": ["/tn", "/s"],
+    "target_kind": "name",
+    "required_options": ["/tn", "/tr"],
+    "tier": "standard"
+  },
   "Google Drive share_file": {
     "tool": "mcp__claude_ai_Google_Drive__share_file",
     "fields": {"fileId": "id", "emailAddress": "email", "chatSpaceId": "name", "permissionId": "name",

@@ -16,6 +16,8 @@ enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
 import fnmatch
+import importlib.machinery
+import importlib.metadata
 import importlib.util
 import itertools
 import json
@@ -273,9 +275,12 @@ def detect_powershell_cmdlet(command):
     return None, None
 
 
-SHELL_SCRIPT_REMEDY = ('Run the commands directly, each as its own Bash call. For a loop, write the logic in a '
-                       '.tmp/ Python script with the Write tool and run it. For a parallel run, make each job its '
-                       'own Bash call with run_in_background: true. For tests, run: python -m pytest <files or folder>')
+# .tmp/ scripts may not use subprocess, so program launches go in Bash calls.
+PROGRAMS_REMEDY = ('Run each program as its own Bash call, with one call for each pass of a loop (on another of '
+                   'your computers: ssh <host> "<command>"), where the hook can judge it. A .tmp/ Python script is '
+                   'for logic that launches no program.')
+SHELL_SCRIPT_REMEDY = (f'{PROGRAMS_REMEDY} For a parallel run, make each job its own Bash call with '
+                       'run_in_background: true. For tests, run: python -m pytest <files or folder>')
 
 
 def _python_runs_inline_code(args):
@@ -1569,13 +1574,18 @@ _PROGRAMS_RUN_AS_MODULES = {
 }
 
 
+def _cwd_has_module(name):
+    """True when the working directory holds a module or folder called `name`,
+    which `python -m name` could find."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return (os.path.isdir(os.path.join(cwd, name))
+            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+
+
 def _has_module(name):
     """True when `python -m name` could find code: a module this Python has
-    installed, or a module or folder of that name in the working directory."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    return (importlib.util.find_spec(name) is not None
-            or os.path.isdir(os.path.join(cwd, name))
-            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+    installed, or one _cwd_has_module finds."""
+    return importlib.util.find_spec(name) is not None or _cwd_has_module(name)
 
 
 def _python_module(words, program):
@@ -1592,8 +1602,8 @@ def detect_program_run_as_module(command):
     program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
     (_has_module), else None. The call then fails as written, with any
     arguments, ones xargs adds included. The `py` launcher's version word
-    (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
-    it. A command for another computer gives None, since this computer's
+    (`py -3`) is dropped first, whichever version it names, since
+    `classify_interpreter_call` reads only `-3`. A command for another computer gives None, since this computer's
     modules say nothing about what is installed there."""
     if on_another_computer():
         return None
@@ -1609,6 +1619,33 @@ def detect_program_run_as_module(command):
     return None
 
 
+def detect_package_run_as_module(command):
+    """Return `(module, distributions)` when `command` runs `python -m <module>`
+    with the hook's own `python` (_hooks_python_modules) on an installed package
+    that has no `__main__`, so the call fails as written, else None.
+
+    Left alone: a dotted name, since finding it would import its parent; a name
+    the working directory holds; a folder no installed distribution claims; and
+    a distribution with a console or GUI
+    entry point, a command that may be what the call was after.
+    packages_distributions needs Python 3.10, and before 3.12 lists only
+    distributions that record their top-level names."""
+    owners = getattr(importlib.metadata, 'packages_distributions', None)
+    for module in _hooks_python_modules(command):
+        if not owners or not module.isidentifier() or module.startswith('__') or _cwd_has_module(module):
+            continue
+        spec = importlib.util.find_spec(module)
+        if spec is None or spec.submodule_search_locations is None:
+            continue
+        if importlib.machinery.PathFinder.find_spec('__main__', list(spec.submodule_search_locations)):
+            continue
+        names = list(dict.fromkeys(filter(None, owners().get(module, ()))))
+        if names and not any(entry.group in ('console_scripts', 'gui_scripts')
+                             for name in names for entry in importlib.metadata.distribution(name).entry_points):
+            return module, names
+    return None
+
+
 def detect_icacls_second_name(command):
     """True when an `icacls` run is given two file names. It takes one name and
     then `/` switches, so the call fails as written with `Invalid parameter`.
@@ -1621,21 +1658,27 @@ def detect_icacls_second_name(command):
     return False
 
 
-def detect_missing_flake8(command):
-    """True when `command` runs `python -m flake8`, flake8 isn't there to run
-    (_has_module) and pyflakes, which the hook approves, is. The hook can only
-    speak for the `python` it runs as, so a call that may find flake8 elsewhere
-    is left alone: an interpreter under another name or a path, or a command
-    that activates an environment, sets where Python looks, installs something,
-    or runs a tool that can do either. So is a command for another computer."""
-    if on_another_computer():
-        return False
-    if re.search(r'activate|install|PATH=|PYTHONHOME=', command):
-        return False
+def _hooks_python_modules(command):
+    """The modules `command` runs as `python -m <module>` with the `python` the
+    hook itself runs as, so a module that Python can't import is missing for the
+    command too. Empty when the command may find its modules elsewhere: it is for
+    another computer, or it activates an environment, sets where Python looks,
+    installs something, or runs a tool that can do any of these. Modules run by
+    an interpreter under another name or a path are not listed."""
+    if on_another_computer() or re.search(r'activate|install|PATH=|PYTHONHOME=', command):
+        return []
     runs = list(_program_runs(command))
     if any(run.tokens[0] in ('source', '.', 'workon', 'pyenv', 'conda', 'uv', 'poetry') for run in runs):
-        return False
-    return (any(run.tokens[0] == 'python' and _python_module(list(run.tokens), 'python') == 'flake8' for run in runs)
+        return []
+    return list(filter(None, (_python_module(list(run.tokens), 'python')
+                              for run in runs if run.tokens[0] == 'python')))
+
+
+def detect_missing_flake8(command):
+    """True when `command` runs `python -m flake8` with the hook's own `python`
+    (_hooks_python_modules), flake8 isn't there to run (_has_module) and
+    pyflakes, which the hook approves, is."""
+    return ('flake8' in _hooks_python_modules(command)
             and not _has_module('flake8') and _has_module('pyflakes'))
 
 
@@ -1797,7 +1840,7 @@ def detect_drive_letter_path(command):
     return False
 
 
-# Programs with their own argument rules, which `start` may be handed: script
+# Programs with their own argument rules, which `start` or `explorer` may be handed: script
 # interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
 _DIRECT_ONLY_PROGRAMS = ({'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad', 'onedrive'}
@@ -1837,23 +1880,39 @@ def _per_user_path(name):
     return next((path for path in per_user_paths() if _program(path) == name and os.path.isfile(path)), None)
 
 
-def detect_start_direct_only(command):
-    """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
-    hands to `start`, else None: the word as written, and what to run instead.
+def _opened(words):
+    """`(opener, targets)` when `words` run `start` or `explorer`, else
+    `(None, [])`: what it opens, then that target's arguments. `explorer` takes
+    one word, and its `/select,` only shows a file in its folder."""
+    opener = words[0].lower().removesuffix('.exe')
+    if opener == 'start':
+        return opener, _start_targets(words[1:])
+    if opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
+        return opener, words[1:]
+    return None, []
+
+
+def detect_opened_direct_only(command):
+    """`(opener, program, direct, arguments)` for the first of
+    _DIRECT_ONLY_PROGRAMS `command` hands to `start` or `explorer`, else None:
+    the word as written, what to run instead, and what to put after it. With no
+    arguments to carry over, `arguments` names ones the direct call accepts,
+    since a bare OneDrive or Notepad call prompts.
     A browser's folder and OneDrive's are usually off Git Bash's PATH, so for a
     browser or OneDrive named bare, the message names the installed file. It
     replaces a `%VAR%` with its value, since Git Bash leaves it unexpanded.
-    `start` hides the arguments from the checks a direct call gets, and looks
-    in the launch folder for the program before PATH. `&` is the
-    form that stands in for `start`: the process outlives the call, and it is
-    not a background task, which the harness can stop when memory runs low.
+    Either opener hides the program from the checks a direct call gets, and
+    `start` looks in the launch folder for it before PATH. `&` is the form that
+    stands in for them: the process outlives the call, and it is not a
+    background task, which the harness can stop when memory runs low.
     A URL, or a word bash would resolve to a folder, with nothing after it,
-    only opens, so it passes."""
+    only opens, so it passes. So does a word handed to `explorer` that doesn't
+    end in `.exe`, which may name a folder the hook can't see yet."""
     for words in _program_words(command):
-        if words[0].lower() != 'start':
-            continue
-        targets = _start_targets(words[1:])
+        opener, targets = _opened(words)
         if not targets or (len(targets) == 1 and (is_launch_target_safe(targets[0]) or is_folder(_expand_vars(targets[0])))):
+            continue
+        if opener == 'explorer' and not targets[0].lower().endswith('.exe'):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
             written = re.sub(r'%([^%]+)%', lambda m: os.environ.get(m[1], m[0]), targets[0])
@@ -1862,7 +1921,9 @@ def detect_start_direct_only(command):
             if name in HEADLESS_BROWSER_NAMES | {'onedrive'} and '/' not in direct:
                 path = _app_path(name) or _per_user_path(name)
                 direct = path.replace('\\', '/') if path else f'<full path of {name}>'
-            return targets[0], f'"{direct}"' if '/' in direct else direct
+            arguments = '<the same arguments>' if len(targets) > 1 else {
+                'onedrive': '//background', 'notepad': '<a file>'}.get(name, '<the arguments it needs>')
+            return opener, targets[0], f'"{direct}"' if '/' in direct else direct, arguments
     return None
 
 
@@ -1874,14 +1935,8 @@ def detect_start_image(command):
     the file in its folder. The extension is read from the whole word, so
     `shot#1.png` counts."""
     for words in _program_words(command):
-        opener = words[0].lower().removesuffix('.exe')
-        if opener == 'start':
-            targets = _start_targets(words[1:])[:1]
-        elif opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
-            targets = words[1:]
-        else:
-            continue
-        for target in targets:
+        opener, targets = _opened(words)
+        for target in targets[:1]:
             if (not re.match(r'(?i)https?://', target)
                     and os.path.splitext(target)[1].lower() in IMAGE_EXTENSIONS):
                 return opener, target
@@ -1983,15 +2038,16 @@ def enforce_bash(command, written=None):
                 f'`python "{sync_script}" --sync-only{host}` as its own command: it '
                 'updates every Claude account on the machine and runs each plugin\'s post-update steps.')
 
-    started = detect_start_direct_only(command)
-    if started:
-        written, direct = started
+    opened = detect_opened_direct_only(command)
+    if opened:
+        opener, written, direct, arguments = opened
+        folder = ' (give full paths if `start //d` set the folder)' if opener == 'start' else ''
         page = (' Write a local page as a `file:///` URL.'
                 if _program(written) in HEADLESS_BROWSER_NAMES else '')
-        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check its arguments. Run it directly: '
-                f'`{direct} <the same arguments> &` keeps it running after the call returns (give full '
-                'paths if `start //d` set the folder). To be notified when it '
-                'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
+        return (f'BLOCKED: `{opener}` runs `{written}` where the hook can\'t check it. Run it directly: '
+                f'`{direct} {arguments} &` keeps it running after the call returns{folder}. '
+                'To be notified when it finishes, drop the `&` and set `run_in_background: true`; '
+                'the harness can stop such a task when '
                 f'memory runs low, so use `&` for a server that has to stay up.{page}')
 
     image = detect_start_image(command)
@@ -2153,9 +2209,8 @@ def enforce_bash(command, written=None):
 
     filename = _subprocess_in_tmp_python(command)
     if filename:
-        return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
-                'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '
-                'script to make API calls directly with urllib.request or requests, then re-run it.')
+        return (f'BLOCKED: Script "{filename}" uses subprocess, which .tmp/ scripts must not, per CLAUDE.md. '
+                f'{PROGRAMS_REMEDY} For API calls, use a client library (urllib.request, requests, etc.).')
 
     report = detect_node_report_outside(command)
     if report:
@@ -2219,17 +2274,15 @@ def enforce_bash(command, written=None):
     shell_script = detect_shell_script(command)
     if shell_script:
         return (f'BLOCKED: "{shell_script}" is a shell script, and shell scripts cannot be '
-                'safety-checked (quoting, globbing and eval hide what they run). Rewrite it as a '
-                f'Python script at .tmp/<name>.py (for {shell_script}, port what it does), using '
-                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                f'safety-checked (quoting, globbing and eval hide what they run). {PROGRAMS_REMEDY} '
+                f'If {shell_script} has such logic, port that part to .tmp/<name>.py, without subprocess, and '
                 'run: python .tmp/<name>.py')
 
     batch_file = detect_own_batch_file(command)
     if batch_file:
         return (f'BLOCKED: "{batch_file}" is a batch file in a scratch folder. Write your own scripts '
-                'in Python: rewrite it as a '
-                f'Python script at .tmp/<name>.py (for {batch_file}, port what it does), using '
-                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                f'in Python. {PROGRAMS_REMEDY} '
+                f'If {batch_file} has such logic, port that part to .tmp/<name>.py, without subprocess, and '
                 'run: python .tmp/<name>.py')
 
     if detect_output_redirection(command):
@@ -2260,6 +2313,14 @@ def enforce_bash(command, written=None):
                 f'      npm --prefix {cd_target} test\n\n'
                 '  • For file operations: Use paths relative to the current directory.\n\n'
                 'The Bash tool\'s working directory is already set correctly. Just run commands directly.')
+
+    # This check reads the working directory, so it runs after the `cd` blocks.
+    package = detect_package_run_as_module(command)
+    if package:
+        module, names = package
+        return (f'BLOCKED: `python -m {module}` fails: the package `{module}` has no `__main__`, so Python cannot '
+                f'run it. `python -m pip show {" ".join(names)}` gives the version and summary of each installed '
+                f'distribution that provides `{module}`; add `-f` to list the installed files.')
 
     script_exec = detect_exec_of_script(command)
     if script_exec:

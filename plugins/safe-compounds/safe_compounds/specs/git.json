@@ -865,6 +865,25 @@
   },
   "count-objects": {"any_options": true},
   "merge-base": {"any_options": true},
+  "merge-file": {
+   "options": {
+    "-p --stdout": {"value": "none"},
+    "--no-stdout": {"value": "none"},
+    "--object-id": {"value": "none"},
+    "--diff3 --no-diff3 --zdiff3 --no-zdiff3": {"value": "none"},
+    "--ours --no-ours --theirs --no-theirs --union --no-union": {"value": "none"},
+    "--diff-algorithm --marker-size -L": {"value": "required"},
+    "--no-marker-size": {"value": "none"},
+    "-q --quiet --no-quiet": {"value": "none"}
+   },
+   "positionals": [
+    {"name": "file1", "forms": [
+     {"role": "writes", "unless_option": ["-p", "--stdout", "--object-id"], "why": "the merge result replaces this file"},
+     {"role": "writes", "when_option": ["--no-stdout"], "why": "the merge result replaces this file"}
+    ]},
+    {"name": "other", "repeat": true}
+   ]
+  },
   "merge-tree": {
    "options": {
     "--write-tree": {"value": "none"},
@@ -1325,7 +1344,10 @@
     "--divider": {"value": "none"},
     "--trailer": {"value": "required"},
     "--no-trailer": {"value": "none"}
-   }
+   },
+   "positionals": [
+    {"name": "file", "repeat": true, "role": "writes", "when_option": ["--in-place"], "why": "rewrites this file"}
+   ]
   },
   "index-pack": {
    "options": {
@@ -2121,7 +2143,7 @@
     "--separate-git-dir": {"value": "required", "role": "prompts", "why": "places the git folder away from the work tree it marks"}
    },
    "positionals": [
-    {"name": "directory", "role": "new_repo", "default": ".", "why": "a new repository becomes a trusted location"}
+    {"name": "directory", "role": "new_repo", "default": ".", "new_project": true, "why": "a new repository becomes a trusted location", "message": "BLOCKED: `{value}` would make a repo outside the working directory and the trusted locations (the home folder itself never counts). Make a throwaway repo, and put its files, under a `.tmp/` folder (`git init .tmp/<name>`) instead. A new project's repo goes at `~/Dev/<owner>/<repo>`, which asks the user. For a repo anywhere else, ask the user to run the command."}
    ]
   },
   "clone": {

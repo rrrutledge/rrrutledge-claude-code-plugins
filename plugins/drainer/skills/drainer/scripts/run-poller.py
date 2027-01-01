@@ -30,8 +30,9 @@ Usage:
     python run-poller.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --channel=<C> [--now] [--resume-me]
     python run-poller.py --repo C:/Users/russe/Dev/rrrutledge/personal-ai-pod --once --source <name> [--max-launches N]
 
-The forms another computer's poller asks for over SSH (engine/poller-core.md, "Workers on another computer"),
-each reading a JSON request on stdin and printing one answer (computers.py): --status, --open and --stop.
+The forms another computer asks for over SSH, each reading a JSON request on stdin and printing one answer
+(computers.py): --status, --open and --stop, from its poller (engine/poller-core.md, "Workers on another computer"),
+and --search, from its search_around.py.
 
 On demand, --channel=<C> runs a cycle's enumerate, triage, screen, and dispatch on one Slack DM or
 group DM's top-level items: only the Slack provider enumerates, and the conversation's top-level item goes on
@@ -93,6 +94,7 @@ import provider_base  # noqa: E402  (load_seen and live_agent, which several mod
 import provider_health  # noqa: E402  (provider health records and the diagnostic sessions they open)
 import reconcile  # noqa: E402  (re-queueing unfinished items and closing finished workers)
 import remote_workers  # noqa: E402  (the other computers' status, and launching there)
+import search_around  # noqa: E402  (searching this computer's past sessions for another one)
 import sessions  # noqa: E402  (what is open, what each session holds, and the seen records)
 # A page-size ceiling for each provider's own API list call - not a per-cycle work throttle. There is
 # no such throttle: every cycle enumerates everything currently eligible from every source, and the
@@ -312,8 +314,12 @@ def _desktop():
 
 
 def answer_request(args, repo):
-    """Answer --status, --stop or --open. They read the config as the checkout holds it, all but --open's
-    worker, since only `runtime_dir` matters to the others and --status runs every minute."""
+    """Answer --search, --status, --stop or --open. --search needs no config, and ends the process, since a scan that
+    ran out of time is still running. --status and --stop read the config as the checkout holds it, since only
+    `runtime_dir` matters to them and --status runs every minute. --open's worker reads merged main's config."""
+    if args.search:
+        computers.answer(search_around.answer_search(computers.read_request()))
+        search_around.leave()
     runtime_dir = read_config(repo)["runtime_dir"]
     request = computers.read_request(args.open or "-")
     if args.open not in (None, "-"):
@@ -384,16 +390,18 @@ def main():
     ap.add_argument("--open", nargs="?", const="-", metavar="REQUEST",
                     help="open the worker, or resume the crashed session, that the request describes")
     ap.add_argument("--stop", action="store_true", help="stop the worker the request names, if its work is done")
+    ap.add_argument("--search", action="store_true", help="search this computer's past sessions for the request's terms")
     args = ap.parse_args()
     if (args.now or args.resume_me) and not args.channel:
         ap.error("--now and --resume-me apply to an on-demand --channel run")
     if (args.source or args.max_launches is not None or args.all_wake_notes) and not args.once:
         ap.error("--source, --max-launches and --all-wake-notes apply to a --once run")
-    asked = args.status or args.open or args.stop
+    asked = args.status or args.open or args.stop or args.search
     if asked or args.source:  # an SSH login's output is in the Windows code page, which can't hold every title
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    if sum(map(bool, (args.dry_run, args.channel, args.feed, args.once, args.status, args.open, args.stop))) > 1:
-        ap.error("--dry-run, --channel, --feed, --once, --status, --open and --stop are separate modes; pass at most one")
+    if sum(map(bool, (args.dry_run, args.channel, args.feed, args.once, args.status, args.open, args.stop, args.search))) > 1:
+        ap.error("--dry-run, --channel, --feed, --once, --status, --open, --stop and --search are separate modes; "
+                 "pass at most one")
     if asked:
         answer_request(args, os.path.abspath(args.repo))
         return
@@ -830,17 +838,19 @@ def feed_pending(runtime_dir, offered, enabled, keep, drop):
     the ones this cycle judged as needing no worker.
 
     A source that listed cleanly (a key of `offered`) keeps an entry only while it still offers the item
-    as new, so an entry goes once its item is dispatched, archived, or handled by hand. A source missing
-    from `enabled` loses all its entries. A source still enabled that failed or skipped (ListingSkipped,
-    a self-throttle) its listing this cycle keeps its
-    entries as they were, verdicts and `_pendingSince` included, and they keep dispatching in rank order:
-    a failed listing stops only the discovery of new items."""
+    as new, or the item was sent back from another computer, since its first worker may have cleared it from its source.
+    So any other entry goes once its item is dispatched, archived, or handled by hand. A source missing from
+    `enabled` loses all its entries. A source still enabled that failed or skipped (ListingSkipped, a
+    self-throttle) its listing this cycle keeps its entries as they were, verdicts and `_pendingSince`
+    included, and they keep dispatching in rank order: a failed listing stops only the discovery of new items."""
     added = sum(pending.put(runtime_dir, it) for it in keep)
     removed = sum(pending.remove(runtime_dir, it["_source"], it["_id"]) for it in drop)
     entries = pending.load_all(runtime_dir)
+    sent_back = {e["_id"] for e in entries if e.get("_sentBack")}
     for source in {e["_source"] for e in entries}:
         if source in offered or source not in enabled:
-            removed += pending.prune(runtime_dir, source, offered.get(source, set()), entries)
+            still = offered[source] | sent_back if source in offered else set()
+            removed += pending.prune(runtime_dir, source, still, entries)
     print(f"pending list: {len(keep)} item(s) waiting for a worker ({added} new or changed), "
           f"{removed} entr(ies) removed.")
 
@@ -905,12 +915,11 @@ def serve(source_repo):
             telling[:] = [threading.Thread(target=announce_modes, args=(log,), name="drainer-modes", daemon=True)]
             telling[0].start()
         cfg = read_config(config_repo, runtime_root=source_repo)
-        items = pending.load_all(runtime_dir)
-        missing = {e["_source"] for e in items} - set(prov) - retried
+        missing = {e["_source"] for e in pending.load_all(runtime_dir)} - set(prov) - retried
         if missing:
             retried.update(missing)
             prov.update({p.name: p for p in load_providers(cfg, {})})
-        dispatch.run_dispatch(cfg, prov, source_repo, config_repo, items, log=log, leave_running=True)
+        dispatch.run_dispatch(cfg, prov, source_repo, config_repo, log=log, leave_running=True)
 
     feed_cmd = [sys.executable, os.path.abspath(__file__), "--repo", source_repo, "--feed"]
 
