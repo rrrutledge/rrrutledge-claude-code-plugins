@@ -29,7 +29,8 @@ def test_entries_exist():
 def test_entry_keys_are_known_and_complete(entry):
     assert {key for key in entry if not key.startswith('_')} <= KNOWN_KEYS
     assert entry['program'] and entry['why'] and entry['message']
-    assert not ('api' in entry and {'words', 'flags'} & set(entry))
+    assert not ('api' in entry and {'words', 'flags', 'rewritten_switches'} & set(entry))
+    assert not ('flags' in entry and 'rewritten_switches' in entry)
     assert 'flag_value' not in entry or entry.get('flags')
 
 

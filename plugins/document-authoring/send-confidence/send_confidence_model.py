@@ -139,10 +139,10 @@ def target(outcome):
     judgment as `material`; one without it (logged before the judgment, or whose judging call
     failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
     A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
-    A pull request is good when it merged as opened, and a miss when it changed because Russell asked.
+    A pull request is good when `merged-as-is`, and a miss when `changed`, or `discarded` and not `moot`.
     Routing discards, a draft the worker restaged on its own or whose restage the log can't
     attribute, an outcome with no measured distance, and a draft the model sent on its own,
-    which Russell never ruled on, leave the target; `record_rows` counts that last one once he has seen it."""
+    which Russell never ruled on, leave the target; `settled_target` counts that last one once he has seen it."""
     disposition = (outcome or {}).get("disposition")
     if disposition in PR_TARGETS:
         return PR_TARGETS[disposition]
@@ -158,6 +158,13 @@ def target(outcome):
     if disposition == "superseded":
         return 0 if outcome.get("feedback") is True else None
     return None
+
+
+def settled_target(draft):
+    """`target` of a folded draft, where one the model sent on its own counts as kept once Russell has seen it in
+    a digest and left it standing."""
+    outcome = draft["outcome"] or {}
+    return 1 if outcome.get("disposition") == "auto-sent" and draft["seen"] else target(outcome)
 
 
 def restage_feedback(earlier, session_id, turns_before_draft):
@@ -273,9 +280,9 @@ def _kind_label(attrs):
     return kind.get("label") if isinstance(kind, dict) else kind
 
 
-def literal_value(literal, flag_values, kind):
+def literal_value(literal, flag_values, attrs):
     if literal.startswith("kind:"):
-        return int(kind == literal[5:])
+        return int(_kind_label(attrs) == literal[5:])
     if literal.startswith("!"):
         return 1 - flag_values[literal[1:]]
     return flag_values[literal]
@@ -283,8 +290,8 @@ def literal_value(literal, flag_values, kind):
 
 def binary_row(attrs, terms):
     """Each binary term's 0/1 value for one draft, in `terms` order."""
-    flag_values, kind = flags(attrs), _kind_label(attrs)
-    return [int(all(literal_value(lit, flag_values, kind) for lit in term)) for term in terms]
+    flag_values = flags(attrs)
+    return [int(all(literal_value(lit, flag_values, attrs) for lit in term)) for term in terms]
 
 
 def default_binary_terms():
@@ -347,8 +354,7 @@ def one_per_body(rows):
 
 def record_rows(drafts):
     """[{"ts", "attrs", "y", "sha256"}] for every artifact in `drafts` (a send_confidence.fold_drafts result) that
-    has a record and counts toward it: one with a target, or one the model sent on its own that
-    Russell has seen in a digest and left standing. A body counts once, by its newest outcome, so a
+    has a record and counts toward it (one with a `settled_target`). A body counts once, by its newest outcome, so a
     reaction undone and later approved is kept."""
     rows = []
     for d in drafts.values():
@@ -356,7 +362,7 @@ def record_rows(drafts):
         attrs = (scored or {}).get("attributes") or {}
         if not outcome or not record_name(attrs):
             continue
-        y = 1 if outcome.get("disposition") == "auto-sent" and d["seen"] else target(outcome)
+        y = settled_target(d)
         if y is not None:
             rows.append({"ts": outcome.get("ts") or "", "attrs": attrs, "y": y, "sha256": scored.get("sha256")})
     return one_per_body(sorted(rows, key=lambda r: r["ts"], reverse=True))
@@ -405,21 +411,24 @@ def quantile(values, q):
     return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
 
 
+def rate_draws(kept, missed):
+    """Draws of a record's true kept rate, from a flat prior, with one fixed seed so the same counts always get
+    the same verdict."""
+    rng = random.Random(0)
+    return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
+
+
 def set_probabilities(attrs, model, seed=0):
     """The draft's probability of a good outcome under each coefficient set.
 
-    A draft judged by its own record takes draws of the kept rate among the past drafts `_record` counts
-    instead, from a flat prior,
-    with one fixed seed so drafts judged by the same past drafts get the same verdict.
+    A draft judged by its own record takes `rate_draws` over the past drafts `_record` counts instead.
 
     Exact values and judged values with no noise figure enter as measured, a missing one at the
     center. A judged value with a noise figure is drawn per set from its posterior given that set's
     population mean and spread, the readings' mean, and the noise shrunk by the number of readings;
     with no readings it is drawn from the population alone."""
     if record_name(attrs):
-        kept, missed = _record(attrs, model)
-        rng = random.Random(0)
-        return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
+        return rate_draws(*_record(attrs, model))
     rng = random.Random(seed)
     xb = binary_row(attrs, model["binary_terms"])
     active = [j for j, v in enumerate(xb) if v]
@@ -462,19 +471,23 @@ def support(attrs, model):
     behind = {j for j, v in enumerate(xb) if v and j in clear}
     if behind:
         return sum(1 for row in model["support_rows"] if behind <= set(row))
-    own = flags(attrs)
-    return sum(1 for row in model.get("support_flags", []) if all(own.get(k) == v for k, v in row.items()))
+    past = model.get("support_flags", [])
+    names = sorted({k for row in past for k in row})
+    own = dict(zip(names, binary_row(attrs, [[k] for k in names])))
+    return sum(1 for row in past if all(own[k] == v for k, v in row.items()))
+
+
+def verdict(probabilities, n_support):
+    """{"probability", "floor", "support", "auto_send"}: the mean of `probabilities`, their 5th percentile, the
+    support behind them, and whether they pass the auto-send test."""
+    floor = quantile(probabilities, FLOOR_QUANTILE)
+    return {"probability": round(sum(probabilities) / len(probabilities), 4), "floor": round(floor, 4),
+            "support": n_support, "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
 
 
 def score(attrs, model, seed=0):
     """{"version", "record", "probability", "floor", "support", "auto_send"} for one draft under `model`, which
-    must carry `records` when the draft is judged by its own record: that record's name or None, the mean
-    of `set_probabilities`, its 5th percentile, the support behind it, and whether it passes the
-    auto-send test."""
-    probs = set_probabilities(attrs, model, seed)
-    mean = sum(probs) / len(probs)
-    floor = quantile(probs, FLOOR_QUANTILE)
-    n_support = support(attrs, model)
+    must carry `records` when the draft is judged by its own record: that record's name or None, and the
+    `verdict` on `set_probabilities`."""
     return {"version": model.get("version"), "record": record_name(attrs),
-            "probability": round(mean, 4), "floor": round(floor, 4), "support": n_support,
-            "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+            **verdict(set_probabilities(attrs, model, seed), support(attrs, model))}

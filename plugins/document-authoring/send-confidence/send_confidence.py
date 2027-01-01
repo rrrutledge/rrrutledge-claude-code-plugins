@@ -949,6 +949,22 @@ def said_in_transcript(path, after):
             yield at, text
 
 
+def conversation(session_id):
+    """[(time, who, words)], oldest first: what the session showed Russell and what he said to it, `who` being
+    SESSION or RUSSELL. Empty when the session's transcript is gone."""
+    said = []
+    for path in session_transcripts(session_id):
+        said += [(at, "SESSION", text) for at, text in shown_in_transcript(path)]
+        said += [(at, "RUSSELL", text) for at, text in said_in_transcript(path, EPOCH)]
+    return sorted(said, key=lambda s: s[0])
+
+
+def conversation_text(said):
+    """A conversation as a judge reads it. A session's replies are what runs long, so each keeps only its end,
+    where the question or the result is; every other entry is whole."""
+    return "\n\n".join(f"{who}: {text[-1500:] if who == 'SESSION' else text}" for _, who, text in said)
+
+
 def prior_session_count(recipient, session_id, events=None):
     """Familiarity: how many other sessions have staged a draft to this exact recipient. A
     session counts once however many revisions it staged. None when the stage named no
