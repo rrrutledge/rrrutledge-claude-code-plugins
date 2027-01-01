@@ -411,21 +411,24 @@ def quantile(values, q):
     return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
 
 
+def rate_draws(kept, missed):
+    """Draws of a record's true kept rate, from a flat prior, with one fixed seed so the same counts always get
+    the same verdict."""
+    rng = random.Random(0)
+    return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
+
+
 def set_probabilities(attrs, model, seed=0):
     """The draft's probability of a good outcome under each coefficient set.
 
-    A draft judged by its own record takes draws of the kept rate among the past drafts `_record` counts
-    instead, from a flat prior,
-    with one fixed seed so drafts judged by the same past drafts get the same verdict.
+    A draft judged by its own record takes `rate_draws` over the past drafts `_record` counts instead.
 
     Exact values and judged values with no noise figure enter as measured, a missing one at the
     center. A judged value with a noise figure is drawn per set from its posterior given that set's
     population mean and spread, the readings' mean, and the noise shrunk by the number of readings;
     with no readings it is drawn from the population alone."""
     if record_name(attrs):
-        kept, missed = _record(attrs, model)
-        rng = random.Random(0)
-        return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
+        return rate_draws(*_record(attrs, model))
     rng = random.Random(seed)
     xb = binary_row(attrs, model["binary_terms"])
     active = [j for j, v in enumerate(xb) if v]
@@ -474,15 +477,17 @@ def support(attrs, model):
     return sum(1 for row in past if all(own[k] == v for k, v in row.items()))
 
 
+def verdict(probabilities, n_support):
+    """{"probability", "floor", "support", "auto_send"}: the mean of `probabilities`, their 5th percentile, the
+    support behind them, and whether they pass the auto-send test."""
+    floor = quantile(probabilities, FLOOR_QUANTILE)
+    return {"probability": round(sum(probabilities) / len(probabilities), 4), "floor": round(floor, 4),
+            "support": n_support, "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+
+
 def score(attrs, model, seed=0):
     """{"version", "record", "probability", "floor", "support", "auto_send"} for one draft under `model`, which
-    must carry `records` when the draft is judged by its own record: that record's name or None, the mean
-    of `set_probabilities`, its 5th percentile, the support behind it, and whether it passes the
-    auto-send test."""
-    probs = set_probabilities(attrs, model, seed)
-    mean = sum(probs) / len(probs)
-    floor = quantile(probs, FLOOR_QUANTILE)
-    n_support = support(attrs, model)
+    must carry `records` when the draft is judged by its own record: that record's name or None, and the
+    `verdict` on `set_probabilities`."""
     return {"version": model.get("version"), "record": record_name(attrs),
-            "probability": round(mean, 4), "floor": round(floor, 4), "support": n_support,
-            "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+            **verdict(set_probabilities(attrs, model, seed), support(attrs, model))}
