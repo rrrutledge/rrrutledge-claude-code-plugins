@@ -1,4 +1,4 @@
-"""`go test` and `go vet` on a repo's own code, held to the standard python and node scripts meet.
+"""`go test` and `go vet` on a repo's own code, held to the standard python, node and perl scripts meet.
 
 Both compile the package and, for `test`, run it, so they are approved by where the code sits, as a script in a trusted location is (`is_in_trusted_script_dir` in `paths.py`), not by reading it.
 A call passes when all of these hold:

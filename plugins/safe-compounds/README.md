@@ -102,9 +102,9 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | A builtin or `${...}` that reads quoted text a second time, as code (`test -v`, `printf -v`, `[[ ... -eq ... ]]`) | Approves text known to be inert | `evaluated.py` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
-| `python`, `node`, and batch files | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
+| `python`, `node`, `perl`, and batch files, and `prove` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
-| A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
+| A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python or perl script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
 | A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
 | A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py` for the rest; `"on_use": "block"` entries in `specs/` |
 | A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
@@ -153,14 +153,14 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
-| `trusted_script_dirs` | Extra folders whose Python, JavaScript, and batch scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
+| `trusted_script_dirs` | Extra folders whose Python, JavaScript, Perl, and batch scripts run without the AI check of their contents, which `NODE_PATH` and `PERL5LIB` may name, and where Write/Edit may create folders |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`link`/`mkdir`, an `scp` to or from your own computer, `curl`, `unzip -n`, `ffmpeg -n` (a new media file, in the form the `rules.py` docstring gives) and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed to the public repo |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `trusted_marketplaces` | Plugin marketplaces, by name, whose installs and updates are approved (the `plugin_marketplace_call` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
 | `trusted_ssh_hosts` | Your own computers, by host or `user@host`: a command `ssh` sends to one gets the decision a session there would get, and that computer's own copy of this plugin settles what this one can't (the `ssh_hosts.py` docstring says how), and `scp` may copy files between that computer and this one (the `_scp_ok` docstring in `program_forms.py`); the `config.py` docstring says when to list one |
-| `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt, and the sessions that review [proposed rules](#proposed-rules) |
+| `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt, and the sessions that carry out [proposed rules](#proposed-rules) |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
 ### Environment variables
@@ -191,11 +191,11 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 When no rule covers a command - a program the hook doesn't recognize, run from outside a [trusted location](#trusted-locations), or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
 The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
-`tools/sync_learned.py` turns the journal into proposed rules and opens a PR for each one right away.
+`tools/sync_learned.py` turns the journal into proposed rules, and a second AI call looks for a dangerous command each one would approve.
+A rule that passes counts as approved: the script starts a background Sonnet session for it, which follows [`carry-out-rule.md`](carry-out-rule.md) to a PR, as an investigation does with a rule you pick.
+A rule you drop stays dropped.
+The script needs `auto_explain_repo` in your config, and the script's docstring gives its steps, and what it does when a run fails.
 As soon as the AI judges a command safe, the hook starts the script in the background through the `session-mgr` plugin.
-With `auto_explain_repo` set in your config, each PR also gets a background Sonnet session that follows [`review-proposed-rule.md`](review-proposed-rule.md): it tries to break the rule, recommends keeping, changing, or dropping it, and merges the PR on your answer.
-A dropped rule stays dropped, as that file's [step 4](review-proposed-rule.md#4-carry-out-his-answer) describes.
-The script's docstring gives its steps, and what it does when a run fails.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
 A rule takes the widest scope that keeps every form it approves read-only or surely reversible; [Rule or code](#rule-or-code) says where a proposed rule lands.
@@ -308,7 +308,7 @@ safe_compounds/
   transcript_approvable.json  the shapes it may approve
   session_mgr.py         finds sibling plugins' scripts, above all session-mgr's for background work
   rules.py               per-program rules from tool_rules.json
-  scripts.py             node/python/batch script safety analysis (deny-by-default)
+  scripts.py             node/python/perl/batch script safety analysis (deny-by-default)
   engine.py              the shape engine: judges a program by its spec in specs/
   specs/                 one JSON spec per program the engine judges (git)
   checks.py              the live-state checks a spec entry names
@@ -325,6 +325,7 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip/zipfile checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
+  tasks.py               judges `schtasks /run` by what the task is registered to run
   ssh_hosts.py           judges a command `ssh` sends to one of your own computers, here and then there
   enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
@@ -339,12 +340,12 @@ safe_compounds/
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
-tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journal -> a PR and a review session per rule
+tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journal -> a session per approved rule
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
 investigate-prompt.md    what an investigation session does
-review-proposed-rule.md  what a session reviewing a proposed rule does
+carry-out-rule.md        what a session does with an approved rule
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.

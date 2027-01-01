@@ -75,7 +75,7 @@ and when it keeps its repos at the same paths as this one.
 
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how)
-and the sessions that review proposed rules (tools/sync_learned.py); both need
+and the sessions that carry out proposed rules (tools/sync_learned.py); both need
 the session-mgr plugin.
 
 `transcript_approval_general` is "off", "shadow", or "on": whether a call

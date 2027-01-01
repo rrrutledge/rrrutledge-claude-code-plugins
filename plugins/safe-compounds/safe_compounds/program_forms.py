@@ -18,13 +18,13 @@ import re
 import shlex
 import tempfile
 
-from . import procs, ssh_hosts
+from . import procs, session_mgr, ssh_hosts, tasks
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
 from .commands import LOOPBACK_HOSTS, _dest_allowed, check_cwd_file_command, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, on_another_computer, one_place,
+    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, is_same_folder, on_another_computer, one_place,
     path_under, session_wrote_these_bytes, system_temp_roots,
 )
 from .process_prompt import _claude_dir
@@ -84,9 +84,8 @@ def _repos_under(path, limit):
 def _temp_delete_ok(path, leads):
     """True if deleting `path`, in a temp folder, takes no repo with it, or
     only repos that can be cloned again (checks.can_be_cloned_again). A repo is
-    read before the command runs, so it passes only when `leads`
-    (_leads_command): the delete leads the command, and no later segment names
-    rm."""
+    read before the command runs, so it passes only when `leads`: the delete
+    leads the command, and no later segment repeats it (_leads_command)."""
     repos = _repos_under(path, _TEMP_SCAN_LIMIT)
     if not repos:
         return repos == []
@@ -184,7 +183,25 @@ def _is_git_lock(path):
         '.git' in re.split(r'[\\/]+', place.lower())[:-1] for place in places)
 
 
-def _rm_ok(args):
+def _is_resume_lock(path):
+    """True if `path` names a `.json.lock` file that ends up directly in
+    session-mgr's resume-requests folder (resume_requests.FOLDER): the empty
+    file a sender locks while it sends a request, made again by the next one.
+    On Windows `rm` fails while a sender holds it. The request itself, the
+    `.json` beside it, is not one: deleting that withdraws it for good. False
+    when no session-mgr is there to name the folder."""
+    if not path.endswith('.json.lock'):
+        return False
+    requests = session_mgr.load_module('resume_requests')
+    if requests is None:
+        return False
+    folders = final_places(requests.FOLDER)
+    places = final_places(path, keep_last=True)
+    return bool(places) and all(
+        any(is_same_folder(os.path.dirname(place), folder) for folder in folders) for place in places)
+
+
+def _rm_ok(args, leads=None):
     """Delete only inside _deletable, or inside a folder whose deletes can be
     undone (paths.is_in_recoverable_delete_dir). The plain flags are -f, -v,
     --force and --verbose. There, any other flag, such as -r, passes only for
@@ -202,6 +219,8 @@ def _rm_ok(args):
     says.
     Anything inside a `.git` folder prompts too, except a Git lock file
     (_is_git_lock) named without a wildcard and with only those flags.
+    A resume request's lock file (_is_resume_lock), named the same way, also
+    passes, whether or not its folder is one `rm` may otherwise delete from.
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
@@ -217,7 +236,10 @@ def _rm_ok(args):
     and `$` in a lock file's name are literal, since a variable bash would expand
     has already been expanded or has prompted. A `.tmp` named this way is a file
     or a link, since rm then removes no folder, and its own name doesn't make
-    it a temp location."""
+    it a temp location.
+
+    A caller judging a delete not spelled `rm`, such as pytest's of its base
+    temp folder, passes `leads`: whether that delete leads the command."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -226,7 +248,8 @@ def _rm_ok(args):
     if on_another_computer() and not no_recurse:
         return False
     # `rm` as a word of its own, so a flag such as `--rm` doesn't count.
-    leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
+    if leads is None:
+        leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
     for target in targets:
         named_one = no_recurse and not any(mark in target for mark in _WILDCARD_MARKS)
         written = target
@@ -243,6 +266,7 @@ def _rm_ok(args):
             target = (plain.group(1) or '') + 'plain-file'
         git_lock = named_one and _is_git_lock(target)
         if not (git_lock
+                or (named_one and _is_resume_lock(target))
                 or _deletable(target, leads)
                 or (is_in_recoverable_delete_dir(target)
                     and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
@@ -874,7 +898,7 @@ def _is_file_check(segment):
     return len(words) == 3 and words[0] == 'test' and words[1] in _FILE_CHECKS
 
 
-def _leads_command(program, args, once, after_sleeps=False):
+def _leads_command(program, args, once, after_sleeps=False, is_call=None):
     """True when `program args` is the first call of the command that could
     change a file and no later segment's words match the pattern `once`, since
     that later call could have the same words and would run on files the hook
@@ -885,7 +909,8 @@ def _leads_command(program, args, once, after_sleeps=False):
     stderr aside, may come first: file
     checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
     times. A wrapper in wrappers.LEAD_WRAPPERS around the call is read past.
-    On another computer the hook reads none of the files, so no call leads."""
+    On another computer the hook reads none of the files, so no call leads.
+    `is_call`, given the call's words, replaces the match on `program args`."""
     if on_another_computer() or not _segments:
         return False
     first, later = _segments[0], _segments[1:]
@@ -897,13 +922,23 @@ def _leads_command(program, args, once, after_sleeps=False):
             break
         first, later = later[0], later[1:]
     words = _segment_words(first)
-    if not (words and checked_program(os.path.basename(words[0])) == program and words[1:] == args):
+    if is_call is None:
+        def is_call(words):
+            return bool(words) and checked_program(os.path.basename(words[0])) == program and words[1:] == args
+    if not is_call(words):
         return False
     for segment in later:
         words = bash_words((strip_redirections(segment) or '').strip())
         if re.search(once, segment if words is None else ' '.join(words), re.IGNORECASE):
             return False
     return True
+
+
+def basetemp_delete_leads():
+    """True when the pytest call naming `--basetemp` leads the command
+    (_leads_command), as a standalone `rm` of that folder would."""
+    return _leads_command(None, None, '--basetemp', is_call=lambda words: any(
+        word.partition('=')[0] == '--basetemp' for word in words))
 
 
 def _discards_only_commits(job, value):
@@ -1314,7 +1349,8 @@ def _reg_ok(args):
 
 # ------------------------------------------------------------- schtasks ------
 def _schtasks_ok(args):
-    """Approve `schtasks /query` and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
+    """Approve `schtasks /query`, a `/run` that tasks.is_task_run_safe passes,
+    and `/change`, except a `/change` carrying `/tr`: that replaces the program the task runs, and the old
     one is kept nowhere. Such a `/change` runs without a prompt when Russell asks
     for it (the `schtasks /change /tr` entry in `transcript_approvable.json`).
 
@@ -1322,6 +1358,8 @@ def _schtasks_ok(args):
     is repeated here for the other spellings (`schtasks.exe`)."""
     verb = next((arg for arg in args if not arg.startswith('-')), '').lower()
     if verb in ('/query', '//query'):
+        return True
+    if tasks.is_task_run_safe(args):
         return True
     return verb in ('/change', '//change') and not any(
         arg.startswith(('/', '-')) and arg.lstrip('/-').lower() == 'tr' for arg in args)

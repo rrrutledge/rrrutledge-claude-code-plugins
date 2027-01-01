@@ -20,8 +20,6 @@ from . import session_mgr
 from .log import log_debug
 
 JOURNAL_FILE = os.path.expanduser('~/.claude/safe-compounds-journal.jsonl')
-# The branches of the proposed rules' PRs, each named for its program.
-RULE_BRANCH_PREFIX = 'safe-compounds-rule/'
 _PROPOSER = os.path.join(session_mgr.PLUGIN_DIR, 'tools', 'sync_learned.py')
 
 # A command longer than this is kept cut short; the proposer only needs its shape.

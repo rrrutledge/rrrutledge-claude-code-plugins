@@ -213,7 +213,7 @@ def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path
 
 def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append((shape, brief)) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: launched.append((shape, brief)) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'stays-prompt',
                                            'reason': 'writes a file'})
@@ -228,10 +228,10 @@ def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(en
     assert ledger[-1]['session_id'] == 'sid'
     with open(launched[0][1], encoding='utf-8') as f:
         first = f.read()
-    assert '## Call: ' in first and 'This is the first prompt of this shape.' in first
+    assert '## Call: ' in first and 'This is the first launch for this shape.' in first
     with open(launched[1][1], encoding='utf-8') as f:
         second = f.read()
-    assert 'investigation launched (session `sid`)' in second and 'still on origin' not in second
+    assert 'session launched (session `sid`)' in second and 'still on origin' not in second
     with open(launched[2][1], encoding='utf-8') as f:
         assert 'verdict `stays-prompt` - writes a file' in f.read()
     assert queued() == []
@@ -239,7 +239,7 @@ def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(en
 
 def test_the_brief_carries_the_whole_command_in_a_fence_the_command_cannot_close(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     command = 'foo --opt="a&$top=50" ' + 'x' * 900 + ' "```inner```"'
     explain.launch(write_call(bash_entry(command)))
@@ -250,7 +250,7 @@ def test_the_brief_carries_the_whole_command_in_a_fence_the_command_cannot_close
 
 def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: {'safe-compounds-lesson/open'})
     for branch in ('open', 'gone'):
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'block-rule',
@@ -267,7 +267,7 @@ def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, mo
 
 def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     for n in range(explain.HISTORY_LINES + 3):
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'stays-prompt',
@@ -279,7 +279,7 @@ def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
 
 
 def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch):
-    def spawn(repo, shape, brief):
+    def spawn(repo, shape, title, brief):
         raise TimeoutError
     monkeypatch.setattr(explain, 'spawn', spawn)
     explain.launch(write_call(bash_entry('foo')))
@@ -294,7 +294,7 @@ def stays(covers='', question='', shape='taskkill', time_=0):
 
 def test_a_repeat_its_settled_pattern_matches_starts_nothing_and_is_recorded(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: launched.append(shape) or 'sid')
     stays(covers=r'taskkill //PID \d+ //T //F', time_=5)
     explain.append(prompts.ledger_path(), {'time': 6, 'shape': 'taskkill', 'status': 'launched', 'session_id': 'a'})
     stays()
@@ -323,7 +323,7 @@ PATTERN = r'taskkill //PID \d+ //T //F'
 ])
 def test_a_repeat_launches_unless_a_settled_pattern_matches_it(env, monkeypatch, ledger, segment):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: launched.append(shape) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     for status, covers, question in ledger:
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'taskkill', 'status': status,
@@ -383,7 +383,7 @@ def test_record_keeps_the_covers_pattern_and_refuses_a_bad_one(env, monkeypatch,
 
 def test_the_brief_shows_a_verdicts_covers_pattern(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     stays(covers=PATTERN)
     explain.launch(write_call(bash_entry('cd x && taskkill //IM x', 'taskkill //IM x')))
@@ -394,7 +394,7 @@ def test_the_brief_shows_a_verdicts_covers_pattern(env, monkeypatch):
 
 
 def test_launch_removes_stale_call_and_pending_files(env, monkeypatch):
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: 'sid')
     long_ago = time.time() - explain.STALE_CALL_SECONDS - 60
     call('never prompted')
     prompts.record_defer('segment not trusted', 'never prompted')
@@ -408,7 +408,7 @@ def test_launch_removes_stale_call_and_pending_files(env, monkeypatch):
 
 def test_launch_starts_a_session_for_each_call_whatever_session_it_came_from(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: briefs.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     for session in ('user', 'inv-1', 'inv-2'):
         explain.launch(write_call(dict(bash_entry('git push'), session_id=session)))
@@ -430,7 +430,7 @@ def test_spawn_leaves_the_prompting_session_out_as_parent(env, monkeypatch, tmp_
         return type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})
 
     monkeypatch.setattr(explain.subprocess, 'run', run)
-    assert explain.spawn(str(tmp_path), 'foo', str(brief)) == 'new-guid'
+    assert explain.spawn(str(tmp_path), 'foo', 't', str(brief)) == 'new-guid'
     assert 'CLAUDE_CODE_SESSION_ID' not in seen['env']
 
 
@@ -447,7 +447,7 @@ def test_spawn_names_the_shape_as_the_work_and_reads_a_hand_over(env, monkeypatc
         return type('R', (), {'returncode': 3, 'stdout': '', 'stderr': ''})
 
     monkeypatch.setattr(explain.subprocess, 'run', run)
-    got = explain.spawn(str(tmp_path), 'foo', str(brief))
+    got = explain.spawn(str(tmp_path), 'foo', 't', str(brief))
     assert isinstance(got, explain.session_mgr.Handed) and got == 'holder-guid'
     args = seen['args']
     assert args[args.index('--work') + 1] == 'safe-compounds:foo'
@@ -466,14 +466,14 @@ def test_spawn_launches_plainly_when_session_mgr_predates_work_keys(env, monkeyp
         return type('R', (), {'returncode': 2 if '--work' in args else 0, 'stdout': '', 'stderr': ''})
 
     monkeypatch.setattr(explain.subprocess, 'run', run)
-    got = explain.spawn(str(tmp_path), 'foo', str(brief))
+    got = explain.spawn(str(tmp_path), 'foo', 't', str(brief))
     assert got == 'new-guid' and not isinstance(got, explain.session_mgr.Handed)
     assert len(runs) == 2 and '--work' not in runs[1] and '--keep-open' in runs[1]
 
 
 def test_a_hand_over_is_recorded_in_place_of_a_launch(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or explain.session_mgr.Handed('running'))
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: briefs.append(brief) or explain.session_mgr.Handed('running'))
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.launch(write_call(bash_entry('foo')))
     [entry] = prompts.read_lines(prompts.ledger_path())
@@ -482,7 +482,7 @@ def test_a_hand_over_is_recorded_in_place_of_a_launch(env, monkeypatch):
 
 def test_a_hand_over_stays_out_of_the_next_brief(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, title, brief: briefs.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'handed-over',
                                            'session_id': 'running', 'brief': 'x'})
@@ -492,9 +492,9 @@ def test_a_hand_over_stays_out_of_the_next_brief(env, monkeypatch):
 
 
 # ----------------------------------------------------------- trace-waiting ---
-def test_waiting_branches_are_the_unmerged_rule_branches_with_an_open_pr(monkeypatch):
+def test_waiting_branches_are_the_unmerged_lesson_branches_with_an_open_pr(monkeypatch):
     on_origin = {'origin/safe-compounds-lesson/open', 'origin/safe-compounds-lesson/merged',
-                 'origin/safe-compounds-lesson/no-pr', 'origin/some-feature', 'origin/safe-compounds-rule/foo'}
+                 'origin/safe-compounds-lesson/no-pr', 'origin/some-feature'}
 
     def git(repo, *args):
         if args[0] == 'rev-parse':
@@ -504,8 +504,8 @@ def test_waiting_branches_are_the_unmerged_rule_branches_with_an_open_pr(monkeyp
         return type('R', (), {'returncode': code})()
     monkeypatch.setattr(explain, 'git', git)
     heads = {'safe-compounds-lesson/open', 'safe-compounds-lesson/merged', 'safe-compounds-lesson/gone',
-             'some-feature', 'safe-compounds-rule/foo'}
-    assert explain.waiting_branches('repo', heads) == ['safe-compounds-lesson/open', 'safe-compounds-rule/foo']
+             'some-feature'}
+    assert explain.waiting_branches('repo', heads) == ['safe-compounds-lesson/open']
     assert explain.waiting_branches('repo', None) == []
 
 

@@ -32,6 +32,8 @@ in step 1 and step 2 can make it:
   sits in, and a new ssh key, an `icacls` lock, a `tofu test` and a sent
   file whose text is judged fail
 - which files a wildcard matches, so no wildcard is written out as its matches
+- what a scheduled task is registered to run, so a `schtasks /run` fails
+  (tasks.py)
 - what the working folder holds, so `python -m` fails
 - a folder holding no repo, so an `rm` that takes folders fails
 
@@ -46,7 +48,7 @@ These proofs fail in both steps:
 A `$` reaches the other computer only as this shell keeps it
 (program_forms.is_program_form_safe).
 
-`cat <file> | ssh <host> "python - <args>"` is judged as `python <file> <args>`,
+`cat <file> | ssh <host> "python - <args>"` is judged as `python <file> <args>` (perl the same),
 the file named by its full path here.
 
 In step 1 this computer's PATH also stands for the other computer's. So step 1
@@ -72,14 +74,25 @@ from .config import get_config
 from .log import log_debug
 from .paths import PER_USER_PYTHON_FOLDER, is_full_local_path, local_script_path
 from .session_mgr import PLUGIN_DIR
-from .shell import bash_words, split_options, split_segments, strip_redirections
+from .shell import bash_words, first_word, split_options, split_segments, strip_redirections
 from .wrappers import without_wrappers
 
 _NAME = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 # `[user@]host`
 _DESTINATION = f'(?:{_NAME}@)?{_NAME}'
-# The form that runs a script here on another computer, named by each block that asks for it.
-_PIPE_FORM = '`cat .tmp/<name>.py | ssh <options> <host> "python -"`, as a call of its own'
+
+
+def _pipe_language(program):
+    """The record of `program`'s language when its scripts can be piped over ssh, else Python's."""
+    return scripts.language_of(program if program in scripts.SSH_PIPE_INTERPRETERS else 'python')
+
+
+def _pipe_form(program):
+    """How to run a script of `program`'s language here on another computer,
+    named by each block that asks for it."""
+    language = _pipe_language(program)
+    return (f'`cat .tmp/<name>.{language["temp_suffix"]} | ssh <options> <host> "{language["commands"][0]} -"`, '
+            'as a call of its own')
 _CHILD_TIMEOUT = 50
 # How ship-plugin's ship.py finds python on another computer (its REMOTE_PYTHON).
 _PYTHON_THERE = f'PATH="$HOME/{PER_USER_PYTHON_FOLDER}:$PATH"; "$(command -v python || command -v python3)"'
@@ -223,10 +236,12 @@ def is_remote_command_ok(remote, connection):
         if decision in (None, 'ask') and _ssh_alone and calls == [remote]:
             (decision, reason), where = _ask(connection, remote), 'there'
         if decision == 'deny':
+            program = _program(first_word(command))
+            suffix = _pipe_language(program)['temp_suffix']
             scripts.record_block_reason(
                 f'BLOCKED: ssh to your own computer is judged like the same command run {where}, and scp like the same '
                 f'copy made with cp {where}, and `{command[:200]}` is blocked {where}: {reason} To run code there, including a script the reason above asks you to write, '
-                f'put it in a .tmp/<name>.py file and pipe it in: {_PIPE_FORM}.')
+                f'put it in a .tmp/<name>.{suffix} file and pipe it in: {_pipe_form(program)}.')
         if decision != 'allow':
             return False
     return True
@@ -245,7 +260,7 @@ def _home_path(path):
 def find_copied_run_block(command, refused):
     """A message naming the form to use when `command` writes a file on one of
     your own computers, with `tee` or `scp`, and later runs that file there
-    with python in an ssh call the hook refuses, else None. `refused` gives the
+    with python or perl in an ssh call the hook refuses, else None. `refused` gives the
     segments the hook refuses, and is asked only when a copy is run. A copy and
     a run in two calls aren't matched."""
     from .program_forms import writer_outputs  # late: program_forms imports this module
@@ -277,15 +292,16 @@ def find_copied_run_block(command, refused):
                         return (
                             f'BLOCKED: this command writes `{script}` on {host} and runs it there, in a call that was '
                             f'about to prompt the user. Pipe the script in instead, which is judged from '
-                            f'the file here: {_PIPE_FORM}. If the script has to be a file there (it imports a file '
+                            f'the file here: {_pipe_form(program)}. If the script has to be a file there (it imports a file '
                             'beside it, reads `__file__`, or stays installed), copy it in one call and run it in '
                             'the next.')
     return None
 
 
 def _as_local_calls(remote):
-    """The local calls `remote` is judged as: itself, or, when it is a python
-    reading its code from a named feed, that python run on each fed file. None
+    """The local calls `remote` is judged as: itself, or, when it is an interpreter
+    in SSH_PIPE_INTERPRETERS reading its code from a named feed, that interpreter
+    run on each fed file. None
     when a fed call reads a variable, whose value the other computer holds."""
     single = len(split_segments(remote)) == 1
     words = bash_words(remote) if single else None
@@ -297,13 +313,13 @@ def _as_local_calls(remote):
     if words is None:
         return None
     at = words.index('-')
-    return [shlex.join([_python_name(words[0]), *words[1:at], file.replace('\\', '/'), *words[at + 1:]])
+    return [shlex.join([_interpreter_name(words[0]), *words[1:at], file.replace('\\', '/'), *words[at + 1:]])
             for file in sorted(_fed_files)]
 
 
-def _python_name(program):
-    """The bare name that runs `program` here, when it is a full path to a
-    python this computer has too; else `program`, which the hook judges as any
+def _interpreter_name(program):
+    """The bare name that runs `program` here, when it is a full path to an
+    interpreter this computer has too; else `program`, which the hook judges as any
     program given by a path. A relative path stays as written: it starts from
     the home folder there, not from this session's folder."""
     from .enforce import detect_full_path_program
