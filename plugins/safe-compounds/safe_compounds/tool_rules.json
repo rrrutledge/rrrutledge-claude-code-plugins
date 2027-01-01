@@ -111,6 +111,13 @@
       "-vpre"
     ]
   },
+  "fltmc": {
+    "subcommands": [
+      "filters",
+      "instances",
+      "volumes"
+    ]
+  },
   "gcc": {
     "at_files": true,
     "paths_inside_repo": true,
@@ -213,10 +220,18 @@
     "paths_inside_repo": true
   },
   "pdftoppm": {
-    "paths_inside_repo": true
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "-cfg",
+      "-opw",
+      "-upw"
+    ]
   },
   "pdftotext": {
-    "paths_inside_repo": true
+    "paths_inside_repo": true,
+    "unless_flags": [
+      "-cfg"
+    ]
   },
   "pdfunite": {
     "paths_inside_repo": true
@@ -232,6 +247,14 @@
   "py-spy": {
     "subcommands": [
       "dump"
+    ]
+  },
+  "query": {
+    "subcommands": [
+      "process",
+      "session",
+      "termserver",
+      "user"
     ]
   },
   "rg": {
@@ -304,6 +327,7 @@
       "whois"
     ],
     "unless_flags": [
+      "--browser",
       "--listen",
       "--web"
     ]
