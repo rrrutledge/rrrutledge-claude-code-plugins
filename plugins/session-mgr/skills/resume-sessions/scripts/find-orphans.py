@@ -54,7 +54,7 @@ import resume_requests  # noqa: E402
 REGISTRY_PATH = os.path.expanduser("~/.claude/session-mgr/live-sessions.json")
 SESSION_RE = re.compile(r"--(?:resume|session-id)\s+([0-9a-fA-F-]{36})")
 SELF_CLOSE_RE = re.compile(
-    r"taskkill\s+/PID\s+\S+\s+/T\s+/F|close-session\.py|end-session\.py|claude\s+stop\b")
+    r"taskkill\s+//?PID\s+\S+\s+//?T\s+//?F|close-session\.py|end-session\.py|claude\s+stop\b")
 
 # The `claude agents` statuses that mean a listed session is over even though it is still listed.
 ENDED_STATES = {"stopped", "done"}

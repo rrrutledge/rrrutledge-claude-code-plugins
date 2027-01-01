@@ -12,7 +12,7 @@ from .paths import (
     is_home_config_dir, is_module_folder, is_null_device, MODULE_PATH_VARIABLES, is_on_inherited_path, is_one_trusted_folder,
     is_per_user_python_folder, is_trusted_location_program, local_script_path, on_another_computer, over_ssh,
 )
-from .evaluated import runs_text_as_code
+from .evaluated import DECLARERS, runs_text_as_code
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_batch_segment, check_direct_script_segment, check_interpreter_segment, check_pytest_segment,
@@ -326,7 +326,7 @@ def is_help_request(seg):
     return all(HELP_WORD.fullmatch(word) for word in tokens[1:-1])
 
 
-PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
+PATH_SETTERS = DECLARERS | {'env'}
 
 
 def _is_trusted_value_folder(folder):
@@ -494,6 +494,12 @@ def is_switch_off_setting(name, value):
     return SWITCH_OFF_SETTINGS.get(name.upper()) == value
 
 
+def _is_harmless_to_scripts(name, value):
+    """True when a variable set to `value` loads no code in a script."""
+    return (sets_only_inert_variables([name]) or is_inert_python_setting(name, value)
+            or is_switch_off_setting(name, value))
+
+
 def only_harmless_exports(segments):
     """True when every segment of `segments` that can set a variable or change
     the folder (shell.sets_variables) is an `export NAME=value ...` that loads
@@ -518,8 +524,7 @@ def only_harmless_exports(segments):
             name, equals, value = token.partition('=')
             if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name):
                 return False
-            if not sets_only_inert_variables([name]) and not is_inert_python_setting(name, value) \
-                    and not is_switch_off_setting(name, value):
+            if not _is_harmless_to_scripts(name, value):
                 return False
         return True
 

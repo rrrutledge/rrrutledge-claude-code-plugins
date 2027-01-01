@@ -46,7 +46,7 @@ instructions: |-
   and can't leave this residue, but entries written before a session's tooling adopted it -
   or by any independently-authored force-kill - still can. The script scans each candidate's
   last ~30 transcript entries for an **executed** self-close among its final actions - a
-  `taskkill /PID <pid> /T /F`, a `close-session.py` / `end-session.py` run, or a
+  `taskkill //PID <pid> //T //F`, a `close-session.py` / `end-session.py` run, or a
   `session-mgr:close` skill call that actually ran, not merely a passing mention of those names
   in the session's context (a session editing the drainer references them without closing
   itself). A match means it closed itself on purpose, so the script excludes it from the output
@@ -161,9 +161,7 @@ instructions: |-
     (a self-contained classification job that completes and ends on its own - never a live
     conversation to resume)
   - Deliberate self-close: the transcript tail shows the session closing itself - the same
-    self-close tail check Step 1's find-orphans.py applies to registry entries (a
-    `taskkill /PID <pid> /T /F` or a `close-session.py` / `end-session.py` invocation among its
-    final actions)
+    self-close tail check Step 1's find-orphans.py applies to registry entries
 
   Do **not** exclude sessions whose last message is a `<task-notification>` block. A pending
   task-notification means a background action (a Monitor watch, a browser-chauffeur command, etc.)
