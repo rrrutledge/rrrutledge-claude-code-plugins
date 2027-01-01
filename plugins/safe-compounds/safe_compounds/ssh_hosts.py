@@ -32,6 +32,8 @@ in step 1 and step 2 can make it:
   sits in, and a new ssh key, an `icacls` lock, a `tofu test` and a sent
   file whose text is judged fail
 - which files a wildcard matches, so no wildcard is written out as its matches
+- what a scheduled task is registered to run, so a `schtasks /run` fails
+  (tasks.py)
 - what the working folder holds, so `python -m` fails
 - a folder holding no repo, so an `rm` that takes folders fails
 
