@@ -34,7 +34,7 @@ from .approve import (BATCH_SUFFIXES, PATH_SETTERS, fixed_script_index, per_user
                       runs_unvetted_copy)
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from . import engine, rules, session_mgr, terminal_tab
+from . import engine, rules, session_mgr, ssh_hosts, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
                        SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
                        gh_clone_as_git, is_launch_target_safe, sed_has_inplace_flag, start_positionals)
@@ -472,6 +472,44 @@ def _program_runs(command):
         if runs is None:
             runs = [Run(tokens, False, ())] if tokens else []
         yield from runs or []
+
+
+_LOCAL_STATUS = '__SAFE_COMPOUNDS_LOCAL_STATUS__'
+
+
+def detect_ssh_local_status(command):
+    """True when an `ssh` call to one of your own computers, a wrapper around it
+    included, has a `$?` this shell fills in after an earlier command of the
+    remote command: it reads as that command's status, and the other computer
+    is sent this shell's instead. A `$?` in single quotes or written `\\$?`
+    reaches the other computer as written."""
+    tok = ShellTokenizer(command)
+    marked, copied = [], 0
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_single and command.startswith('$$', tok.pos):  # the shell's PID; a `?` after it is literal
+            tok.advance(2)
+            continue
+        if not tok.in_single and command.startswith('$?', tok.pos):
+            marked += [command[copied:tok.pos], _LOCAL_STATUS]
+            copied = tok.pos + 2
+            tok.advance(2)
+            continue
+        tok.advance()
+    if not marked:
+        return False
+    for words in _runs_of(''.join(marked) + command[copied:], 'ssh'):
+        operands = ssh_hosts.split_ssh_args(words[1:])[1]
+        if len(operands) < 2 or not ssh_hosts.is_own(operands[0]):
+            continue
+        parts = list(ssh_hosts.command_parts(' '.join(operands[1:])))
+        if any(_LOCAL_STATUS in part for part in parts[1:]):
+            return True
+    return False
 
 
 _STDIN_SHELL_PROMPTS = re.compile(r'\b(curl|wget|case)\b')
@@ -2047,6 +2085,11 @@ def enforce_bash(command, written=None):
     spec_block = detect_spec_block(command)
     if spec_block:
         return spec_block
+
+    if detect_ssh_local_status(command):
+        return ('BLOCKED: this shell fills in the `$?` in your `ssh` command before sending it, so the other '
+                'computer would print the status of this shell, not of the command ahead of it there. Write it '
+                'as `\\$?`, or single-quote the remote command when it holds no `\'` and no other `$`.')
 
     # Ahead of the full-path block, which would only ask for the bare name `cmd`.
     inner = detect_cmd_c(command)
