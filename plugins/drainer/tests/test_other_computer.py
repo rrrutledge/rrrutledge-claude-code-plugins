@@ -187,6 +187,8 @@ def ask(computer, flags, request=None, timeout=90):
 real_ask, computers.ask = computers.ask, ask
 updates = []
 real_update, computers.update_plugins = computers.update_plugins, lambda rt, mark=None: updates.append((rt, mark)) or "ERR: offline"
+accounts = [tempfile.mkdtemp(), tempfile.mkdtemp()]  # never this machine's own plugins
+computers.bg_session = types.SimpleNamespace(DEFAULT_CONFIG_DIR=accounts[0], account_config_dirs=lambda: [None, accounts[1]])
 there.capacity.computers = types.SimpleNamespace(**{**vars(computers), "load": lambda rt: dict(load)})
 prov = {}
 
@@ -1183,12 +1185,14 @@ real_every, computers.UPDATE_EVERY = computers.UPDATE_EVERY, timedelta(0)
 check("once the interval passes, the next starts and hands back what the last left",
       update(), ("ERR: offline: clone [-]", 2))
 computers.UPDATE_EVERY = real_every
-real_installed, computers.INSTALLED = computers.INSTALLED, os.path.join(rt, "installed_plugins.json")
-unread = computers.update_mark(rt)
-with open(computers.INSTALLED, "w", encoding="utf-8") as f:
-    f.write("{}")
-first = computers.update_mark(rt)
-check("the mark changes when the installed plugins do", (unread[1], unread == first), (None, False))
+marks = [computers.update_mark(rt)]
+for account in accounts:
+    os.mkdir(os.path.join(account, "plugins"))
+    with open(os.path.join(account, "plugins", "installed_plugins.json"), "w", encoding="utf-8") as f:
+        f.write("{}")
+    marks.append(computers.update_mark(rt))
+first = marks[-1]
+check("the mark changes when any account's installed plugins do", [len(changed) for _, changed in marks], [0, 1, 2])
 asked_rt, rt = rt, tempfile.mkdtemp()
 check("a computer sent a mark starts at the first one", update(first)[1], 3)
 check("and not again for the same one", update(first), (None, 3))
@@ -1197,7 +1201,6 @@ check("however long ago that was", update(first), (None, 3))
 real_update(asked_rt)
 check("the next update started here changes the mark", computers.update_mark(asked_rt) == first, False)
 check("which starts one there, however recent its last", update(computers.update_mark(asked_rt))[1], 5)
-computers.INSTALLED = real_installed
 computers._load_session_mgr = lambda name: None
 check("a start that fails is handed back, not raised", update()[0].startswith("it failed to start: AttributeError"), True)
 computers.UPDATE_EVERY, computers.UPDATE_ERRORS, computers._load_session_mgr = real_every, real_errors, real_load

@@ -5,6 +5,7 @@ A request runs `run-poller.py` there over SSH, through the marketplace checkout'
 drainer and session-mgr versions running here or newer ones. The request goes in as JSON on stdin and the answer comes back as
 the last line starting with ANSWER_MARK. What a request or an answer holds is the caller's.
 """
+import contextlib
 import ctypes
 import json
 import os
@@ -23,7 +24,6 @@ SESSION_MGR_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(
 PLUGINS_HOME = os.path.join(os.path.expanduser("~"), ".claude", "plugins")
 SHIP = os.path.join(PLUGINS_HOME, "marketplaces", MARKETPLACE, "plugins", "ship-plugin", "skills", "ship-plugin", "scripts", "ship.py")
 UPDATE_ERRORS = os.path.join(os.path.expanduser("~"), ".claude", "plugin-update-errors.log")  # ship.py writes it
-INSTALLED = os.path.join(PLUGINS_HOME, "installed_plugins.json")
 UPDATE_FILE = "plugin-update.json"
 UPDATE_EVERY = timedelta(minutes=15)
 STATE_DIR = "computers"
@@ -142,11 +142,12 @@ def _last_update(runtime_dir):
 
 def update_mark(runtime_dir):
     """What the other computers are sent so that they update when this one does: when its last update started, and
-    when its installed plugins last changed, whatever changed them."""
-    try:
-        changed = os.path.getmtime(INSTALLED)
-    except OSError:
-        changed = None
+    when each Claude account's installed plugins last changed, whatever changed them."""
+    changed = []
+    for config_dir in bg_session.account_config_dirs():
+        with contextlib.suppress(OSError):
+            changed.append(os.path.getmtime(os.path.expanduser(
+                f"{config_dir or bg_session.DEFAULT_CONFIG_DIR}/plugins/installed_plugins.json")))
     return [_last_update(runtime_dir).get("at"), changed]
 
 
