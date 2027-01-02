@@ -513,6 +513,23 @@ def detect_ssh_local_status(command):
     return False
 
 
+def detect_misspelled_own_host(command):
+    """(written, listed) when an `ssh` or `scp` call, a wrapper around it
+    included, names one of your own computers in a spelling `trusted_ssh_hosts`
+    doesn't list (ssh_hosts.listed_spelling), else None."""
+    destinations = []
+    for words in _runs_of(command, 'ssh'):
+        destinations += ssh_hosts.split_ssh_args(words[1:])[1][:1]
+    for words in _runs_of(command, 'scp'):
+        # An option's value with a `:` is checked too: it won't match another spelling of a listed host.
+        destinations += [word.partition(':')[0] for word in words[1:] if ':' in word]
+    for written in destinations:
+        listed = ssh_hosts.listed_spelling(written)
+        if listed:
+            return written, listed
+    return None
+
+
 _STDIN_SHELL_PROMPTS = re.compile(r'\b(curl|wget|case)\b')
 
 
@@ -2162,6 +2179,13 @@ def enforce_bash(command, written=None):
     spec_block = detect_spec_block(command)
     if spec_block:
         return spec_block
+
+    misspelled = detect_misspelled_own_host(command)
+    if misspelled:
+        written, listed = misspelled
+        return (f'BLOCKED: `{written}` is not how `trusted_ssh_hosts` spells that computer, and ssh matches its '
+                f'`Host` settings by exact spelling. Write it as `{listed}`. If `{written}` is a different computer, '
+                'ask the user how to reach it.')
 
     if detect_ssh_local_status(command):
         return ('BLOCKED: this shell fills in the `$?` in your `ssh` command before sending it, so the other '

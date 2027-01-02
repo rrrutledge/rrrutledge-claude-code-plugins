@@ -144,7 +144,8 @@ def is_destination(word):
 
 def split_ssh_args(args):
     """([(option, value)], [destination, remote command words...]) of `ssh`'s arguments."""
-    return split_options(args, {'-i', '-o', '-p'}, options_first=True)
+    # Every ssh option that takes a value, so none is read as the destination.
+    return split_options(args, {f'-{letter}' for letter in 'BbcDEeFIiJLlmOoPpQRSWw'}, options_first=True)
 
 
 def scp_remote_path(word):
@@ -221,6 +222,29 @@ def note_feeds(command):
 def is_own(destination):
     hosts = get_config().get('trusted_ssh_hosts')
     return isinstance(hosts, list) and (destination in hosts or destination.rpartition('@')[2] in hosts)
+
+
+def _normalized(destination):
+    user, at, host = destination.rpartition('@')
+    return user + at + host.lower().replace('_', '-')
+
+
+def listed_spelling(destination):
+    """How `trusted_ssh_hosts` spells `destination`, when it lists that computer
+    only in another spelling, else None. Host names are compared in lower case
+    with `_` read as `-`; a user name is compared as written. ssh matches the
+    `Host` lines of its config by exact spelling, so another spelling misses the
+    settings that reach the computer."""
+    hosts = get_config().get('trusted_ssh_hosts')
+    if not isinstance(hosts, list) or is_own(destination):
+        return None
+    user, at, host = destination.rpartition('@')
+    for listed in (entry for entry in hosts if isinstance(entry, str)):
+        if _normalized(listed) == _normalized(destination):
+            return listed
+        if _normalized(listed) == _normalized(host):
+            return user + at + listed
+    return None
 
 
 def is_remote_command_ok(remote, connection):
