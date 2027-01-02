@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.33.0] - 2027-01-01
+
+### Added
+- **LinkedIn can't load in the automation browser.**
+  Every browser `chauffeur.py` launches, labeled ones included, makes linkedin.com and its shortener lnkd.in unreachable, whether a script, a click, a redirect, or a typed address asks for them.
+  The session gets a `SITE BANS AUTOMATION` error telling it to give you the link to open yourself.
+  "Sign in with LinkedIn" on another site can't work there either, so that site needs another sign-in method.
+  A browser that is already running picks up the block on its next launch, and the error applies at once.
+
+### Fixed
+- **Trailing dots now obey site rules.**
+  A site reached by its fully qualified name, `www.amazon.com.`, now gets the same block and the same checks.
+
 ## [1.32.0] - 2027-01-01
 
 ### Changed
