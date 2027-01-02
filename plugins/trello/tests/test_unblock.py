@@ -66,6 +66,13 @@ check("an open blocker holds the card",
 check("a blocker whose lookup fails holds the card",
       freed([waiting, card("BlockerA", closed=True)]) == neither)
 
+writes = []
+trello_utils.trello_request = fake_trello(
+    [waiting, card("BlockerA", closed=True), card("BlockerB", closed=True)], writes)
+check("a dry run names the card it would free and writes nothing",
+      trello_utils.sweep_unblock(["B1"], None, dry_run=True) == ["id-Waiting1"] and writes == [])
+check("a real run then writes", trello_utils.sweep_unblock(["B1"], None) == ["id-Waiting1"] and writes != [])
+
 print()
 if failures:
     print(f"Verification FAILED - {len(failures)} errors")

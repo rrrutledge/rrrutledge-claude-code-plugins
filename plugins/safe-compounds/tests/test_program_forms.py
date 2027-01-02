@@ -292,6 +292,16 @@ def test_rm_inside_another_repo_spares_repo_roots(tmp_path):
         assert approved(target) is False, target
 
 
+def test_a_link_to_a_worktree_leftover_is_not_one(tmp_path):
+    (tmp_path / 'main' / '.git').mkdir(parents=True)
+    (tmp_path / 'main' / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+    (tmp_path / 'gone').mkdir()
+    (tmp_path / 'gone' / '.git').write_text('gitdir: ../main/.git/worktrees/x\n')
+    make_folder_link(tmp_path / 'gone', tmp_path / 'link')
+    assert paths.is_dead_worktree_leftover(str(tmp_path / 'gone')) is True
+    assert paths.is_dead_worktree_leftover(str(tmp_path / 'link')) is False
+
+
 def test_rule_holds_when_settings_trust_the_name(monkeypatch):
     monkeypatch.setattr(trust, 'load_trusted_from_settings', lambda: {'rm', 'kill'})
     monkeypatch.delenv('SAFE_COMPOUNDS_TRUSTED_JSON', raising=False)

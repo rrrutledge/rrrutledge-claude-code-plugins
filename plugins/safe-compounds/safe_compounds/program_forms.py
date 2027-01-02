@@ -12,6 +12,7 @@ worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm, scp,
 ssh-keygen and icacls have their own sets, in _rm_ok, _scp_ok, _ssh_keygen_ok
 and _icacls_ok.
 """
+import itertools
 import json
 import os
 import re
@@ -21,17 +22,17 @@ import tempfile
 from . import procs, session_mgr, ssh_hosts, tasks
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
-from .commands import LOOPBACK_HOSTS, _dest_allowed, check_cwd_file_command, is_runner_package_safe
+from .commands import LOOPBACK_HOSTS, _dest_allowed, _plain_scratch_path, check_cwd_file_command, is_runner_package_safe
 from .paths import (
-    claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
-    is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, is_same_folder, on_another_computer, one_place,
-    path_under, session_wrote_these_bytes, system_temp_roots,
+    claude_temp_dirs, could_hold, final_places, from_folder, is_dead_worktree_leftover, is_in_git_work_tree, is_in_recoverable_delete_dir,
+    is_in_temp_location, is_in_trusted_location, is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins,
+    is_path_within_cwd, is_same_folder, on_another_computer, one_place, path_under, session_wrote_these_bytes, system_temp_roots,
 )
 from .process_prompt import _claude_dir
 from .rules import names_protocol, value_paths_ok
 from .scripts import has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
-from .wildcards import quote_fixed_start_wildcards
+from .wildcards import has_wildcard, quote_fixed_start_wildcards
 from .wrappers import LEAD_WRAPPERS, without_wrappers
 
 
@@ -222,6 +223,10 @@ def _rm_ok(args, leads=None):
     A resume request's lock file (_is_resume_lock), named the same way, also
     passes, whether or not its folder is one `rm` may otherwise delete from.
     Folder names are matched without case, as Windows matches them.
+    A leftover of a removed worktree (paths.is_dead_worktree_leftover) also
+    passes, its `.git` file notwithstanding and whether or not its folder is
+    one `rm` may otherwise delete from, when the delete leads the command, so
+    nothing earlier in it can fill the folder.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
@@ -232,9 +237,9 @@ def _rm_ok(args, leads=None):
     can't be read.
 
     A Word lock file (_WORD_LOCK_FILE) or a name `.tmp`, with no flag but -f or
-    -v (or --force, --verbose), is judged as a plain file in its folder. The `~`
-    and `$` in a lock file's name are literal, since a variable bash would expand
-    has already been expanded or has prompted. A `.tmp` named this way is a file
+    -v (or --force, --verbose), is judged as a plain file in its folder, so the
+    `~$` of a lock file's name is read as written. Any other target holding a
+    `$` prompts, since bash may yet fill it in. A `.tmp` named this way is a file
     or a link, since rm then removes no folder, and its own name doesn't make
     it a temp location.
 
@@ -264,10 +269,15 @@ def _rm_ok(args, leads=None):
         plain = _WORD_LOCK_FILE.fullmatch(target) or _TMP_NAME.fullmatch(target)
         if plain and no_recurse:
             target = (plain.group(1) or '') + 'plain-file'
+        # A wrapped call's words are rebuilt with a `$` quoted, which hides the
+        # folder bash will fill in.
+        if '$' in target:
+            return False
         git_lock = named_one and _is_git_lock(target)
         if not (git_lock
                 or (named_one and _is_resume_lock(target))
                 or _deletable(target, leads)
+                or (leads and is_dead_worktree_leftover(target))
                 or (is_in_recoverable_delete_dir(target)
                     and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
                 or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
@@ -572,15 +582,31 @@ def _awk_ok(args):
 
 
 # --------------------------------------------------------------- find ---------
-_FIND_WRITES = {'-delete', '-fprint', '-fprint0', '-fprintf', '-fls'}
+_FIND_WRITES = {'-fprint', '-fprint0', '-fprintf', '-fls'}
 
 
 def _find_ok(args):
-    """Search freely; `-delete` prompts, as does an action that writes a file
-    other than /dev/null.
-    An unquoted wildcard is read as written where no match of it can be an
-    action (wildcards.quote_fixed_start_wildcards)."""
-    return not any(a in _FIND_WRITES and (a == '-delete' or not is_null_device(''.join(args[i + 1:i + 2])))
+    """Search freely; an action that writes a file other than /dev/null
+    prompts. An unquoted wildcard is read as written where no match of it can be
+    an action (wildcards.quote_fixed_start_wildcards).
+
+    `-delete` removes only what is at or under the starting points, the words
+    ahead of the expression, which opens at `(`, `!` or a longer word starting
+    with `-` (`-` alone and `!x` name files), so it passes when
+    `rm -r` of all of them would (_rm_ok). A leading option leaves no
+    starting point, and `rm -r` of nothing doesn't pass. `-follow` prompts,
+    since it takes the search through links to places outside. So does a
+    wildcard in a starting point as handed here, which bash may yet expand; the
+    segment is judged again with trusted matches written out
+    (wildcards.write_out_wildcards). The delete never counts as leading the
+    command, since an `-exec` ahead of it can change what a folder holds, so a
+    temp folder holding any repo prompts."""
+    if '-delete' in args:
+        starts = list(itertools.takewhile(
+            lambda word: word not in ('(', '!') and (word == '-' or not word.startswith('-')), args))
+        if '-follow' in args or any(map(has_wildcard, starts)) or not _rm_ok(['-r', '--', *starts], leads=False):
+            return False
+    return not any(a in _FIND_WRITES and not is_null_device(''.join(args[i + 1:i + 2]))
                    for i, a in enumerate(args))
 
 
@@ -1090,7 +1116,12 @@ _SSH_SETTINGS = {
 # LOOPBACK_HOSTS, where no network lies between for an impostor to sit on.
 # A forwarded port on such a name (`ssh -L`, a VM or a container) does lead
 # elsewhere; that risk is accepted, since the command that sets the forward up is judged on its own.
-# `off` is ssh's other word for `no`.
+# `off` is ssh's other word for `no`. For those destinations the known-hosts
+# file may also be a scratch file (`_plain_scratch_path`), so a saved host key
+# stays in scratch space, as a line that can be removed; `/dev/null` drops it.
+# A command can first link the scratch file's name to
+# another file, and ssh then adds the key line to that other file. That risk is
+# accepted, since the line can be removed.
 _SSH_LOOPBACK_SETTINGS = {
     'stricthostkeychecking': r'yes|accept-new|no|off',
     'userknownhostsfile': r'/dev/null',
@@ -1123,6 +1154,8 @@ def _ssh_option_ok(name, value, loopback):
         return re.fullmatch(r'[0-9]+', value) is not None
     if name == '-o':
         key, _, setting = value.partition('=')
+        if loopback and key.lower() == 'userknownhostsfile' and _plain_scratch_path(setting):
+            return True
         forms = {**_SSH_SETTINGS, **_SSH_LOOPBACK_SETTINGS} if loopback else _SSH_SETTINGS
         form = forms.get(key.lower())
         return form is not None and re.fullmatch(form, setting) is not None
@@ -1135,9 +1168,9 @@ def _ssh_ok(args):
     The options that pass shape how the connection is made: the switches in
     `_SSH_SWITCHES`, `-i` naming a local file with no `$` in the path, `-p`, and the `-o` settings in
     `_SSH_SETTINGS`, plus those in `_SSH_LOOPBACK_SETTINGS` when the host is
-    this computer by a name in `LOOPBACK_HOSTS`. Unless `UserKnownHostsFile`
-    is `/dev/null`, a new host's key lands in known_hosts, a line that can be
-    removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
+    this computer by a name in `LOOPBACK_HOSTS`, where `UserKnownHostsFile` may
+    also name a `.tmp` file. Otherwise a new host's key lands in known_hosts, a
+    line that can be removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
     remote machine your keys, display or credentials; `-L`, `-R`, `-D`, `-W`,
     `-w` and `-J` forward traffic or jump hosts; `-F` and `-I` load a config or
     library, and `-o` settings such as ProxyCommand run a local program; `-f`,

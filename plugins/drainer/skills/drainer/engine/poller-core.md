@@ -64,7 +64,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 2. **Reconcile** (`reconcile_unhandled()`) - re-queue any item whose source object is still unhandled with no live worker session on it, for the sources that can report that, so it re-enumerates below.
    See the section after this list for the rule and its guards.
    Then stop any parked worker whose item already finished at its source ("Close a parked worker whose item already finished").
-3. **Per provider - enumerate everything eligible:** call the provider's enumerate (for outlook-graph, `mail.js --list-inbox --json --top=<ENUMERATE_PAGE_SIZE>` - read+unread, newest-first, no time window).
+3. **Per provider - maintain, then enumerate everything eligible:** call the provider's `maintain`, then its enumerate (`engine/provider.md`, "Adapter (code)", says which one writes; for outlook-graph, `mail.js --list-inbox --json --top=<ENUMERATE_PAGE_SIZE>` - read+unread, newest-first, no time window).
    There is no per-cycle work cap: every cycle asks every source for everything it currently has to offer (`ENUMERATE_PAGE_SIZE`, a generous constant in `run-poller.py`, bounds only how many rows one API call requests - a technical page size, not a throttle; a backlog bigger than that one page just carries into the next cycle).
    A conversation the provider set aside as never to be read (`ProviderBase.skipped`) goes straight to its CLEAR, with no triage, capture, or digest line.
    Compute each item's stable id and drop any already in seen-state (`ProviderBase.recorded`, `scripts/seen-state.js`).
@@ -256,12 +256,13 @@ For physical tasks it is the set of tasks still queued on the Physical Tasks cal
 A source with an inbox deeper than the 500-message listing hides its oldest messages from the check, which costs a missed catch and never causes a wrong re-queue.
 
 **Per-provider isolation + health.**
-Each provider's enumerate is wrapped: a failure (expired creds, network/API blip, a helper killed at its time limit, or a missing helper at adapter-load) raises a typed `ProviderError` that the poller catches, so one dead source never aborts the cycle - the others still drain.
+Each provider's `maintain` and enumerate are wrapped: a failure (expired creds, network/API blip, a helper killed at its time limit, or a missing helper at adapter-load) raises a typed `ProviderError` that the poller catches, so one dead source never aborts the cycle - the others still drain.
 Every cycle records each provider's outcome to `<runtime_dir>/provider-health.json` (`consecutive_failures`, `last_error`, `last_error_kind` [`auth` = transient/self-heals, `config` = deploy error, `timeout` = helper killed at its time limit, transient], `last_error_ts`, `last_ok_ts`).
 Because the poller is headless, this file is how a silently-dead provider becomes visible: the daily digest reads it and surfaces any provider with a sustained failure streak so Russell knows to refresh the credential.
 (Dry-run doesn't write it - it's often run without the live creds.)
 
-**Dry-run** (`--dry-run`) does steps 1–5 for this computer alone and prints a triage report (counts + per-item bucket + intended action, including any held by step 5 or by a session mode) plus the count of items the reconcile would re-queue and of finished workers it would stop, with no spawns, no queueing, no records, no clears, no re-queues, and no stops.
+**Dry-run** (`--dry-run`) does steps 1–5 for this computer alone and prints a triage report (counts + per-item bucket + intended action, including any held by step 5 or by a session mode) plus the count of items the reconcile would re-queue and of finished workers it would stop, and the writes each source's `maintain` reports, with no spawns, no queueing, no records, no clears, no re-queues, no stops, and no `maintain` writes.
+Its listing shows a card that `maintain` would free or move as the card stands now.
 
 ## Close a parked worker whose item already finished
 

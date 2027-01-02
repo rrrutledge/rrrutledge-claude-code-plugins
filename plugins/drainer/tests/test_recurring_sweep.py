@@ -100,9 +100,9 @@ def test_sweep_recurring():
     now = utc(2026, 11, 17, 12)
     card = {"id": "c1", "desc": "Recurs: weekly", "start": utc(2026, 11, 5, 9).isoformat()}
     prov = make_provider()
-    new = prov._sweep_recurring(card, utc(2026, 11, 5, 9), now)
-    check("returns the moved Start", new == utc(2026, 11, 12, 9), new)
-    check("card dict carries the new Start", card["start"] == utc(2026, 11, 12, 9).isoformat())
+    prov._sweep_recurring(card, utc(2026, 11, 5, 9), now)
+    check("writes the moved Start",
+          prov._utils.calls[0][2] == {"start": utc(2026, 11, 12, 9).isoformat()}, prov._utils.calls[0][2])
     kinds = [c[0] for c in prov._utils.calls]
     check("one Start write and one comment", kinds == ["PUT", "COMMENT"], kinds)
     check("comment names both dates and today",
@@ -110,26 +110,24 @@ def test_sweep_recurring():
           prov._utils.calls[1][2])
 
     fresh = make_provider()
-    same = utc(2026, 11, 15)
-    check("a day-late card is untouched",
-          fresh._sweep_recurring({"id": "c2", "desc": "Recurs: weekly"}, same, now) == same and not fresh._utils.calls)
-    check("a non-recurring card is untouched",
-          fresh._sweep_recurring({"id": "c3", "desc": "x"}, utc(2026, 1, 1), now) == utc(2026, 1, 1)
-          and not fresh._utils.calls)
+    fresh._sweep_recurring({"id": "c2", "desc": "Recurs: weekly"}, utc(2026, 11, 15), now)
+    check("a day-late card is untouched", not fresh._utils.calls)
+    fresh._sweep_recurring({"id": "c3", "desc": "x"}, utc(2026, 1, 1), now)
+    check("a non-recurring card is untouched", not fresh._utils.calls)
 
     broken = make_provider(fail=True)
     old = utc(2026, 11, 5, 9)
-    check("a failed write keeps the old Start", broken._sweep_recurring(
-        {"id": "c4", "desc": "Recurs: weekly"}, old, now) == old)
+    broken._sweep_recurring({"id": "c4", "desc": "Recurs: weekly"}, old, now)
+    check("a failed write leaves no comment", not broken._utils.calls)
 
     half = make_provider(fail="comment")
-    check("a failed comment still keeps the move", half._sweep_recurring(
-        {"id": "c5", "desc": "Recurs: weekly"}, old, now) == utc(2026, 11, 12, 9))
+    half._sweep_recurring({"id": "c5", "desc": "Recurs: weekly"}, old, now)
+    check("a failed comment still keeps the move", [c[0] for c in half._utils.calls] == ["PUT"])
 
     import datetime as _dt
-    naive = _dt.datetime(2026, 11, 5, 9)
-    check("a naive Start never raises out of the sweep", make_provider()._sweep_recurring(
-        {"id": "c6", "desc": "Recurs: weekly"}, naive, now) == naive)
+    naive = make_provider()
+    naive._sweep_recurring({"id": "c6", "desc": "Recurs: weekly"}, _dt.datetime(2026, 11, 5, 9), now)
+    check("a naive Start never raises out of the sweep", not naive._utils.calls)
 
 
 if __name__ == "__main__":

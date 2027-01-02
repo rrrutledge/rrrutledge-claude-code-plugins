@@ -859,8 +859,10 @@ def names_scratch_file(path):
     """True for a path in a `.tmp` folder. `.tmp` has to be written in the path:
     a working directory under a `.tmp` folder would otherwise pass every file
     in it. The file has to end up in a `.tmp` folder too, so a link can't lead
-    to a file elsewhere."""
-    return '.tmp' in os.path.normpath(path).split(os.sep) and is_within_any_tmp_dir(path)
+    to a file elsewhere. A network share is refused before the disk is asked,
+    since opening one can send the Windows sign-in to its server."""
+    return (not is_network_path(path) and '.tmp' in os.path.normpath(path).split(os.sep)
+            and is_within_any_tmp_dir(path))
 
 
 def scratch_text(path):
@@ -910,6 +912,17 @@ def is_in_temp_location(path, keep_last=False):
                                 for place in places)
 
 
+def _git_file_target(folder):
+    """What follows `gitdir: ` in the `.git` file of `folder`, or None when
+    `folder` has no readable `.git` file starting with `gitdir: `."""
+    try:
+        with open(os.path.join(folder, '.git'), encoding='utf-8', errors='replace') as f:
+            text = f.read(65536)
+    except OSError:
+        return None
+    return text.removeprefix('gitdir: ') if text.startswith('gitdir: ') else None
+
+
 def _holds_repo_marker(folder):
     """True if `folder` holds what git itself makes for a work tree: a `.git`
     folder with a HEAD file, or a `.git` file naming its git dir (a linked
@@ -918,11 +931,32 @@ def _holds_repo_marker(folder):
     dot_git = os.path.join(folder, '.git')
     if os.path.isdir(dot_git):
         return os.path.isfile(os.path.join(dot_git, 'HEAD'))
+    return _git_file_target(folder) is not None
+
+
+def is_dead_worktree_leftover(path):
+    """True if `path` is a folder whose only entry is a `.git` file naming a
+    linked worktree's git dir, in a repo that is there and no longer holds that
+    git dir. Deleting such a folder loses nothing."""
+    real = one_place(path, keep_last=True)
+    # A link or junction to a leftover is another thing to delete than the folder.
+    if not real or is_link(real):
+        return False
     try:
-        with open(dot_git, encoding='utf-8', errors='replace') as f:
-            return f.read(8) == 'gitdir: '
+        if os.listdir(real) != ['.git']:
+            return False
     except OSError:
         return False
+    target = (_git_file_target(real) or '').rstrip('\r\n')
+    if not target or '\n' in target:
+        return False
+    # Looking up a network path would contact a server a file named.
+    if is_network_path(target):
+        return False
+    git_dir = os.path.normpath(os.path.join(real, target))
+    dot_git = os.path.dirname(os.path.dirname(git_dir))
+    return (os.path.basename(os.path.dirname(git_dir)) == 'worktrees' and os.path.basename(dot_git) == '.git'
+            and os.path.isfile(os.path.join(dot_git, 'HEAD')) and not os.path.lexists(git_dir))
 
 
 def git_work_tree_top(path, keep_last=False):
@@ -965,6 +999,13 @@ def _work_tree_top_of(real):
     if is_broad_folder(folder) or is_path_within_trusted_destination(folder):
         return None
     return folder
+
+
+def live_config_checkout():
+    """The top folder of the git work tree that `~/.claude/settings.json` really
+    sits in, links followed, or None when it sits in none. Whatever that work
+    tree has checked out is the config every session here runs."""
+    return git_work_tree_top(os.path.expanduser('~/.claude/settings.json'))
 
 
 def is_broad_folder(folder):
@@ -1029,11 +1070,7 @@ def is_own_linked_worktree(folder):
     top = git_work_tree_top(folder)
     if not top or os.path.normcase(top) != os.path.normcase(folder):
         return False
-    try:
-        with open(os.path.join(top, '.git'), encoding='utf-8', errors='replace') as f:
-            git_dir = f.readline().removeprefix('gitdir:').strip()
-    except OSError:
-        return False
+    git_dir = (_git_file_target(top) or '').partition('\n')[0].strip()
     if os.path.basename(os.path.dirname(os.path.normpath(git_dir))) != 'worktrees':
         return False
     current = git_work_tree_top(os.environ.get('CLAUDE_CWD', os.getcwd()))
