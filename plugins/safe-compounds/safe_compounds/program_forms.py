@@ -1149,7 +1149,8 @@ def _ssh_ok(args):
 
     On one of the user's own computers, named in the `trusted_ssh_hosts` config,
     ssh_hosts.py judges the remote command and its stdin. On any other host the
-    remote command is a report, and ssh gets no stdin:
+    remote command is a report, and ssh gets no stdin (another spelling of a
+    listed computer is blocked, see ssh_hosts.listed_spelling):
 
     ssh sends whatever it reads on stdin to the host, so the ssh call must lead
     the command (_leads_command, with `after_sleeps`), and no later segment may
