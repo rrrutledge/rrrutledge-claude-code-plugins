@@ -70,7 +70,7 @@ CLI:
                                                      RECOMMENDED: <how>` when the PR does, and exits 4)
     python code_confidence.py undo --url <PR url>   (records that Russell took back or dropped a PR, and
                                                      opens the PR that reverts a merged one)
-    python code_confidence.py learn <job.json>   (launched by `retried_jobs.py`, not by hand)
+    python code_confidence.py learn <job.json>   (launched by `retried_jobs.py`)
     python code_confidence.py undone <job.json>   (the same)
 """
 

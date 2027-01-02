@@ -26,7 +26,7 @@ scored PR, a change he asks for is that PR's miss, and `code_confidence.py` star
 
 CLI:
     python rule_choice.py choice --verdict <verdict> [--branch <branch>] [--unlogged]   (explain.py runs it)
-    python rule_choice.py lesson <job.json>   (launched by `retried_jobs.py`, not by hand)
+    python rule_choice.py lesson <job.json>   (launched by `retried_jobs.py`)
 """
 
 import datetime
@@ -139,8 +139,8 @@ def decision_of(session_id):
 
 
 def record_choice(verdict, branch, session_id, logged=True):
-    """Read how Russell answered, log it when `logged`, and start the lesson it teaches. It is null when it can't be
-    read, so an answer read earlier never stands in for this one. Returns the event."""
+    """Read how Russell answered, log it when `logged`, and start the lesson it teaches. The reading is null
+    when the answer can't be read, so one read earlier never stands in for it. Returns the event."""
     ts = datetime.datetime.now().astimezone().isoformat()
     decision = decision_of(session_id)
     if decision.get("went_ahead"):

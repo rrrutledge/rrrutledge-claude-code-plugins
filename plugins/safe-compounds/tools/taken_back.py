@@ -6,7 +6,7 @@ that gave the example its decision. A binary search over the earlier merges find
 went, the search can name any of the PRs that gave it.
 
 It misses a rule narrowed only by new examples, a rule no example shows, and an example that was deleted or reworded.
-New examples stay out because they mostly come from PRs that close one odd corner of many older rules at once, and
+New examples stay out because they mostly come from PRs that close one unusual command form across many older rules at once, and
 those rules still stand.
 
 Usage, from any folder, on a commit of origin/main that this clone has fetched:
