@@ -92,7 +92,7 @@ When they answer, the orchestrator continues the subagent via SendMessage; the s
 If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with what the user answered (the login is done, the texted code, or that the text didn't arrive) and "resume the flow at step N on the tab matching <predicate>", and the persistent tab makes either path work.
 
 An orchestrator splitting work across several browser subagents builds every brief from the whole spawn brief below.
-The orchestrator's final report lists a page as not read for one of two reasons: the subagent's `DONE` named a cause no one can fix, or a stop under **A human check on a site that asks agents to identify themselves**.
+The orchestrator's final report lists a page as not read for one of three reasons: the subagent's `DONE` named a cause no one can fix, a stop under **A human check on a site that asks agents to identify themselves**, or a site under **A site that bans automation stays out of every browser here**, listed with its link.
 
 ### When one task runs very long
 
@@ -159,6 +159,11 @@ python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py
 ```
 
 Its logins are its own, so the user signs in there once.
+
+**A site that bans automation stays out of every browser here.**
+`templates/sites.json` lists them as `bansAutomation`.
+On a `SITE BANS AUTOMATION` error, do what it says, without a retry; a subagent returns `DONE` with a fail outcome carrying the link.
+Another site's "Sign in with" button for one of them fails here too, so sign in there another way.
 
 **Automatic tab sweep.** When reusing an existing browser, this script keeps the tab count low. Reclaiming is driven by idleness; ownership just lets it clean up promptly. Three layers: (1) **owner reap** - a tab whose owning Claude session has ended is closed right away. Each tab is tied to the session that opened it (its `CLAUDE_PID`), not the short-lived script (a session fires many scripts), so a tab stays alive as long as its session runs and is cleaned up when that session ends. (2) **Idle age-out** - any tab idle longer than the TTL (default 12h, override with `BROWSER_CHAUFFEUR_TAB_TTL`) is closed, regardless of owner, catching genuinely abandoned tabs. (3) **Count cap** - if more than `MAX_TABS` (default 15, override with `BROWSER_CHAUFFEUR_MAX_TABS`) remain, close the least-recently-active until back under it. Activity is tracked automatically - a tab created or reused via `openTab`/`findTab`, or one whose URL/title the sweep sees change between runs, counts as recently active, so an in-use tab is never the one closed. It never closes the browser's last page. Layers 2–3 also cover tabs opened without the `openTab` helper (which have no owner to reap). This keeps `connectOverCDP` fast and reliable and stops the browser accumulating enough tabs to crash (see **Resilient Connection**). It's automatic - you don't invoke it directly.
 
@@ -640,6 +645,7 @@ Read the full output and categorize:
 - **Explicit success** - `Verification passed`, `✅`, `All checks passed` (the lines `script-quality-standards.md` **Verification Code** requires) AND no error patterns → proceed to reporting.
 - **Human action required** - diagnostic screenshot shows a CAPTCHA, login page, or MFA prompt whose code goes somewhere unreachable (see **Email-delivered MFA codes**); or output contains `CAPTCHA DETECTED` or similar → escalate immediately per **User Intervention**, without an autonomous retry.
 - **Site stop** - output contains `HUMAN CHECK` or `SITE REFUSED AGENTS` → follow **A human check on a site that asks agents to identify themselves**, without a retry.
+- **Banned site** - output contains `SITE BANS AUTOMATION` → follow **A site that bans automation stays out of every browser here** (Phase 0).
 - **Explicit failure** - `Verification FAILED`, `VERIFY FAIL:`; error counts (`5 errors`, `3 collision(s)`, `12 errors remain`); error keywords (`Error:`, `still present`, `not found`, `timeout`, `could not`); or items reported as "still present" or "not moved/deleted" → trigger autonomous recovery (Step 2).
 - **Ambiguous (missing verification)** - no "Verification passed" or "Verification FAILED" in output, but has completion indicators (`Done`, `Summary:`, task-specific output) → likely an older script without verification. If output looks clean (no errors/exceptions), treat as success. If output contains exceptions or is suspiciously short (< 50 chars), investigate.
 - **Crashed/incomplete** - exception stack trace in output, output ends mid-step (no completion message), or very short output with no summary → trigger autonomous recovery (Step 2).
