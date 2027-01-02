@@ -20,6 +20,9 @@ Step 2 is skipped, so the call prompts, when:
   could draw a different answer
 - the command is a piped script judged from the file here
 
+A `tar` extraction that names no folder (_unpacks_into_home) is BLOCKed wherever
+it would otherwise prompt, in each case above too.
+
 In step 1, a rule may skip a block that rests on what this computer has
 installed. SAFE_COMPOUNDS_REMOTE=1 tells the child that the command runs on another
 computer (paths.on_another_computer). The folder rules still read this
@@ -69,6 +72,7 @@ import subprocess
 import sys
 
 from . import ai, scripts, wrappers
+from .archives import unpacks_into_current_folder
 from .cloud import _program
 from .config import get_config
 from .log import log_debug
@@ -242,9 +246,32 @@ def is_remote_command_ok(remote, connection):
                 f'BLOCKED: ssh to your own computer is judged like the same command run {where}, and scp like the same '
                 f'copy made with cp {where}, and `{command[:200]}` is blocked {where}: {reason} To run code there, including a script the reason above asks you to write, '
                 f'put it in a .tmp/<name>.{suffix} file and pipe it in: {_pipe_form(program)}.')
+        elif decision != 'allow' and _unpacks_into_home(command):
+            host = connection[-1]
+            scripts.record_block_reason(
+                f'BLOCKED: `tar` here unpacks into the home folder on {host}, where it can add or overwrite any file, and '
+                f'the command doesn\'t show which. Name the folder, as in `tar -C .tmp -xf -`, or copy with '
+                f'`scp -r .tmp/<folder> {host}:.tmp/`, and run the files from where they land under `.tmp/`.')
         if decision != 'allow':
             return False
     return True
+
+
+def _unpacks_into_home(remote):
+    """True when `remote`, which starts in the home folder, unpacks a tar
+    archive there: a tar extraction that names no folder, with no `cd`, `pushd`
+    or unreadable segment ahead of it."""
+    for words in (words for pipeline in _pipelines(remote) for words in pipeline):
+        if words is None:
+            return False
+        if not words:
+            continue
+        words = _unwrapped(words)
+        if words[0] in ('cd', 'pushd'):
+            return False
+        if unpacks_into_current_folder(words):
+            return True
+    return False
 
 
 def _home_path(path):
