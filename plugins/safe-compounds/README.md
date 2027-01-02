@@ -107,7 +107,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
 | A Windows Terminal tab (`wt`) | Approves a tab that attaches to a background session or runs a python or perl script from a trusted script folder, and BLOCKs PowerShell in a tab | `terminal_tab.py` |
 | A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
-| A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py` for the rest; `"on_use": "block"` entries in `specs/` |
+| A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py`, or the untrusted-call chain in `hook.py`, for the rest; `"on_use": "block"` entries in `specs/` |
 | A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
 | A call that would prompt, though the hook would approve it as two calls | BLOCKs it, asking for two calls | `find_split_block` in `hook.py` |
 | Write and Edit | Approves trusted locations, redirects stray temp files to `.tmp/`, and blocks creating a folder outside the places it names | `writes.py` |
@@ -246,7 +246,7 @@ One that passes goes where its form belongs:
 | New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | A `gh api` or `glab api` write | A rule in that host's `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py` |
 | A `glab` subcommand safe with some flags | An entry in `GLAB_COMMANDS` in `commands.py` |
-| A block: this program, these subcommand words, this flag (or this `gh api` / `glab api` endpoint), use that form instead | An entry in `safe_compounds/blocks.json` (the `blocks.py` docstring defines each key) and a BLOCK case in the corpus that fires it; a program with a spec keeps its blocks in that spec as `"on_use": "block"`; a shape that reads more than words, flags and an endpoint is code in `enforce.py` |
+| A block: this program, these subcommand words, this flag (or this `gh api` / `glab api` endpoint), use that form instead | An entry in `safe_compounds/blocks.json` (the `blocks.py` docstring defines each key) and a BLOCK case in the corpus that fires it; a program with a spec keeps its blocks in that spec as `"on_use": "block"`; a shape that reads more than words, flags and an endpoint is code in `enforce.py`, or, when it applies only to a call headed for a prompt, a check in the untrusted-call chain in `hook.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
@@ -328,7 +328,7 @@ safe_compounds/
   program_forms.py       rules in code for programs safe in only some forms
   tasks.py               judges `schtasks /run` by what the task is registered to run
   ssh_hosts.py           judges a command `ssh` sends to one of your own computers, here and then there
-  enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
+  enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code and apply to every call
   blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
   blocks.py              reads blocks.json
   approve.py             per-segment trust decision
