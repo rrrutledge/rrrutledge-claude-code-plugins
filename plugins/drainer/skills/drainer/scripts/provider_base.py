@@ -1035,9 +1035,14 @@ class ProviderBase:
             return []
         return [x.strip().strip('"\'') for x in m.group(1).split(",") if x.strip()]
 
+    def maintain(self, dry_run=False):
+        """The writes the source needs at each poll, made before it is listed. With `dry_run`, print what
+        would be written and write nothing. A failure raises ProviderError, and the poll skips the source."""
+
     def enumerate(self, limit):
-        """Return a list of candidate item dicts (newest-first, up to `limit`). A provider that skips its
-        listing this cycle raises ListingSkipped rather than returning an empty list."""
+        """Return a list of candidate item dicts (newest-first, up to `limit`), changing nothing at the
+        source (`maintain` holds those writes). A provider that skips its listing this cycle raises
+        ListingSkipped rather than returning an empty list."""
         raise NotImplementedError
 
     def mark_own_mail(self, msgs):
