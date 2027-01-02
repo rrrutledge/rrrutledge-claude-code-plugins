@@ -45,9 +45,6 @@ class FakeUtils:
     def get_board_cards(self, bid, session, fields=None):
         return self._cards.get(bid, [])
 
-    def sweep_unblock(self, board_ids, session):
-        return []
-
     def trello_request(self, method, path, session, **kw):
         self.writes.append((method, path))
         return {}

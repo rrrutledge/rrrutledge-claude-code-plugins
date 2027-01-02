@@ -484,6 +484,7 @@ def main():
     all_new, seen_by_source, totals, offered = [], {}, {}, {}
     for provider in providers:
         try:
+            provider.maintain(args.dry_run)
             new, total, seen = collect_new(provider, cfg)
         except ListingSkipped as e:
             # A self-throttled source didn't list: it stays out of `offered`, so its pending entries are kept
