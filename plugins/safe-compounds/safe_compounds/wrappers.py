@@ -83,42 +83,31 @@ SHELLS = SCRIPT_SHELLS | frozenset({
 Run = collections.namedtuple('Run', 'tokens appended env_set replace', defaults=(None,))
 
 
-class _Literal(str):
-    """A token whose wildcard, brace or leading `~` was quoted, so `join` quotes it."""
+class _Written(str):
+    """A token that keeps how its word was written in `spelling`. `is_wildcard`
+    is True when it holds a wildcard bash may expand, so one word can become
+    several."""
 
 
-class _Wildcard(str):
-    """A token holding a wildcard bash may expand, so one word can become several."""
+def written_tokens(segment):
+    """`segment`'s words as shlex reads them, each a _Written, so `join` rebuilds
+    a launched command as it was written."""
+    def mark(word):
+        token = _Written(''.join(shell_tokenize(word)))
+        token.spelling = word
+        token.is_wildcard = bool(re.search(r'[*?\[]', token)) and bash_words(word, expansions=True) != [token]
+        return token
 
-
-def mark_literals(segment):
-    """`segment`'s tokens, with each one marked that holds a `*`, `?`, `[`, `{`
-    or leading `~` bash hands over as written, which only quoting does. Each
-    word is read on its own, so one bash_words can't read leaves the others
-    marked. Any other token with a `*`, `?` or `[` is marked a _Wildcard. When
-    the written words don't line up with the tokens, none counts as quoted."""
-    tokens = shell_tokenize(segment)
-    written = [segment[start:end] for start, end in raw_words(segment)]
-    if len(written) != len(tokens):
-        written = [''] * len(tokens)
-
-    def mark(token, word):
-        if not re.search(r'^~|[*?\[{]', token):
-            return token
-        if bash_words(word, expansions=True) == [token]:
-            return _Literal(token)
-        return _Wildcard(token) if re.search(r'[*?\[]', token) else token
-
-    return list(map(mark, tokens, written))
+    return [mark(segment[start:end]) for start, end in raw_words(segment)]
 
 
 def join(tokens):
-    """Rebuild command text from tokens. A word holding only ordinary path and
-    glob characters stays bare, so a glob or `~` is read the way the shell
-    would expand it, unless `mark_literals` found it quoted; anything else is
-    quoted."""
-    return ' '.join(t if not isinstance(t, _Literal) and re.fullmatch(r'[\w@%+=:,./*?\[\]{}~^-]+', t)
-                    else shlex.quote(t) for t in tokens)
+    """Rebuild command text from tokens: a `written_tokens` token as it was
+    written, so a launched command is judged on the text it would have without
+    its wrapper. Any other token stays bare when it holds only ordinary path and
+    glob characters, and is quoted when it doesn't."""
+    return ' '.join(t.spelling if isinstance(t, _Written)
+                    else t if re.fullmatch(r'[\w@%+=:,./*?\[\]{}~^-]+', t) else shlex.quote(t) for t in tokens)
 
 
 def unwrap(tokens):
@@ -182,7 +171,7 @@ def _unwrap(tokens, appended, env_set):
     # Bash can expand a brace group or a wildcard into more words, so in the
     # wrapper's own words it can move where the command starts
     # (`env -u {X,./evil.cmd} ls`).
-    if any(re.search(r'\{[^}]*(,|\.\.)', t) or isinstance(t, _Wildcard) for t in tokens[1:i]):
+    if any(re.search(r'\{[^}]*(,|\.\.)', t) or getattr(t, 'is_wildcard', False) for t in tokens[1:i]):
         return False
     if i >= len(tokens):
         return False if runs_input else []

@@ -592,9 +592,8 @@ def _left_unwritten(path):
                    for other in map(local_script_path, _written_beside))
 
 
-# A file's name that bash can't rewrite. A wrapper's command is rebuilt
-# with each word quoted, so the name itself has to rule that out. It holds no
-# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
+# A file's name that bash can't rewrite. It holds no `..`, for the reason given
+# at `approve._PLAIN_RELATIVE_FILE`.
 _PLAIN_FILE_NAME = re.compile(r'(?!.*\.\.)[\w./:-]+')
 
 
@@ -1177,8 +1176,8 @@ def is_glab_command_safe(seg):
     reverted. The comment above `GLAB_API_WRITES` says why the API merge prompts.
 
     The `api` words are read as bash would pass them, so text bash fills in (a
-    variable, a brace list) prompts. A wrapper rebuilds the command
-    with such a word quoted, so a `$` outside a GraphQL query prompts too. So
+    variable, a brace list) prompts. Any other `$` outside a GraphQL query
+    prompts too, and so
     does `api` behind a leading flag, which nothing here reads. An unquoted `?`
     in the endpoint word is fine (`_glab_endpoint_question_mark`); any other
     unquoted wildcard prompts."""

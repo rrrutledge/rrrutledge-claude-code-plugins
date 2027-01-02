@@ -173,7 +173,7 @@ def files_written_by(segments):
 
 def _launched(seg):
     """The commands a segment runs: those behind its wrappers, else itself."""
-    runs = wrappers.unwrap(shell_tokenize(seg))
+    runs = wrappers.unwrap(wrappers.written_tokens(seg))
     return [wrappers.join(run.tokens) for run in runs] if runs else [seg]
 
 
@@ -687,6 +687,15 @@ def is_harmless_setting(word, tokens):
             or is_inert_python_setting(name, value))
 
 
+def _holds(replace, words):
+    """True when an `xargs -I` replace string sits in one of `words`, which may
+    be paths as bash fills them in (`$PWD/x.py`). xargs reads such a path as Git
+    Bash spells it (`/c/Users` for `C:\\Users`), so that spelling counts too."""
+    replace = unmark_wildcards(replace).lower()
+    read = [unmark_wildcards(word).lower() for word in words]
+    return any(replace in word or replace in re.sub(r'^([a-z]):', r'/\1', word.replace('\\', '/')) for word in read)
+
+
 def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A harmless variable (is_harmless_setting) is
@@ -713,21 +722,10 @@ def is_run_trusted(run, trusted, words):
     what runs (the script and every word ahead of it, or the program, a global
     flag and the entry's words), where input would choose the command.
 
-    A CWD_FILE_COMMAND_CONFIG command (cp, mv and the like) is judged on text
-    quoted from `words`, variables read, and prompts without them.
-
-    A `gh api` or `glab api` call prompts when bash could make several words of
-    one or its words aren't known: the rebuilt text would quote such a word and
-    hide a flag in it.
-
     A program with a spec is judged by the shape engine on `words`, the same
-    run read from the words bash hands over, so its quoting holds. When
-    `words` is known and bash would expand nothing in it, a python, node or perl call
-    is judged on text quoted from `words`, so a quoted `?` or `*` stays
-    literal. A run holding a `$` or `~` doesn't qualify: `words` carries the
-    expanded value, which would reach the debug log and the AI script check.
-    An `ssh` run is judged on its words, each one quoted. Any other run is
-    judged on its rebuilt text (`wrappers.join`)."""
+    run read from the words bash hands over. An `ssh` run is judged on its words,
+    each one quoted. Any other run is judged on the text it was written with
+    (`wrappers.join`)."""
     # The values as bash hands them over, so a `$HOME` in a config folder is read.
     given = words.env_set if words and len(words.env_set) == len(run.env_set) else run.env_set
     env_set = [w for w, value in zip(run.env_set, given) if run.appended or not is_harmless_setting(
@@ -737,23 +735,10 @@ def is_run_trusted(run, trusted, words):
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
-    if run.tokens and _program(run.tokens[0]) in ('gh', 'glab') and 'api' in run.tokens and (
-            words is None or any(map(BRACE_LIST.search, words.tokens))):
-        return False
-    if run.tokens and _program(run.tokens[0]) in commands.CWD_FILE_COMMAND_CONFIG:
-        # The paths are judged as bash hands them over: rebuilt text would quote
-        # a `$HOME` into a folder name. `*` and `?` are judged as written.
-        if words is None or any(EXPANSIONS[char] in word for word in words.tokens for char in '[{}'):
-            return False
-        text = shlex.join(map(unmark_wildcards, words.tokens))
-    elif run.tokens and _program(run.tokens[0]) == 'ssh':
+    if run.tokens and _program(run.tokens[0]) == 'ssh':
         # These tokens are bash's words (_is_written_segment_trusted), so quoting
         # every one keeps a `*` or `~` that ssh sends from being read here.
         text = shlex.join(run.tokens)
-    elif (words is not None and _program(run.tokens[0]) in INTERPRETERS
-            and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())
-            and not any(re.search(r'[$~]', token) for token in run.tokens)):
-        text = shlex.join(words.tokens)
     else:
         text = wrappers.join(run.tokens)
     if enforce_bash(text):
@@ -776,7 +761,7 @@ def is_run_trusted(run, trusted, words):
         # A wildcard in it matches no word here, yet bash may expand it to one.
         if run.replace and (words is None or not words.replace
                             or any(EXPANSIONS[char] in words.replace for char in '*?[')
-                            or any(words.replace in word for word in chosen)):
+                            or _holds(words.replace, [*chosen, *words.tokens[:len(own or ())]])):
             return False
         if own:
             return True
@@ -855,20 +840,18 @@ def _could_be_option(word):
     return text[:1] in {EXPANSIONS[char] for char in '*?['} or bool(unknown) and text.startswith(unknown)
 
 
-def _can_miss_option(seg, launched):
+def _can_miss_option(seg):
     """True when the program `seg` runs is judged by a checker that reads shlex
     tokens, so an option shlex doesn't show gets past it. The shape engine and
     the program_forms.py rules read the words bash hands over. The exceptions
     among the program_forms.py programs are the subcommand tools and `find`,
-    whose `-exec` wrappers.unwrap looks for in shlex tokens. The
-    program_forms.py rules miss one too when a wrapper `launched` the program,
-    since they then read the command as rebuilt, with the word quoted. A command
+    whose `-exec` wrappers.unwrap looks for in shlex tokens. A command
     that reads in every form, a script run by its path, or a name trusted in
     every form, has no option to miss, and the AI reads an unknown program's text."""
     word = first_word(seg)
     name = word.lower().removesuffix('.exe')
     if takes_unseen_args(seg) or direct_script_language(name) or name in engine.PROGRAMS or (
-            name in program_forms.CHECKERS and not launched and name != 'find' and name not in commands.SUBCOMMAND_TOOLS):
+            name in program_forms.CHECKERS and name != 'find' and name not in commands.SUBCOMMAND_TOOLS):
         return False
     return word == 'set' or has_own_checker(word) or rules.has_rule(word)
 
@@ -876,38 +859,30 @@ def _can_miss_option(seg, launched):
 def hides_option(seg):
     """True when `seg` holds a word bash could turn into an option its checker
     doesn't see (_could_be_option): `rg *` where a file is named like an
-    option, or a variable holding one. Reads the segment as written, since
-    rebuilding a wrapped command quotes such a word and hides it.
+    option, or a variable holding one.
 
-    A wrapper's own words count whatever it launches (wrappers._unwrap says
-    why), except after `command -v`, which only prints.
+    For a wrapper other than `find`, only its own words count (wrappers._unwrap
+    says why), since the command it launches is judged as a segment of its own
+    (is_run_trusted); none count after `command -v`, which only prints. All of a
+    `find`'s words count.
     For python, node and perl only the words
     through the first that is no option count: a script's own arguments don't
-    change whether it is trusted, and scripts.py reads bash's words. Behind a
-    wrapper, scripts.py reads the rebuilt command, so there a `-m` module's arguments count."""
+    change whether it is trusted, and scripts.py reads bash's words."""
     body = split_leading_assignments(seg)[1]
     words = [body[start:end] for start, end in raw_words(body)]
     program = first_word(body)
-    own, launched = 1, body
-    runs = wrappers.unwrap(wrappers.mark_literals(body))
+    runs = wrappers.unwrap(wrappers.written_tokens(body))
     if program == 'command' and runs == []:
         return False
     if runs and program != 'find':
         # The command a wrapper launches ends the segment. A launched `find` comes last in `runs`.
-        own = len(words) - len(runs[-1].tokens)
-        if own < 1 or any(map(_could_be_option, words[1:own])):
-            return True
-        launched = ' '.join(words[own:])
-        own += 1
-    behind_wrapper = launched is not body
-    if not _can_miss_option(launched, behind_wrapper):
+        return any(map(_could_be_option, words[1:len(words) - len(runs[-1].tokens)]))
+    if not _can_miss_option(body):
         return False
-    judged = words[own:]
-    if first_word(launched) in INTERPRETERS:
+    judged = words[1:]
+    if program in INTERPRETERS:
         args = [''.join(shell_tokenize(word)) for word in judged]
-        end = first_operand_index(args, LANGUAGES[first_word(launched)])
-        if not (behind_wrapper and any(re.match(r'-[A-Za-z]*m', arg) for arg in args[:end])):
-            judged = judged[:end + 1]
+        judged = judged[:first_operand_index(args, LANGUAGES[program]) + 1]
     return any(map(_could_be_option, judged))
 
 
@@ -989,7 +964,7 @@ def _is_written_segment_trusted(seg, trusted):
         from .enforce import enforce_bash
         text = shlex.join(find)
         return not enforce_bash(text) and is_segment_trusted(text, trusted)
-    runs = wrappers.unwrap(wrappers.mark_literals(seg))
+    runs = wrappers.unwrap(wrappers.written_tokens(seg))
     if runs is not None:
         if runs is False:
             return False

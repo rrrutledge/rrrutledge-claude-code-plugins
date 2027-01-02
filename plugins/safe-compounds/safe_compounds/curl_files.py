@@ -67,8 +67,7 @@ def _words(segment):
 
 def _named(value):
     """`value` as a file name the hook can judge, or None. A `$` may be a
-    variable still to be filled: wrappers.py hands over a wrapped command with
-    each word single-quoted, so `"$HOME/x"` arrives looking literal."""
+    variable still to be filled, which _words leaves as written."""
     if '$' in value or any(mark in value for mark in EXPANSIONS.values()):
         return None
     return value

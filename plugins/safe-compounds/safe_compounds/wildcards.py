@@ -16,8 +16,8 @@ from .shell import WILDCARDS, bash_words, raw_words, shell_tokenize, unmark_wild
 # Quoting, expansions, other pattern forms, operators, and assignments all change
 # how bash reads a word. _is_plain rejects a word holding any of these, apart
 # from the brackets of a plain class (_CLASS); quote_negated_class_words sets
-# negated classes aside before that test, and quote_fixed_start_wildcards first
-# reads the word as bash does.
+# negated classes aside before that test, and _written_out and
+# quote_fixed_start_wildcards first read a quoted word as bash does.
 _NOT_PLAIN = set('\'"\\$`{}[]<>|&;()=')
 # A `[...]` class that Python's glob reads as bash does. A negated class, a
 # POSIX class and any other character in the brackets are left as written.
@@ -75,13 +75,25 @@ def _is_plain(word):
 
 
 def _written_out(word, deletes):
-    """The quoted file names bash puts in place of the unquoted `word`, or None
-    to leave it as written. A word that starts with a wildcard stays: an
+    """The quoted file names bash puts in place of `word`, or None to leave it
+    as written. A word holding quotes or a backslash is first read as bash reads
+    it (`".tmp/"*.py`), and stays when it quotes a wildcard, a leading `~` or
+    part of a `[...]` class, or holds a variable. A word that starts with a wildcard stays: an
     earlier segment could create a file that it then matches as an option. When
     the call deletes, a word whose last part is only wildcards and plain classes
     (`dir/*`, `dir/[ab]`) names the folder too, since it may take everything
     there, so rm's own protections for that folder still apply."""
-    if not has_wildcard(word) or not _is_plain(word):
+    if not has_wildcard(word):
+        return None
+    if set('\'"\\') & set(word):
+        read = bash_words(word, expansions=True, expand_variables=False)
+        if not read or len(read) != 1 or re.search(r'^~|[*?\[]', read[0]):
+            return None
+        unquoted = unmark_wildcards(read[0])
+        if _CLASS.findall(unquoted) != _CLASS.findall(word):  # `[a"-"c]` is no range
+            return None
+        word = unquoted
+    if not _is_plain(word):
         return None
     if word.startswith('~'):
         home = bash_words('~')
