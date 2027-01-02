@@ -21,16 +21,17 @@ import tempfile
 
 from . import procs, session_mgr, ssh_hosts, tasks
 from .config import get_config
-from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
+from .checks import _git_read, _is_ancestor, holds_no_local_work
 from .commands import LOOPBACK_HOSTS, _dest_allowed, _plain_scratch_path, check_cwd_file_command, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_dead_worktree_leftover, is_in_git_work_tree, is_in_recoverable_delete_dir,
     is_in_temp_location, is_in_trusted_location, is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins,
-    is_path_within_cwd, is_same_folder, on_another_computer, one_place, path_under, session_wrote_these_bytes, system_temp_roots,
+    is_path_within_cwd, is_same_folder, names_scratch_file, on_another_computer, one_place, path_under,
+    session_wrote_these_bytes, stray_root_entry, system_temp_roots,
 )
 from .process_prompt import _claude_dir
 from .rules import names_protocol, value_paths_ok
-from .scripts import has_parent_part, record_block_reason
+from .scripts import get_block_reason, has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import has_wildcard, quote_fixed_start_wildcards
 from .wrappers import LEAD_WRAPPERS, without_wrappers
@@ -46,69 +47,50 @@ def _cwd():
 
 # ------------------------------------------------------------------ rm --------
 _REPO_SCAN_LIMIT = 5000
-# Temp folders hold big throwaway trees (node_modules, build output); past this
-# the scan would risk the hook's timeout, so the delete prompts instead.
-_TEMP_SCAN_LIMIT = 50000
 
 
 def _is_bare_repo(dirs, files):
     return 'HEAD' in files and 'objects' in dirs and 'refs' in dirs
 
 
-def _repos_under(path, limit):
-    """The folders at or under `path` that hold a `.git`, so are a repo's work
-    tree, or None when that can't be told: a bare repo (HEAD, objects/ and
-    refs/ together) is in there, a folder can't be read, or there are more than
-    `limit` entries. A `.git` folder's own contents are left unread. The path
-    is read at paths.one_place, a link as the link itself."""
+def _holds_no_repo(path):
+    """True if no folder at or under `path` holds a `.git`. False also when that
+    can't be told: a bare repo (HEAD, objects/ and refs/ together) is in there,
+    a folder can't be read, or there are more than _REPO_SCAN_LIMIT entries. The
+    path is read at paths.one_place, a link as the link itself."""
     real = one_place(path, keep_last=True)
     if not real:
-        return None
+        return False
 
     def stop(error):
         raise error
 
-    seen, repos = 0, []
+    seen = 0
     try:
-        for folder, dirs, files in os.walk(real, onerror=stop):
+        for _, dirs, files in os.walk(real, onerror=stop):
             seen += len(dirs) + len(files)
-            if seen > limit or _is_bare_repo(dirs, files):
-                return None
-            if any(name.lower() == '.git' for name in dirs + files):
-                repos.append(folder)
-                dirs[:] = [name for name in dirs if name.lower() != '.git']
+            if (seen > _REPO_SCAN_LIMIT or _is_bare_repo(dirs, files)
+                    or any(name.lower() == '.git' for name in dirs + files)):
+                return False
     except OSError:
-        return [] if os.path.isfile(real) or not os.path.lexists(real) else None
-    return repos
+        return os.path.isfile(real) or not os.path.lexists(real)
+    return True
 
 
-def _temp_delete_ok(path, leads):
-    """True if deleting `path`, in a temp folder, takes no repo with it, or
-    only repos that can be cloned again (checks.can_be_cloned_again). A repo is
-    read before the command runs, so it passes only when `leads`: the delete
-    leads the command, and no later segment repeats it (_leads_command)."""
-    repos = _repos_under(path, _TEMP_SCAN_LIMIT)
-    if not repos:
-        return repos == []
-    target = one_place(path, keep_last=True)
-    return leads and all(can_be_cloned_again(repo, target) for repo in repos)
-
-
-def _deletable(path, leads):
+def _deletable(path):
     """The working directory, the plugins folder, a temp folder
-    (paths.is_in_temp_location), and the inside of any git work tree. In a temp
-    folder the delete may take only repos that can be cloned again
-    (_temp_delete_ok); in a work tree it takes no repo, and is small enough to
-    check (_repos_under). A link is judged as the link, which is what rm
-    removes. The settings.json allowed-edit paths don't count by themselves,
-    since they can cover folders outside any repo, and neither does a worktree
-    the same command adds, since `git worktree add <dir>; rm -rf <dir>` names
-    any folder."""
-    if is_path_within_cwd(path, keep_last=True) or is_path_within_claude_plugins(path, keep_last=True):
+    (paths.is_in_temp_location), and the inside of any git work tree. What a
+    temp folder holds is throwaway, repos and their unpushed work included, and
+    so is a linked worktree elsewhere that depends on a repo there. In a work
+    tree the delete takes no repo, and is small enough to check
+    (_holds_no_repo). A link is judged as the link, which is what rm removes. The
+    settings.json allowed-edit paths don't count by themselves, since they can
+    cover folders outside any repo, and neither does a worktree the same command
+    adds, since `git worktree add <dir>; rm -rf <dir>` names any folder."""
+    if (is_path_within_cwd(path, keep_last=True) or is_path_within_claude_plugins(path, keep_last=True)
+            or is_in_temp_location(path, keep_last=True)):
         return True
-    if is_in_temp_location(path, keep_last=True):
-        return _temp_delete_ok(path, leads)
-    return is_in_git_work_tree(path, keep_last=True) and _repos_under(path, _REPO_SCAN_LIMIT) == []
+    return is_in_git_work_tree(path, keep_last=True) and _holds_no_repo(path)
 
 
 _RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs', '~/.claude-backup/jobs')
@@ -149,14 +131,13 @@ def _one_match(target):
     return folder + 'wildcard-match'
 
 
-def _is_own_worktree_tmp(target, leads):
+def _is_own_worktree_tmp(target):
     """True if `target` is the `.tmp` folder at the top of a linked worktree of
-    this session's (paths.is_own_linked_worktree) and may go as a temp folder
-    (_temp_delete_ok). Links are followed, so a `.tmp` linking elsewhere is
-    judged where it lands."""
+    this session's (paths.is_own_linked_worktree). Links are followed, so a
+    `.tmp` linking elsewhere is judged where it lands."""
     real = one_place(target)
-    return (bool(real) and os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
-            and _temp_delete_ok(target, leads))
+    return (bool(real) and os.path.normcase(os.path.basename(real)) == '.tmp'
+            and is_own_linked_worktree(os.path.dirname(real)))
 
 
 def _only_reads_and_rms():
@@ -202,11 +183,11 @@ def _is_resume_lock(path):
         any(is_same_folder(os.path.dirname(place), folder) for folder in folders) for place in places)
 
 
-def _rm_ok(args, leads=None):
+def _rm_ok(args, may_lead=True):
     """Delete only inside _deletable, or inside a folder whose deletes can be
     undone (paths.is_in_recoverable_delete_dir). The plain flags are -f, -v,
     --force and --verbose. There, any other flag, such as -r, passes only for
-    a target with no repo in it and small enough to check (_repos_under). With
+    a target with no repo in it and small enough to check (_holds_no_repo). With
     only plain flags (without -r rm removes no folder), a file anywhere also
     passes, named without a wildcard, when it
     holds exactly what this session's Write put there
@@ -243,8 +224,9 @@ def _rm_ok(args, leads=None):
     or a link, since rm then removes no folder, and its own name doesn't make
     it a temp location.
 
-    A caller judging a delete not spelled `rm`, such as pytest's of its base
-    temp folder, passes `leads`: whether that delete leads the command."""
+    A caller judging a delete not spelled `rm` (`find -delete`, pytest's of its
+    base temp folder) passes `may_lead=False`, so it never counts as leading the
+    command, and a removed worktree's leftover doesn't pass on that ground."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -253,8 +235,7 @@ def _rm_ok(args, leads=None):
     if on_another_computer() and not no_recurse:
         return False
     # `rm` as a word of its own, so a flag such as `--rm` doesn't count.
-    if leads is None:
-        leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
+    leads = may_lead and _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
     for target in targets:
         named_one = no_recurse and not any(mark in target for mark in _WILDCARD_MARKS)
         written = target
@@ -276,17 +257,17 @@ def _rm_ok(args, leads=None):
         git_lock = named_one and _is_git_lock(target)
         if not (git_lock
                 or (named_one and _is_resume_lock(target))
-                or _deletable(target, leads)
+                or _deletable(target)
                 or (leads and is_dead_worktree_leftover(target))
                 or (is_in_recoverable_delete_dir(target)
-                    and (no_recurse or _repos_under(target, _REPO_SCAN_LIMIT) == []))
+                    and (no_recurse or _holds_no_repo(target)))
                 or (named_one and _only_reads_and_rms() and session_wrote_these_bytes(written))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
         named = [parts, *(re.split(r'[\\/]+', place.lower()) for place in final_places(target, keep_last=True))]
         if not git_lock and any('.git' in names for names in named):
             return False
-        if any(names[-1] == '.tmp' for names in named) and not _is_own_worktree_tmp(target, leads):
+        if any(names[-1] == '.tmp' for names in named) and not _is_own_worktree_tmp(target):
             return False
         # Windows also opens a folder by its 8.3 short name (GIT~1) or with a
         # trailing dot or space, which would slip past the name checks above.
@@ -599,12 +580,11 @@ def _find_ok(args):
     wildcard in a starting point as handed here, which bash may yet expand; the
     segment is judged again with trusted matches written out
     (wildcards.write_out_wildcards). The delete never counts as leading the
-    command, since an `-exec` ahead of it can change what a folder holds, so a
-    temp folder holding any repo prompts."""
+    command, since an `-exec` ahead of it can change what a folder holds."""
     if '-delete' in args:
         starts = list(itertools.takewhile(
             lambda word: word not in ('(', '!') and (word == '-' or not word.startswith('-')), args))
-        if '-follow' in args or any(map(has_wildcard, starts)) or not _rm_ok(['-r', '--', *starts], leads=False):
+        if '-follow' in args or any(map(has_wildcard, starts)) or not _rm_ok(['-r', '--', *starts], may_lead=False):
             return False
     return not any(a in _FIND_WRITES and not is_null_device(''.join(args[i + 1:i + 2]))
                    for i, a in enumerate(args))
@@ -925,7 +905,7 @@ def _is_file_check(segment):
     return len(words) == 3 and words[0] == 'test' and words[1] in _FILE_CHECKS
 
 
-def _leads_command(program, args, once, after_sleeps=False, is_call=None):
+def _leads_command(program, args, once, after_sleeps=False):
     """True when `program args` is the first call of the command that could
     change a file and no later segment's words match the pattern `once`, since
     that later call could have the same words and would run on files the hook
@@ -936,8 +916,7 @@ def _leads_command(program, args, once, after_sleeps=False, is_call=None):
     stderr aside, may come first: file
     checks (_is_file_check), and with `after_sleeps`, `sleep` segments of plain
     times. A wrapper in wrappers.LEAD_WRAPPERS around the call is read past.
-    On another computer the hook reads none of the files, so no call leads.
-    `is_call`, given the call's words, replaces the match on `program args`."""
+    On another computer the hook reads none of the files, so no call leads."""
     if on_another_computer() or not _segments:
         return False
     first, later = _segments[0], _segments[1:]
@@ -949,23 +928,13 @@ def _leads_command(program, args, once, after_sleeps=False, is_call=None):
             break
         first, later = later[0], later[1:]
     words = _segment_words(first)
-    if is_call is None:
-        def is_call(words):
-            return bool(words) and checked_program(os.path.basename(words[0])) == program and words[1:] == args
-    if not is_call(words):
+    if not (words and checked_program(os.path.basename(words[0])) == program and words[1:] == args):
         return False
     for segment in later:
         words = bash_words((strip_redirections(segment) or '').strip())
         if re.search(once, segment if words is None else ' '.join(words), re.IGNORECASE):
             return False
     return True
-
-
-def basetemp_delete_leads():
-    """True when the pytest call naming `--basetemp` leads the command
-    (_leads_command), as a standalone `rm` of that folder would."""
-    return _leads_command(None, None, '--basetemp', is_call=lambda words: any(
-        word.partition('=')[0] == '--basetemp' for word in words))
 
 
 def _discards_only_commits(job, value):
@@ -1260,6 +1229,28 @@ def _is_cp_ok(command):
     return check_cwd_file_command(command, 'cp')
 
 
+def _block_scratch_copy_to_home(sources, names, host, remote_dest):
+    """Record a block for a refused copy of `.tmp/` files that would create
+    something directly in the home folder or a drive root on `host`, naming
+    `.tmp/` there. `stray_root_entry` says what counts, read from this
+    computer's disk. A destination ending in `/` names a folder already there,
+    and a block the copy already earned keeps its own reason."""
+    if get_block_reason() or remote_dest.endswith('/') or not all(map(names_scratch_file, sources)):
+        return
+    home = os.path.expanduser('~')
+    target = os.path.normpath(os.path.join(home, remote_dest))
+    targets = [os.path.join(home, name) for name in names] if is_same_folder(target, home) else [target]
+    if not any((entry := stray_root_entry(path)) and is_same_folder(entry, path) for path in targets):
+        return
+    landed = ', '.join(f'`.tmp/{name}`' for name in names)
+    record_block_reason(
+        f'BLOCKED: this scp names something directly in the home folder or a drive root on {host} that is not '
+        'there on this computer, so it would likely be new. '
+        f'Copy scratch files to `{host}:.tmp/` instead, which lands as {landed}, and use that path in later '
+        f'commands. (`ssh {host} mkdir -p .tmp` makes the folder if it is missing.) A file that has to be at the '
+        'path you named is copied to `.tmp/` there and then moved with `ssh`.')
+
+
 def _scp_ok(args):
     """Approve `scp` copying files to or from one of your own computers, named in
     the `trusted_ssh_hosts` config, where only you see what changed.
@@ -1275,6 +1266,10 @@ def _scp_ok(args):
     A file on this computer named with a drive letter (`C:/x`) is BLOCKed,
     naming the `/c/x` form: scp reads the letter as a host name, so the copy
     would fail.
+
+    A refused copy of `.tmp/` files that would create something new in the home
+    folder or a drive root there is BLOCKed, naming `.tmp/` there
+    (_block_scratch_copy_to_home).
 
     The options that pass are `-i` and `-o`, judged as `_ssh_ok` judges them
     (the loopback settings need every far end to be in `LOOPBACK_HOSTS`),
@@ -1306,9 +1301,14 @@ def _scp_ok(args):
     far_end = tempfile.gettempdir().replace('\\', '/') + '/.tmp/scp-far-end'
     remote_dest = ssh_hosts.scp_remote_path(dest)
     if remote_dest is not None:
-        return (all(map(_is_scp_local_path, sources)) and _is_cp_ok(shlex.join([*cp, '--', *sources, f'{far_end}/']))
-                and ssh_hosts.is_remote_command_ok(shlex.join([*cp, '--', *(f'.tmp/{name}' for name in names), remote_dest or '.']),
-                                                   (*connection, dest.partition(':')[0])))
+        host = dest.partition(':')[0]
+        if not (all(map(_is_scp_local_path, sources)) and _is_cp_ok(shlex.join([*cp, '--', *sources, f'{far_end}/']))):
+            return False
+        far_cp = shlex.join([*cp, '--', *(f'.tmp/{name}' for name in names), remote_dest or '.'])
+        if ssh_hosts.is_remote_command_ok(far_cp, (*connection, host)):
+            return True
+        _block_scratch_copy_to_home(sources, names, host, remote_dest)
+        return False
     by_host = {}
     for source in sources:
         by_host.setdefault(source.partition(':')[0], []).append(ssh_hosts.scp_remote_path(source))

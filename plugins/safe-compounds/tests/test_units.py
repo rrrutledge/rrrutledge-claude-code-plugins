@@ -2810,13 +2810,13 @@ class TestGitBashTmpIsUserTemp(object):
         return temp
 
     @pytest.mark.parametrize('seg', [
-        'rm -f /tmp/probe-1 /tmp/no-such-probe', 'rm -f /tmp/probe-*', 'rm -rf /tmp/scratch',
+        'rm -f /tmp/probe-1 /tmp/no-such-probe', 'rm -f /tmp/probe-*', 'rm -rf /tmp/scratch', 'rm -rf /tmp/repo',
     ])
     def test_scratch_delete_is_approved(self, temp, seg):
         assert is_program_form_safe('rm', seg) is True
 
     @pytest.mark.parametrize('seg', [
-        'rm -rf /tmp', 'rm -rf /tmp/', 'rm -rf /tmp/claude', 'rm -rf /tmp/repo',
+        'rm -rf /tmp', 'rm -rf /tmp/', 'rm -rf /tmp/claude',
         'rm -rf /tmp/work', 'rm -rf /tmp/scratch/../..', 'rm -f /tmp/../etc/profile',
     ])
     def test_wide_delete_prompts(self, temp, seg):
