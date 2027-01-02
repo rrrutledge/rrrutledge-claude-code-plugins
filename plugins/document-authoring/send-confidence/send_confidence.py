@@ -889,12 +889,8 @@ def transcript_context(path, upto=None, before=None):
 
 
 def session_transcripts(session_id="*"):
-    """The transcript files of one session, or of every session, in every account's projects folder, under this
-    computer's home and under each home in SEND_CONFIDENCE_HOMES (`os.pathsep` between them), where the caller
-    keeps copies of other computers' transcripts."""
-    copied = os.environ.get("SEND_CONFIDENCE_HOMES", "").split(os.pathsep)
-    return [path for home in [os.path.expanduser("~"), *filter(None, copied)]
-            for path in glob.glob(os.path.join(glob.escape(home), ".claude*", "projects", "*", f"{session_id}.jsonl"))]
+    """The transcript files of one session, or of every session."""
+    return _session_mgr("session_records").find("transcript", session_id)
 
 
 EPOCH = datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
@@ -1008,16 +1004,22 @@ def scoring_body(text, body_format):
     return text
 
 
+@functools.cache
+def _session_mgr(name):
+    """session-mgr's `<name>` module."""
+    path = _client_script("session-mgr", f"{name}.py", skill="resume-sessions")
+    if not path:
+        raise RuntimeError(f"session-mgr's {name}.py not found")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _spawn_detached(args):
     """Start `args` through session-mgr's `spawn_background`, so it outlives the hook that
     launched it, opens no window, and holds no session's worktree open as its working directory."""
-    path = _client_script("session-mgr", "background_process.py", skill="resume-sessions")
-    if not path:
-        raise RuntimeError("session-mgr's background_process.py not found")
-    spec = importlib.util.spec_from_file_location("background_process", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.spawn_background(args, cwd=os.path.expanduser("~"))
+    return _session_mgr("background_process").spawn_background(args, cwd=os.path.expanduser("~"))
 
 
 def _claim_job(path, job):

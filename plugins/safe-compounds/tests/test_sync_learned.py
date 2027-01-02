@@ -22,12 +22,15 @@ def files(rules_json="{}", cases="[]"):
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SAFE_COMPOUNDS_JOURNAL", str(tmp_path / "journal.jsonl"))
     monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(tmp_path / "learned.json"))
     monkeypatch.setenv("SAFE_COMPOUNDS_CONFIG_JSON", str(tmp_path / "config.json"))
     monkeypatch.setenv("CLAUDE_CWD", str(tmp_path))
-    monkeypatch.setenv("SAFE_COMPOUNDS_LEDGER", str(tmp_path / "ledger.jsonl"))
+    home = tmp_path_factory.mktemp("home")  # outside the working folder, which may not hold the home folder
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    (home / ".claude").mkdir()
     monkeypatch.setattr(sl, "log_debug", lambda message: None)
     return tmp_path
 
@@ -402,7 +405,8 @@ def batch(env, monkeypatch):
         files()[args[1].split(":", 1)[1]] if args[0] == "show" else ""))
     monkeypatch.setattr(sl.explain, "lesson_prs", lambda repo: state.prs)
     bg = type("B", (), {"work_holders": staticmethod(lambda prefix: state.held)})
-    monkeypatch.setattr(sl.explain.session_mgr, "load_module", lambda name: bg)
+    records = session_mgr.load_module("session_records")
+    monkeypatch.setattr(sl.explain.session_mgr, "load_module", lambda name: records if name == "session_records" else bg)
 
     def spawn(repo, shape, title, brief):
         if shape in state.fail:
