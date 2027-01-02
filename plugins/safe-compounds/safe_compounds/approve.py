@@ -783,6 +783,22 @@ def is_run_trusted(run, trusted, words):
     return is_segment_trusted(text, trusted)
 
 
+def find_job_spec_block(segments):
+    """A message asking for quotes when a command word among `segments` starts
+    with `%`, else None. Bash reads such a word as a background job, which its
+    non-interactive shell can't resume. The usual cause is an unquoted format
+    string that `|`, `;` or `&` split (`--format=%h|%s`)."""
+    for seg in segments:
+        word = command_token(seg)
+        if word.startswith('%'):
+            return (
+                f'BLOCKED: this call would fail as written. Bash reads "{word}" as a command (a background '
+                'job). If it is part of a longer string, put quotes around the whole string, such as '
+                '--format="%h|%s". For an environment variable, write $NAME in place of %NAME%. Then rerun.'
+            )
+    return None
+
+
 def find_unquoted_url_block(segments):
     """A message asking for quotes when a script call among `segments` holds a
     URL with an unquoted wildcard, else None. Quoted, the URL reaches the

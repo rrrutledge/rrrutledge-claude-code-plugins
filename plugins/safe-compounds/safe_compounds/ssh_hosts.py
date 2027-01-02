@@ -20,6 +20,9 @@ Step 2 is skipped, so the call prompts, when:
   could draw a different answer
 - the command is a piped script judged from the file here
 
+A `tar` extraction that names no folder (_unpacks_into_home) is BLOCKed wherever
+it would otherwise prompt, in each case above too.
+
 In step 1, a rule may skip a block that rests on what this computer has
 installed. SAFE_COMPOUNDS_REMOTE=1 tells the child that the command runs on another
 computer (paths.on_another_computer). The folder rules still read this
@@ -69,6 +72,7 @@ import subprocess
 import sys
 
 from . import ai, scripts, wrappers
+from .archives import unpacks_into_current_folder
 from .cloud import _program
 from .config import get_config
 from .log import log_debug
@@ -144,7 +148,8 @@ def is_destination(word):
 
 def split_ssh_args(args):
     """([(option, value)], [destination, remote command words...]) of `ssh`'s arguments."""
-    return split_options(args, {'-i', '-o', '-p'}, options_first=True)
+    # Every ssh option that takes a value, so none is read as the destination.
+    return split_options(args, {f'-{letter}' for letter in 'BbcDEeFIiJLlmOoPpQRSWw'}, options_first=True)
 
 
 def scp_remote_path(word):
@@ -223,6 +228,29 @@ def is_own(destination):
     return isinstance(hosts, list) and (destination in hosts or destination.rpartition('@')[2] in hosts)
 
 
+def _normalized(destination):
+    user, at, host = destination.rpartition('@')
+    return user + at + host.lower().replace('_', '-')
+
+
+def listed_spelling(destination):
+    """How `trusted_ssh_hosts` spells `destination`, when it lists that computer
+    only in another spelling, else None. Host names are compared in lower case
+    with `_` read as `-`; a user name is compared as written. ssh matches the
+    `Host` lines of its config by exact spelling, so another spelling misses the
+    settings that reach the computer."""
+    hosts = get_config().get('trusted_ssh_hosts')
+    if not isinstance(hosts, list) or is_own(destination):
+        return None
+    user, at, host = destination.rpartition('@')
+    for listed in (entry for entry in hosts if isinstance(entry, str)):
+        if _normalized(listed) == _normalized(destination):
+            return listed
+        if _normalized(listed) == _normalized(host):
+            return user + at + listed
+    return None
+
+
 def is_remote_command_ok(remote, connection):
     """True when `remote`, a command run on one of the user's own computers, is
     approved in either step the module docstring gives.
@@ -242,9 +270,29 @@ def is_remote_command_ok(remote, connection):
                 f'BLOCKED: ssh to your own computer is judged like the same command run {where}, and scp like the same '
                 f'copy made with cp {where}, and `{command[:200]}` is blocked {where}: {reason} To run code there, including a script the reason above asks you to write, '
                 f'put it in a .tmp/<name>.{suffix} file and pipe it in: {_pipe_form(program)}.')
+        elif decision != 'allow' and _unpacks_into_home(command):
+            host = connection[-1]
+            scripts.record_block_reason(
+                f'BLOCKED: this `tar` call unpacks into the home folder on {host}, where it can add or overwrite any '
+                f'file, and the command doesn\'t show which files. Name the folder, as in `tar -C .tmp -xf -`, or copy with '
+                f'`scp -r .tmp/<folder> {host}:.tmp/`, and run the files from where they land under `.tmp/`.')
         if decision != 'allow':
             return False
     return True
+
+
+def _unpacks_into_home(remote):
+    """True when `remote`, which starts in the home folder, unpacks a tar
+    archive there: a tar extraction that names no folder, with no `cd` or
+    `pushd` ahead of it."""
+    for segment in (segment for part in command_parts(remote) for segment in split_segments(part)):
+        # Read from the first word, which an argument bash_words can't read doesn't hide.
+        if first_word(segment.lstrip('({ ')) in ('cd', 'pushd'):
+            return False
+        words = without_wrappers(bash_words((strip_redirections(segment) or '').strip()), ('time',))
+        if words and unpacks_into_current_folder(_unwrapped(words)):
+            return True
+    return False
 
 
 def _home_path(path):

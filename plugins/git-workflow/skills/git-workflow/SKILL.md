@@ -28,6 +28,10 @@ A claim that something was tested names the test in the diff, or says the run wa
 A stated result names every condition it depends on.
 A reply to a review comment takes the same check.
 
+## The description says early what kind of change it is
+Russell judges a change by its kind as well as its size, and the diff's line count shows him only the size.
+Say early, in plain words, what kind of change the main part is, and what the other changed lines are for.
+
 ## Try it before Russell reviews it
 Run what you built for real before handing it to Russell for review, and report what that run showed.
 A script that drives a live site gets run against that site, read-only runs included.
@@ -57,7 +61,7 @@ python "<writing-flow base directory>/../../send-confidence/code_confidence.py" 
 When it prints `WAITS`, hand Russell the link and wait.
 Otherwise it shipped the PR with the `ship-plugin` skill's script, so handle its output by that skill, from step 2 on.
 
-**Each round of review feedback is exactly one pushed commit, holding everything changed since Russell last gave feedback.**
+**Each round of review feedback is exactly one pushed commit, holding everything changed on that PR since Russell last gave feedback.**
 A round is the span between two of Russell's turns, so the `/commit/<sha>` link handed back for a round shows the whole round and nothing else.
 This holds for PR branches and plan branches alike.
 He reviews just that round's diff instead of re-reading the whole PR each time.
@@ -86,6 +90,9 @@ Once they are answered, run `pr-code-review`'s **When a reviewer finds what the 
 **Closing a PR without merging it (superseded, duplicate, abandoned experiment): use `gh pr close <n> --delete-branch` as one command.**
 GitHub's repo-level "auto-delete branch on merge" setting only fires on merge, never on close, so a closed PR's branch needs explicit cleanup.
 `gh pr close --delete-branch` deletes it via the GitHub API as part of the close and is already on the trusted `gh pr` allowlist regardless of flags - it never prompts for approval.
+
+**Each separate change gets a PR of its own.**
+Changes that answer separate problems are separate, though one session made them all.
 
 **A change that needs a refactor ships as two stacked PRs: the refactor first, then the behavior change.**
 The refactor PR reshapes the existing code, keeps behavior as it is, and is complete: every place the behavior change will reach already calls the one shared function or reads the one source, and gets the result it gets today.

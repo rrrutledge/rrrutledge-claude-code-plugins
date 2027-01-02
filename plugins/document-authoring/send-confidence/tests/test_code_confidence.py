@@ -309,6 +309,22 @@ def session(tmp_path, monkeypatch):
     return write
 
 
+def test_transcripts_are_found_in_copied_homes_too(session, tmp_path, monkeypatch):
+    session((ENDED, "hi"))
+    copied = tmp_path / "copies" / "OTHER [1]"
+    folder = copied / ".claude" / "projects" / "p"
+    folder.mkdir(parents=True)
+    (folder / "s-2.jsonl").write_text("", encoding="utf-8")
+    found = lambda: sorted(cc.os.path.basename(p) for p in cc.sc.session_transcripts())
+    monkeypatch.delenv("SEND_CONFIDENCE_HOMES", raising=False)
+    assert found() == ["s-1.jsonl"]
+    monkeypatch.setenv("SEND_CONFIDENCE_HOMES", "")
+    assert found() == ["s-1.jsonl"]
+    monkeypatch.setenv("SEND_CONFIDENCE_HOMES", cc.os.pathsep.join([str(tmp_path / "absent"), str(copied)]))
+    assert found() == ["s-1.jsonl", "s-2.jsonl"]
+    assert cc.sc.session_transcripts("s-2") == [str(folder / "s-2.jsonl")]
+
+
 def _typed(at, text, **extra):
     return {"type": "user", "origin": {"kind": "human"}, "timestamp": at, "message": {"content": text}, **extra}
 

@@ -20,8 +20,9 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
    The `code:` lines are this review's files; `prose:` lines go to `writing-review`.
    When `design-review` has settled no note that covers this branch, run it now, however small the diff, and bring the code to the design it settles before step 2.
 2. **Correctness pass.**
-   Invoke the `code-review` skill at `medium` effort with the PR's head branch as the target.
-   Write its findings to a `.tmp/` file and log them with `<review_miss> log --kind correctness --file <file>`.
+   Dispatch a fresh `general-purpose` subagent on `model: sonnet`, since `code-review` runs on the model of whoever invokes it.
+   Its brief: invoke the `code-review` skill with the Skill tool, with `medium <the PR's head branch>` as the arguments, and reply with the skill's findings exactly as it returned them.
+   Log its reply with `<review_miss> log --kind correctness --agent <the subagent's id>`.
 3. **Lean pass.**
    Dispatch a fresh `git-workflow:code-reviewer` subagent with `lean-reviewer-prompt.md`, giving it the base and head refs, the `code:` files, Russell's request in his own words, the path of the design note `design-review` settled, and the absolute path of `design-review/design-reviewer-prompt.md`.
    The brief holds just these, for the reason in `design-review`'s step 3.

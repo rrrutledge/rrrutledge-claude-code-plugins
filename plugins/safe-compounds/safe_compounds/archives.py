@@ -96,6 +96,8 @@ def _parse_tar(args):
     tokens = iter(args)
 
     def add_short(char):
+        if char == 'O':
+            values['--to-stdout'] = []
         if char in _TAR_SHORT_MODES:
             modes.add(_TAR_SHORT_MODES[char])
             return True
@@ -157,6 +159,17 @@ def _tar_ok(args):
         return _dest_allowed(dirs[0] if dirs else '.')
     return (all(a == '-' or _dest_allowed(a) for a in archives)
             and all(_source_allowed(m) for m in members))
+
+
+def unpacks_into_current_folder(words):
+    """True when `words` is a tar call that unpacks to disk and names no folder."""
+    if tool_name(os.path.basename(words[0].replace('\\', '/'))) != 'tar':
+        return False
+    parsed = _parse_tar(words[1:])
+    if parsed is None:
+        return False
+    modes, values, _ = parsed
+    return modes == {'extract'} and not {'--directory', '--to-stdout'} & values.keys()
 
 
 # ----------------------------------------------------------------- zip --------

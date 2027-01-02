@@ -45,7 +45,7 @@ from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, git_work_tree_top, is_folder,
     is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
     is_within_claude_jobs_dir, live_config_checkout, local_script_path, mode_switch_block, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
-    read_script_file, record_assigned_vars, reset_allowed_edit_dirs, resolve_against_cwd, stray_root_entry,
+    read_script_file, record_assigned_vars, reset_allowed_edit_rules, resolve_against_cwd, stray_root_entry,
     stray_root_reason,
 )
 from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
@@ -53,7 +53,7 @@ from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
-from .scripts import (INTERPRETERS, LANGUAGES, PYTHONS, SCRIPT_FILE_SUFFIXES,
+from .scripts import (INTERPRETERS, LANGUAGES, PY_LAUNCHERS, PYTHONS, SCRIPT_FILE_SUFFIXES,
                       classify_interpreter_call, language_of, env_chdir_script,
                       extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
                       split_chdir_option)
@@ -511,6 +511,23 @@ def detect_ssh_local_status(command):
         if any(_LOCAL_STATUS in part for part in parts[1:]):
             return True
     return False
+
+
+def detect_misspelled_own_host(command):
+    """(written, listed) when an `ssh` or `scp` call, a wrapper around it
+    included, names one of your own computers in a spelling `trusted_ssh_hosts`
+    doesn't list (ssh_hosts.listed_spelling), else None."""
+    destinations = []
+    for words in _runs_of(command, 'ssh'):
+        destinations += ssh_hosts.split_ssh_args(words[1:])[1][:1]
+    for words in _runs_of(command, 'scp'):
+        # An option's value with a `:` is checked too: it won't match another spelling of a listed host.
+        destinations += [word.partition(':')[0] for word in words[1:] if ':' in word]
+    for written in destinations:
+        listed = ssh_hosts.listed_spelling(written)
+        if listed:
+            return written, listed
+    return None
 
 
 _STDIN_SHELL_PROMPTS = re.compile(r'\b(curl|wget|case)\b')
@@ -1661,10 +1678,10 @@ def _python_module(words, program):
 
 
 def detect_program_run_as_module(command):
-    """Return `(module, program)` when python or py runs `-m <module>` for a
+    """Return `(module, program)` when a python (PYTHONS) runs `-m <module>` for a
     program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
     (_has_module), else None. The call then fails as written, with any
-    arguments, ones xargs adds included. The `py` launcher's version word
+    arguments, ones xargs adds included. A launcher's version word
     (`py -3`) is dropped first, whichever version it names, since
     `classify_interpreter_call` reads only `-3`. A command for another computer gives None, since this computer's
     modules say nothing about what is installed there."""
@@ -1674,7 +1691,7 @@ def detect_program_run_as_module(command):
         program, words = _program(run.tokens[0]), list(run.tokens)
         if program not in PYTHONS:
             continue
-        if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
+        if program in PY_LAUNCHERS and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
             words = [words[0], *words[2:]]
         module = _python_module(words, program)
         if module in _PROGRAMS_RUN_AS_MODULES and not _has_module(module):
@@ -1843,7 +1860,8 @@ def detect_full_path_program(command):
     """Return `(path, name)` for the first program `command` runs by a path,
     wrapped or not, when `name` runs that same file, else None. `name` is the
     path's bare name looked up on PATH, or `py` for a python that is `py`'s
-    default and that `py` would run for this call.
+    default and that `py` would run for this call (`pyw` for the `pythonw`
+    beside that default).
 
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
@@ -1873,10 +1891,14 @@ def detect_full_path_program(command):
         if is_file_name_runs(name, local):
             return token, name
         try:
-            if name in ('python', 'python3') and _keeps_default_python(words, name):
-                default = _default_py()
+            if name in ('python', 'python3', 'pythonw') and _keeps_default_python(words, name):
+                default, launcher = _default_py(), 'py'
+                if default and name == 'pythonw':
+                    # `python3.14t.exe`'s windowless twin is `pythonw3.14t.exe`, not `pythonw.exe`.
+                    windowless = os.path.basename(default).replace('python', 'pythonw', 1)
+                    default, launcher = os.path.join(os.path.dirname(default), windowless), 'pyw'
                 if default and os.path.samefile(default, local):
-                    return token, 'py'
+                    return token, launcher
         except OSError:
             continue
     return None
@@ -1907,7 +1929,7 @@ def detect_drive_letter_path(command):
 # Programs with their own argument rules, which `start` or `explorer` may be handed: script
 # interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
-_DIRECT_ONLY_PROGRAMS = ({*INTERPRETERS, 'pythonw', 'pyw', 'notepad', 'onedrive'}
+_DIRECT_ONLY_PROGRAMS = ({*INTERPRETERS, 'notepad', 'onedrive'}
                          | HEADLESS_BROWSER_NAMES)
 
 
@@ -2162,6 +2184,13 @@ def enforce_bash(command, written=None):
     spec_block = detect_spec_block(command)
     if spec_block:
         return spec_block
+
+    misspelled = detect_misspelled_own_host(command)
+    if misspelled:
+        written, listed = misspelled
+        return (f'BLOCKED: `{written}` is not how `trusted_ssh_hosts` spells that computer, and ssh matches its '
+                f'`Host` settings by exact spelling. Write it as `{listed}`. If `{written}` is a different computer, '
+                'ask the user how to reach it.')
 
     if detect_ssh_local_status(command):
         return ('BLOCKED: this shell fills in the `$?` in your `ssh` command before sending it, so the other '
@@ -2509,8 +2538,8 @@ def _block_from_folder(command, folder):
             os.environ.pop('CLAUDE_CWD', None)
         else:
             os.environ['CLAUDE_CWD'] = before
-        # The allowed edit folders are read once per run from the working folder's settings, so reset them.
-        reset_allowed_edit_dirs()
+        # The allowed edit rules are read once per run from the working folder's settings, so reset them.
+        reset_allowed_edit_rules()
     return message and (f'{message}\n(The blocked call runs in `{folder}` through `env -C`, so point what '
                         'you send instead at that folder.)')
 

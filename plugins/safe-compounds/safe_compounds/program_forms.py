@@ -12,6 +12,7 @@ worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm, scp,
 ssh-keygen and icacls have their own sets, in _rm_ok, _scp_ok, _ssh_keygen_ok
 and _icacls_ok.
 """
+import itertools
 import json
 import os
 import re
@@ -32,7 +33,7 @@ from .process_prompt import _claude_dir
 from .rules import names_protocol, value_paths_ok
 from .scripts import get_block_reason, has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
-from .wildcards import quote_fixed_start_wildcards
+from .wildcards import has_wildcard, quote_fixed_start_wildcards
 from .wrappers import LEAD_WRAPPERS, without_wrappers
 
 
@@ -237,9 +238,9 @@ def _rm_ok(args, leads=None):
     can't be read.
 
     A Word lock file (_WORD_LOCK_FILE) or a name `.tmp`, with no flag but -f or
-    -v (or --force, --verbose), is judged as a plain file in its folder. The `~`
-    and `$` in a lock file's name are literal, since a variable bash would expand
-    has already been expanded or has prompted. A `.tmp` named this way is a file
+    -v (or --force, --verbose), is judged as a plain file in its folder, so the
+    `~$` of a lock file's name is read as written. Any other target holding a
+    `$` prompts, since bash may yet fill it in. A `.tmp` named this way is a file
     or a link, since rm then removes no folder, and its own name doesn't make
     it a temp location.
 
@@ -269,6 +270,10 @@ def _rm_ok(args, leads=None):
         plain = _WORD_LOCK_FILE.fullmatch(target) or _TMP_NAME.fullmatch(target)
         if plain and no_recurse:
             target = (plain.group(1) or '') + 'plain-file'
+        # A wrapped call's words are rebuilt with a `$` quoted, which hides the
+        # folder bash will fill in.
+        if '$' in target:
+            return False
         git_lock = named_one and _is_git_lock(target)
         if not (git_lock
                 or (named_one and _is_resume_lock(target))
@@ -578,15 +583,31 @@ def _awk_ok(args):
 
 
 # --------------------------------------------------------------- find ---------
-_FIND_WRITES = {'-delete', '-fprint', '-fprint0', '-fprintf', '-fls'}
+_FIND_WRITES = {'-fprint', '-fprint0', '-fprintf', '-fls'}
 
 
 def _find_ok(args):
-    """Search freely; `-delete` prompts, as does an action that writes a file
-    other than /dev/null.
-    An unquoted wildcard is read as written where no match of it can be an
-    action (wildcards.quote_fixed_start_wildcards)."""
-    return not any(a in _FIND_WRITES and (a == '-delete' or not is_null_device(''.join(args[i + 1:i + 2])))
+    """Search freely; an action that writes a file other than /dev/null
+    prompts. An unquoted wildcard is read as written where no match of it can be
+    an action (wildcards.quote_fixed_start_wildcards).
+
+    `-delete` removes only what is at or under the starting points, the words
+    ahead of the expression, which opens at `(`, `!` or a longer word starting
+    with `-` (`-` alone and `!x` name files), so it passes when
+    `rm -r` of all of them would (_rm_ok). A leading option leaves no
+    starting point, and `rm -r` of nothing doesn't pass. `-follow` prompts,
+    since it takes the search through links to places outside. So does a
+    wildcard in a starting point as handed here, which bash may yet expand; the
+    segment is judged again with trusted matches written out
+    (wildcards.write_out_wildcards). The delete never counts as leading the
+    command, since an `-exec` ahead of it can change what a folder holds, so a
+    temp folder holding any repo prompts."""
+    if '-delete' in args:
+        starts = list(itertools.takewhile(
+            lambda word: word not in ('(', '!') and (word == '-' or not word.startswith('-')), args))
+        if '-follow' in args or any(map(has_wildcard, starts)) or not _rm_ok(['-r', '--', *starts], leads=False):
+            return False
+    return not any(a in _FIND_WRITES and not is_null_device(''.join(args[i + 1:i + 2]))
                    for i, a in enumerate(args))
 
 
@@ -1161,7 +1182,8 @@ def _ssh_ok(args):
 
     On one of the user's own computers, named in the `trusted_ssh_hosts` config,
     ssh_hosts.py judges the remote command and its stdin. On any other host the
-    remote command is a report, and ssh gets no stdin:
+    remote command is a report, and ssh gets no stdin (another spelling of a
+    listed computer is blocked, see ssh_hosts.listed_spelling):
 
     ssh sends whatever it reads on stdin to the host, so the ssh call must lead
     the command (_leads_command, with `after_sleeps`), and no later segment may

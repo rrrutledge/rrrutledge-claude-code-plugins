@@ -77,6 +77,28 @@ def test_what_runs_unasked_here_runs_unasked_there(run, command):
 SCP = 'scp -q -o BatchMode=yes'
 
 
+@pytest.mark.parametrize('command, listed', [
+    (f'{SSH} My_Box "git status"', 'my-box'),
+    (f'{SSH} MY-BOX hostname', 'my-box'),
+    (f'timeout 30 {SSH} me@my_box "git status" 2>&1 | head -5', 'me@my-box'),
+    (f'{SSH} -t my_box', 'my-box'),
+    (f'{SSH} -l me -J jump my_box ls', 'my-box'),
+    (f'{SSH} My_User@BOX ls', 'My_User@box'),
+    (f'{SCP} .tmp/job.py MY_BOX:.tmp/', 'my-box'),
+])
+def test_another_spelling_of_your_own_computer_is_blocked(run, command, listed, tmp_path):
+    (tmp_path / 'config.json').write_text(json.dumps({'trusted_ssh_hosts': ['box', 'my-box']}))
+    decision, out = run(command)
+    assert decision == 'BLOCK'
+    assert f'Write it as `{listed}`' in out
+
+
+@pytest.mark.parametrize('host', ['my_box', 'other_box'])
+def test_a_listed_or_unrelated_underscore_host_is_not_blocked(run, host, tmp_path):
+    (tmp_path / 'config.json').write_text(json.dumps({'trusted_ssh_hosts': ['my-box', 'my_box']}))
+    assert run(f'{SSH} {host} "git status"')[0] != 'BLOCK'
+
+
 @pytest.mark.parametrize('command', [
     f'{SCP} .tmp/job.py me@box:Dev/repo/.tmp/job.py',
     'scp -p -P 22 -i key .tmp/job.py .tmp/note.md box:~/.tmp/',
@@ -188,6 +210,43 @@ def test_a_copy_to_the_folder_the_session_is_in_prompts(run, monkeypatch, tmp_pa
 
 def test_a_block_of_the_cp_here_gives_its_reason(run):
     assert 'temp folder in the home folder' in run('scp box:.tmp/x.md ~/tmp/a.md')[1]
+
+
+PACK = 'tar -C .tmp -cf - job.py'
+THEN_RUN = f'{BOX} python -B job.py 2>&1 | tail -30'
+
+
+@pytest.mark.parametrize('command', [
+    f'{PACK} | {BOX} tar -xf - && {THEN_RUN}',
+    f'{PACK} | {BOX} tar xzf -',
+    f'{BOX} "tar -xf a.tar"',
+    f"{PACK} | {BOX} 'rm -f .tmp/*.pyc && tar -xf -'",
+    f'{PACK} | {BOX} "mkdir -p .tmp/job && timeout 60 tar -xf -"',
+])
+def test_unpacking_into_the_home_folder_there_is_blocked(run, command):
+    decision, out = run(command)
+    assert decision == 'BLOCK' and 'tar -C .tmp -xf -' in out
+
+
+@pytest.mark.parametrize('command', [
+    f'{PACK} | {BOX} tar -C .tmp -xf -',
+    f'{PACK} | {BOX} tar -xf - -C .tmp',
+    f'{PACK} | {BOX} tar -tf -',
+])
+def test_a_named_folder_or_a_listing_there_runs_unasked(run, command):
+    assert run(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    f'{PACK} | {BOX} tar -C Documents -xf -',
+    f'{PACK} | {BOX} tar -xOf -',
+    f'{PACK} | {BOX} "cd Documents && tar -xf -"',
+    f"{PACK} | {BOX} 'cd .tmp/job-* && tar -xf -'",
+    f"{PACK} | {BOX} '(cd .tmp/job-* && tar -xf -)'",
+])
+def test_other_unpacking_there_gets_no_folder_block(run, command):
+    decision, out = run(command)
+    assert decision != 'ALLOW' and 'unpacks into the home folder' not in out
 
 
 def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
