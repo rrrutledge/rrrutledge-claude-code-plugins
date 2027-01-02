@@ -119,11 +119,16 @@ def since(decision):
     return [s for s in sc.conversation(decision["session_id"]) if s[0] > sc._parse_ts(decision["ts"])]
 
 
+def decision_of(session_id):
+    """The session's newest recommendation as `rule_decision.py` logged it, or {}."""
+    return (newest_decisions().get(session_id) or {}).get("scored") or {}
+
+
 def record_choice(verdict, branch, session_id):
     """Read and log how Russell answered, null when that can't be read, so an answer read earlier never stands
     in for this one. Returns the event."""
     ts = datetime.datetime.now().astimezone().isoformat()
-    decision = (newest_decisions().get(session_id) or {}).get("scored") or {}
+    decision = decision_of(session_id)
     if decision.get("went_ahead"):
         followed = since(decision)
         if russell_spoke(followed):

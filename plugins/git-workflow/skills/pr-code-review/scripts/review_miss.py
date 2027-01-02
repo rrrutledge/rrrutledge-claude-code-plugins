@@ -255,29 +255,39 @@ def brief_name(slug, number):
     return re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{number}-")
 
 
-def sessions(url):
-    """The receipt `ensure-session.py` left for each learning session started on the PR from this computer."""
-    _, slug, _, number = parse_url(url).groups()
-    return glob.glob(os.path.join(glob.escape(BRIEF_DIR), brief_name(slug, number) + "*.md.session"))
+def receipts(stem):
+    """The receipt `ensure-session.py` left for each session `start_learning` started under `stem` on this computer."""
+    return glob.glob(os.path.join(glob.escape(BRIEF_DIR), stem + "*.md.session"))
 
 
-def record(url, feedback):
-    """Write the brief and start the learning session on it. Returns what the launch printed."""
-    pr = read_pr(url)
-    slug = pr["slug"]
-    entries = pr_record(pr)
+def start_learning(stem, title, text):
+    """Write `text` as a brief whose file name starts with `stem`, and start the learning session on it. Returns what
+    the launch printed."""
     os.makedirs(BRIEF_DIR, exist_ok=True)
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    brief = os.path.join(BRIEF_DIR, brief_name(slug, pr["number"]) + stamp + ".md")
+    brief = os.path.join(BRIEF_DIR, f"{stem}{datetime.datetime.now():%Y%m%d-%H%M%S}.md")
     with open(brief, "w", encoding="utf-8") as fh:
-        fh.write(build_brief(pr, feedback, entries))
+        fh.write(text)
     spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "ensure-session.py")
     try:
-        return run([sys.executable, spawn, "--title", f"Review miss: PR {pr['number']} in {slug.split('/')[-1]}",
+        return run([sys.executable, spawn, "--title", title,
                     "--cwd", CLONE, "--brief", brief, "--model", "sonnet", "--keep-open"])
     except subprocess.CalledProcessError as e:
         os.remove(brief)
         raise SystemExit(f"review_miss: the learning session did not start: {(e.stdout or e.stderr or '').strip()}")
+
+
+def sessions(url):
+    """The receipt of each learning session started on the PR from this computer."""
+    _, slug, _, number = parse_url(url).groups()
+    return receipts(brief_name(slug, number))
+
+
+def record(url, feedback):
+    """Start the learning session on the PR's brief. Returns what the launch printed."""
+    pr = read_pr(url)
+    slug, number = pr["slug"], pr["number"]
+    return start_learning(brief_name(slug, number), f"Review miss: PR {number} in {slug.split('/')[-1]}",
+                          build_brief(pr, feedback, pr_record(pr)))
 
 
 def cmd_record(args):

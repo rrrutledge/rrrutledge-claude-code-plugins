@@ -63,12 +63,10 @@ CLI:
                                                      other it prints `WAITS: <why>` and exits 4)
     python code_confidence.py undo --url <PR url>   (records that Russell took back or dropped a PR, and
                                                      opens the PR that reverts a merged one)
-    python code_confidence.py learn <job.json>   (launched by `learn_from_miss`, not by hand)
+    python code_confidence.py learn <job.json>   (launched by `retried_jobs.py`)
 """
 
-import contextlib
 import datetime
-import glob
 import hashlib
 import json
 import os
@@ -80,9 +78,11 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
+import retried_jobs  # noqa: E402
 import rule_choice  # noqa: E402
 import send_confidence as sc  # noqa: E402
 import send_confidence_model as scm  # noqa: E402
+from retried_jobs import pending_dir  # noqa: E402
 
 ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
 CODE = sc.CODE
@@ -148,10 +148,6 @@ work, "asked" is false, unless his words asked for the difference."""
 
 def log_path():
     return sc.log_path(CODE)
-
-
-def pending_dir():
-    return os.path.join(sc.data_dir(), "code-pending")
 
 
 def load_events():
@@ -581,22 +577,15 @@ def record_outcome(url):
 
 
 def learn_from_miss(url, ended):
-    """Start the PR's learning session in a detached process, unless one is starting. `ended` says how the PR ended.
-    The job outlives a start that
-    fails, and `settle` tries it again once `_claim_job` calls it stale."""
-    job = os.path.join(pending_dir(), f"learn-{socket.gethostname()}-{hashlib.sha256(url.encode('utf-8')).hexdigest()}.json")
-    if sc._claim_job(job, {"url": url, "ended": ended}):
-        with contextlib.suppress(Exception):
-            sc._spawn_detached([sys.executable, os.path.abspath(__file__), "learn", job])
+    """Start the PR's learning session in a detached process, unless one is starting. `ended` says how the PR ended."""
+    retried_jobs.start("learn", url, {"url": url, "ended": ended})
 
 
 def cmd_learn(job_path):
     """Start the learning session of the PR in the job, on everything said since it opened. One started during the
     review stands for the changes he asked for, and only one started since the PR ended stands for one he turned down or took back."""
-    with open(job_path, encoding="utf-8") as fh:
-        job = json.load(fh)
-    sys.path.insert(0, os.path.dirname(sc._client_script("git-workflow", "review_miss.py", skill="pr-code-review")))
-    import review_miss
+    job = retried_jobs.read(job_path)
+    review_miss = retried_jobs.review_miss()
     # The launcher would mark the new session as the handoff of the session this names.
     os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     scored = scored_prs()[job["url"]]["scored"]
@@ -613,7 +602,7 @@ def cmd_learn(job_path):
 
 def settle():
     """Record the outcome of every PR scored on this computer in the last SETTLE_WINDOW that ended without one, and
-    start each learning session whose start failed, one pass at a time. A PR whose release logged no end is left to the digest, which tells Russell about it."""
+    retry each job that failed (`retried_jobs.py`), one pass at a time. A PR whose release logged no end is left to the digest, which tells Russell about it."""
     lock = os.path.join(pending_dir(), f"settle-{socket.gethostname()}.json")
     if not sc._claim_job(lock, {}):
         return
@@ -628,10 +617,7 @@ def settle():
                 record_outcome(url)
             except Exception:  # the next pass tries this PR again
                 pass
-        for job in glob.glob(os.path.join(glob.escape(pending_dir()), f"learn-{socket.gethostname()}-*.json")):
-            with contextlib.suppress(OSError, ValueError):  # gone since the listing, or cut off as it was written
-                with open(job, encoding="utf-8") as fh:
-                    learn_from_miss(**json.load(fh))
+        retried_jobs.retry()
     finally:
         os.remove(lock)
 
@@ -673,8 +659,7 @@ class PullRequest:
     ship_exit = None
 
     def why_changed(self, scored):
-        decision = rule_choice.newest_decisions().get(scored.get("session_id")) or {"scored": {}}
-        if decision["scored"].get("went_ahead"):
+        if rule_choice.decision_of(scored.get("session_id")).get("went_ahead"):
             return "it was built before Russell answered its recommendation"
         # The wait for checks comes first, since Russell may speak while they run.
         if not checks_pass(scored["url"]):
