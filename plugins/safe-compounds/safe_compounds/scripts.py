@@ -689,7 +689,7 @@ def _is_pytest_basetemp(value, folder):
     named = os.path.normpath(local_script_path(path)).replace(os.sep, '/')
     lands = final_places(named)
     return bool(lands) and program_forms._rm_ok(
-        ['-r', '--', named, *(place.replace(os.sep, '/') for place in lands)], leads=program_forms.basetemp_delete_leads())
+        ['-r', '--', named, *(place.replace(os.sep, '/') for place in lands)], may_lead=False)
 
 
 def _pytest_value_passes(name, value, folder):

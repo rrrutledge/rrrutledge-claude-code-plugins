@@ -132,7 +132,7 @@ def test_submodule_tmp_prompts(trees):
     assert _rm_approved('rm -rf .tmp') is False
 
 
-def test_tmp_holding_a_repo_prompts(trees):
+def test_tmp_holding_a_repo_may_go(trees):
     (trees['own'] / '.tmp' / 'clone' / '.git').mkdir(parents=True)
-    assert _rm_approved('rm -rf .tmp') is False
+    assert _rm_approved('rm -rf .tmp') is True
 
