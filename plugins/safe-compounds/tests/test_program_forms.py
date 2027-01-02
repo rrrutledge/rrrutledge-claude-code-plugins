@@ -19,7 +19,7 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setenv('CLAUDE_CWD', str(root))
     monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
     monkeypatch.chdir(root)
-    monkeypatch.setattr(paths, '_ALLOWED_EDIT_DIRS', {str(tmp_path / 'granted')})
+    monkeypatch.setattr(paths, '_ALLOWED_EDIT_RULES', {(str(tmp_path / 'granted'), ())})
     monkeypatch.setattr(procs, 'git_bash_processes', dict)
     set_config()
     return root

@@ -137,6 +137,12 @@ Write "see the [incident report](URL)", never a bare `https://…` in prose.
 A noun that comes in kinds takes the word saying which kind when the point depends on it, even where a neighboring sentence implies it.
 **Check:** can you point at what each noun refers to without reading around it?
 
+**Say what the work's own names stand for.**
+A name or phrase the work uses for its own mechanism means something to whoever has read the code or rules behind it.
+A reader who has to decide something from your text gets the behavior in everyday words - what happens, to what, and when - in place of that name, or beside it where it first appears.
+**Check:** a term taken from a codebase, skill, or config, or coined while doing the work, that the text leaves unexplained, or explains only by another such term; could a reader who has never opened the work picture one instance of it?
+Innocent: a name the reader has used themselves, a product's public name, and text whose reader works inside that code, such as a code comment.
+
 **Say it plainly.**
 **Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms, a correspondent's idiom restated as your own words included; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.
 Innocent: the quoted contrast of readings that **State guidance positively** allows.

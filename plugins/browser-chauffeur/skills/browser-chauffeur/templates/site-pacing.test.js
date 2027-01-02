@@ -24,19 +24,33 @@ beforeEach(() => {
 });
 
 // A page whose loads land on `landing` (or the address asked for) showing `text`.
-function makePage(userAgent, { landing, text = 'Your Orders' } = {}) {
+// `past` lists the addresses the tab asked for before pacePage gets it, `via` those
+// it asks for on the way, and `blocked` fails the load as the browser's block does.
+function makePage(userAgent, { landing, text = 'Your Orders', past = [], via = [], blocked } = {}) {
   let url = 'about:blank';
   const loads = [];
-  const listeners = [];
+  const listeners = { domcontentloaded: [], request: [] };
+  const mainFrame = {};
   const session = answers => async () => ({ send: async m => answers[m], detach: async () => {} });
   const browser = { newBrowserCDPSession: session({ 'Browser.getVersion': { userAgent } }) };
   const context = { browser: () => browser, newCDPSession: session({ 'Runtime.evaluate': { result: { value: text } } }) };
-  const load = async to => { loads.push(to); url = landing || to; };
+  const made = (to, { navigation = true, frame = mainFrame } = {}) =>
+    ({ url: () => to, isNavigationRequest: () => navigation, frame: () => frame });
+  const request = (to, options) => listeners.request.forEach(fn => fn(made(to, options)));
+  const load = async to => {
+    loads.push(to);
+    for (const hop of [to, ...via]) request(hop);
+    if (blocked) throw new Error('net::ERR_NAME_NOT_RESOLVED');
+    url = landing || to;
+  };
   return {
     loads,
-    click: async to => { await load(to); listeners.forEach(fn => fn()); await new Promise(r => setImmediate(r)); },
+    request,
+    requests: async () => past.map(to => made(to)),
+    click: async to => { await load(to); listeners.domcontentloaded.forEach(fn => fn()); await new Promise(r => setImmediate(r)); },
     url: () => url,
-    on: (event, fn) => event === 'domcontentloaded' && listeners.push(fn),
+    mainFrame: () => mainFrame,
+    on: (event, fn) => listeners[event].push(fn),
     context: () => context,
     goto: load,
     reload: () => load(url),
@@ -103,6 +117,60 @@ test('a refusal stops every session until its file is deleted', async () => {
   fs.unlinkSync(REFUSED);
   await other.goto(PRODUCT);
   assert.deepStrictEqual(other.loads, [PRODUCT]);
+});
+
+for (const url of ['https://www.linkedin.com/in/someone', 'https://linkedin.com./feed', 'https://lnkd.in/abc']) {
+  test(`${url} is refused before anything loads, in any browser`, async () => {
+    for (const userAgent of [PLAIN, LABELED]) {
+      const page = pacing.pacePage(makePage(userAgent));
+      await assert.rejects(page.goto(url), /SITE BANS AUTOMATION/);
+      await assert.rejects(pacing.waitForSiteSlot(url), /SITE BANS AUTOMATION/);
+      assert.deepStrictEqual(page.loads, []);
+    }
+  });
+}
+
+test('a redirect to a banned site says why it failed', async t => {
+  t.mock.method(console, 'error', () => {});
+  const page = pacing.pacePage(makePage(PLAIN, { via: ['https://www.linkedin.com./jobs/1'], blocked: true }));
+  await assert.rejects(page.goto('https://example.com/out'), /SITE BANS AUTOMATION: linkedin\.com/);
+});
+
+test('a page that loads and then sends the tab to a banned site by script says why', async t => {
+  t.mock.method(console, 'error', () => {});
+  const page = pacing.pacePage(makePage(PLAIN, { landing: 'chrome-error://chromewebdata/', via: ['https://www.linkedin.com/jobs/1'] }));
+  await assert.rejects(page.goto('https://example.com/out'), /SITE BANS AUTOMATION: linkedin\.com/);
+});
+
+test('a load that fails for its own reason keeps its own error', async t => {
+  t.mock.method(console, 'error', () => {});
+  const page = pacing.pacePage(makePage(PLAIN, { blocked: true }));
+  page.request('https://www.linkedin.com/in/someone');  // an earlier click, already reported
+  await assert.rejects(page.goto('https://example.com/'), /ERR_NAME_NOT_RESOLVED/);
+});
+
+test('a click that heads for a banned site is reported', t => {
+  const reported = t.mock.method(console, 'error', () => {});
+  const page = pacing.pacePage(makePage(PLAIN));
+  page.request('https://www.linkedin.com/in/someone');
+  assert.match(reported.mock.calls[0].arguments[0], /SITE BANS AUTOMATION: linkedin\.com/);
+});
+
+test('a popup that set out for a banned site before it could be watched is reported', async t => {
+  const reported = t.mock.method(console, 'error', () => {});
+  pacing.pacePage(makePage(PLAIN, { past: ['https://example.com/out', 'https://www.linkedin.com/in/someone'] }));
+  await new Promise(r => setImmediate(r));
+  assert.match(reported.mock.calls[0].arguments[0], /SITE BANS AUTOMATION: linkedin\.com/);
+});
+
+test('a banned site embedded in a page, and a lookalike, load in silence', async t => {
+  const reported = t.mock.method(console, 'error', () => {});
+  const page = pacing.pacePage(makePage(PLAIN));
+  page.request('https://px.ads.linkedin.com/collect', { navigation: false });
+  page.request('https://www.linkedin.com/embed/feed', { frame: {} });
+  await page.goto('https://notlinkedin.com/');
+  assert.strictEqual(page.loads.length, 1);
+  assert.strictEqual(reported.mock.callCount(), 0);
 });
 
 test('loads stay the gap apart', async () => {
