@@ -51,11 +51,25 @@ The weekly report keeps a second list of kinds in personal-ai-pod.
 
 Under the plan there is one way to score, one way to record an outcome, and one refit, and each kind is one entry in one table.
 The entry holds everything that differs for that kind: its log, how to measure a draft, how to read what you did with it, how to send it and take it back, its own steps in the refit, and which plugin learns from a miss.
-What differs between words and a reaction stays inside the messages entry.
 The weekly report reads its log names from that table and keeps only its own wording.
 
-Some groups within a kind earn a track record of their own, such as reactions on Slack, pull requests for a rule you had already accepted, or messages from a process that runs regularly.
-Adding a group stays as it is today, one row in a list.
+Messages have two forms because words and a reaction are measured, sent, and taken back differently.
+The messages entry holds the code for each.
+
+Every pull request is measured, merged, and reverted the same way, so pull requests have one form.
+They differ in how often you accept them as they are, so they come in **groups**, each with a track record of its own.
+Two groups, both changes to safe-compounds, can already merge without you once their own record is strong enough:
+
+- **A rule you had already accepted**, when the pull request still makes that rule.
+- **A pull request from one message**, where you sent its session a single message after its opening instructions.
+  One that adds a rule running an irreversible command on your word always waits for you.
+
+Every pull request is also labelled a fix, a feature, a rule or lesson, documentation, or settings.
+For a pull request outside those two groups, the weekly refit can use that label, and the area of the code it touches, to estimate the chance you'd accept it.
+
+Messages have groups too, such as reactions on Slack.
+A new group is one row in a list, as it is today.
+Something becomes a new form or kind only when it has to be measured, sent, or undone differently.
 
 ## Build order
 
