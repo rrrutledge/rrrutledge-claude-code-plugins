@@ -168,7 +168,7 @@ def record_choice(verdict, branch, session_id):
 def start_lesson(job_path):
     """Start the learning session for the answer in the job, or give it to the one still running on an earlier answer
     of the same investigation. It gets everything said by now, up to the session's first PR, whose own learning
-    session has the rest. One whose brief is newer than his last words has this answer already."""
+    session has the rest. A learning session whose brief is newer than his last words has this answer already."""
     job = retried_jobs.read(job_path)
     review_miss = retried_jobs.review_miss()
     # The launcher would mark the new session as the handoff of the session this names.

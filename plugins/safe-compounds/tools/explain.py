@@ -30,8 +30,8 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
     Also logs how Russell took the recommendation (document-authoring's
-    rule_choice.py), which the PR's score reads when it opens, and starts a
-    learning session when he changed it.
+    rule_choice.py), which is read when the PR is scored as it opens, and
+    starts a learning session when he changed the recommendation.
 
 recommend --branch B --file F
     Says whether the recommendation in F, the session's message to Russell, may go
