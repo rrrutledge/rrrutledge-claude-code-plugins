@@ -81,6 +81,10 @@ Decide whether the call meets the Philosophy, apart from what the hook or its AI
 Judge the command shape: a rule approves every call of its form.
 Look for the change from step 5's outcomes that keeps this call from reaching Russell again.
 
+Before choosing a change that trusts more of the place a file sits, ask whether the file belongs there.
+Find why it is there, and check that against where the `CLAUDE.md` files in force put files of its kind.
+For a file in the wrong place, check step 5's "Move the file" outcome first.
+
 ## 5. Bring the result to Russell
 
 Restate the command beside the finding in the format "Open by showing the command" gives, then tell Russell the shape, what the trace and your judgment found, and the outcome you recommend with why.
@@ -90,12 +94,14 @@ The outcome is one of:
 - **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
 - **Approvable on Russell's word**: the shape is irreversible but routine, and Russell asks for it in the conversation before it runs, so an entry in `transcript_approvable.json` lets the hook approve it when his current-turn words ask for it ([Calls you ask for](README.md#calls-you-ask-for)).
   The `transcript_approval.py` docstring lists the shapes that join only by Russell's explicit decision.
+- **Move the file**: the file a call runs or writes is in the wrong place, and where it belongs the hook approves the call as it stands.
+  Name that place, and what put the file where it is.
 - **Config entry**: an entry in this computer's `~/.claude/safe-compounds-config.json` ([Configuration](README.md#configuration)) makes the hook decide the call.
   Claude Code asks Russell to confirm a write to that file, so that prompt is where he decides.
   Give the finding and the exact entry, then make the edit with the Edit tool in the same turn, so the prompt shows him the change.
   Once he approves it, trace the call again and record `covered` with the entry as the reason ("Record the verdict" in [`carry-out-rule.md`](carry-out-rule.md)), then close with the `session-mgr:close` skill.
   When he declines it, talk it through with him as below.
-- **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, entry approvable on his word, or config entry can work; give the reason each of those four fails.
+- **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, entry approvable on his word, file move, or config entry can work; give the reason each of those five fails.
   Also propose a covers pattern: a Python regex that matches all of the brief's "Covers match text", with a regex part in place of each value the reason treats as interchangeable and literal text everywhere else.
   A later call it matches starts no investigation, so keep it as narrow as the reason (the `settled_cover` docstring in `explain.py` gives the match).
 - **Timing**: step 2's first result.
@@ -105,4 +111,6 @@ Talk it through with him in this session and stay open until he decides or says 
 ## 6. Carry out his decision
 
 When he picks an allow rule, a block rule, or approvable on his word, that rule is approved: follow [`carry-out-rule.md`](carry-out-rule.md) with it.
+When he picks moving the file, hand the move to the live session that writes the file, or make it yourself when no live session does.
+Then record `covered` with the new place as the reason ("Record the verdict" in [`carry-out-rule.md`](carry-out-rule.md)) and close with the `session-mgr:close` skill.
 When the call stays a prompt, was timing, or he leaves a question open, record the verdict and close as "Record the verdict" in [`carry-out-rule.md`](carry-out-rule.md) says.
