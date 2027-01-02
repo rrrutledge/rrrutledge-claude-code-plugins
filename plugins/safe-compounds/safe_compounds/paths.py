@@ -959,6 +959,13 @@ def _work_tree_top_of(real):
     return folder
 
 
+def live_config_checkout():
+    """The top folder of the git work tree that `~/.claude/settings.json` really
+    sits in, links followed, or None when it sits in none. Whatever that work
+    tree has checked out is the config every session here runs."""
+    return git_work_tree_top(os.path.expanduser('~/.claude/settings.json'))
+
+
 def is_broad_folder(folder):
     """True if `folder` is the home folder, a folder above it, or a drive root,
     so that sitting inside it says nothing about a path."""

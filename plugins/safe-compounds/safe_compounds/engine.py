@@ -536,12 +536,19 @@ def _judge(spec, call, alone, run_checks):
     return Verdict('allow', 'the spec takes every word and no role refuses')
 
 
+def read_call(spec, words):
+    """The Call for `words`, read past anything unlisted, or None."""
+    try:
+        return _parse(spec, words, lenient=True)
+    except _Stop:
+        return None
+
+
 def _block_form(spec, words):
     """The message of the first `on_use: block` form anywhere in the call,
     the words read past anything unlisted, or None."""
-    try:
-        call = _parse(spec, words, lenient=True)
-    except _Stop:
+    call = read_call(spec, words)
+    if call is None:
         return None
     found = [(form, use.value) for use, _ in call.uses + call.shadow_uses for form in _forms(use.entry)]
     found += [(form, None) for entry in call.entries for form in _forms(entry)]
