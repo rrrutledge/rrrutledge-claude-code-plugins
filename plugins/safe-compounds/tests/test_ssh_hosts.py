@@ -180,6 +180,43 @@ def test_a_block_of_the_cp_here_gives_its_reason(run):
     assert 'temp folder in the home folder' in run('scp box:.tmp/x.md ~/tmp/a.md')[1]
 
 
+PACK = 'tar -C .tmp -cf - job.py'
+THEN_RUN = f'{BOX} python -B job.py 2>&1 | tail -30'
+
+
+@pytest.mark.parametrize('command', [
+    f'{PACK} | {BOX} tar -xf - && {THEN_RUN}',
+    f'{PACK} | {BOX} tar xzf -',
+    f'{BOX} "tar -xf a.tar"',
+    f"{PACK} | {BOX} 'rm -f .tmp/*.pyc && tar -xf -'",
+    f'{PACK} | {BOX} "mkdir -p .tmp/job && timeout 60 tar -xf -"',
+])
+def test_unpacking_into_the_home_folder_there_is_blocked(run, command):
+    decision, out = run(command)
+    assert decision == 'BLOCK' and 'tar -C .tmp -xf -' in out
+
+
+@pytest.mark.parametrize('command', [
+    f'{PACK} | {BOX} tar -C .tmp -xf -',
+    f'{PACK} | {BOX} tar -xf - -C .tmp',
+    f'{PACK} | {BOX} tar -tf -',
+])
+def test_a_named_folder_or_a_listing_there_runs_unasked(run, command):
+    assert run(command)[0] == 'ALLOW'
+
+
+@pytest.mark.parametrize('command', [
+    f'{PACK} | {BOX} tar -C Documents -xf -',
+    f'{PACK} | {BOX} tar -xOf -',
+    f'{PACK} | {BOX} "cd Documents && tar -xf -"',
+    f"{PACK} | {BOX} 'cd .tmp/job-* && tar -xf -'",
+    f"{PACK} | {BOX} '(cd .tmp/job-* && tar -xf -)'",
+])
+def test_other_unpacking_there_gets_no_folder_block(run, command):
+    decision, out = run(command)
+    assert decision != 'ALLOW' and 'unpacks into the home folder' not in out
+
+
 def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
     monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / 'home' / '.claude' / 'jobs' / 'x'))
     assert run('scp report.md box:.tmp/')[0] != 'BLOCK'
