@@ -1,5 +1,6 @@
 """Unit tests for the pure parsing/classification helpers - the pieces most
 prone to subtle regression during refactoring."""
+import json
 import os
 import re
 import shutil
@@ -3694,6 +3695,71 @@ class TestSystemTempHarnessArea:
         assert paths.is_in_temp_location(str(tmp_path / "elsewhere" / "x.py")) is False
 
 
+class TestAllowRuleGrantsNoMoreThanItNames:
+    @pytest.fixture
+    def granted(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        (home / ".claude").mkdir(parents=True)
+        (home / "notes" / "sub").mkdir(parents=True)
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("USERPROFILE", str(home))
+        monkeypatch.setenv("CLAUDE_CWD", str(tmp_path / "cwd"))
+
+        def check(rule, name):
+            settings = {"permissions": {"allow": [rule]}}
+            (home / ".claude" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+            paths.reset_allowed_edit_rules()
+            return paths.is_path_within_allowed_edits(str(home / name))
+
+        yield check
+        paths.reset_allowed_edit_rules()
+
+    @pytest.mark.parametrize("rule, name", [
+        ("Edit(~/.claude/CLAUDE.local.md)", ".claude/CLAUDE.local.md"),
+        ("Write(~/.claude/CLAUDE.local.md)", ".claude/CLAUDE.local.md"),
+        ("Edit(~/notes)", "notes/sub/a.txt"),
+        ("Edit(~/notes/)", "notes/a.txt"),
+        ("Edit(~/notes/**)", "notes/sub/a.txt"),
+        ("Edit(~/notes/*)", "notes/sub/a.txt"),
+        ("Edit(~/notes/*.md)", "notes/a.md"),
+        ("Edit(~/notes/*.md)", "notes/b.md/inside.txt"),
+        ("Edit(~/notes/**/a.md)", "notes/a.md"),
+        ("Edit(~/notes/**/a.md)", "notes/sub/deep/a.md"),
+        ("Edit(~/no?es/a.md)", "notes/a.md"),
+        ("Edit(~/notes/*/*)", "notes/sub/a.md"),
+        ("Edit(~/notes/*/**)", "notes/sub/deep/a.md"),
+        ("Edit(~/notes/*/)", "notes/sub/a.md"),
+    ])
+    def test_covered(self, granted, rule, name):
+        assert granted(rule, name) is True
+
+    @pytest.mark.parametrize("rule, name", [
+        ("Edit(~/.claude/CLAUDE.local.md)", ".claude/settings.local.json"),
+        ("Edit(~/.claude/CLAUDE.local.md)", ".claude/.credentials.json"),
+        ("Edit(~/.claude/CLAUDE.local.md)", ".claude"),
+        ("Edit(~/notes/*.md)", "notes/a.txt"),
+        ("Edit(~/notes/*.md)", "notes/sub/a.md"),
+        ("Edit(~/notes/**/a.md)", "notes/sub/b.md"),
+        ("Edit(~/notes/*/*)", "notes/a.txt"),
+        ("Edit(~/notes/*/**)", "notes/a.txt"),
+        ("Edit(~/notes/*/)", "notes/a.txt"),
+        ("Edit(~/notes/**/)", "notes/a.txt"),
+        ("Edit(~/notes/**/*)", "notes"),
+        ("Edit(~/{notes,other}/**)", "notes/a.txt"),
+        ("Edit(~/note[s]/**)", "notes/a.txt"),
+        ("Edit(notes/**)", "notes/a.txt"),
+    ])
+    def test_not_covered(self, granted, rule, name):
+        assert granted(rule, name) is False
+
+    def test_only_a_double_slash_is_absolute(self, granted, tmp_path):
+        target = (tmp_path / "home" / "notes").as_posix()
+        if os.name == "nt":
+            target = "/" + target[0].lower() + target[2:]
+        assert granted(f"Edit(/{target}/**)", "notes/a.txt") is True
+        assert granted(f"Edit({target}/**)", "notes/a.txt") is False
+
+
 class TestTouchRespectsAllowedEditDirs:
     """touch/chmod must honor the same destination rules as cp/mv/ln's
     destination check (CWD, worktrees, Write/Edit-allowed dirs, ~/.claude/plugins,
@@ -3702,7 +3768,7 @@ class TestTouchRespectsAllowedEditDirs:
     def test_touch_outside_cwd_but_within_allowed_edit_dir_approved(self, tmp_path, monkeypatch):
         os.environ['CLAUDE_CWD'] = str(tmp_path / "cwd")
         allowed_dir = tmp_path / "other-repo"
-        monkeypatch.setattr(paths, "_ALLOWED_EDIT_DIRS", {str(allowed_dir)})
+        monkeypatch.setattr(paths, "_ALLOWED_EDIT_RULES", {(str(allowed_dir), ())})
         target = allowed_dir / ".tmp" / "marker.done"
         assert check_cwd_file_command(f'touch "{target}"', "touch") is True
 
@@ -3711,7 +3777,7 @@ class TestTouchRespectsAllowedEditDirs:
         # separately by TestAnyTmpDirDestination, and would otherwise mask
         # what this test is actually checking (no allowed-dir match at all).
         os.environ['CLAUDE_CWD'] = str(tmp_path / "cwd")
-        monkeypatch.setattr(paths, "_ALLOWED_EDIT_DIRS", set())
+        monkeypatch.setattr(paths, "_ALLOWED_EDIT_RULES", set())
         target = tmp_path / "other-repo" / "output" / "marker.done"
         assert check_cwd_file_command(f'touch "{target}"', "touch") is False
 
@@ -3731,14 +3797,14 @@ class TestAnyTmpDirDestination:
 
     def test_cp_into_unrelated_repos_tmp_dir_approved(self, tmp_path, monkeypatch):
         os.environ['CLAUDE_CWD'] = str(tmp_path / "cwd")
-        monkeypatch.setattr(paths, "_ALLOWED_EDIT_DIRS", set())
+        monkeypatch.setattr(paths, "_ALLOWED_EDIT_RULES", set())
         src = tmp_path / "cwd" / "snapshot-target.js"
         dest = tmp_path / "other-repo" / ".tmp" / "snapshot-target-copy.js"
         assert check_cwd_file_command(f'cp "{src}" "{dest}"', "cp") is True
 
     def test_touch_into_unrelated_repos_tmp_dir_approved(self, tmp_path, monkeypatch):
         os.environ['CLAUDE_CWD'] = str(tmp_path / "cwd")
-        monkeypatch.setattr(paths, "_ALLOWED_EDIT_DIRS", set())
+        monkeypatch.setattr(paths, "_ALLOWED_EDIT_RULES", set())
         target = tmp_path / "other-repo" / ".tmp" / "marker.done"
         assert check_cwd_file_command(f'touch "{target}"', "touch") is True
 
