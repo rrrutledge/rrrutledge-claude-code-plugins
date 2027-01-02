@@ -76,6 +76,7 @@ sys.path.insert(0, PLUGIN_DIR)
 from safe_compounds import config, paths, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.wrappers import wrapper_options  # noqa: E402
+from safe_compounds.scripts import INTERPRETERS as CHECKED_INTERPRETERS  # noqa: E402
 from safe_compounds.prompts import (  # noqa: E402
     BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_lines,
 )
@@ -139,8 +140,7 @@ def _skip_options(words, i, value_options=VALUE_OPTIONS):
     return i
 
 
-INTERPRETERS = {'python', 'python3', 'py', 'pythonw', 'node', 'deno', 'bun', 'tsx', 'ts-node',
-                'bash', 'sh', 'pwsh', 'powershell', 'ruby', 'perl'}
+INTERPRETERS = {*CHECKED_INTERPRETERS, 'deno', 'bun', 'tsx', 'ts-node', 'bash', 'sh', 'pwsh', 'powershell', 'ruby'}
 # An interpreter's own options that take a separate value, skipped to reach the script.
 INTERPRETER_VALUE_OPTIONS = {'-X', '-W', '-r', '--require', '--import', '--loader'}
 SCRIPT_NAME = re.compile(r'^[\w.-]+\.(py|pyw|js|mjs|cjs|ts|sh|ps1|rb|pl)$', re.IGNORECASE)

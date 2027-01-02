@@ -173,6 +173,10 @@ _PERL_VALUE_NEXT = re.compile(f'-{_PERL_SWITCHES}*[IMmeE]')
 _PERL_PRAGMAS = {'-Mstrict', '-Mwarnings', '-Mutf8'}
 _PERL_NO_CODE = {'-v', '--version', '-h', '--help'}
 
+# The `py` launcher, and `pyw`, its twin with no console window. `pyw` and
+# `pythonw` run the same code as `py` and `python`.
+PY_LAUNCHERS = ('py', 'pyw')
+
 # One record for each language the hook reads scripts of. Lists of interpreter names and script
 # suffixes elsewhere in the hook come from here:
 #   commands         the names that run it.
@@ -188,7 +192,7 @@ _PERL_NO_CODE = {'-v', '--version', '-h', '--help'}
 #   rewrite          what the block on that option says to do instead.
 _LANGUAGE_RECORDS = {
     'python': {
-        'commands': ('python', 'python3', 'py'),
+        'commands': ('python', 'python3', 'pythonw', *PY_LAUNCHERS),
         'judge': 'python',
         'temp_suffix': 'py',
         'direct_suffixes': ('.py',),
@@ -733,7 +737,7 @@ def is_unread_python_run(program, script):
     """True when Windows running `program` on `script`, with no shell between,
     runs a python script the hook runs unread.
 
-    `program` is a python, `pythonw` included: a bare name, or a full path in a
+    `program` is a python: a bare name, or a full path in a
     folder PATH names, in the per-user Python folder, or in one of the Python
     installs beside that folder, which a task names outright. `script`, and
     `program` when it is a path, start at a drive, since Windows and Git Bash
@@ -743,7 +747,7 @@ def is_unread_python_run(program, script):
                        and (is_on_inherited_path(folder) or is_per_user_python_folder(folder)
                             or is_per_user_python_install(folder))):
         return False
-    return (name.lower().removesuffix('.exe') in (*PYTHONS, 'pythonw') and re.match(r'[A-Za-z]:', script) is not None
+    return (name.lower().removesuffix('.exe') in PYTHONS and re.match(r'[A-Za-z]:', script) is not None
             and is_unread_named_script(script, _LANGUAGE_RECORDS['python']['direct_suffixes']))
 
 
@@ -1136,9 +1140,9 @@ def classify_interpreter_call(segment, command, preloads=None):
     syntax_only = False
     test_runner = False
     rest = words[1:]
-    if command == 'py' and len(rest) == 1 and rest[0] in _PY_LIST_OPTIONS:
+    if command in PY_LAUNCHERS and len(rest) == 1 and rest[0] in _PY_LIST_OPTIONS:
         return 'no-code', None
-    i = 1 if command == 'py' and rest[:1] == ['-3'] else 0
+    i = 1 if command in PY_LAUNCHERS and rest[:1] == ['-3'] else 0
     while i < len(rest):
         word = rest[i]
         name, has_value, value = word.partition('=')

@@ -35,6 +35,23 @@ def test_the_python_py_runs_is_blocked_naming_py(tmp_path, monkeypatch, command)
     assert '`py`' in enforce_bash(command)
 
 
+def test_the_pythonw_beside_it_is_blocked_naming_pyw(tmp_path, monkeypatch):
+    _py_lists(tmp_path, monkeypatch)
+    pythonw = _tool(tmp_path / 'install', 'pythonw').as_posix()
+    command = f'{pythonw} -m pytest'
+    assert detect_full_path_program(command) == (pythonw, 'pyw')
+    assert '`pyw`' in enforce_bash(command)
+
+
+def test_a_pythonw_that_is_not_the_default_builds_twin_is_not_blocked(tmp_path, monkeypatch):
+    python = _tool(tmp_path / 'install', 'python3.14t')
+    monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
+    monkeypatch.delenv('VIRTUAL_ENV', raising=False)
+    monkeypatch.setattr(enforce, '_default_py', lambda: str(python))
+    pythonw = _tool(tmp_path / 'install', 'pythonw').as_posix()
+    assert detect_full_path_program(f'{pythonw} -m pytest') is None
+
+
 def test_a_command_for_another_computer_is_left_alone(tmp_path, monkeypatch):
     python = _py_lists(tmp_path, monkeypatch)
     monkeypatch.setenv('SAFE_COMPOUNDS_REMOTE', '1')

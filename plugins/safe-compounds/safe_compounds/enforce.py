@@ -53,7 +53,7 @@ from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
-from .scripts import (INTERPRETERS, LANGUAGES, PYTHONS, SCRIPT_FILE_SUFFIXES,
+from .scripts import (INTERPRETERS, LANGUAGES, PY_LAUNCHERS, PYTHONS, SCRIPT_FILE_SUFFIXES,
                       classify_interpreter_call, language_of, env_chdir_script,
                       extract_script_filename, first_operand_index, has_parent_part, is_unread_script_call,
                       split_chdir_option)
@@ -1674,7 +1674,7 @@ def detect_program_run_as_module(command):
         program, words = _program(run.tokens[0]), list(run.tokens)
         if program not in PYTHONS:
             continue
-        if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
+        if program in PY_LAUNCHERS and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
             words = [words[0], *words[2:]]
         module = _python_module(words, program)
         if module in _PROGRAMS_RUN_AS_MODULES and not _has_module(module):
@@ -1843,7 +1843,8 @@ def detect_full_path_program(command):
     """Return `(path, name)` for the first program `command` runs by a path,
     wrapped or not, when `name` runs that same file, else None. `name` is the
     path's bare name looked up on PATH, or `py` for a python that is `py`'s
-    default and that `py` would run for this call.
+    default and that `py` would run for this call (`pyw` for the `pythonw`
+    beside that default).
 
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
@@ -1873,10 +1874,14 @@ def detect_full_path_program(command):
         if is_file_name_runs(name, local):
             return token, name
         try:
-            if name in ('python', 'python3') and _keeps_default_python(words, name):
-                default = _default_py()
+            if name in ('python', 'python3', 'pythonw') and _keeps_default_python(words, name):
+                default, launcher = _default_py(), 'py'
+                if default and name == 'pythonw':
+                    # `python3.14t.exe`'s windowless twin is `pythonw3.14t.exe`, not `pythonw.exe`.
+                    windowless = os.path.basename(default).replace('python', 'pythonw', 1)
+                    default, launcher = os.path.join(os.path.dirname(default), windowless), 'pyw'
                 if default and os.path.samefile(default, local):
-                    return token, 'py'
+                    return token, launcher
         except OSError:
             continue
     return None
@@ -1907,7 +1912,7 @@ def detect_drive_letter_path(command):
 # Programs with their own argument rules, which `start` or `explorer` may be handed: script
 # interpreters, Notepad, the OneDrive client, and the browsers. The interpreters ending in `w` are
 # windowless and drop the output a session needs, so the direct form leaves off the `w`.
-_DIRECT_ONLY_PROGRAMS = ({*INTERPRETERS, 'pythonw', 'pyw', 'notepad', 'onedrive'}
+_DIRECT_ONLY_PROGRAMS = ({*INTERPRETERS, 'notepad', 'onedrive'}
                          | HEADLESS_BROWSER_NAMES)
 
 
