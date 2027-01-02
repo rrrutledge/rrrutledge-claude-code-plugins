@@ -224,6 +224,12 @@ def test_scp_skips_the_host_key_check_only_to_this_computer(run, command, decisi
     assert run(command)[0] == decision
 
 
+@pytest.mark.parametrize('host, decision', [('localhost', 'ALLOW'), ('box', 'PROMPT')])
+def test_a_scratch_known_hosts_file_is_only_for_this_computer(run, host, decision):
+    command = f'ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=.tmp/known_hosts {host} "git status"'
+    assert run(command)[0] == decision
+
+
 # Neither copy lands where the hook can settle the run.
 TEE = f"cat .tmp/job.py | {BOX} 'tee work/job.py'"
 RUN = f"{BOX} 'python work/job.py'"

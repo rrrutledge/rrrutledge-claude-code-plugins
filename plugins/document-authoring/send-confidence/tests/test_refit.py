@@ -583,6 +583,20 @@ def test_a_rule_pr_that_misses_any_part_of_its_row_has_no_record(change):
     assert scm.record_name(_rule_attrs(**change)) is None
 
 
+@pytest.mark.parametrize("recommended", ["allow-rule", "block-rule", "stays-prompt", "timing", "covered", "none", None])
+def test_a_one_message_safe_compounds_pr_has_its_own_record_after_the_accepted_rule(recommended):
+    attrs = _rule_attrs(recommended=recommended, response="changed-scope", turn_count=1)
+    assert scm.record_name(attrs) == scm.record_name({**attrs, "his_messages": 1}) == "one-message safe-compounds PR"
+    assert scm.record_name(_rule_attrs(turn_count=1)) == "accepted rule"
+
+
+@pytest.mark.parametrize("change", [
+    {"recommended": "transcript-rule"}, {"turn_count": 0}, {"turn_count": 2}, {"turn_count": None}, {"his_messages": 2},
+    {"areas": ["plugins/other", "plugins/safe-compounds"]}])
+def test_a_safe_compounds_pr_that_misses_any_part_of_the_one_message_row_has_no_record(change):
+    assert scm.record_name(_rule_attrs(**{"response": "changed-scope", "turn_count": 1, **change})) is None
+
+
 def test_a_kept_allow_rule_vouches_for_a_block_and_not_the_reverse():
     def judged(recommended, past):
         rows = [{"attrs": _rule_attrs(recommended=kind), "y": y} for kind, y in past]
@@ -943,7 +957,8 @@ def test_real_pull_request_fit_learns_drift_and_scores_one_with_no_record():
     rows = []
     for i in range(80):
         drifted = i % 2 == 0
-        rows.append({"attrs": _rule_attrs(**{**_pr_attrs(areas=["plugins/safe-compounds"], lines_added=rng.randint(1, 300)),
+        rows.append({"attrs": _rule_attrs(**{**_pr_attrs(areas=["plugins/safe-compounds"], lines_added=rng.randint(1, 300),
+                                                         turn_count=2),  # one message would put it on a record
                                              "recommended": "allow-rule", "response": "accepted", "as_recommended": True,
                                              "matches_answer": not drifted}),
                      "y": int(rng.random() < (0.2 if drifted else 0.95))})

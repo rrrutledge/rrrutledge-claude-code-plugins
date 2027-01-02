@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / 'skills' / 'ship-plugin' / 'scripts' / 'config_sync.py'
 _spec = importlib.util.spec_from_file_location('config_sync', SCRIPT)
@@ -467,6 +468,66 @@ class SettledEdit(Base):
         self.squash_pr()
         self.assertEqual(self.sync(), ['opened https://pr/2'])
         self.assertEqual(self.read(), RULES.replace('rule 15\n', 'rule 15 reviewed\n').replace('rule 9\n', 'rule 9 later\n'))
+
+
+class ReviewSession(Base):
+    """Runs a stand-in for session-mgr's ensure-session.py, which notes each launch and leaves its receipt, or fails
+    while the file `down` exists."""
+
+    def setUp(self):
+        super().setUp()
+        self.launcher = self.root / 'ensure-session.py'
+        self.launcher.write_text(
+            'import json, os, sys\n'
+            'from pathlib import Path\n'
+            'here = Path(__file__).parent\n'
+            'if (here / "down").exists():\n'
+            '    sys.exit("claude is missing")\n'
+            'args = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n'
+            'args["env"] = dict(os.environ)\n'
+            'with open(here / "launches", "a") as f:\n'
+            '    f.write(json.dumps(args) + "\\n")\n'
+            'Path(args["--prompt-file"] + ".session").write_text("guid")\n')
+        self.edit(*MINE)
+
+    def sync(self):
+        return [status for _, _, status in config_sync.sync(self.live, self.launcher)[1:]]
+
+    def launches(self):
+        file = self.root / 'launches'
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def test_a_new_pr_gets_one_session_and_a_later_edit_to_it_none(self):
+        of_the_sync = {'CLAUDE_CODE_SESSION_ID': 'the-shipping-session', 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
+        with mock.patch.dict(os.environ, of_the_sync):
+            self.assertEqual(self.sync(), ['opened https://pr/1', 'opened a session to review https://pr/1'])
+        self.edit('rule 9\n', 'rule 9 mine\n')
+        self.assertEqual(self.sync(), [])
+        launch, = self.launches()
+        self.assertEqual((launch['--title'], launch['--cwd']), (self.github.prs[0]['title'], str(self.live)))
+        self.assertFalse(of_the_sync.keys() & launch['env'].keys())
+        brief = Path(launch['--prompt-file']).read_text(encoding='utf-8')
+        self.assertIn('gh pr close https://pr/1`', brief)
+        self.assertIn(f'--repo "{self.live.as_posix()}"', brief)
+        self.assertEqual(self.run_git(self.live, 'diff', '--cached', '--name-only'), '')
+
+    def test_a_failed_launch_is_an_error_and_the_next_sync_tries_again(self):
+        (self.root / 'down').touch()
+        opened, error = self.sync()
+        self.assertEqual(opened, 'opened https://pr/1')
+        self.assertRegex(error, '^ERR: .*claude is missing')
+        (self.root / 'down').unlink()
+        self.assertEqual(self.sync(), ['opened a session to review https://pr/1'])
+        self.assertEqual(self.sync(), [])
+
+    def test_the_next_pr_gets_its_own_session(self):
+        self.sync()
+        self.close_pr()
+        self.sync()
+        self.assertEqual(self.read(), RULES)
+        self.edit('rule 9\n', 'rule 9 mine\n')
+        self.sync()
+        self.assertEqual(len({launch['--prompt-file'] for launch in self.launches()}), 2)
 
 
 class WindowsLineEndings(Base):

@@ -78,9 +78,10 @@ def _written_out(word, deletes):
     """The quoted file names bash puts in place of the unquoted `word`, or None
     to leave it as written. A word that starts with a wildcard stays: an
     earlier segment could create a file that it then matches as an option. When
-    the call deletes, a word whose last part is only wildcards and plain classes
-    (`dir/*`, `dir/[ab]`) names the folder too, since it may take everything
-    there, so rm's own protections for that folder still apply."""
+    the call can delete (`rm`, or `find`, which may take `-delete`), a word
+    whose last part is only wildcards and plain classes (`dir/*`, `dir/[ab]`)
+    names the folder too, since it may take everything there, so rm's own
+    protections for that folder still apply."""
     if not has_wildcard(word) or not _is_plain(word):
         return None
     if word.startswith('~'):
@@ -175,10 +176,10 @@ def write_out_wildcards(segment):
     another order than the one written here."""
     # Programs named anywhere in the segment, so a wrapper (`timeout 5 rm`)
     # counts too. Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
-    programs = {word.rsplit('/', 1)[-1].lower().removesuffix('.exe')
-                for start, end in raw_words(segment) for word in shell_tokenize(segment[start:end])}
+    words = [word for start, end in raw_words(segment) for word in shell_tokenize(segment[start:end])]
+    programs = {word.rsplit('/', 1)[-1].lower().removesuffix('.exe') for word in words}
     if 'pytest' in programs:
         segment = _rewrite_words(segment, _quoted_drop_option)
-    if any(segment[start:end].startswith('--basetemp') for start, end in raw_words(segment)):
+    if any(word.startswith('--basetemp') for word in words):
         return segment
-    return _rewrite_words(segment, lambda word: _written_out(word, 'rm' in programs))
+    return _rewrite_words(segment, lambda word: _written_out(word, bool(programs & {'rm', 'find'})))
