@@ -30,7 +30,7 @@ from .paths import (
 )
 from .process_prompt import _claude_dir
 from .rules import names_protocol, value_paths_ok
-from .scripts import has_parent_part, record_block_reason
+from .scripts import get_block_reason, has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
 from .wrappers import LEAD_WRAPPERS, without_wrappers
@@ -1243,8 +1243,9 @@ def _block_scratch_copy_to_home(sources, names, host, remote_dest):
     """Record a block for a refused copy of `.tmp/` files that would create
     something directly in the home folder or a drive root on `host`, naming
     `.tmp/` there. `stray_root_entry` says what counts, read from this
-    computer's disk."""
-    if not all(map(names_scratch_file, sources)):
+    computer's disk. A destination ending in `/` names a folder already there,
+    and a block the copy already earned keeps its own reason."""
+    if get_block_reason() or remote_dest.endswith('/') or not all(map(names_scratch_file, sources)):
         return
     home = os.path.expanduser('~')
     target = os.path.normpath(os.path.join(home, remote_dest))

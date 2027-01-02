@@ -156,7 +156,6 @@ def test_an_scp_of_a_drive_letter_file_names_the_form_that_works(run):
 
 @pytest.mark.parametrize('command', [
     f'{SCP} -r .tmp box:linktest',
-    f'{SCP} -r .tmp box:linktest/',
     f'{SCP} -r .tmp box:~/linktest',
     f'{SCP} -r .tmp box:{{HOME}}/linktest',
     f'{SCP} .tmp/job.py box:job.py',
@@ -172,6 +171,7 @@ def test_a_scratch_copy_to_a_new_name_in_the_home_folder_names_tmp(run, command)
     f'{SCP} .tmp/job.py box:Documents',
     f'{SCP} .tmp/job.py box:.newrc',
     f'{SCP} .tmp/job.py box:newdir/job.py',
+    f'{SCP} .tmp/job.py box:newdir/',
     f'{SCP} {{SLASH_HOME}}/Documents/a.txt box:a.txt',
     f'{SCP} .tmp/job.py {{SLASH_HOME}}/Documents/a.txt box:',
 ])
