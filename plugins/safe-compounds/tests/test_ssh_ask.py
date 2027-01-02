@@ -232,9 +232,10 @@ def test_the_other_computer_says_which_project_folders_it_has(box):
     assert len(box.asked) == 2
 
 
-def test_a_block_of_the_cp_blocks_the_scp(box):
+@pytest.mark.parametrize('dest', ['Documents/', 'new-name'])
+def test_a_block_of_the_cp_blocks_the_scp(box, dest):
     box.reply = printed(json.dumps({'hookSpecificOutput': ANSWERS['deny']}))
-    decision, reason = box('scp .tmp/a.py box:Documents/')
+    decision, reason = box(f'scp .tmp/a.py box:{dest}')
     assert decision == 'deny'
     assert 'is blocked there: use X.' in reason
 

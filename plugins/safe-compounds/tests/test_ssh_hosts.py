@@ -176,6 +176,38 @@ def test_an_scp_of_a_drive_letter_file_names_the_form_that_works(run):
     assert decision == 'BLOCK' and '/c/work/a.txt' in out
 
 
+@pytest.mark.parametrize('command', [
+    f'{SCP} -r .tmp box:linktest',
+    f'{SCP} -r .tmp box:~/linktest',
+    f'{SCP} -r .tmp box:{{HOME}}/linktest',
+    f'{SCP} .tmp/job.py box:job.py',
+    f'{SCP} .tmp/job.py box:',
+    f'{SCP} .tmp/job.py .tmp/note.md box:~/',
+])
+def test_a_scratch_copy_to_a_new_name_in_the_home_folder_names_tmp(run, command):
+    decision, out = run(command)
+    assert decision == 'BLOCK' and 'box:.tmp/' in out
+
+
+@pytest.mark.parametrize('command', [
+    f'{SCP} .tmp/job.py box:Documents',
+    f'{SCP} .tmp/job.py box:.newrc',
+    f'{SCP} .tmp/job.py box:newdir/job.py',
+    f'{SCP} .tmp/job.py box:newdir/',
+    f'{SCP} {{SLASH_HOME}}/Documents/a.txt box:a.txt',
+    f'{SCP} .tmp/job.py {{SLASH_HOME}}/Documents/a.txt box:',
+])
+def test_other_copies_into_the_home_folder_there_prompt(run, command):
+    assert run(command)[0] not in ('ALLOW', 'BLOCK')
+
+
+def test_a_copy_to_the_folder_the_session_is_in_prompts(run, monkeypatch, tmp_path):
+    (tmp_path / 'home' / '.tmp').mkdir()
+    (tmp_path / 'home' / '.tmp' / 'job.py').write_text('print(1)\n')
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / 'home' / 'Documents'))
+    assert run(f'{SCP} {{SLASH_HOME}}/.tmp/job.py box:Documents')[0] not in ('ALLOW', 'BLOCK')
+
+
 def test_a_block_of_the_cp_here_gives_its_reason(run):
     assert 'temp folder in the home folder' in run('scp box:.tmp/x.md ~/tmp/a.md')[1]
 
@@ -227,7 +259,6 @@ def test_an_outgoing_scp_writes_nothing_here(run, monkeypatch, tmp_path):
     f'{SCP} .tmp/job.py box:Documents/job.py',
     f'{SCP} .tmp/job.py box:.ssh/config',
     f'{SCP} .tmp/job.py box:/c/work/.tmp/job.py',
-    f'{SCP} .tmp/job.py box:',
     f'{SCP} .tmp/job.py box:.tmp/../.bashrc',
     f'{SCP} .tmp/job.py /c/sc-nowhere/job.py box:.tmp/',
     f"{SCP} '~/.tmp/a' box:.tmp/a",
@@ -304,7 +335,10 @@ RUN = f"{BOX} 'python work/job.py'"
     f'{SCP} .tmp/job.py box:work/; {BOX} "py work/job.py"',
     f'{SCP} .tmp/job.py box:~/; {BOX} "python job.py"',
 ])
-def test_a_copy_then_run_that_would_prompt_is_blocked(run, command):
+def test_a_copy_then_run_that_would_prompt_is_blocked(run, command, tmp_path):
+    # Places already in the home folder, so no block for creating one comes first.
+    (tmp_path / 'home' / 'work').mkdir()
+    (tmp_path / 'home' / 'job.py').write_text('print(1)\n')
     # An allow rule may still run it before any prompt.
     assert run(command)[0] not in ('ALLOW', 'BLOCK')
     decision = json.loads(run(command, 'PermissionRequest')[1])['hookSpecificOutput']['decision']

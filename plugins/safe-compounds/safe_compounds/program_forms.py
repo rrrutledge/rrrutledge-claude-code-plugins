@@ -26,11 +26,12 @@ from .commands import LOOPBACK_HOSTS, _dest_allowed, _plain_scratch_path, check_
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_dead_worktree_leftover, is_in_git_work_tree, is_in_recoverable_delete_dir,
     is_in_temp_location, is_in_trusted_location, is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins,
-    is_path_within_cwd, is_same_folder, on_another_computer, one_place, path_under, session_wrote_these_bytes, system_temp_roots,
+    is_path_within_cwd, is_same_folder, names_scratch_file, on_another_computer, one_place, path_under,
+    session_wrote_these_bytes, stray_root_entry, system_temp_roots,
 )
 from .process_prompt import _claude_dir
 from .rules import names_protocol, value_paths_ok
-from .scripts import has_parent_part, record_block_reason
+from .scripts import get_block_reason, has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import has_wildcard, quote_fixed_start_wildcards
 from .wrappers import LEAD_WRAPPERS, without_wrappers
@@ -1228,6 +1229,28 @@ def _is_cp_ok(command):
     return check_cwd_file_command(command, 'cp')
 
 
+def _block_scratch_copy_to_home(sources, names, host, remote_dest):
+    """Record a block for a refused copy of `.tmp/` files that would create
+    something directly in the home folder or a drive root on `host`, naming
+    `.tmp/` there. `stray_root_entry` says what counts, read from this
+    computer's disk. A destination ending in `/` names a folder already there,
+    and a block the copy already earned keeps its own reason."""
+    if get_block_reason() or remote_dest.endswith('/') or not all(map(names_scratch_file, sources)):
+        return
+    home = os.path.expanduser('~')
+    target = os.path.normpath(os.path.join(home, remote_dest))
+    targets = [os.path.join(home, name) for name in names] if is_same_folder(target, home) else [target]
+    if not any((entry := stray_root_entry(path)) and is_same_folder(entry, path) for path in targets):
+        return
+    landed = ', '.join(f'`.tmp/{name}`' for name in names)
+    record_block_reason(
+        f'BLOCKED: this scp names something directly in the home folder or a drive root on {host} that is not '
+        'there on this computer, so it would likely be new. '
+        f'Copy scratch files to `{host}:.tmp/` instead, which lands as {landed}, and use that path in later '
+        f'commands. (`ssh {host} mkdir -p .tmp` makes the folder if it is missing.) A file that has to be at the '
+        'path you named is copied to `.tmp/` there and then moved with `ssh`.')
+
+
 def _scp_ok(args):
     """Approve `scp` copying files to or from one of your own computers, named in
     the `trusted_ssh_hosts` config, where only you see what changed.
@@ -1243,6 +1266,10 @@ def _scp_ok(args):
     A file on this computer named with a drive letter (`C:/x`) is BLOCKed,
     naming the `/c/x` form: scp reads the letter as a host name, so the copy
     would fail.
+
+    A refused copy of `.tmp/` files that would create something new in the home
+    folder or a drive root there is BLOCKed, naming `.tmp/` there
+    (_block_scratch_copy_to_home).
 
     The options that pass are `-i` and `-o`, judged as `_ssh_ok` judges them
     (the loopback settings need every far end to be in `LOOPBACK_HOSTS`),
@@ -1274,9 +1301,14 @@ def _scp_ok(args):
     far_end = tempfile.gettempdir().replace('\\', '/') + '/.tmp/scp-far-end'
     remote_dest = ssh_hosts.scp_remote_path(dest)
     if remote_dest is not None:
-        return (all(map(_is_scp_local_path, sources)) and _is_cp_ok(shlex.join([*cp, '--', *sources, f'{far_end}/']))
-                and ssh_hosts.is_remote_command_ok(shlex.join([*cp, '--', *(f'.tmp/{name}' for name in names), remote_dest or '.']),
-                                                   (*connection, dest.partition(':')[0])))
+        host = dest.partition(':')[0]
+        if not (all(map(_is_scp_local_path, sources)) and _is_cp_ok(shlex.join([*cp, '--', *sources, f'{far_end}/']))):
+            return False
+        far_cp = shlex.join([*cp, '--', *(f'.tmp/{name}' for name in names), remote_dest or '.'])
+        if ssh_hosts.is_remote_command_ok(far_cp, (*connection, host)):
+            return True
+        _block_scratch_copy_to_home(sources, names, host, remote_dest)
+        return False
     by_host = {}
     for source in sources:
         by_host.setdefault(source.partition(':')[0], []).append(ssh_hosts.scp_remote_path(source))
