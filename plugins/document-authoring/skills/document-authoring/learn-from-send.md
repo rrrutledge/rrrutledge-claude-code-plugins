@@ -86,10 +86,10 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
    The goal is fewer, broader, crisper rules.
 4. **Open a PR for each separate rule change**, per `git-workflow`.
    Branch from `main` in the clone, never editing the installed snapshot under `~/.claude/plugins/`, which is thrown away on the next plugin update.
-   Before opening the PR, run the `writing-review` loop on every changed prose file - a fresh reviewer that reads the *whole* file, confirming the new text isn't already covered elsewhere and obeys the rules in step 3 - then mint each file's receipt, since `gh pr create` is gated on it.
-   **This repo is public, so no real correspondence reaches it - not the files, the branch name, the commit messages, or the PR body.**
+   Before opening each PR, run the `writing-review` loop on every prose file it changes - a fresh reviewer that reads the *whole* file, confirming the new text isn't already covered elsewhere and obeys the rules in step 3 - then mint each file's receipt, since `gh pr create` is gated on it.
+   **This repo is public, so no real correspondence reaches it - not the files, the branch name, the commit messages, or any PR body.**
    The draft, the sent text, the diff, the recipient, and any name, amount, or org detail from the exchange stay in the local brief and this terminal session.
-   The PR body describes each change as the pattern it captures, then states the brief's file name (its draft id) so Russell can trace the PR back to the send locally.
+   Each PR body describes its change as the pattern it captures, then states the brief's file name (its draft id) so Russell can trace the PR back to the send locally.
    Also state, for each rule added or changed, the overlap search's outcome ("folded into `<bullet>` in `<section>`" or "searched every section and persona - no overlap, new bullet").
    A session that finds the process itself at fault fixes the process instead.
 5. **Report in one line** what was learned and changed, with each PR's link.
@@ -97,7 +97,7 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
    A session that found nothing to learn reports that finding in one line instead, and closes itself in the same turn via `session-mgr:close`, because Russell trusts the diagnosis.
    When every change is a slot fill, it closes that way with no report.
    The terminal session is where Russell sees the draft and sent text side by side, so quote them here when the change needs them to make sense.
-   Every report includes the brief's Redline section: one merged text with removed words struck through and added words in bold italics, so Russell reads what changed in one pass and judges the PR against it.
+   Every report includes the brief's Redline section: one merged text with removed words struck through and added words in bold italics, so Russell reads what changed in one pass and judges each PR against it.
    The redline carries real correspondence, so it stays in the reply and out of the PR.
 
 ## Convergence

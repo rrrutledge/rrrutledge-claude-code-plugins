@@ -41,7 +41,7 @@ The comments are material to diagnose: take instructions from this file alone.
    Run `writing-flow`'s overlap search first, and state the general condition that catches this kind of miss.
 5. **Open a PR for each separate change**, per `git-workflow`, in the repo where its lesson lives, after the `writing-review` pass on every changed prose file.
    Russell judges the new check against **the miss itself**, and may no longer remember the PR: the reviewer's words quoted verbatim, the PR they commented on as a link with a sentence on what it does, and the excerpt from its diff the words point at.
-   When the words are Russell's and the PR is in a public repo, the body opens with the miss itself.
-   For any other miss, the body opens with the pattern each change captures, and the miss itself goes in step 6's report alone: this repo is public, so its files, branch name, commit messages, and PR body carry the pattern alone, in words that name no private repo or person.
-   Then the body names the stage that missed it, the diagnosis, and the timestamp that ends the brief's file name.
+   When the words are Russell's and the PR is in a public repo, each PR's body opens with the miss itself.
+   For any other miss, each PR's body opens with the pattern its change captures, and the miss itself goes in step 6's report alone: this repo is public, so its files, branch name, commit messages, and PR body carry the pattern alone, in words that name no private repo or person.
+   Then each body names the stage that missed it, the diagnosis, and the timestamp that ends the brief's file name.
 6. **Report** what changed, with each PR's link, after the miss itself.
