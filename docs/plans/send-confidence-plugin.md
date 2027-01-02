@@ -61,10 +61,10 @@ Adding a group stays as it is today, one row in a list.
 
 The build starts once two pull requests that edit the same files have merged:
 
-- **[2419](https://github.com/rrrutledge/rrrutledge-claude-code-plugins/pull/2419)** finds session transcripts in copied home folders too.
-- **The one adding rule recommendations** opens soon, from the session named above.
+- **[2424](https://github.com/rrrutledge/rrrutledge-claude-code-plugins/pull/2424)** adds rule recommendations.
+- **The one that follows 2424** learns from rule recommendations you turned down or undid, and its session is starting on it now.
 
-The build itself is five pull requests, in the four steps below.
+The build itself is six pull requests, in the five steps below.
 You merge each one, and sessions do the rest.
 
 1. **Sort the code by kind, where it is now.**
@@ -82,15 +82,24 @@ You merge each one, and sessions do the rest.
    It merges once both computers show the plugin installed.
 4. **Stop the weekly report checking the old code location.**
    One small personal-ai-pod pull request, after both computers have the move.
+5. **Record a swap as a swap.**
+   When a session proposes a reaction and you answer in words instead, the log today records that you declined the reaction, and nothing ties it to your reply.
+   One pull request makes the log note which reply took the declined reaction's place, so send-confidence can learn when you'd choose words.
+   It works the same way when a session drafts words and you choose a reaction.
 
-Altogether I expect about 100 fewer lines than today, by a rough estimate.
+The first four steps leave about 100 fewer lines than today, by a rough estimate, and step 5 adds some back.
 
 ## While old and new run side by side
 
-The two computers update at different moments, and an open session can stay on the old version until it reloads:
+A computer that is on gets the move within about 15 minutes of the merge, and one that is off gets it after it is next turned on.
+A session already open can stay on the old version until it reloads or closes, so a few may run the old code for longer.
+As long as both computers' updates succeed, that is safe however long it lasts:
 
+- **The logs need no migration or summary.**
+  The move keeps their format, folder, and settings, so the new plugin reads the whole history where it is.
+  Step 5 adds one field to new entries, and older entries stay as they are.
 - **Both versions share the same logs.**
-  The log format, folder, and settings stay the same, and each computer writes only its own files.
+  Each computer writes only its own files.
   Old and new sessions mark a draft as already picked up for scoring in the same way, so each draft is scored once.
 - **The weekly report works throughout.**
   It finds the code in either place, so the move doesn't have to fit around the report's schedule.
@@ -116,11 +125,4 @@ Each stage of the build has its own check:
 - **Once both computers have the move:** the next message in words, reaction, and pull request on each one get a score.
   A search of this repo and personal-ai-pod finds the old path only in the weekly report's check of the old code location.
 - **After step 4:** rebuilding the last weekly report gives the same numbers.
-
-## Your call
-
-When a session proposes a reaction and you answer in words instead, the log records that you declined the reaction and nothing ties it to your reply.
-Recording it as a swap would let send-confidence learn when you'd choose words over a reaction.
-It changes what gets recorded, so it would be its own pull request after the move.
-
-Do you want that added as a last step?
+- **After step 5:** after a test swap in each direction, the log shows which words or reaction replaced the draft, and every older entry reads as it did before.
