@@ -715,12 +715,21 @@ def is_path_within_git_worktree(path, keep_last=False):
     return path_under(path, *_pending_worktree_paths, keep_last=keep_last)
 
 
-_ALLOWED_EDIT_DIRS = None
+_ALLOWED_EDIT_RULES = None
 
 
-def _load_allowed_edit_dirs():
-    """Directories covered by Edit/Write allow rules across settings files."""
-    dirs = set()
+def _load_allowed_edit_rules():
+    """The Edit/Write allow rules across settings files, each as a (folder,
+    rest) pair: the rule's leading names, then the ones from its first wildcard
+    on. It grants what `rest` matches under `folder`, and everything in that,
+    so with no `rest` it grants `folder`, a file or a folder, and all in it.
+    This is Claude Code's own gitignore reading of a rule, so a rule naming one
+    file grants that file alone.
+
+    A rule grants nothing when it names no one place: a relative one, one with a
+    single leading slash (relative to its settings file; `//` is absolute), and
+    one holding `[` or `{`, which final_places would read as wildcards."""
+    rules = set()
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     roots = [os.path.expanduser('~/.claude')]
     if cwd:
@@ -734,33 +743,66 @@ def _load_allowed_edit_dirs():
                     m = re.match(r'^(?:Edit|Write)\((.+)\)', rule)
                     if not m:
                         continue
-                    raw = os.path.expanduser(m.group(1).strip('"\''))
-                    if '*' in raw or '?' in raw:
-                        parts = raw.replace('\\', '/').split('/')
-                        non_glob = list(itertools.takewhile(
-                            lambda p: '*' not in p and '?' not in p, parts))
-                        base = '/'.join(non_glob).rstrip('/')
-                    else:
-                        base = os.path.dirname(raw).rstrip('/')
-                    base = re.sub(r'(?<!:)/+', '/', base.replace('\\', '/')) + '/'
-                    if re.match(r'/.|[A-Za-z]:/', base):  # a relative rule names no one folder
-                        dirs.add(base)
+                    raw = m.group(1).strip('"\'')
+                    if '[' in raw or '{' in raw:
+                        continue
+                    if raw.startswith('//'):
+                        raw = raw[1:]
+                    elif raw.startswith(('/', '\\')):
+                        continue
+                    parts = os.path.expanduser(raw).replace('\\', '/').split('/')
+                    while parts and parts[-1] == '':
+                        parts.pop()
+                    wild = {'*', '?'}
+                    # A pattern ending in a slash matches folders only, so it grants what's in them.
+                    if raw.endswith('/') and parts and wild & set(parts[-1]):
+                        parts += ['*', '**'] if parts[-1] == '**' else ['**']
+                    # `folder/*` and `folder/**` grant the folder. After a wildcard they stay,
+                    # since they set how deep a match has to be.
+                    if len(parts) > 1 and parts[-1] in ('*', '**') and not wild & set(parts[-2]):
+                        parts.pop()
+                    fixed = list(itertools.takewhile(lambda p: not wild & set(p), parts))
+                    folder = re.sub(r'/+', '/', '/'.join(fixed) + '/')
+                    if re.match(r'/.|[A-Za-z]:/', folder):
+                        rules.add((folder, tuple(parts[len(fixed):])))
             except Exception:
                 pass
-    return dirs
+    return rules
 
 
-def reset_allowed_edit_dirs():
-    global _ALLOWED_EDIT_DIRS
-    _ALLOWED_EDIT_DIRS = None
+def reset_allowed_edit_rules():
+    global _ALLOWED_EDIT_RULES
+    _ALLOWED_EDIT_RULES = None
+
+
+def _rest_pattern(rest):
+    """The regex for the names of a rule from its first wildcard on, matched
+    against the start of a path below the rule's folder with a slash added. A
+    `**` spans any number of folders, and at least one name when it ends the rule."""
+    wildcards = {'*': '[^/]*', '?': '[^/]'}
+    return ''.join(
+        f"(?:[^/]+/){'+' if i == len(rest) - 1 else '*'}" if part == '**'
+        else '[^/]+/' if part == '*'
+        else ''.join(wildcards.get(c, re.escape(c)) for c in part) + '/'
+        for i, part in enumerate(rest))
+
+
+def _granted(place, folder, rest):
+    """True if the rule read as (folder, rest) covers `place`, with `folder` one of its final_places."""
+    if not _inside(place, folder):
+        return False
+    below = place.replace('\\', '/')[len(folder.replace('\\', '/').rstrip('/')) + 1:]
+    return re.match(_rest_pattern(rest), below + '/', re.IGNORECASE) is not None
 
 
 def is_path_within_allowed_edits(path, keep_last=False):
-    """True if `path` is within a dir already covered by an Edit/Write rule."""
-    global _ALLOWED_EDIT_DIRS
-    if _ALLOWED_EDIT_DIRS is None:
-        _ALLOWED_EDIT_DIRS = _load_allowed_edit_dirs()
-    return path_under(path, *_ALLOWED_EDIT_DIRS, keep_last=keep_last)
+    """True if every place `path` ends up is covered by an Edit/Write allow rule."""
+    global _ALLOWED_EDIT_RULES
+    if _ALLOWED_EDIT_RULES is None:
+        _ALLOWED_EDIT_RULES = _load_allowed_edit_rules()
+    places = final_places(path, keep_last=keep_last)
+    grants = [(base, rest) for folder, rest in _ALLOWED_EDIT_RULES for base in final_places(folder)]
+    return bool(places) and all(any(_granted(place, *grant) for grant in grants) for place in places)
 
 
 def local_script_path(filename):
@@ -957,6 +999,13 @@ def _work_tree_top_of(real):
     if is_broad_folder(folder) or is_path_within_trusted_destination(folder):
         return None
     return folder
+
+
+def live_config_checkout():
+    """The top folder of the git work tree that `~/.claude/settings.json` really
+    sits in, links followed, or None when it sits in none. Whatever that work
+    tree has checked out is the config every session here runs."""
+    return git_work_tree_top(os.path.expanduser('~/.claude/settings.json'))
 
 
 def is_broad_folder(folder):
