@@ -623,7 +623,7 @@ def _undone(monkeypatch, launched, reviews, found=(), **view):
     _view(monkeypatch, mergeCommit={"oid": "m50"}, **view)
     monkeypatch.setattr(cc, "changed_paths", lambda url: ["plugins/safe-compounds/tests/corpus_def.py"])
     monkeypatch.setattr(cc.subprocess, "run", lambda cmd, **_: cc.subprocess.CompletedProcess(cmd, 0, stdout=json.dumps([
-        {"by": 50, "pr": pr, "was": was, "examples": [{"id": "x", "call": "x --write", "was": was.upper(), "now": "PROMPT"}]}
+        {"pr": pr, "was": was, "examples": [{"call": "x --write", "now": "PROMPT"}]}
         for pr, was in found])))
     assert cc.record_outcome(LATER_PR)[1]["disposition"] == "merged-as-is"
     (job,) = _started(launched, "undone")

@@ -637,7 +637,7 @@ def rules_taken_back(url, commit):
         scored = prs[earlier]["scored"]
         made = rule_choice.newest_choice(scored.get("branch"), sc._parse_ts(scored["ts"]), events).get("verdict")
         if (made == "block-rule") == (back["was"] == "block"):
-            taken[earlier] = "; ".join(f"`{e['call']}` was {e['was']} and is now {e['now']}" for e in back["examples"][:5])
+            taken[earlier] = "; ".join(f"`{e['call']}` was {back['was'].upper()} and is now {e['now']}" for e in back["examples"][:5])
     return taken
 
 

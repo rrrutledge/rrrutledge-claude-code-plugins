@@ -1,44 +1,6 @@
-"""Runs an example command through a hook, for the characterization test and tools/taken_back.py."""
+"""Helpers shared by golden generation and the characterization test."""
 import json
 import os
-import subprocess
-import sys
-
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-HOOK = os.path.join(os.path.dirname(TESTS_DIR), "hook.py")
-
-
-def run_hook(payload, cwd_path, learned_path, home_path, hook=HOOK):
-    """The decision `hook` gives a payload from `setup_case`.
-
-    Hermetic: the AI is off, the config is fixtures/config.json, the home folder is the case's own, so the trusted set
-    is the hook's base set, and everything it records goes beside `learned_path`."""
-    env = dict(os.environ)
-    env["CLAUDE_CWD"] = cwd_path
-    for name in ("DISABLE_AI", "NO_LAUNCH", "NO_FLAG_LOOKUP", "NO_ASK"):
-        env[f"SAFE_COMPOUNDS_{name}"] = "1"
-    env["SAFE_COMPOUNDS_CONFIG_JSON"] = os.path.join(TESTS_DIR, "fixtures", "config.json")
-    env["SAFE_COMPOUNDS_LEARNED_JSON"] = learned_path
-    env["SAFE_COMPOUNDS_JOURNAL"] = learned_path + ".journal"
-    env["SAFE_COMPOUNDS_WORKTREES"] = learned_path + ".worktrees"
-    env["SAFE_COMPOUNDS_LOG"] = learned_path + ".log"
-    env["SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS"] = learned_path + ".approvals"
-    # os.path.expanduser('~') must resolve to the case's {HOME} fixture dir
-    # (not this machine's real home), or checks like is_path_within_claude_drainer
-    # compare a {HOME}-rooted case path against the wrong base and never match.
-    env["HOME"] = home_path
-    env["USERPROFILE"] = home_path
-    # The fixtures themselves sit under this machine's temp dir, so the hook gets a
-    # sibling dir as "system temp" to keep {CWD} and {HOME} outside it. This holds
-    # where pytest's tmp_path is outside /tmp, which the hook always counts as temp.
-    systmp_path = os.path.join(os.path.dirname(home_path), "systmp")
-    env["TMPDIR"] = env["TEMP"] = env["TMP"] = systmp_path
-    proc = subprocess.run(
-        [sys.executable, hook],
-        input=json.dumps(payload),
-        capture_output=True, text=True, env=env, timeout=30,
-    )
-    return canonical(proc.stdout)
 
 
 def canonical(stdout_text):
