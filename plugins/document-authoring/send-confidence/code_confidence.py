@@ -75,6 +75,7 @@ CLI:
     python code_confidence.py undone <job.json>   (the same)
 """
 
+import contextlib
 import datetime
 import hashlib
 import json
@@ -599,6 +600,8 @@ def cmd_learn(job_path):
     took back, and only one started since the job's `since` stands for one a later PR took back."""
     job = retried_jobs.read(job_path)
     review_miss = retried_jobs.review_miss()
+    # The launcher would mark the new session as the handoff of the session this names.
+    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     scored = scored_prs()[job["url"]]["scored"]
     pr, later = view_pr(scored)
     # An undo's job can run before the undo closes the PR, when no session can have started since.
@@ -641,7 +644,7 @@ def cmd_undone(job_path):
     url = retried_jobs.read(job_path)["url"]
     pr = json.loads(_gh(["pr", "view", url, "--json", "title,mergedAt,mergeCommit"]))
     taken = {}
-    if repo_of(url) == PLUGINS_REPO and any(area(p) == "plugins/safe-compounds" and is_test_path(p) for p in changed_paths(url)):
+    if repo_of(url) == PLUGINS_REPO:
         taken = rules_taken_back(pr["mergeCommit"]["oid"])
     prs = scored_prs()
     missed = {earlier: how for earlier, how in taken.items() if scm.target(prs[earlier]["outcome"]) != 0}
@@ -756,7 +759,8 @@ class PullRequest:
             raise RuntimeError("ship.py stopped before the merge")
         logged = scored_prs()[scored["url"]]["outcome"]
         if not logged:  # ship.py recorded none, so `release` will
-            retried_jobs.start("undone", scored["url"], {"url": scored["url"]})
+            with contextlib.suppress(OSError):  # an error here would report the merged PR as waiting
+                retried_jobs.start("undone", scored["url"], {"url": scored["url"]})
         if logged and logged["disposition"] == MERGED_AS_IS:  # a merge slower than RELEASE_SPAN reads as Russell's own
             sc.record_auto_sent(scored)
 

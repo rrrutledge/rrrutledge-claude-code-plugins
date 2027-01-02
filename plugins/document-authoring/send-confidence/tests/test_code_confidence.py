@@ -632,7 +632,6 @@ def _undone(monkeypatch, launched, reviews, found=(), **view):
     reviews.CLONE = "clone"
     _earlier(50, disposition=None)
     _view(monkeypatch, mergeCommit={"oid": "m50"}, **view)
-    monkeypatch.setattr(cc, "changed_paths", lambda url: ["plugins/safe-compounds/tests/corpus_def.py"])
     monkeypatch.setattr(cc.subprocess, "run", lambda cmd, **_: cc.subprocess.CompletedProcess(cmd, 0, stdout=json.dumps([
         {"pr": pr, "was": was, "examples": [{"call": "x --write", "now": "PROMPT"}]}
         for pr, was in found])))
@@ -856,7 +855,7 @@ def test_an_accepted_rule_never_reads_the_pull_request_model(monkeypatch, record
 
 
 def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, scored=DIFF,
-                **view):
+                records=True, **view):
     """`auto-merge` on a scored PR as GitHub shows it: (its exit code, the flags of each ship.py run)."""
     _score_rule(monkeypatch, scored)
     pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "baseRefName": "main",
@@ -873,7 +872,8 @@ def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' br
         shipped.append(cmd[2:])
         if merges:
             pr.update(state="MERGED", mergedAt=cc._now().isoformat())
-            cc.record_outcome(URL)  # as ship.py does right after the merge
+            if records:
+                cc.record_outcome(URL)  # as ship.py does right after the merge
         return cc.subprocess.CompletedProcess(cmd, ship_exit)
 
     monkeypatch.setattr(cc, "_gh", gh)
@@ -889,6 +889,19 @@ def test_a_pr_nothing_has_touched_ships_the_normal_way(monkeypatch, record, sess
     assert _auto_merge(monkeypatch, ship_exit=ship_exit) == (ship_exit, [["--pr", URL.rsplit("/", 1)[1]]])
     assert cc.scored_prs()[URL]["outcome"]["disposition"] == "auto-sent"
     assert [e.get("disposition") for e in cc.load_events()].count("auto-sent") == 1  # the digest lists each
+
+
+def test_a_merge_ship_py_did_not_record_is_still_checked_for_what_it_took_back(monkeypatch, record, session, launched):
+    session(("2026-12-01T14:30:00Z", "Sounds good."))
+    assert _auto_merge(monkeypatch, records=False)[0] == 0
+    assert len(_started(launched, "undone")) == 1 and cc.scored_prs()[URL]["outcome"]["disposition"] == "auto-sent"
+
+
+def test_a_pr_left_for_him_says_how_it_differs_from_the_rule_recommended(monkeypatch, capsys, record, session):
+    session()
+    monkeypatch.setattr(cc, "wait_for_score", lambda url, real=cc.wait_for_score: {**real(url), "attributes": {"difference": "it drops -x"}})
+    assert _auto_merge(monkeypatch, body="B, wider")[0] == cc.WAITS
+    assert capsys.readouterr().out.endswith("\nDIFFERS FROM THE RULE RECOMMENDED: it drops -x\n")
 
 
 def test_a_ship_that_stops_before_the_merge_is_not_tried_again(monkeypatch, capsys, record, session):

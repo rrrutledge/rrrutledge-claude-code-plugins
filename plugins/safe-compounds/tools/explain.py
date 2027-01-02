@@ -29,10 +29,9 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
-    Also reads how Russell took the recommendation (document-authoring's
-    rule_choice.py), starting a learning session when he changed it. For a
-    verdict in CHOICE_VERDICTS that reading is logged, and the PR's score
-    reads it when the PR opens.
+    Also logs how Russell took the recommendation (document-authoring's
+    rule_choice.py), which the PR's score reads when it opens, and starts a
+    learning session when he changed it.
 
 recommend --branch B --file F
     Says whether the recommendation in F, the session's message to Russell, may go
@@ -93,8 +92,6 @@ LESSON_PREFIX = 'safe-compounds-lesson/'
 RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
 # `covered`: main, a waiting branch, or an entry in this computer's config handles the call.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
-# The verdicts logged as a choice Russell made, for a PR's score; a config entry he approved opens no PR.
-CHOICE_VERDICTS = RULE_VERDICTS + ('stays-prompt',)
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
 HANDED_OVER = 'handed-over'
@@ -672,11 +669,9 @@ def send_confidence(script, *args):
 
 
 def log_choice(verdict, branch):
-    """Read how Russell answered the recommendation, and log it for a verdict in CHOICE_VERDICTS. A failure leaves the
-    verdict recorded and the PR his."""
+    """Log how Russell answered the recommendation. A failure leaves the verdict recorded and the PR his."""
     try:
-        printed = send_confidence('rule_choice.py', 'choice', '--verdict', verdict, '--branch', branch,
-                                  *([] if verdict in CHOICE_VERDICTS else ['--unlogged']))
+        printed = send_confidence('rule_choice.py', 'choice', '--verdict', verdict, '--branch', branch)
     except (OSError, subprocess.SubprocessError) as e:
         printed = f'choice: not logged ({type(e).__name__})'
     if printed:

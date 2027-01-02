@@ -151,7 +151,7 @@ def lessons(monkeypatch):
             if self.fails:
                 raise SystemExit("no session")
             self.started.append((text, work))
-            self.made.append(__file__)
+            self.made.append(__file__ + ".session")
 
     fake = Lessons()
     monkeypatch.setattr(sc, "_spawn_detached", lambda args: fake.jobs.append(args[2:]))
@@ -170,8 +170,8 @@ def _answer(change, **fields):
 def test_an_answer_that_changed_the_recommendation_teaches(judge, transcript, lessons, change, teaches):
     transcript(*TALK)
     judge["read"] = _answer(change)
-    rc.record_choice("covered", "", "s-1", logged=False)
-    assert [job[0] for job in lessons.jobs] == ["lesson"] * teaches and not sc.load_events("code-log-*.jsonl")
+    rc.record_choice("covered", "", "s-1")
+    assert [job[0] for job in lessons.jobs] == ["lesson"] * teaches
 
 
 def test_once_the_session_has_a_scored_pr_its_lessons_come_from_the_pr(judge, transcript, lessons):
@@ -202,13 +202,15 @@ def _job(lessons):
     return lessons.jobs[-1][1]
 
 
-def test_a_lesson_tried_again_carries_what_he_said_meanwhile(transcript, lessons):
+def test_a_lesson_tried_again_carries_what_he_said_until_the_sessions_first_pr(transcript, lessons):
     transcript(*TALK)
     lessons.fails = True
     job = _job(lessons)
     with pytest.raises(SystemExit):
         rc.start_lesson(job)
     lessons.fails = False
-    transcript(*TALK, ("user", "17:30", "And -z."))
+    sc._append_event({"event": "scored", "ts": "2026-12-01T17:45:00+00:00", "draft_id": "c-1", "session_id": "s-1"}, sc.log_path(sc.CODE))
+    transcript(*TALK, ("user", "17:30", "And -z."), ("user", "17:50", "Rename it."))
     rc.start_lesson(job)
-    assert "RUSSELL: And -z." in lessons.started[0][0] and not os.path.exists(job)
+    assert "RUSSELL: And -z." in lessons.started[0][0] and "Rename it." not in lessons.started[0][0]
+    assert not os.path.exists(job)
