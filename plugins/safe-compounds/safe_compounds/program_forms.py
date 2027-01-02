@@ -21,7 +21,7 @@ import tempfile
 from . import procs, session_mgr, ssh_hosts, tasks
 from .config import get_config
 from .checks import _git_read, _is_ancestor, can_be_cloned_again, holds_no_local_work
-from .commands import LOOPBACK_HOSTS, _dest_allowed, check_cwd_file_command, is_runner_package_safe
+from .commands import LOOPBACK_HOSTS, _dest_allowed, _plain_scratch_path, check_cwd_file_command, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, could_hold, final_places, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
     is_network_path, is_null_device, is_own_linked_worktree, is_path_within_claude_plugins, is_path_within_cwd, is_same_folder, on_another_computer, one_place,
@@ -1090,7 +1090,12 @@ _SSH_SETTINGS = {
 # LOOPBACK_HOSTS, where no network lies between for an impostor to sit on.
 # A forwarded port on such a name (`ssh -L`, a VM or a container) does lead
 # elsewhere; that risk is accepted, since the command that sets the forward up is judged on its own.
-# `off` is ssh's other word for `no`.
+# `off` is ssh's other word for `no`. For those destinations the known-hosts
+# file may also be a scratch file (`_plain_scratch_path`), so a saved host key
+# stays in scratch space, as a line that can be removed; `/dev/null` drops it.
+# A command can first link the scratch file's name to
+# another file, and ssh then adds the key line to that other file. That risk is
+# accepted, since the line can be removed.
 _SSH_LOOPBACK_SETTINGS = {
     'stricthostkeychecking': r'yes|accept-new|no|off',
     'userknownhostsfile': r'/dev/null',
@@ -1123,6 +1128,8 @@ def _ssh_option_ok(name, value, loopback):
         return re.fullmatch(r'[0-9]+', value) is not None
     if name == '-o':
         key, _, setting = value.partition('=')
+        if loopback and key.lower() == 'userknownhostsfile' and _plain_scratch_path(setting):
+            return True
         forms = {**_SSH_SETTINGS, **_SSH_LOOPBACK_SETTINGS} if loopback else _SSH_SETTINGS
         form = forms.get(key.lower())
         return form is not None and re.fullmatch(form, setting) is not None
@@ -1135,9 +1142,9 @@ def _ssh_ok(args):
     The options that pass shape how the connection is made: the switches in
     `_SSH_SWITCHES`, `-i` naming a local file with no `$` in the path, `-p`, and the `-o` settings in
     `_SSH_SETTINGS`, plus those in `_SSH_LOOPBACK_SETTINGS` when the host is
-    this computer by a name in `LOOPBACK_HOSTS`. Unless `UserKnownHostsFile`
-    is `/dev/null`, a new host's key lands in known_hosts, a line that can be
-    removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
+    this computer by a name in `LOOPBACK_HOSTS`, where `UserKnownHostsFile` may
+    also name a `.tmp` file. Otherwise a new host's key lands in known_hosts, a
+    line that can be removed. Every other option prompts: `-A`, `-X`, `-Y` and `-K` hand the
     remote machine your keys, display or credentials; `-L`, `-R`, `-D`, `-W`,
     `-w` and `-J` forward traffic or jump hosts; `-F` and `-I` load a config or
     library, and `-o` settings such as ProxyCommand run a local program; `-f`,
