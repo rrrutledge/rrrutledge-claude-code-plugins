@@ -86,9 +86,6 @@ class FakeUtils:
             raise RuntimeError("board fetch blew up")
         return self._cards.get(bid, [])
 
-    def sweep_unblock(self, board_ids, session):
-        return []
-
 
 def card(cid, name, list_id, start=None, labels=None, members=None):
     return {"id": cid, "name": name, "idList": list_id, "start": start,

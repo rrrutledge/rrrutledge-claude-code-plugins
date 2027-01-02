@@ -50,11 +50,10 @@ The PR body carries one line per finding you rejected and why.
 
 Anything Russell or another reviewer raises about a PR's design, code, docs, or description, in chat or on the PR, is a miss when this review and `design-review` passed it, whatever kind of finding it is, an optional suggestion included.
 Each miss improves the next plan and PR.
-For Russell's comment, run these steps when he makes it; for another reviewer's comments, run them once the comments are answered, with the commits pushed and the replies posted, so the learning session reads the comments and their answers together:
+For Russell's comment, run these steps when he makes it, except one that turns down a GitHub PR, where closing it with `gh pr close` starts the session; for another reviewer's comments, run them once the comments are answered, with the commits pushed and the replies posted, so the learning session reads the comments and their answers together:
 
 1. Write the comments verbatim to a `.tmp/` file, each with who wrote it and the file and line it sits on.
-2. Run `<review_miss> record --pr <the PR's URL> --feedback-file <file>`.
-3. Run the spawn command it prints, and name the new session by its title in your reply.
+2. Run `<review_miss> record --pr <the PR's URL> --feedback-file <file>`, which starts the learning session, and name that session by its title in your reply.
 
 The learning session follows `learn-from-miss.md`.
 

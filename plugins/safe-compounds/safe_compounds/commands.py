@@ -592,10 +592,10 @@ def _left_unwritten(path):
                    for other in map(local_script_path, _written_beside))
 
 
-# A sent file's name that bash can't rewrite. A wrapper's command is rebuilt
+# A file's name that bash can't rewrite. A wrapper's command is rebuilt
 # with each word quoted, so the name itself has to rule that out. It holds no
 # `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
-_PLAIN_SENT_FILE = re.compile(r'(?!.*\.\.)[\w./:-]+')
+_PLAIN_FILE_NAME = re.compile(r'(?!.*\.\.)[\w./:-]+')
 
 
 def _sent_scratch_text(path):
@@ -605,16 +605,16 @@ def _sent_scratch_text(path):
     call, every later segment is one `approve.files_written_by` accepts
     as leaving the file alone (a pipeline runs them all at once), and its name
     is plain."""
-    if not _PLAIN_SENT_FILE.fullmatch(path) or not _left_unwritten(path):
+    if not _PLAIN_FILE_NAME.fullmatch(path) or not _left_unwritten(path):
         return None
     return scratch_text(path)
 
 
-def _sent_scratch_path(path):
+def _plain_scratch_path(path):
     """`path` when it plainly names a `.tmp` file, else None, for a call judged
     the same whatever the file says. Another part of the command may write the
     file, since the same two steps as separate calls would both pass."""
-    return path if _PLAIN_SENT_FILE.fullmatch(path) and names_scratch_file(path) else None
+    return path if _PLAIN_FILE_NAME.fullmatch(path) and names_scratch_file(path) else None
 
 
 def _graphql_reads_only(flags):
@@ -664,7 +664,7 @@ def _gh_api_safe(seg):
     """gh api: reads are fine; writes as `GH_API_WRITES` allows, with any
     field. A read or a write goes only to github.com, whether a flag, a full URL
     or a variable the command assigns names the server, and sends only a file
-    `_sent_scratch_path` passes. GraphQL sends reads and writes alike as a
+    `_plain_scratch_path` passes. GraphQL sends reads and writes alike as a
     POST, so `_graphql_reads_only` judges its fields.
 
     The words are read as bash passes them. A GraphQL call or a write holding a
@@ -689,8 +689,8 @@ def _gh_api_safe(seg):
         return literal is not None and _graphql_reads_only(flags)
     # Every flag but --method, --jq, --silent and the host checked above counts
     # as a parameter, so a rule that takes none refuses a body or a header.
-    params = _api_params('', flags, _sent_scratch_path) + [
-        (name, _sent_scratch_path(value) if name == '--input' else value) for name, value in flags
+    params = _api_params('', flags, _plain_scratch_path) + [
+        (name, _plain_scratch_path(value) if name == '--input' else value) for name, value in flags
         if name not in _API_FIELD_FLAGS | {'--method', '--jq', '--silent', '--hostname'}]
     if any(text is None for _, text in params):
         return False
@@ -1232,8 +1232,13 @@ def is_wmic_safe(seg):
     """wmic queries (`wmic <alias> where ... get/list`) are read-only and safe.
     Its verb follows a `where` clause rather than sitting in second position, so
     wmic gets a bespoke handler: approve when a read-only verb is present and no
-    mutating verb (call/delete/set/create) appears anywhere in the command."""
-    tokens = [t.lower() for t in shell_tokenize(seg)]
+    mutating verb (call/delete/set/create) appears anywhere in the command. A
+    word bash could turn into a verb prompts, and a quoted filter with a
+    variable in it (`"ProcessId=$X"`) is no verb."""
+    words = literal_words(seg, keep_quoted=True)
+    if words is None or any(re.fullmatch(r'[^\s=]*[$?][^\s=]*', word) for word in words):
+        return False
+    tokens = [word.lower() for word in literal_words(seg) or words]
     if WMIC_DESTRUCTIVE_VERBS & set(tokens):
         return False
     return bool(WMIC_READONLY_VERBS & set(tokens))
