@@ -12,6 +12,7 @@ worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm, scp,
 ssh-keygen and icacls have their own sets, in _rm_ok, _scp_ok, _ssh_keygen_ok
 and _icacls_ok.
 """
+import glob
 import itertools
 import json
 import os
@@ -30,7 +31,7 @@ from .paths import (
     session_wrote_these_bytes, stray_root_entry, system_temp_roots,
 )
 from .process_prompt import _claude_dir
-from .rules import names_protocol, value_paths_ok
+from .rules import names_protocol, passes, value_paths_ok
 from .scripts import get_block_reason, has_parent_part, record_block_reason
 from .shell import WILDCARDS, bash_words, literal_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import has_wildcard, quote_fixed_start_wildcards
@@ -279,8 +280,9 @@ def _rm_ok(args, may_lead=True):
 # ------------------------------------------------- programs that write files --
 # Each spec names the options whose value is a file the program writes
 # ('outputs'), the options that run another program or load code ('refuse'),
-# the options that take a value ('valued'), and whether positionals after the
-# first are output files ('positional_outputs').
+# the options that take a value ('valued'), whether positionals after the
+# first are output files ('positional_outputs'), and whether the second names
+# the start of the output files ('output_prefix').
 WRITER_SPECS = {
     'tee': {'positional_outputs': 0},
     'sort': {
@@ -299,6 +301,17 @@ WRITER_SPECS = {
     # value: an option's value then counts as a possible output, which only
     # adds checks.
     'xxd': {'positional_outputs': 1},
+    # --filter runs a shell command. The parts are judged as `<prefix>*`,
+    # which also follows a link already at a part's name. Code, not a
+    # tool_rules.json rule, which would not see where the default prefix `x`
+    # or a prefix without a slash writes. BSD split's -p takes a value that
+    # would shift which word is the prefix, so it is refused.
+    'split': {
+        'valued': {'-a', '-b', '-C', '-l', '-n', '-t', '--suffix-length', '--additional-suffix', '--bytes',
+                   '--line-bytes', '--lines', '--number', '--separator', '--filter', '-p'},
+        'refuse': {'--filter', '-p'},
+        'output_prefix': True,
+    },
 }
 
 
@@ -310,6 +323,10 @@ def writer_outputs(command, args):
     first = spec.get('positional_outputs')
     if first is not None:
         outputs += positionals[first:]
+    if spec.get('output_prefix'):
+        prefix = positionals[1] if len(positionals) > 1 else 'x'
+        name = os.path.basename(prefix)
+        outputs.append(prefix.removesuffix(name) + glob.escape(name) + '*')
     return opts, outputs
 
 
@@ -318,6 +335,13 @@ def _writer_ok(command, args):
     if any(name in WRITER_SPECS[command].get('refuse', ()) for name, _ in opts):
         return False
     return all(_writable(path) for path in outputs)
+
+
+def _split_ok(args):
+    """A writer whose input file must also be inside the working directory or a
+    trusted location, as tool_rules.json's `paths_inside_repo` reads it."""
+    _, positionals = split_options(args, WRITER_SPECS['split']['valued'])
+    return _writer_ok('split', args) and passes({'paths_inside_repo': True}, positionals[:1])
 
 
 # --------------------------------------------------------------- pandoc -------
@@ -1633,6 +1657,7 @@ CHECKERS = {
     'ssh': _ssh_ok,
     'scp': _scp_ok,
     **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
+    'split': _split_ok,
 }
 
 
