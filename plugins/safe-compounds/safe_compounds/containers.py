@@ -138,10 +138,11 @@ def is_exec_safe(segment):
     container, run = words[0], words[1:]
     in_shell = len(run) == 3 and run[0] in ('sh', 'bash') and run[1] == '-c'
     if in_shell:
-        # Comments come out first, so none hides a later line. `$'` is refused
-        # because `sh` here may be dash, which ends that quote where bash doesn't.
+        # Comments come out first, so none hides a later line. `$'` and `$"`
+        # are refused because `sh` here may be dash, which reads the `$` as text and
+        # ends a `$'` quote where bash doesn't.
         script, unsure, _ = rewrite_for_judging(run[2])
-        if unsure or "$'" in script or len([s for s in split_segments(script) if s.strip()]) != 1:
+        if unsure or "$'" in run[2] or '$"' in run[2] or len([s for s in split_segments(script) if s.strip()]) != 1:
             return False
         run = literal_words(script, keep_quoted=True)
         if not run:
