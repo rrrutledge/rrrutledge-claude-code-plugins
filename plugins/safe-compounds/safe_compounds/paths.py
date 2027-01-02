@@ -1017,12 +1017,19 @@ _assigned_vars = set()
 
 
 def record_assigned_vars(segments):
-    """Note every NAME= or NAME+= assignment, its name quoted or not, and
-    `for` / `select` loop variable in this command's segments."""
+    """Note every NAME= or NAME+= assignment, its name quoted or not, `for` /
+    `select` loop variable, and name a builtin or redirection fills
+    (evaluated.variables_set) in this command's segments. A bare `export NAME`
+    leaves the value as it was, so it doesn't count."""
+    from .evaluated import variables_set  # evaluated imports this module, through shell
     _assigned_vars.clear()
     for seg in segments:
         _assigned_vars.update(re.findall(r'(?:^|\s)([A-Za-z_]\w*)\+?=', re.sub(r"""['"\\]""", '', seg)))
         _assigned_vars.update(re.findall(r'(?:^|[\s(])(?:for|select)\s+([A-Za-z_]\w*)', seg))
+    # Read in one pass after the above: variables_set asks unknown_variable as it reads.
+    filled = {name for seg in segments for name, value in variables_set(seg)
+              if value != f'${name}' and re.fullmatch(r'[A-Za-z_]\w*', name)}
+    _assigned_vars.update(filled)
 
 
 def assigned_vars():
@@ -1126,21 +1133,22 @@ TMP_PROGRAM = re.compile(
     r'''|(?P<bare>(?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?))(?=[ \t]|$)''')
 
 
-def is_trusted_location_program(seg):
+def is_trusted_location_program(seg, folder=None):
     """True if a segment starts with a TMP_PROGRAM path into a trusted location
     (is_in_trusted_location). The match reads the segment's own text and takes
     only characters bash leaves as they are, so the path the hook judges is the
     one the shell runs. A program there is
     trusted, a downloaded one included; is_segment_trusted still judges a name
     with a checker or rule of its own by that. A `..` never qualifies, for the
-    reason the is_full_local_path docstring gives."""
+    reason the is_full_local_path docstring gives. A relative path is read from
+    `folder` when one is given."""
     match = TMP_PROGRAM.match(seg)
     if not match:
         return False
     program = match['quoted'] or match['bare']
     if '..' in program.split('/'):
         return False
-    local = local_script_path(program)
+    local = local_script_path(program if folder is None else from_folder(program, folder))
     return local is not None and is_in_trusted_location(local)
 
 

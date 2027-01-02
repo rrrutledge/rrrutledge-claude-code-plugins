@@ -63,7 +63,7 @@ A trusted location is a folder where a command may run, write, edit, or delete w
 - **Any Git work tree**, outside its `.git` folder: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
 
 Checks that decide by where a path sits, other than the `icacls` permission change, start from this one definition, `is_in_trusted_location` in `paths.py`, then add or remove places by their own rules.
-The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches.
+The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches unless its fixed start settles how the program reads it.
 The `icacls` permission change is judged by the home folder alone (`_icacls_ok` in `program_forms.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
@@ -100,7 +100,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
 | `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names, the files a `curl` writes included | `commands.py`; `curl_files.py` for the files a `curl` writes; `archives.py` for archives; `program_forms.py` for `scp` |
 | A builtin or `${...}` that reads quoted text a second time, as code (`test -v`, `printf -v`, `[[ ... -eq ... ]]`) | Approves text known to be inert | `evaluated.py` |
-| A command that sets a variable which changes the code a later one loads (`PATH`, `BASH_ENV`) | Approves values known to be harmless | `sets_code_loading_variable` in `approve.py` |
+| A command that sets a variable which changes the code a later one loads or the server it reaches (`PATH`, `BASH_ENV`, `GH_HOST`) | Approves values known to be harmless | `sets_code_loading_variable` in `approve.py` |
 | Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
 | `docker exec` of a database client in a local project's container | Approves reads and writes of that database | `containers.py` |
 | `python`, `node`, `perl`, and batch files, and `prove` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
@@ -224,7 +224,7 @@ The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) 
 
 With `auto_explain_repo` set in your config, a call the hook defers that goes on to prompt you starts a background Sonnet session that investigates it.
 That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's shape against [Philosophy](#philosophy), brings you its recommendation, and opens a draft PR when you pick a rule.
-When you take the recommendation as made, the PR can merge without you: document-authoring's `send-confidence.md` says when under **Which sends go out on their own**, and the drainer's daily digest lists each one, where you can ask to undo it.
+The PR can merge without you: document-authoring's `send-confidence.md` says when under **Which sends go out on their own**, and the drainer's daily digest lists each one, where you can ask to undo it.
 It records the verdict you settle on in a ledger on this machine, so a repeat you already settled as a prompt starts nothing.
 The `prompts.py` docstring says which calls are recorded, and the `tools/explain.py` docstrings say how a launch, a repeat, and the ledger work.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
@@ -320,7 +320,7 @@ safe_compounds/
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
-  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones and `node --test`'s negated classes
+  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones, the values of pytest's drop-only options and `node --test`'s negated classes
   unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
   procs.py               live Windows process-ancestry walk behind the taskkill and kill rules
   process_prompt.py      names what a refused taskkill would stop, for its prompt

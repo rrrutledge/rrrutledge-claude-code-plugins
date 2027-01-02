@@ -25,6 +25,14 @@ def _isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
 
 
+@pytest.fixture(autouse=True)
+def launched(monkeypatch):
+    """The detached processes a test would have started, each as its arguments after the script."""
+    started = []
+    monkeypatch.setattr(sc, "_spawn_detached", lambda args: started.append(args[2:]))
+    return started
+
+
 def _file(path, additions, deletions=0):
     return {"path": path, "additions": additions, "deletions": deletions}
 
@@ -271,7 +279,8 @@ def _view(monkeypatch, state="MERGED", commits=(), inline=(), **pr):
         calls.append(args)
         if args[0] == "api":
             return "\n".join(json.dumps(c) for c in inline)
-        return json.dumps({"state": state, "createdAt": OPENED, "mergedAt": ENDED, "closedAt": ENDED,
+        return json.dumps({"state": state, "createdAt": OPENED, "mergedAt": ENDED,
+                           "closedAt": None if state == "OPEN" else ENDED,
                            "title": "T", "body": "B", "author": {"login": "russ"}, **pr,
                            "commits": [_commit("h1", "2026-12-01T15:59:00Z"), *commits]})
 
@@ -493,10 +502,120 @@ def test_an_inline_comments_words_reach_the_judge(monkeypatch, session):
     assert "Rename this flag" in read[0]
 
 
-def test_a_pr_closed_today_waits_since_it_may_be_reopened(monkeypatch):
+@pytest.mark.parametrize("answers, learns", [(YES, True), ((False,) * 3, False)])
+def test_a_pr_closed_today_has_no_outcome_yet_and_is_judged_once_per_close(monkeypatch, session, launched, answers, learns):
     _scored()
-    _view(monkeypatch, state="CLOSED", closedAt=cc._now().isoformat())
-    assert cc.record_outcome(URL) == ("just-closed", None)
+    session((BEFORE_LATER, "Skip this one"))
+    read = []
+    for closed_at in (cc._now() - cc.datetime.timedelta(hours=1), cc._now()):  # closed, reopened, closed again
+        _view(monkeypatch, state="CLOSED", closedAt=closed_at.isoformat())
+        read.append(_judge(monkeypatch, *answers))
+        assert cc.record_outcome(URL) == cc.record_outcome(URL) == ("just-closed", None)
+    assert [len(r) for r in read] == [3, 3] and not _outcomes() and cc.scored_prs()[URL]["outcome"] is None
+    assert [args[0] for args in launched] == ["learn"] * learns
+
+
+# --- the learning session ---
+
+@pytest.fixture
+def reviews(monkeypatch):
+    """Stands in for review_miss.py: `started` holds the (PR, feedback) of each session, and `fails` has the start fail."""
+    class Reviews:
+        started, receipts, fails = [], [], False
+
+        def sessions(self, url):
+            return self.receipts
+
+        def record(self, url, feedback):
+            if self.fails:
+                raise SystemExit("no session")
+            self.started.append((url, feedback))
+            self.receipts.append(__file__)
+
+    fake = Reviews()
+    monkeypatch.setitem(sys.modules, "review_miss", fake)
+    monkeypatch.setattr(sc, "_client_script", lambda *_, **__: os.path.join("x", "review_miss.py"))
+    return fake
+
+
+def _miss(monkeypatch, session, launched):
+    """Records a PR he had changed, and returns the learn job it started."""
+    _scored()
+    session(("2026-12-01T15:00:00Z", "Build it"), (BEFORE_LATER, "Rename the flag"))
+    _recorded(monkeypatch, *YES, commits=[LATER])
+    (command, job), = launched
+    assert command == "learn"
+    return job
+
+
+def test_a_miss_starts_one_session_on_what_was_said_since_the_pr_opened(monkeypatch, session, launched, reviews):
+    job = _miss(monkeypatch, session, launched)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-9")
+    assert cc.cmd_learn(job) == 0
+    (url, feedback), = reviews.started
+    assert url == URL and feedback.index("RUSSELL: Rename the flag") < feedback.index("COMMIT TO THE PULL REQUEST")
+    assert feedback.startswith("HOW THE PULL REQUEST ENDED: changed: his words") and "Build it" not in feedback
+    assert "CLAUDE_CODE_SESSION_ID" not in os.environ
+    cc.learn_from_miss(URL, "changed")
+    cc.cmd_learn(launched[1][1])
+    assert len(reviews.started) == 1 and not os.listdir(cc.pending_dir())
+
+
+@pytest.mark.parametrize("state, ended, age, starts", [  # a receipt `age` minutes older than the PR's end
+    ("MERGED", "changed: his words", 1, 0), ("CLOSED", "discarded: his words", 1, 1),
+    ("CLOSED", "discarded: his words", -1, 0), ("MERGED", "Russell took it back", 1, 1),
+    ("OPEN", "Russell took it back", 1, 1)])
+def test_a_session_from_the_review_does_not_stand_for_a_turn_down(
+        monkeypatch, tmp_path, session, launched, reviews, state, ended, age, starts):
+    _scored()
+    session((BEFORE_LATER, "Skip this one"))
+    _view(monkeypatch, state=state)
+    receipt = tmp_path / "receipt"
+    receipt.write_text("s-2")
+    at = sc._parse_ts(ENDED).timestamp() - age * 60
+    os.utime(receipt, (at, at))
+    reviews.receipts.append(str(receipt))
+    cc.learn_from_miss(URL, ended)
+    cc.cmd_learn(launched[0][1])
+    assert len(reviews.started) == starts
+
+
+def test_a_start_that_failed_is_tried_again_by_a_later_settling_pass(monkeypatch, session, launched, reviews):
+    job = _miss(monkeypatch, session, launched)
+    reviews.fails = True
+    with pytest.raises(SystemExit):
+        cc.cmd_learn(job)
+    cc.settle()
+    assert len(launched) == 1  # it may still be starting
+    os.utime(job, (0, 0))
+    cc.settle()
+    assert launched == [["learn", job]] * 2
+
+
+def test_a_pr_that_merged_as_it_was_starts_no_session(monkeypatch, launched):
+    _scored()
+    assert _recorded(monkeypatch) == ("merged-as-is", 0) and not launched
+
+
+def test_a_miss_whose_start_cannot_be_kept_has_no_outcome_yet(monkeypatch, session):
+    _scored()
+    session((BEFORE_LATER, "Rename the flag"))
+    _view(monkeypatch, commits=[LATER])
+    _judge(monkeypatch, *YES)
+
+    def locked(*_):
+        raise OSError("locked")
+
+    monkeypatch.setattr(sc, "_claim_job", locked)
+    with pytest.raises(OSError):
+        cc.record_outcome(URL)
+    assert not _outcomes()
+
+
+def test_a_closed_pr_is_read_in_a_process_of_its_own(launched):
+    (url,) = cc.prs_closed("\u2713 Closed pull request Owner/Repo#12 (Add x)\n\u2713 Deleted branch b\n")
+    cc.record_pr_closed(url)
+    assert url == URL and launched == [["outcome", "--url", URL]]
 
 
 def test_a_typed_slash_command_counts(monkeypatch, session):
@@ -572,6 +691,13 @@ def test_the_scored_row_carries_familiarity(monkeypatch):
     assert row["attributes"]["familiarity"] == 1
 
 
+def test_scoring_counts_what_he_said_before_the_pr_opened(monkeypatch, session):
+    monkeypatch.setattr(cc.sc, "_call_model", lambda *a, **k: (None, "no key"))
+    session(("2026-12-01T14:00:00Z", "One."), ("2026-12-01T14:10:00Z", "Two."), ("2027-01-01T00:00:00Z", "Later."))
+    cc.score_and_log({"url": URL, "session_id": "s-1"}, {**PR, "createdAt": "2026-12-01T15:00:00Z"}, "", {})
+    assert cc.scored_prs()[URL]["scored"]["attributes"]["his_messages"] == 2
+
+
 # --- merging without Russell ---
 
 AREA = "plugins/safe-compounds"
@@ -601,12 +727,12 @@ def record():
 DIFF = "diff --git a/x b/x\n+y\n"
 
 
-def _score_rule(monkeypatch, **pr):
+def _score_rule(monkeypatch, diff=DIFF, **pr):
     monkeypatch.setattr(cc.rule_choice, "_ask", lambda *a: {"same_rule": True})
     monkeypatch.setattr(cc.rule_choice, "recommendation_and_reply", lambda *a: "RECOMMENDATION: x")
     sc._append_event({"event": "choice", "ts": "2026-12-01T15:00:00+00:00", "branch": "b", "session_id": "s-1",
                       "verdict": "allow-rule", "recommended": "allow-rule", "response": "accepted"}, cc.log_path())
-    cc.score_and_log({"url": URL, "session_id": "s-1"}, {**PR, "paths": [f"{AREA}/x.py"], **pr}, DIFF, {})
+    cc.score_and_log({"url": URL, "session_id": "s-1"}, {**PR, "paths": [f"{AREA}/x.py"], **pr}, diff, {})
     return cc.scored_prs()[URL]["scored"]
 
 
@@ -615,14 +741,39 @@ def test_an_accepted_rule_is_scored_on_its_record_when_it_opens(monkeypatch, rec
     assert (model["record"], model["support"], model["auto_send"]) == ("accepted rule", 50, True)
 
 
-def test_any_other_pr_has_no_score(monkeypatch, record):
+def test_any_other_pr_has_no_score_until_a_pull_request_model_ships(monkeypatch, record):
     assert _score_rule(monkeypatch, paths=[f"{AREA}/x.py", "docs/x.md"])["model"] is None
 
 
-def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, **view):
+def _ship_pr_model(text):
+    with open(sc.model_path("code"), "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+SURE_MODEL = {"version": 7, "binary_terms": [["accepted"]], "value_terms": [], "values": {}, "intercept": [6.0],
+              "beta": [[0.0]], "clear_binary": [0], "support_rows": [[0]] * 25}
+
+
+def test_any_other_pr_is_scored_by_the_pull_request_model_and_still_waits(monkeypatch, record):
+    _ship_pr_model(json.dumps(SURE_MODEL))
+    scored = _score_rule(monkeypatch, paths=[f"{AREA}/x.py", "docs/x.md"])
+    model = scored["model"]
+    assert (model["version"], model["record"], model["support"], model["auto_send"]) == (7, None, 25, True)
+    assert sc.why_not(scored) == "it matches no record in send_confidence_model.RECORDS"
+
+
+def test_an_accepted_rule_never_reads_the_pull_request_model(monkeypatch, record):
+    _ship_pr_model("not json")
+    scored = _score_rule(monkeypatch)
+    assert scored["model"]["record"] == "accepted rule" and sc.why_not(scored) is None
+
+
+def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, scored=DIFF,
+                **view):
     """`auto-merge` on a scored PR as GitHub shows it: (its exit code, the flags of each ship.py run)."""
-    _score_rule(monkeypatch)
-    pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "title": "T", "body": "B", "createdAt": OPENED,
+    _score_rule(monkeypatch, scored)
+    pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "baseRefName": "main",
+          "defaultBranchRef": {"name": "main"}, "title": "T", "body": "B", "createdAt": OPENED,
           "commits": [], "author": {"login": "russ"}, "comments": [], "reviews": [], **view}
     shipped = []
 
@@ -669,12 +820,23 @@ def test_a_ship_that_stops_before_the_merge_is_not_tried_again(monkeypatch, caps
     ({"state": "MERGED"}, "already merged"),
     ({"mergeable": "CONFLICTING"}, "conflicts"),
     ({"checks": "1 failing"}, "checks did not pass"),
+    ({"baseRefName": "some-refactor"}, "stacked"),
 ])
 def test_what_the_pr_shows_holds_it(monkeypatch, capsys, record, session, change, reason):
     session()
     assert _auto_merge(monkeypatch, **change) == (cc.WAITS, [])
     assert reason in capsys.readouterr().out
     assert not cc.scored_prs()[URL]["unsettled"]
+
+
+@pytest.mark.parametrize("name, line", [("transcript_approvable.json", "+y"), ("transcript_approval.py", "+y"),
+                                        ("config.py", '+    "transcript_approval_general": "on",')])
+def test_a_pr_that_edits_what_runs_on_his_word_waits(monkeypatch, capsys, record, session, name, line):
+    session()
+    path = f"{AREA}/safe_compounds/{name}"
+    diff = f"diff --git a/{path} b/{path}\n{line}\n"
+    assert _auto_merge(monkeypatch, diff=diff, scored=diff) == (cc.WAITS, [])
+    assert "Russell's word" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("at", [BEFORE_LATER, "2026-12-01T15:30:00Z"])  # after it opened; after his answer was read
@@ -709,7 +871,7 @@ def test_a_merge_whose_run_died_is_without_him_when_it_followed_at_once(monkeypa
     ("CLOSED", False, 0, "nothing to revert"),
     ("MERGED", True, 1, "still merged - conflict"),
 ])
-def test_an_undo_is_a_miss_whether_or_not_a_revert_opens(monkeypatch, capsys, state, refused, code, said):
+def test_an_undo_is_a_miss_whether_or_not_a_revert_opens(monkeypatch, capsys, launched, state, refused, code, said):
     url = _rule_pr(900, "auto-sent" if state == "MERGED" else None)
 
     def gh(args):
@@ -722,7 +884,7 @@ def test_an_undo_is_a_miss_whether_or_not_a_revert_opens(monkeypatch, capsys, st
     monkeypatch.setattr(cc, "_gh", gh)
     assert cc.cmd_undo(["--url", url]) == code
     assert said in capsys.readouterr().out
-    assert scm.target(cc.scored_prs()[url]["outcome"]) == 0
+    assert scm.target(cc.scored_prs()[url]["outcome"]) == 0 and [args[0] for args in launched] == ["learn"]
 
 
 def test_a_scorer_is_running_done_or_failed(monkeypatch):

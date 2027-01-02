@@ -744,6 +744,32 @@ def expand_braces(cmd):
     return ''.join(pieces) + cmd[last:]
 
 
+def plain_quotes(cmd):
+    """`cmd` with each `$'...'` and `$"..."` string written as the ordinary
+    quoted string bash makes of it, so a check that splits words with shlex,
+    which reads the `$` as text, sees the word the program will receive. A
+    `$'...'` that _ansi_c_string can't read stays as written."""
+    pieces, last = [], 0
+    tok = ShellTokenizer(cmd)
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        quote, was_open = tok.pos, tok.in_quotes()
+        if tok.update_quote_state() and not was_open and tok._follows_ansi_dollar():
+            if tok.in_double:
+                pieces.append(cmd[last:quote - 1])
+                last = quote
+            else:
+                text, end = _ansi_c_string(cmd, quote + 1)
+                if text is not None:
+                    pieces += [cmd[last:quote - 1], "'", text.replace("'", "'\\''"), "'"]
+                    last = tok.pos = end
+                    tok.in_single = tok.in_ansi = False
+                    continue
+        tok.advance()
+    return ''.join(pieces) + cmd[last:]
+
+
 # What may follow a group's `)`: blanks, redirects that only discard or merge
 # output, then the end of the command, an operator or an outer group's `)`.
 _AFTER_GROUP = re.compile(
@@ -813,8 +839,9 @@ def open_groups(cmd):
 def rewrite_for_judging(cmd, keep_groups=False, group_jobs=False):
     """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with the line
     continuations bash drops removed (so `$\\<newline>(` reads as `$(`), brace
-    expansions written out (expand_braces) and subshell groups opened
-    (open_groups, unless `keep_groups`), all three unless unsure, comments removed and each `&` control operator, which backgrounds the command before
+    expansions written out (expand_braces), subshell groups opened
+    (open_groups, unless `keep_groups`) and `$'...'` and `$"..."` strings written
+    in ordinary quotes (plain_quotes), all four unless unsure, comments removed and each `&` control operator, which backgrounds the command before
     it, written as `;`. Other quoted and escaped text is kept as it is, and so are the
     other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
     (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
@@ -891,6 +918,7 @@ def rewrite_for_judging(cmd, keep_groups=False, group_jobs=False):
         text = expand_braces(text)
         if not keep_groups:
             text = open_groups(text)
+        text = plain_quotes(text)
     return text, unsure, backgrounded
 
 

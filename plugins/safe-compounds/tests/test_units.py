@@ -17,7 +17,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
-    expand_braces, has_unquoted_windows_drive_path, open_groups, rewrite_for_judging,split_segments, strip_redirections, strip_var_assignment,
+    expand_braces, has_unquoted_windows_drive_path, open_groups, plain_quotes, rewrite_for_judging, split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.evaluated import runs_text_as_code  # noqa: E402
@@ -214,7 +214,7 @@ class TestRewriteForJudging:
         "grep a\\&b file.txt",
         "git commit -m \"fix #12\"",
         "echo a#b $# \\# '# x'",
-        "echo $'\\' #' && ls",
+        "echo $'\\x41\\' #' && ls",
         "echo ${HOME} && ls",
     ])
     def test_other_ampersands_and_hashes_are_kept(self, cmd):
@@ -4450,3 +4450,31 @@ def test_windows_openssh_path_is_judged_as_ssh():
     seg ='/c/Windows/System32/OpenSSH/ssh.exe user@192.0.2.10 hostname'
     program_forms.note_lead_segment([seg])
     assert is_segment_trusted(seg, get_trusted())
+
+
+def test_drop_option_wildcards_are_quoted_only_in_a_pytest_call():
+    from safe_compounds.wildcards import write_out_wildcards
+    assert write_out_wildcards('ruff check --ignore=E*') == 'ruff check --ignore=E*'
+    assert write_out_wildcards('pytest --ignore=*e2e') == "pytest '--ignore=*e2e'"
+
+
+@pytest.mark.parametrize('written, plain', [
+    ("rg $'--pre' x", "rg '--pre' x"),
+    ('rg $"a $HOME" x', 'rg "a $HOME" x'),
+    ("echo $'it\\'s'", "echo 'it'\\''s'"),
+    ("echo $'a\\nb;c' $'d'", "echo 'a\nb;c' 'd'"),
+    ("echo $'\\x41'", "echo $'\\x41'"),
+    ("echo \\$'a' $$'b' \"$'c'\" '$' \"$\"", "echo \\$'a' $$'b' \"$'c'\" '$' \"$\""),
+])
+def test_plain_quotes(written, plain):
+    assert plain_quotes(written) == plain
+
+
+@pytest.mark.parametrize('command', [
+    'rg --p$SPELLING_X x.sh foo', 'timeout 5 rg --p$SPELLING_X x.sh foo', 'mise config gene$SPELLING_Y',
+    'wmic process list $SPELLING_Z'])
+def test_a_known_variable_hides_no_refused_word(command, monkeypatch):
+    for name, value in (('SPELLING_X', 're'), ('SPELLING_Y', 'rate'), ('SPELLING_Z', 'delete')):
+        monkeypatch.setenv(name, value)
+    with ai.no_calls():
+        assert not is_segment_trusted(command, get_trusted())

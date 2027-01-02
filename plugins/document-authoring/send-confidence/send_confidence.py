@@ -21,8 +21,8 @@ coverage is the writing reviewer's one rating, carried on the receipt;
 turn count, familiarity, word count, an unfilled placeholder, voice, channel, and the three attributes of
 the exchange around the draft (`exchange.py`) come from plain code and are exact.
 
-The scored event's `model` block is the draft's score under the live coefficient file the weekly
-refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
+The scored event's `model` block is the draft's score under the messages' live coefficient file, which the
+weekly refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
 for a draft with a slot left to fill, and until a first model ships. An artifact judged by its own
 record (`send_confidence_model.RECORDS`) is scored from every artifact's log instead, as they stand at
 that moment.
@@ -733,17 +733,21 @@ def _superseded_event(draft_id, ts):
     }
 
 
-def model_path():
-    """The live coefficient file the weekly refit (refit.py) writes."""
-    return os.path.join(data_dir(), "model", "model.json")
+def model_path(message_type=None):
+    """The live coefficient file the weekly refit (refit.py) writes: the pull requests' for message type CODE,
+    else the messages'."""
+    return os.path.join(data_dir(), "model", "pr-model.json" if message_type == CODE else "model.json")
 
 
-def model_score(attributes, seed):
-    """The draft's score under the live coefficient file, or for one judged by its own record, under
+def model_score(attributes, seed, message_type=None):
+    """The draft's score under its message type's live coefficient file, or for one judged by its own record, under
     that record as every artifact's log has it now - see send_confidence_model.score - or
-    None when no model has shipped yet. A failure comes back as {"error": ...}, never raised."""
+    None when no model has shipped yet. A record's verdict needs no pull request model, so it reads the messages'
+    file whatever the type. A failure comes back as {"error": ...}, never raised."""
+    import send_confidence_model as scm
+    path = model_path(None if scm.record_name(attributes) else message_type)
     try:
-        with open(model_path(), "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8") as fh:
             model = json.load(fh)
     except FileNotFoundError:
         return None
@@ -752,7 +756,6 @@ def model_score(attributes, seed):
     if not isinstance(model, dict):
         return {"error": "model file is not a JSON object"}
     try:
-        import send_confidence_model as scm
         if scm.record_name(attributes):
             model["records"] = scm.records(scm.record_rows(fold_drafts(load_events(EVERY_LOG))))
         return scm.score(attributes, model, seed=seed)
@@ -1003,14 +1006,14 @@ def scoring_body(text, body_format):
 
 def _spawn_detached(args):
     """Start `args` through session-mgr's `spawn_background`, so it outlives the hook that
-    launched it and opens no window."""
+    launched it, opens no window, and holds no session's worktree open as its working directory."""
     path = _client_script("session-mgr", "background_process.py", skill="resume-sessions")
     if not path:
         raise RuntimeError("session-mgr's background_process.py not found")
     spec = importlib.util.spec_from_file_location("background_process", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.spawn_background(args)
+    return module.spawn_background(args, cwd=os.path.expanduser("~"))
 
 
 def _claim_job(path, job):
@@ -1155,7 +1158,7 @@ def stage_reaction(emoji, channel, target, *, on, recipient, familiar_by=None, t
 # --- going out without Russell ---
 #
 # One path for every type of artifact. A type supplies a releaser, an object with:
-#   why_changed(scored)   why the artifact is no longer what was scored, or None when it still is
+#   why_changed(scored)   why the artifact must wait (it is no longer what was scored, or its type holds it), else None
 #   send(scored)          sends it, raising when it can't tell that it went
 #   take_back(scored)     takes back one that went, and says how that turned out
 # The digest's auto_sent.py describes each type, and names the command that runs its undo.
