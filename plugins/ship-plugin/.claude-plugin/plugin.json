@@ -1,6 +1,6 @@
 {
   "name": "ship-plugin",
-  "version": "1.4.4",
+  "version": "1.5.0",
   "description": "Ship a PR in any GitHub repo - merge it and fast-forward the main checkout.",
   "author": {
     "name": "Russell Rutledge"
