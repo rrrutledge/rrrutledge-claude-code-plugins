@@ -246,7 +246,7 @@ One that passes goes where its form belongs:
 | New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | A `gh api` or `glab api` write | A rule in that host's `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py` |
 | A `glab` subcommand safe with some flags | An entry in `GLAB_COMMANDS` in `commands.py` |
-| A block: this program, these subcommand words, this flag (or this `gh api` / `glab api` endpoint), use that form instead | An entry in `safe_compounds/blocks.json` (the `blocks.py` docstring defines each key) and a BLOCK case in the corpus that fires it; a program with a spec keeps its blocks in that spec as `"on_use": "block"`; a shape that reads more than words, flags and an endpoint is code in `enforce.py` |
+| A block: this program, these subcommand words, this flag (or this `gh api` / `glab api` endpoint), use that form instead | An entry in `safe_compounds/blocks.json` (the `blocks.py` docstring defines each key) and a BLOCK case in the corpus that fires it; a program with a spec keeps its blocks in that spec as `"on_use": "block"`; a shape that reads more than words, flags and an endpoint is code in `enforce.py`, or, when it applies only to a call headed for a prompt, a check in the untrusted-call chain in `hook.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |

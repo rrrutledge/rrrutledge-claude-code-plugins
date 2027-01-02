@@ -279,6 +279,11 @@ CASES = [
     # An unquoted wildcard anywhere in the call blocks; a quoted one is git's own pattern.
     {"id": "git_push_unquoted_wildcard_blocks", "tool": "Bash", "command": "git push origin *", "expect": "BLOCK"},
     {"id": "git_add_quoted_pathspec", "tool": "Bash", "command": "git add '*.py'", "expect": "ALLOW"},
+    # A command word starting with `%` is a job bash can't resume, usually a format string left unquoted.
+    {"id": "git_log_unquoted_format_pipe_blocks", "tool": "Bash", "command": "git log main --format=%h|%s|%b -i --grep=^Reverts -12", "expect": "BLOCK"},
+    {"id": "git_log_unquoted_format_semicolon_blocks", "tool": "Bash", "command": "git log --format=%h;%s", "expect": "BLOCK"},
+    {"id": "git_log_quoted_format_pipe","tool": "Bash", "command": "git log main --format=\"%h|%s|%b\" -i --grep=^Reverts -12", "expect": "ALLOW"},
+    {"id": "kill_job_beside_untrusted_prompts", "tool": "Bash", "command": "kill %1; npm publish", "expect": "PROMPT"},
     # A path is read from the last -C folder wherever it stands.
     {"id": "git_output_dir_before_chdir_prompts", "tool": "Bash", "command": "git -c format.outputDirectory=out -C ../.. format-patch -1", "expect": "PROMPT"},
     # A live-checked call beside a process substitution is not approved.
