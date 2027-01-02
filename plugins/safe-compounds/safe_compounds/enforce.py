@@ -45,7 +45,7 @@ from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, git_work_tree_top, is_folder,
     is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
     is_within_claude_jobs_dir, live_config_checkout, local_script_path, mode_switch_block, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
-    read_script_file, record_assigned_vars, reset_allowed_edit_dirs, resolve_against_cwd, stray_root_entry,
+    read_script_file, record_assigned_vars, reset_allowed_edit_rules, resolve_against_cwd, stray_root_entry,
     stray_root_reason,
 )
 from .program_forms import (WRITER_SPECS, _npx_ok, is_slash_folder_path, plugin_marketplace_call,
@@ -2533,8 +2533,8 @@ def _block_from_folder(command, folder):
             os.environ.pop('CLAUDE_CWD', None)
         else:
             os.environ['CLAUDE_CWD'] = before
-        # The allowed edit folders are read once per run from the working folder's settings, so reset them.
-        reset_allowed_edit_dirs()
+        # The allowed edit rules are read once per run from the working folder's settings, so reset them.
+        reset_allowed_edit_rules()
     return message and (f'{message}\n(The blocked call runs in `{folder}` through `env -C`, so point what '
                         'you send instead at that folder.)')
 
