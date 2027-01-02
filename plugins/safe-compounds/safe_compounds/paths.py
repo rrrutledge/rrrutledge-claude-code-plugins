@@ -868,6 +868,17 @@ def is_in_temp_location(path, keep_last=False):
                                 for place in places)
 
 
+def _git_file_target(folder):
+    """What follows `gitdir: ` in the `.git` file of `folder`, or None when
+    `folder` has no readable `.git` file starting with `gitdir: `."""
+    try:
+        with open(os.path.join(folder, '.git'), encoding='utf-8', errors='replace') as f:
+            text = f.read(65536)
+    except OSError:
+        return None
+    return text.removeprefix('gitdir: ') if text.startswith('gitdir: ') else None
+
+
 def _holds_repo_marker(folder):
     """True if `folder` holds what git itself makes for a work tree: a `.git`
     folder with a HEAD file, or a `.git` file naming its git dir (a linked
@@ -876,11 +887,7 @@ def _holds_repo_marker(folder):
     dot_git = os.path.join(folder, '.git')
     if os.path.isdir(dot_git):
         return os.path.isfile(os.path.join(dot_git, 'HEAD'))
-    try:
-        with open(dot_git, encoding='utf-8', errors='replace') as f:
-            return f.read(8) == 'gitdir: '
-    except OSError:
-        return False
+    return _git_file_target(folder) is not None
 
 
 def git_work_tree_top(path, keep_last=False):
@@ -987,11 +994,7 @@ def is_own_linked_worktree(folder):
     top = git_work_tree_top(folder)
     if not top or os.path.normcase(top) != os.path.normcase(folder):
         return False
-    try:
-        with open(os.path.join(top, '.git'), encoding='utf-8', errors='replace') as f:
-            git_dir = f.readline().removeprefix('gitdir:').strip()
-    except OSError:
-        return False
+    git_dir = (_git_file_target(top) or '').partition('\n')[0].strip()
     if os.path.basename(os.path.dirname(os.path.normpath(git_dir))) != 'worktrees':
         return False
     current = git_work_tree_top(os.environ.get('CLAUDE_CWD', os.getcwd()))
