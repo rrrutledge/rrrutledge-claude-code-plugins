@@ -817,8 +817,10 @@ def names_scratch_file(path):
     """True for a path in a `.tmp` folder. `.tmp` has to be written in the path:
     a working directory under a `.tmp` folder would otherwise pass every file
     in it. The file has to end up in a `.tmp` folder too, so a link can't lead
-    to a file elsewhere."""
-    return '.tmp' in os.path.normpath(path).split(os.sep) and is_within_any_tmp_dir(path)
+    to a file elsewhere. A network share is refused before the disk is asked,
+    since opening one can send the Windows sign-in to its server."""
+    return (not is_network_path(path) and '.tmp' in os.path.normpath(path).split(os.sep)
+            and is_within_any_tmp_dir(path))
 
 
 def scratch_text(path):

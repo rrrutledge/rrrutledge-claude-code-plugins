@@ -40,8 +40,8 @@ minting side and the gating side can never drift apart):
   * check <f>  - exit 0 if <f> has a fresh receipt (or is a pure reaction), else exit 1.
                  For surfaces the hook can't see (the Teams composer), where the flow
                  asserts the receipt itself rather than a stage command triggering the gate.
-  * post       - PostToolUse mode, reads the payload on stdin: records a PR that a
-                 `gh pr create` just opened for ship confidence. Never decides anything.
+  * post       - PostToolUse and PostToolUseFailure mode, reads the payload on stdin: hands ship confidence each PR a
+                 `gh pr create` just opened or a `gh pr close` just closed. Never decides anything.
 
 The gate is also the one place send-confidence
 (`plugins/document-authoring/send-confidence/send_confidence.py`) scores a draft. For every
@@ -871,21 +871,28 @@ def pr_review_deny_reason(command):
 
 
 def run_post_hook():
-    """PostToolUse: hand each PR that a `gh pr create` just opened to ship confidence
-    (`code_confidence.py`), by the PR URL the command printed. A command that failed, was
-    declined, or opened nothing printed no URL, so nothing is recorded. Fail-open and silent."""
+    """PostToolUse: hand each PR that a `gh pr create` just opened, or a `gh pr close` just closed,
+    to ship confidence (`code_confidence.py`), by what the command printed. A command that was
+    declined, or opened or closed nothing, printed no such line, so nothing is recorded.
+    PostToolUseFailure comes here too, its output in `error`: `gh pr close --delete-branch` fails
+    after the close when the branch is checked out somewhere. Fail-open and silent."""
     try:
         data = json.load(sys.stdin)
         if os.environ.get("SEND_CONFIDENCE_AUTO") == "off":
             return 0
-        if not find_gh_pr_action((data.get("tool_input") or {}).get("command") or ""):
+        command = (data.get("tool_input") or {}).get("command") or ""
+        opens, closes = find_gh_pr_action(command), "gh pr close" in command
+        if not opens and not closes:
             return 0
         sys.path.insert(0, os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "send-confidence"))
         import code_confidence
+        stdout = (data.get("tool_response") or {}).get("stdout")
+        for url in code_confidence.prs_closed(stdout or data.get("error")) if closes else []:
+            code_confidence.record_pr_closed(url)
         transcript = data.get("transcript_path")
         size = os.path.getsize(transcript) if transcript and os.path.isfile(transcript) else None
-        urls = code_confidence.prs_from_output((data.get("tool_response") or {}).get("stdout"))
+        urls = code_confidence.prs_from_output(stdout) if opens else []
         # Another command in the same call can print other PRs' URLs, so only a lone URL is
         # surely the one this create opened.
         for url in urls if len(urls) == 1 else []:
