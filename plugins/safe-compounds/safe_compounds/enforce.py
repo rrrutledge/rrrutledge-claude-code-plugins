@@ -1661,10 +1661,10 @@ def _python_module(words, program):
 
 
 def detect_program_run_as_module(command):
-    """Return `(module, program)` when python or py runs `-m <module>` for a
+    """Return `(module, program)` when a python (PYTHONS) runs `-m <module>` for a
     program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
     (_has_module), else None. The call then fails as written, with any
-    arguments, ones xargs adds included. The `py` launcher's version word
+    arguments, ones xargs adds included. A launcher's version word
     (`py -3`) is dropped first, whichever version it names, since
     `classify_interpreter_call` reads only `-3`. A command for another computer gives None, since this computer's
     modules say nothing about what is installed there."""

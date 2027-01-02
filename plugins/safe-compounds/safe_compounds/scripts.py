@@ -1104,8 +1104,8 @@ def classify_interpreter_call(segment, command, preloads=None):
     """Read a python, node or perl call the way bash and the interpreter do.
 
     Returns (kind, value):
-      ('no-code', None)       help, version, a python or node syntax check (perl's `-c` runs code), or the `py`
-                              launcher listing Pythons: nothing runs
+      ('no-code', None)       help, version, a python or node syntax check (perl's `-c` runs code), or a
+                              launcher (PY_LAUNCHERS) listing Pythons: nothing runs
                               but a syntax check's node preloads.
       ('inline', code)        code given on the command line.
       ('file', path)          the script that runs, as bash passes it.
@@ -1121,7 +1121,7 @@ def classify_interpreter_call(segment, command, preloads=None):
                               where another segment can set NODE_OPTIONS,
                               PYTHONPATH, or another variable that loads code.
 
-    A leading `-3` of `py` is the launcher's choice of the installed Python 3,
+    A leading `-3` of a launcher (PY_LAUNCHERS) is its choice of the installed Python 3,
     so the rest reads as it would without it. Any other version word stays
     unknown, since the launcher may download a version that isn't installed.
 
