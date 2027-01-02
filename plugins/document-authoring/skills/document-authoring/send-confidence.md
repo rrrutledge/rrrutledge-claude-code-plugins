@@ -15,6 +15,7 @@ An artifact on a record goes out when it passes the auto-send test (**The model 
 A pull request's holds are in the `send-confidence/code_confidence.py` docstring.
 The comment above the table says how to add work to it, and the `going out without Russell` comment in `send-confidence/send_confidence.py` holds the path every type of sent artifact takes.
 For a recommendation, `send-confidence/rule_decision.py` tells the session that made it whether to go ahead, and its docstring holds how each one is read and how its outcome is decided.
+The `send-confidence/rule_choice.py` docstring says when his answer to one starts a learning session.
 
 `send-confidence/processes.py` holds the track record of each regular process: how a draft gets its process (the module docstring) and what the record counts (`counted` and `records`).
 
