@@ -43,7 +43,7 @@ Read those members before asking, per **Decide from the result** in `design-revi
    - **The modules.** Each module the change adds or edits, with its one task, its inputs, and what each other file has to know to use it, today and under the design.
      For each thing the change adds to what has to be known, or takes away, count the places that know it today and under the design.
      Where kinds of thing have to be handled differently, name the one interface they sit behind and the single place that adds a kind.
-   - **The PRs.** What each PR holds and its share of the rough size: one PR, or the refactor stack `git-workflow` calls for, naming the existing code the refactor PR rearranges, the one place the behavior PR then makes its change, and every other file the behavior PR edits, with why the shared place can't carry that edit.
+   - **The PRs.** What each PR holds and its share of the rough size: a PR for each separate change, and the refactor stack a change needs, per `git-workflow`, naming the existing code the refactor PR rearranges, the one place the behavior PR then makes its change, and every other file the behavior PR edits, with why the shared place can't carry that edit.
    - **The broader pattern.** The other real cases, by **Generalize from the first case** in `design-reviewer-prompt.md`, each with what shows it, and where the next one is added; or that there are none.
      When part of the design is there only for cases nothing shows, ask Russell which of them he has seen before going on, a proposal he agreed to included.
    - **The names.** Each command, flag, option, setting, or label the change adds or edits, beside the name widely used tools give that behavior.
