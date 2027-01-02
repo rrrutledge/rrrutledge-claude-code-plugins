@@ -107,6 +107,8 @@ Read the note, then work out each of these from the code itself:
   The places that produce a piece include the records kept by the system it describes, so open those records for his case.
   When the design has one part of the project start reading another's records, search what that part already reads for the same fact, and report a source there that holds it as the one to use, by **One source, asked rather than predicted**.
 - **Added conditions.** Where the project already decides the question the design asks, list each condition the design or your sketch adds to that decision, with the cases whose answer the condition changes.
+  An entry added to a list that decision reads is a condition too.
+  A real request, record, or page that reaches a new entry is one of the cases whose answer it changes, and the entry still takes the test below.
   A condition stays when Russell's own words ask for it, or when **One path for things meant to behave alike** allows the difference.
   Take every other one out of your sketch and report it as **A constraint Russell never stated**, with the cases it changes and the answer the existing decision gives them.
 - **Statuses.** For each status or category the design decides by, open several real records that carry it and read what they show, or name the records the author has to read.
