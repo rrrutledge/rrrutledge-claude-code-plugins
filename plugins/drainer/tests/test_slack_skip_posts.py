@@ -166,13 +166,17 @@ check("an entry without a prefix is a config error", kind, "config")
 
 
 print("\nthe poller only clears what a provider set aside, and a dry run leaves it alone")
-cleared = []
+cleared, calls_made = [], []
 
 
 class Fake(provider_base.ProviderBase):
     name = "slack"
 
+    def maintain(self, dry_run=False):
+        calls_made.append(("maintain", dry_run))
+
     def enumerate(self, limit):
+        calls_made.append("enumerate")
         return []
 
     def skipped(self):
@@ -192,9 +196,12 @@ with tempfile.TemporaryDirectory() as rt:
     reconcile.reconcile_unhandled = reconcile.close_finished_workers = lambda *a, **k: 0
     for mode, want in (("--dry-run", []), ("--feed", ["CRECAP"])):
         cleared.clear()
+        calls_made.clear()
         sys.argv = ["run-poller.py", "--repo", rt, mode]
         poller.main()
         check(f"{mode} clears {want}", cleared, want)
+        check(f"{mode} maintains before listing", calls_made,
+              [("maintain", mode == "--dry-run"), "enumerate"])
 
 if failures:
     print(f"\n{len(failures)} failure(s)")

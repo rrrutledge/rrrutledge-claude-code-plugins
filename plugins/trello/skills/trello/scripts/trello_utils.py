@@ -536,7 +536,8 @@ def cascade_unblock(board_id, finished_card_id, session,
 
 def sweep_unblock(board_ids, session,
                    blocked_label_substr='blocked',
-                   done_substrs=('finished', 'abandoned', 'adopted', 'done')):
+                   done_substrs=('finished', 'abandoned', 'adopted', 'done'),
+                   dry_run=False):
     """Pull-unblock backstop across MULTIPLE boards: a blocker and the card it blocks are often on
     different boards (e.g. a resume-prep task on Personal Follow-Up blocking an application card on Job
     Search Outreach), and a single-board scan can't see another board's terminal lists, so it can't tell
@@ -551,6 +552,7 @@ def sweep_unblock(board_ids, session,
     scan when nothing needs freeing, so a blocked card resurfaces on its own next drain no matter who or
     how its blocker actually finished. `board_ids` should be every board in play (e.g. the drainer's full
     registry) so a cross-board blocker is always resolvable. Returns the list of unblocked card ids.
+    With `dry_run`, nothing is written and the ids are the cards a real run would free.
     """
     if isinstance(board_ids, str):
         board_ids = [board_ids]
@@ -571,9 +573,10 @@ def sweep_unblock(board_ids, session,
             continue  # already unblocked (label previously stripped) - nothing to do
         if not _all_blockers_done(blockers, by_shortlink, lists_by_id, done_substrs, session):
             continue
-        for label in blocked_labels:
-            remove_label_from_card(card['id'], label['id'], session)
-        update_card(card['id'], {'start': today}, session)
+        if not dry_run:
+            for label in blocked_labels:
+                remove_label_from_card(card['id'], label['id'], session)
+            update_card(card['id'], {'start': today}, session)
         unblocked.append(card['id'])
     return unblocked
 

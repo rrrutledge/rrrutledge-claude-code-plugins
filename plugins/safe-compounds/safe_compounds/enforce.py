@@ -42,9 +42,9 @@ from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EX
 from .log import log_debug
 from .paths import (
     _expand_vars,
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, git_work_tree_top, is_folder,
     is_file_name_runs, is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
-    is_within_claude_jobs_dir, local_script_path, mode_switch_block, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
+    is_within_claude_jobs_dir, live_config_checkout, local_script_path, mode_switch_block, normalize_path_cross_platform, on_another_computer, over_ssh, path_under,
     read_script_file, record_assigned_vars, reset_allowed_edit_dirs, resolve_against_cwd, stray_root_entry,
     stray_root_reason,
 )
@@ -1345,6 +1345,58 @@ def detect_env_chdir_pr_create(command):
     return False
 
 
+# The options of `git checkout` and `git switch` that leave the current branch whatever else the call names.
+_LEAVES_BRANCH = {'-b', '-B', '-c', '-C', '--create', '--force-create', '--orphan', '-d', '--detach'}
+# The options that make a `git checkout` restore files.
+_RESTORES_FILES = {'-p', '--patch', '--pathspec-from-file', *_STAGE_FLAGS}
+
+
+def _git_leaves_main(words):
+    """The folder a `git` call acts in when the call switches it to something
+    other than `main`, else None. A lone `git checkout` word is read
+    as a branch, as git reads it when a branch and a file share the name."""
+    spec = engine.load('git')
+    call = engine.read_call(spec, words)
+    if call is None or not call.entries:
+        return None
+    subcommand = words[engine.read_global_options(spec, words)]
+    options = {use.name for use, owner in call.uses if owner is call.entries[0]}
+    named = call.positional_words()
+    restores = subcommand == 'checkout' and (options & _RESTORES_FILES or len(named) > 1 or any(
+        after for _, _, after in call.positionals))
+    leaves = subcommand in ('checkout', 'switch') and (
+        options & _LEAVES_BRANCH or not restores and named not in ([], ['main']))
+    return call.folder() if leaves else None
+
+
+def _gh_leaves_main(words):
+    """The working directory when a `gh` call checks out a pull request in it, else None."""
+    args = words[_gh_find_group(words)[0]:]
+    checks_out = args[:1] == ['co'] or args[:2] in (['pr', 'checkout'], ['pr', 'co'])
+    if not checks_out or any(word.partition('=')[0] in ('--worktree', '--help') for word in args):
+        return None
+    return os.environ.get('CLAUDE_CWD', os.getcwd())
+
+
+def detect_live_config_switch(command):
+    """The live config checkout (paths.live_config_checkout) when a segment
+    switches it off `main`, else None. A linked worktree below it is a work tree
+    of its own, so a switch there passes, including one that `git -C` runs in a
+    worktree the same command is about to make. detect_wrapped_block judges a
+    call under `env -C` from that folder. A program that runs git itself isn't
+    read."""
+    for folder, run in _env_folder_runs(command):
+        reader = {'git': _git_leaves_main, 'gh': _gh_leaves_main}.get(_program(run.tokens[0]))
+        if folder or not reader:
+            continue
+        acts_in = reader([_expand_home_spelling(word) for word in run.tokens])
+        top = git_work_tree_top(acts_in) if acts_in and os.path.isdir(acts_in) else None
+        live = top and live_config_checkout()
+        if live and is_same_folder(top, live):
+            return live.replace('\\', '/')
+    return None
+
+
 _NODE_REPORT_FLAG = '--test-reporter-destination'
 
 
@@ -2015,6 +2067,17 @@ def enforce_bash(command, written=None):
                 'it back. Name each file instead: list them with `git diff --name-only --diff-filter=U`, '
                 'then run `git checkout --ours -- <file> <file>` (or `--theirs`). Add `-C <dir>` '
                 'in front for another repo.')
+
+    live_config = detect_live_config_switch(command)
+    if live_config:
+        return (f'BLOCKED: {live_config} holds the Claude config every session on this computer is running, so it '
+                'stays on `main`. Do branch work in a linked worktree of it:\n'
+                f'- new branch: `git -C "{live_config}" worktree add .claude/worktrees/<name> -b <branch> main`\n'
+                f'- existing branch: `git -C "{live_config}" worktree add .claude/worktrees/<name> <branch>`\n'
+                f'- pull request: `gh pr checkout <n> --worktree "{live_config}/.claude/worktrees/<name>"`\n'
+                'Edits you already made here stay live until you move them: make them again in the worktree, then '
+                'restore just your own files here. To restore a file, put it after `--`: `git checkout -- <file>`. '
+                'If this checkout is off `main` now, `git switch main` puts it back.')
 
     if detect_raw_trello_write(command):
         return ('BLOCKED: This curl writes to the Trello REST API (api.trello.com). Every Trello '
