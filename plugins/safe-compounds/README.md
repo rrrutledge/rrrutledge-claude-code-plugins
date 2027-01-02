@@ -362,7 +362,9 @@ approve ordering, which the Write/Edit path depends on (a temp-named file
 ## Tests
 
 The `safe-compounds-test` workflow runs the full suite on every pull request that changes this plugin or any file other than Markdown, and again on `main` after the merge.
-On your own machine, run the test files that cover what you changed, then the example commands for the program your change is about:
+On your own machine, run the test files that cover what you changed, then the example commands for the program your change is about.
+Find those files by searching `plugins/safe-compounds/tests` for the program's name and for the function you edited, and run each matching `test_*.py` file, since one program's behavior is tested across several files.
+Run `test_characterization.py` with `-k`, as in the last command below.
 
 ```
 python -m pip install pytest
