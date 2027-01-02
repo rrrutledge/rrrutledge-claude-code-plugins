@@ -249,8 +249,8 @@ def is_remote_command_ok(remote, connection):
         elif decision != 'allow' and _unpacks_into_home(command):
             host = connection[-1]
             scripts.record_block_reason(
-                f'BLOCKED: `tar` here unpacks into the home folder on {host}, where it can add or overwrite any file, and '
-                f'the command doesn\'t show which. Name the folder, as in `tar -C .tmp -xf -`, or copy with '
+                f'BLOCKED: this `tar` call unpacks into the home folder on {host}, where it can add or overwrite any '
+                f'file, and the command doesn\'t show which files. Name the folder, as in `tar -C .tmp -xf -`, or copy with '
                 f'`scp -r .tmp/<folder> {host}:.tmp/`, and run the files from where they land under `.tmp/`.')
         if decision != 'allow':
             return False
@@ -259,17 +259,14 @@ def is_remote_command_ok(remote, connection):
 
 def _unpacks_into_home(remote):
     """True when `remote`, which starts in the home folder, unpacks a tar
-    archive there: a tar extraction that names no folder, with no `cd`, `pushd`
-    or unreadable segment ahead of it."""
-    for words in (words for pipeline in _pipelines(remote) for words in pipeline):
-        if words is None:
+    archive there: a tar extraction that names no folder, with no `cd` or
+    `pushd` ahead of it."""
+    for segment in (segment for part in command_parts(remote) for segment in split_segments(part)):
+        # Read from the first word, which an argument bash_words can't read doesn't hide.
+        if first_word(segment.lstrip('({ ')) in ('cd', 'pushd'):
             return False
-        if not words:
-            continue
-        words = _unwrapped(words)
-        if words[0] in ('cd', 'pushd'):
-            return False
-        if unpacks_into_current_folder(words):
+        words = without_wrappers(bash_words((strip_redirections(segment) or '').strip()), ('time',))
+        if words and unpacks_into_current_folder(_unwrapped(words)):
             return True
     return False
 

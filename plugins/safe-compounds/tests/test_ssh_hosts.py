@@ -166,6 +166,7 @@ THEN_RUN = f'{BOX} python -B job.py 2>&1 | tail -30'
     f'{PACK} | {BOX} tar -xf - && {THEN_RUN}',
     f'{PACK} | {BOX} tar xzf -',
     f'{BOX} "tar -xf a.tar"',
+    f"{PACK} | {BOX} 'rm -f .tmp/*.pyc && tar -xf -'",
     f'{PACK} | {BOX} "mkdir -p .tmp/job && timeout 60 tar -xf -"',
 ])
 def test_unpacking_into_the_home_folder_there_is_blocked(run, command):
@@ -187,6 +188,7 @@ def test_a_named_folder_or_a_listing_there_runs_unasked(run, command):
     f'{PACK} | {BOX} tar -xOf -',
     f'{PACK} | {BOX} "cd Documents && tar -xf -"',
     f"{PACK} | {BOX} 'cd .tmp/job-* && tar -xf -'",
+    f"{PACK} | {BOX} '(cd .tmp/job-* && tar -xf -)'",
 ])
 def test_other_unpacking_there_gets_no_folder_block(run, command):
     decision, out = run(command)
