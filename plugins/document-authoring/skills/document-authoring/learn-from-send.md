@@ -84,7 +84,7 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
    **State the rule crisply as a single imperative bullet: a bold lead phrase plus one sentence, no before/after quote.**
    Add a short pointer only when the rule is genuinely unclear without one, written as a description of the situation with invented names and details so whoever drafts a later message under the rule chooses its wording; default to none.
    The goal is fewer, broader, crisper rules.
-4. **Open one PR carrying the rule changes.**
+4. **Open a PR for each separate rule change**, per `git-workflow`.
    Branch from `main` in the clone, never editing the installed snapshot under `~/.claude/plugins/`, which is thrown away on the next plugin update.
    Before opening the PR, run the `writing-review` loop on every changed prose file - a fresh reviewer that reads the *whole* file, confirming the new text isn't already covered elsewhere and obeys the rules in step 3 - then mint each file's receipt, since `gh pr create` is gated on it.
    **This repo is public, so no real correspondence reaches it - not the files, the branch name, the commit messages, or the PR body.**
@@ -92,7 +92,7 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
    The PR body describes each change as the pattern it captures, then states the brief's file name (its draft id) so Russell can trace the PR back to the send locally.
    Also state, for each rule added or changed, the overlap search's outcome ("folded into `<bullet>` in `<section>`" or "searched every section and persona - no overlap, new bullet").
    A session that finds the process itself at fault fixes the process instead.
-5. **Report in one line** what was learned and changed, with the PR link.
+5. **Report in one line** what was learned and changed, with each PR's link.
    A revised rule is also shown per `writing-flow`'s Draft step.
    A session that found nothing to learn reports that finding in one line instead, and closes itself in the same turn via `session-mgr:close`, because Russell trusts the diagnosis.
    When every change is a slot fill, it closes that way with no report.
