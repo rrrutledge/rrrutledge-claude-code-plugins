@@ -29,9 +29,9 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
-    A verdict in CHOICE_VERDICTS also logs how Russell took the
-    recommendation (document-authoring's rule_choice.py), which the PR's score
-    reads when it opens.
+    Also logs how Russell took the recommendation (document-authoring's
+    rule_choice.py), which is read when the PR is scored as it opens, and
+    starts a learning session when he changed the recommendation.
 
 recommend --branch B --file F
     Says whether the recommendation in F, the session's message to Russell, may go
@@ -92,8 +92,6 @@ LESSON_PREFIX = 'safe-compounds-lesson/'
 RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
 # `covered`: main, a waiting branch, or an entry in this computer's config handles the call.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
-# The verdicts logged as a choice Russell made, for a PR's score; a config entry he approved opens no PR.
-CHOICE_VERDICTS = RULE_VERDICTS + ('stays-prompt',)
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
 HANDED_OVER = 'handed-over'
@@ -657,8 +655,7 @@ def record(args):
                            'reason': args.reason, 'branch': args.branch or '',
                            'question': args.question or '', 'covers': args.covers or ''})
     print(f'Recorded {args.verdict} for {args.shape}.')
-    if args.verdict in CHOICE_VERDICTS:
-        log_choice(args.verdict, args.branch or '')
+    log_choice(args.verdict, args.branch or '')
 
 
 def send_confidence(script, *args):

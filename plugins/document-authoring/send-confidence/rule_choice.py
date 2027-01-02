@@ -11,15 +11,21 @@ was recommended, how he treated it, and what he changed. The response to a recom
 always `NOT_ASKED`, whatever he says while it is built. The choice is logged as a `choice` event
 in the pull requests' log; a reading that fails logs nulls. The newest event for a branch is the one that counts.
 
+**The lesson.** An answer that changed the recommendation (TEACHES) starts a learning session on the exchange, in a
+`lesson` job (`retried_jobs.py`), which follows `plugins/safe-compounds/learn-from-decision.md`. Once the session has a
+scored PR, a change he asks for is that PR's miss, and `code_confidence.py` starts its learning session instead.
+
 **The attributes** (`measure`), all None for a PR whose branch has no choice:
 - `recommended` and `response`: the values the choice logged;
 - `as_recommended`: whether the verdict the session recorded is the type it recommended;
-- `matches_answer`: whether the PR's description still makes the rule he accepted, as the reviews can change
-  it. None when the judge gave no clear reading. It reads the description rather than the diff, whose edge
-  cases a judge takes for changes to the rule.
+- `matches_answer`: whether the PR's description still makes the rule he accepted, or for one built before he
+  answered, the rule recommended, as the reviews can change it. None when the judge gave no clear reading. It reads
+  the description rather than the diff, whose edge cases a judge takes for changes to the rule;
+- `difference`: the judge's line on what differs, when `matches_answer` is false.
 
 CLI:
     python rule_choice.py choice --verdict <verdict> [--branch <branch>]   (explain.py runs it)
+    python rule_choice.py lesson <job.json>   (launched by `retried_jobs.py`)
 """
 
 import datetime
@@ -28,12 +34,15 @@ import socket
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import retried_jobs  # noqa: E402
 import send_confidence as sc  # noqa: E402
 
 RECOMMENDED = ("allow-rule", "block-rule", "transcript-rule", "stays-prompt", "timing", "covered", "none")
 RESPONSES = ("accepted", "accepted-after-question", "changed-scope", "chose-other", "no-decision")
 NOT_ASKED = "not-asked"
 CHANGES = ("none", "widened", "narrowed", "redesigned", "rejected", "undecided")
+# A widened answer is no miss, and it teaches what to recommend next time.
+TEACHES = ("widened", "narrowed", "redesigned", "rejected")
 # Haiku sometimes returns cut-off JSON with less room than this.
 MAX_TOKENS = 4000
 
@@ -83,10 +92,14 @@ def russell_spoke(said):
 
 
 def recommendation_and_reply(session_id, before=None):
-    """The session's recommendation and what followed it, up to `before` when given, as the judges read them, or
-    None when Russell never answered or the transcript is gone. The recommendation is all the session said
-    before his first words."""
-    said = [s for s in sc.conversation(session_id) if not before or s[0] < before]
+    """The session's recommendation and what followed it, up to `before` when given, as the judges read them. One that
+    went ahead is read from `rule_decision.py`'s log. Any other is all the session said before Russell's first words,
+    and None when he never answered or the transcript is gone."""
+    decision = decision_of(session_id)
+    went_ahead = decision.get("went_ahead")
+    said = [s for s in (since(decision) if went_ahead else sc.conversation(session_id)) if not before or s[0] < before]
+    if went_ahead:
+        return exchange(decision["recommendation"], said)
     first = next((i for i, s in enumerate(said) if s[1] == "RUSSELL"), 0)
     if not first:
         return None
@@ -124,25 +137,60 @@ def decision_of(session_id):
     return (newest_decisions().get(session_id) or {}).get("scored") or {}
 
 
+def pr_opened(session_id):
+    """When the session's first PR was scored, or None."""
+    return min((sc._parse_ts(e["ts"]) for e in sc.load_events("code-log-*.jsonl")
+                if e.get("event") == "scored" and e.get("session_id") == session_id), default=None)
+
+
 def record_choice(verdict, branch, session_id):
-    """Read and log how Russell answered, null when that can't be read, so an answer read earlier never stands
-    in for this one. Returns the event."""
+    """Read and log how Russell answered, and start the lesson it teaches. The reading is null when the answer can't
+    be read, so one read earlier never stands in for it. Returns the event."""
     ts = datetime.datetime.now().astimezone().isoformat()
     decision = decision_of(session_id)
-    if decision.get("went_ahead"):
-        followed = since(decision)
-        if russell_spoke(followed):
-            read = read_answer(exchange(decision["recommendation"], followed))
-        else:
-            read = {"change": "undecided", "what": None}
-        read.update(recommended=decision["attributes"]["recommended"], response=NOT_ASKED)
+    went_ahead = decision.get("went_ahead")
+    if went_ahead and not russell_spoke(since(decision)):
+        read = {"change": "undecided", "what": None}
     else:
-        read = read_answer(recommendation_and_reply(session_id) if session_id else None)
+        read = read_answer(recommendation_and_reply(session_id))
+    if went_ahead:
+        read.update(recommended=decision["attributes"]["recommended"], response=NOT_ASKED)
     event = {"event": "choice", "v": 1, "ts": ts,
              "machine": socket.gethostname(), "branch": branch, "session_id": session_id, "verdict": verdict,
              **read}
     sc._append_event(event, sc.log_path(sc.CODE))
+    if read["change"] in TEACHES and not pr_opened(session_id):
+        retried_jobs.start("lesson", session_id, {
+            k: event[k] for k in ("session_id", "verdict", "recommended", "change", "what")})
     return event
+
+
+def start_lesson(job_path):
+    """Start the learning session for the answer in the job, or give it to the one still running on an earlier answer
+    of the same investigation. It gets everything said by now, up to the session's first PR, whose own learning
+    session has the rest. A learning session whose brief is newer than his last words has this answer already."""
+    job = retried_jobs.read(job_path)
+    review_miss = retried_jobs.review_miss()
+    # The launcher would mark the new session as the handoff of the session this names.
+    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+    session_id = job["session_id"]
+    stem = f"handoff-learn-from-decision-{session_id[:12]}-"
+    opened = pr_opened(session_id)
+    text = recommendation_and_reply(session_id, opened)
+    spoke = max((at for at, who, _ in sc.conversation(session_id) if who == "RUSSELL" and (not opened or at < opened)),
+                default=sc.EPOCH)
+    if text and not any(os.path.getmtime(receipt.removesuffix(".session")) > spoke.timestamp()
+                        for receipt in review_miss.receipts(stem)):
+        review_miss.start_learning(stem, f"Learn from answer: {job['what'] or job['change']}"[:80], "\n".join([
+            "# Learn from Russell's answer to a safe-compounds recommendation", "",
+            "Follow `plugins/safe-compounds/learn-from-decision.md` in this repo, using this brief.", "",
+            f"- Investigation's session: `{session_id}`",
+            f"- It recommended: {job['recommended']}",
+            f"- His answer, as a judge read it: {job['change']} - {job['what']}",
+            f"- The verdict it then recorded: {job['verdict']}", "",
+            "## The recommendation and what followed", "", *review_miss.fenced(text)]),
+            work=f"learn-from-decision:{session_id}")
+    os.remove(job_path)
 
 
 def newest_choice(branch, opened, events):
@@ -153,10 +201,11 @@ def newest_choice(branch, opened, events):
 
 
 def same_rule(text, title, body):
-    """Whether the PR with `title` and `body` still makes the rule in `text`, an `exchange`; None when the judge gave
-    no clear reading."""
-    same = _ask(SAME_RULE_SYSTEM, f"{text}\n\nPULL REQUEST:\n{title}\n\n{body}").get("same_rule")
-    return same if isinstance(same, bool) else None
+    """(Whether the PR with `title` and `body` still makes the rule in `text`, an `exchange`, the judge's line on what
+    differs when it doesn't). Both are None when the judge gave no clear reading."""
+    read = _ask(SAME_RULE_SYSTEM, f"{text}\n\nPULL REQUEST:\n{title}\n\n{body}")
+    same = read.get("same_rule")
+    return (same, None if same else read.get("difference") or None) if isinstance(same, bool) else (None, None)
 
 
 def measure(branch, title, body, opened, events):
@@ -164,15 +213,19 @@ def measure(branch, title, body, opened, events):
     in `events` and the transcript as they stood then."""
     choice = newest_choice(branch, opened, events)
     if not choice.get("recommended"):
-        return dict.fromkeys(("recommended", "response", "as_recommended", "matches_answer"))
+        return dict.fromkeys(("recommended", "response", "as_recommended", "matches_answer", "difference"))
     text = recommendation_and_reply(choice["session_id"], opened)
+    same, difference = same_rule(text, title, body) if text else (None, None)
     return {"recommended": choice["recommended"], "response": choice["response"],
             "as_recommended": choice["verdict"] == choice["recommended"],
-            "matches_answer": same_rule(text, title, body) if text else None}
+            "matches_answer": same, "difference": difference}
 
 
 def main():
     argv = sys.argv[1:]
+    if len(argv) == 2 and argv[0] == "lesson":
+        start_lesson(argv[1])
+        return 0
     verdict = sc._flag_value(argv, "--verdict")
     if argv[:1] != ["choice"] or not verdict:
         print(__doc__.split("CLI:")[1].rstrip(), file=sys.stderr)

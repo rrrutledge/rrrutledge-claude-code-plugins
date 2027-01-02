@@ -346,15 +346,14 @@ def test_a_non_bash_call_matches_against_its_input_unless_cut_short():
     assert explain.settled_cover(ledger, 'mcp__cal__delete_event', call_) is None
 
 
-@pytest.mark.parametrize('verdict, logged', [
-    ('allow-rule', [('allow-rule', 'b')]), ('stays-prompt', [('stays-prompt', 'b')]), ('covered', []), ('timing', [])])
-def test_record_logs_the_choice_of_a_verdict_russell_decided(env, monkeypatch, verdict, logged):
+@pytest.mark.parametrize('verdict', explain.VERDICTS)
+def test_record_logs_how_russell_answered_whatever_the_verdict(env, monkeypatch, verdict):
     seen = []
-    monkeypatch.setattr(explain, 'log_choice', lambda v, branch: seen.append((v, branch)))
+    monkeypatch.setattr(explain, 'send_confidence', lambda *args: seen.append(args))
     monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 's', '--verdict', verdict,
                                       '--reason', 'r', '--branch', 'b'])
     explain.main()
-    assert seen == logged
+    assert seen == [('rule_choice.py', 'choice', '--verdict', verdict, '--branch', 'b')]
 
 
 def test_a_choice_that_cannot_be_logged_leaves_the_verdict_recorded(env, monkeypatch, capsys):

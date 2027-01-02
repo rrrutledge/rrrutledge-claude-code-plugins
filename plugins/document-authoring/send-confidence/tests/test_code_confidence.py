@@ -262,9 +262,10 @@ def test_auto_score_logs_a_failure(monkeypatch):
 OPENED, ENDED = "2026-12-01T16:00:00+00:00", "2026-12-02T16:00:00Z"
 
 
-def _scored(url=URL, head="h1", areas=("plugins/x",), draft_id="c-1"):
+def _scored(url=URL, head="h1", areas=("plugins/x",), draft_id="c-1", attributes=None):
     sc._append_event({"event": "scored", "ts": "2026-12-01T16:00:05+00:00", "draft_id": draft_id,
-                      "url": url, "session_id": "s-1", "base": "main", "head": head, "attributes": {"areas": list(areas)}},
+                      "url": url, "session_id": "s-1", "base": "main", "head": head,
+                      "attributes": {"areas": list(areas), **(attributes or {})}},
                      cc.log_path())
 
 
@@ -543,9 +544,12 @@ def _miss(monkeypatch, session, launched):
     _scored()
     session(("2026-12-01T15:00:00Z", "Build it"), (BEFORE_LATER, "Rename the flag"))
     _recorded(monkeypatch, *YES, commits=[LATER])
-    (command, job), = launched
-    assert command == "learn"
+    (job,) = _started(launched, "learn")
     return job
+
+
+def _started(launched, kind):
+    return [args[1] for args in launched if args[0] == kind]
 
 
 def test_a_miss_starts_one_session_on_what_was_said_since_the_pr_opened(monkeypatch, session, launched, reviews):
@@ -557,8 +561,17 @@ def test_a_miss_starts_one_session_on_what_was_said_since_the_pr_opened(monkeypa
     assert feedback.startswith("HOW THE PULL REQUEST ENDED: changed: his words") and "Build it" not in feedback
     assert "CLAUDE_CODE_SESSION_ID" not in os.environ
     cc.learn_from_miss(URL, "changed")
-    cc.cmd_learn(launched[1][1])
-    assert len(reviews.started) == 1 and not os.listdir(cc.pending_dir())
+    cc.cmd_learn(_started(launched, "learn")[1])
+    assert len(reviews.started) == 1 and not [f for f in os.listdir(cc.pending_dir()) if f.startswith("learn")]
+
+
+def test_a_miss_says_how_the_pr_differed_from_the_rule_recommended(monkeypatch, session, launched, reviews):
+    _scored(attributes={"difference": "it drops -x"})
+    session()
+    _view(monkeypatch)
+    cc.learn_from_miss(URL, "changed: his words")
+    cc.cmd_learn(launched[0][1])
+    assert "HOW IT DIFFERED FROM THE RULE RECOMMENDED: it drops -x" in reviews.started[0][1]
 
 
 @pytest.mark.parametrize("state, ended, age, starts", [  # a receipt `age` minutes older than the PR's end
@@ -586,15 +599,88 @@ def test_a_start_that_failed_is_tried_again_by_a_later_settling_pass(monkeypatch
     with pytest.raises(SystemExit):
         cc.cmd_learn(job)
     cc.settle()
-    assert len(launched) == 1  # it may still be starting
+    assert _started(launched, "learn") == [job]  # it may still be starting
     os.utime(job, (0, 0))
     cc.settle()
-    assert launched == [["learn", job]] * 2
+    assert _started(launched, "learn") == [job] * 2
 
 
 def test_a_pr_that_merged_as_it_was_starts_no_session(monkeypatch, launched):
     _scored()
-    assert _recorded(monkeypatch) == ("merged-as-is", 0) and not launched
+    assert _recorded(monkeypatch) == ("merged-as-is", 0) and not _started(launched, "learn")
+
+
+# --- a PR undone later ---
+
+LATER_PR = f"{cc.PLUGINS_REPO}/pull/50"
+
+
+def _earlier(n, verdict="allow-rule", disposition="merged-as-is"):
+    """A scored PR of the plugins repo that made the rule of `verdict`, and how it ended."""
+    url = f"{cc.PLUGINS_REPO}/pull/{n}"
+    sc._append_event({"event": "scored", "ts": OPENED, "draft_id": f"c-{n}", "url": url, "session_id": f"s-{n}", "branch": f"b-{n}",
+                      "message_type": "code",
+                      "base": "main", "head": "h1", "attributes": {}}, cc.log_path())
+    sc._append_event({"event": "choice", "ts": "2026-12-01T15:00:00+00:00", "branch": f"b-{n}", "verdict": verdict}, cc.log_path())
+    if disposition:
+        sc._append_event({"event": "outcome", "ts": ENDED, "draft_id": f"c-{n}", "disposition": disposition}, cc.log_path())
+    return url
+
+
+def _undone(monkeypatch, launched, reviews, found=(), **view):
+    """Runs the job a merge of LATER_PR starts, with what taken_back.py prints for it. Returns the PRs now a miss."""
+    reviews.CLONE = "clone"
+    _earlier(50, disposition=None)
+    _view(monkeypatch, mergeCommit={"oid": "m50"}, **view)
+    monkeypatch.setattr(cc.subprocess, "run", lambda cmd, **_: cc.subprocess.CompletedProcess(cmd, 0, stdout=json.dumps([
+        {"pr": pr, "was": was, "examples": [{"call": "x --write", "now": "PROMPT"}]}
+        for pr, was in found])))
+    assert cc.record_outcome(LATER_PR)[1]["disposition"] == "merged-as-is"
+    (job,) = _started(launched, "undone")
+    cc.cmd_undone(job)
+    assert not os.path.exists(job)
+    return sorted(int(url.rsplit("/", 1)[1]) for url, pr in cc.scored_prs().items() if scm.target(pr["outcome"]) == 0)
+
+
+def test_rules_a_later_pr_took_back_are_misses_that_share_one_learning_session(monkeypatch, session, launched, reviews):
+    _earlier(10)
+    _earlier(11, disposition="auto-sent")
+    assert _undone(monkeypatch, launched, reviews, [(10, "ALLOW"), (11, "ALLOW"), (None, "ALLOW"), (9, "ALLOW")]) == [10, 11]
+    outcome = cc.scored_prs()[f"{cc.PLUGINS_REPO}/pull/10"]["outcome"]
+    assert outcome["reason"] == f"{LATER_PR} took it back: `x --write` was ALLOW and is now PROMPT"
+    (learn,) = _started(launched, "learn")
+    session()
+    cc.cmd_learn(learn)
+    (url, feedback), = reviews.started
+    assert url.endswith("/pull/10") and LATER_PR in feedback and "/pull/11/changes" in feedback
+
+
+@pytest.mark.parametrize("verdict, was, missed", [
+    ("allow-rule", "ALLOW", [10]), ("block-rule", "BLOCK", [10]), (None, "ALLOW", [10]),
+    ("allow-rule", "BLOCK", []), ("block-rule", "ALLOW", []), (None, "BLOCK", [])])
+def test_only_the_kind_of_rule_a_pr_made_can_be_taken_back(monkeypatch, launched, reviews, verdict, was, missed):
+    _earlier(10, verdict)
+    assert _undone(monkeypatch, launched, reviews, [(10, was)]) == missed
+
+
+def test_a_pr_that_was_a_miss_already_teaches_nothing_new(monkeypatch, launched, reviews):
+    _earlier(10)
+    _earlier(11, disposition="changed")
+    assert _undone(monkeypatch, launched, reviews, [(10, "ALLOW"), (11, "ALLOW")]) == [10, 11]
+    (learn,) = _started(launched, "learn")
+    assert "/pull/11" not in cc.retried_jobs.read(learn)["ended"]
+
+
+def test_an_undone_check_that_fails_leaves_the_merges_outcome_and_is_kept(monkeypatch, launched, reviews):
+    _earlier(10)
+
+    def down(*_, **__):
+        raise OSError("git is down")
+
+    monkeypatch.setattr(cc, "rules_taken_back", down)
+    with pytest.raises(OSError):
+        _undone(monkeypatch, launched, reviews)
+    assert cc.scored_prs()[LATER_PR]["outcome"] and os.path.exists(_started(launched, "undone")[0])
 
 
 def test_a_miss_whose_start_cannot_be_kept_has_no_outcome_yet(monkeypatch, session):
@@ -769,7 +855,7 @@ def test_an_accepted_rule_never_reads_the_pull_request_model(monkeypatch, record
 
 
 def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' branch", ship_exit=0, merges=True, scored=DIFF,
-                **view):
+                records=True, **view):
     """`auto-merge` on a scored PR as GitHub shows it: (its exit code, the flags of each ship.py run)."""
     _score_rule(monkeypatch, scored)
     pr = {"state": "OPEN", "mergeable": "MERGEABLE", "url": URL, "baseRefName": "main",
@@ -786,7 +872,8 @@ def _auto_merge(monkeypatch, diff=DIFF, checks="no checks reported on the 'b' br
         shipped.append(cmd[2:])
         if merges:
             pr.update(state="MERGED", mergedAt=cc._now().isoformat())
-            cc.record_outcome(URL)  # as ship.py does right after the merge
+            if records:
+                cc.record_outcome(URL)  # as ship.py does right after the merge
         return cc.subprocess.CompletedProcess(cmd, ship_exit)
 
     monkeypatch.setattr(cc, "_gh", gh)
@@ -802,6 +889,19 @@ def test_a_pr_nothing_has_touched_ships_the_normal_way(monkeypatch, record, sess
     assert _auto_merge(monkeypatch, ship_exit=ship_exit) == (ship_exit, [["--pr", URL.rsplit("/", 1)[1]]])
     assert cc.scored_prs()[URL]["outcome"]["disposition"] == "auto-sent"
     assert [e.get("disposition") for e in cc.load_events()].count("auto-sent") == 1  # the digest lists each
+
+
+def test_a_merge_ship_py_did_not_record_is_still_checked_for_what_it_took_back(monkeypatch, record, session, launched):
+    session(("2026-12-01T14:30:00Z", "Sounds good."))
+    assert _auto_merge(monkeypatch, records=False)[0] == 0
+    assert len(_started(launched, "undone")) == 1 and cc.scored_prs()[URL]["outcome"]["disposition"] == "auto-sent"
+
+
+def test_a_pr_left_for_him_says_how_it_differs_from_the_rule_recommended(monkeypatch, capsys, record, session):
+    session()
+    monkeypatch.setattr(cc, "wait_for_score", lambda url, real=cc.wait_for_score: {**real(url), "attributes": {"difference": "it drops -x"}})
+    assert _auto_merge(monkeypatch, body="B, wider")[0] == cc.WAITS
+    assert capsys.readouterr().out.endswith("\nDIFFERS FROM THE RULE RECOMMENDED: it drops -x\n")
 
 
 def test_a_ship_that_stops_before_the_merge_is_not_tried_again(monkeypatch, capsys, record, session):

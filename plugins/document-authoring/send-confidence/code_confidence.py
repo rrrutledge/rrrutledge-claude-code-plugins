@@ -19,8 +19,8 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
   `plugins/<name>`, else the top-level folder, a renamed file's old path included), and familiarity:
   how many earlier PRs in the same repo touched one of those areas and merged with no change asked;
 - how many messages and dialog answers of Russell's its session held when it opened;
-- for a PR that followed a safe-compounds recommendation, how Russell answered it and whether the PR
-  still makes the rule he accepted (`rule_choice.py`).
+- for a PR that followed a safe-compounds recommendation, how Russell answered it, whether the PR
+  still makes the rule he accepted, and what differs when it doesn't (`rule_choice.py`).
 Its `model` block is the PR's score on its record, or for a PR that matches no row of
 `send_confidence_model.RECORDS`, under the pull requests' own fitted model (`refit.py`), null until one has
 shipped. Only a PR on a record can merge without Russell.
@@ -46,7 +46,14 @@ computer that ran a PR's session can read what was said in it. A PR closed less 
 reopened, so it has no outcome yet. A PR whose transcript is gone may get no outcome, and a PR with none stays out of the
 fit.
 
-Each miss (`send_confidence_model.target`) starts the PR's learning session, unless it has one, as soon as it is read,
+A PR whose safe-compounds rule a later PR takes back is a miss, however long after. A merge of a scored PR starts an
+`undone` job (`cmd_undone`) when its own outcome is read, which looks for the scored PRs it took back, as that plugin's
+`tools/taken_back.py` reads it. Each gets a newer `discarded` outcome naming the later PR, and one learning session
+covers them all. That misses a PR reverted on GitHub, since no scored PR carries the revert, and whatever was taken
+back by a merge whose conversation can't be read.
+
+Each miss (`send_confidence_model.target`) read from how its own PR ended starts that PR's learning session, unless it
+has one, as soon as it is read,
 so Russell still remembers his reason (`learn_from_miss`). A close is read for one when it happens: the review gate's PostToolUse side calls `record_pr_closed`
 for a `gh pr close`, and the verdict is kept as a `close-judged` event, so a later pass that day doesn't judge it again.
 
@@ -60,12 +67,15 @@ CLI:
     python code_confidence.py outcome --url <PR url>   (ship.py runs it, and `record_pr_closed` launches it)
     python code_confidence.py auto-merge --pr <n>   (from a checkout of the PR's repo: runs ship.py on a PR that
                                                      may merge without Russell, and exits with its code; on any
-                                                     other it prints `WAITS: <why>` and exits 4)
+                                                     other it prints `WAITS: <why>`, and `DIFFERS FROM THE RULE
+                                                     RECOMMENDED: <how>` when the PR does, and exits 4)
     python code_confidence.py undo --url <PR url>   (records that Russell took back or dropped a PR, and
                                                      opens the PR that reverts a merged one)
     python code_confidence.py learn <job.json>   (launched by `retried_jobs.py`)
+    python code_confidence.py undone <job.json>   (the same)
 """
 
+import contextlib
 import datetime
 import hashlib
 import json
@@ -87,6 +97,7 @@ from retried_jobs import pending_dir  # noqa: E402
 ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
 CODE = sc.CODE
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
+PLUGINS_REPO = "https://github.com/rrrutledge/rrrutledge-claude-code-plugins"
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 CLOSED_RE = re.compile(r"Closed pull request ([\w.-]+/[\w.-]+)#(\d+)")
 MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
@@ -563,6 +574,8 @@ def record_outcome(url):
     logged = scored_prs()[url]["outcome"]
     if logged:  # another process settled it during the reading
         return "settled", logged
+    if "merged_at" in fields:  # before any outcome, for the reason given below
+        retried_jobs.start("undone", url, {"url": url})
     if found["unsettled"] and fields["disposition"] == MERGED_AS_IS:
         started = sc._parse_ts(found["unsettled"]["ts"])
         if (started <= sc._parse_ts(fields["merged_at"]) <= started + RELEASE_SPAN
@@ -583,7 +596,8 @@ def learn_from_miss(url, ended):
 
 def cmd_learn(job_path):
     """Start the learning session of the PR in the job, on everything said since it opened. One started during the
-    review stands for the changes he asked for, and only one started since the PR ended stands for one he turned down or took back."""
+    review stands for the changes he asked for, only one started since the PR ended stands for one he turned down or
+    took back, and only one started since the job's `since` stands for one a later PR took back."""
     job = retried_jobs.read(job_path)
     review_miss = retried_jobs.review_miss()
     # The launcher would mark the new session as the handoff of the session this names.
@@ -591,11 +605,58 @@ def cmd_learn(job_path):
     scored = scored_prs()[job["url"]]["scored"]
     pr, later = view_pr(scored)
     # An undo's job can run before the undo closes the PR, when no session can have started since.
-    stands_from = pr["createdAt"] if job["ended"].startswith("changed") else pr["closedAt"]
+    stands_from = job.get("since") or (pr["createdAt"] if job["ended"].startswith("changed") else pr["closedAt"])
     if not stands_from or not any(os.path.getmtime(receipt) >= sc._parse_ts(stands_from).timestamp()
                                   for receipt in review_miss.sessions(job["url"])):
-        review_miss.record(job["url"], f"HOW THE PULL REQUEST ENDED: {job['ended']}\n\n"
+        difference = (scored.get("attributes") or {}).get("difference")
+        differs = f"HOW IT DIFFERED FROM THE RULE RECOMMENDED: {difference}\n\n" if difference else ""
+        review_miss.record(job["url"], f"HOW THE PULL REQUEST ENDED: {job['ended']}\n\n{differs}"
                                        f"{conversation_with_commits(said_since_open(scored, pr), later)}")
+    os.remove(job_path)
+    return 0
+
+
+def rules_taken_back(commit):
+    """{the URL of an earlier PR: how the PR merged as `commit` took back the safe-compounds rule it made}.
+    An example that stopped being blocked counts only against a PR that made a block rule, and one that stopped being
+    allowed against any other PR, since the examples that mark a rule's limits aren't the rule."""
+    clone = retried_jobs.review_miss().CLONE
+    subprocess.run(["git", "-C", clone, "fetch", "origin"], capture_output=True, check=True, timeout=120)
+    tool = os.path.join(clone, "plugins", "safe-compounds", "tools", "taken_back.py")
+    found = json.loads(subprocess.run([sys.executable, tool, commit], capture_output=True, text=True, encoding="utf-8",
+                                      check=True, timeout=sc.STALE_JOB_SECONDS).stdout)
+    events, taken = load_events(), {}
+    prs = scored_prs(events)
+    for back in found:
+        earlier = f"{PLUGINS_REPO}/pull/{back['pr']}"
+        if earlier not in prs:
+            continue
+        scored = prs[earlier]["scored"]
+        made = rule_choice.newest_choice(scored.get("branch"), sc._parse_ts(scored["ts"]), events).get("verdict")
+        if (made == "block-rule") == (back["was"] == "BLOCK"):
+            taken[earlier] = "; ".join(f"`{e['call']}` was {back['was']} and is now {e['now']}" for e in back["examples"][:5])
+    return taken
+
+
+def cmd_undone(job_path):
+    """Record a miss for each scored PR that the merged PR in the job took back and that isn't one yet, and start one
+    learning session for them all."""
+    url = retried_jobs.read(job_path)["url"]
+    pr = json.loads(_gh(["pr", "view", url, "--json", "title,mergedAt,mergeCommit"]))
+    taken = {}
+    if repo_of(url) == PLUGINS_REPO:
+        taken = rules_taken_back(pr["mergeCommit"]["oid"])
+    prs = scored_prs()
+    missed = {earlier: how for earlier, how in taken.items() if scm.target(prs[earlier]["outcome"]) != 0}
+    if missed:
+        listed = "\n".join(f"- {earlier}/changes: {how}" for earlier, how in missed.items())
+        # Before the outcomes, since a PR that is a miss already is passed over when this runs again.
+        retried_jobs.start("learn", f"undone by {url}", {
+            "url": next(iter(missed)), "since": pr["mergedAt"],
+            "ended": f"undone by a later pull request, {pr['title']} ({url}/changes), which took back:\n{listed}"})
+    for earlier, how in missed.items():
+        sc.record_outcome(prs[earlier]["scored"]["draft_id"], None, discarded=True, edit_nature=[],
+                          reason=f"{url} took it back: {how}")
     os.remove(job_path)
     return 0
 
@@ -697,6 +758,9 @@ class PullRequest:
         if self.ship_exit not in (0, 3) and not self.merged(scored):
             raise RuntimeError("ship.py stopped before the merge")
         logged = scored_prs()[scored["url"]]["outcome"]
+        if not logged:  # ship.py recorded none, so `release` will
+            with contextlib.suppress(OSError):  # an error here would report the merged PR as waiting
+                retried_jobs.start("undone", scored["url"], {"url": scored["url"]})
         if logged and logged["disposition"] == MERGED_AS_IS:  # a merge slower than RELEASE_SPAN reads as Russell's own
             sc.record_auto_sent(scored)
 
@@ -715,13 +779,17 @@ def cmd_auto_merge(argv):
     if not number:
         print("auto-merge: --pr is required", file=sys.stderr)
         return 2
+    difference = None
     try:
-        url = json.loads(_gh(["pr", "view", number, "--json", "url"]))["url"]
-        waits = sc.release(wait_for_score(url)["draft_id"], releaser)
+        scored = wait_for_score(json.loads(_gh(["pr", "view", number, "--json", "url"]))["url"])
+        difference = (scored.get("attributes") or {}).get("difference")
+        waits = sc.release(scored["draft_id"], releaser)
     except Exception as e:
         waits = f"{type(e).__name__}: {e}"
     if waits:
         print(f"WAITS: {waits}")
+        if difference:
+            print(f"DIFFERS FROM THE RULE RECOMMENDED: {difference}")
         return WAITS
     return releaser.ship_exit
 
@@ -768,6 +836,8 @@ def main():
         return cmd_auto_score(argv[1])
     if len(argv) == 2 and argv[0] == "learn":
         return cmd_learn(argv[1])
+    if len(argv) == 2 and argv[0] == "undone":
+        return cmd_undone(argv[1])
     if argv[:1] == ["outcome"]:
         return cmd_outcome(argv[1:])
     if argv[:1] == ["auto-merge"]:

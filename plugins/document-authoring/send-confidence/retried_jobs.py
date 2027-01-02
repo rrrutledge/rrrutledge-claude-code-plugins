@@ -19,7 +19,7 @@ sys.path.insert(0, SCRIPT_DIR)
 import send_confidence as sc  # noqa: E402
 
 # {kind of job, which is also its command: the script that runs it, as `<script> <kind> <file>`}
-SCRIPTS = {"learn": "code_confidence.py"}
+SCRIPTS = {"learn": "code_confidence.py", "undone": "code_confidence.py", "lesson": "rule_choice.py"}
 
 
 def pending_dir():

@@ -260,20 +260,33 @@ def receipts(stem):
     return glob.glob(os.path.join(glob.escape(BRIEF_DIR), stem + "*.md.session"))
 
 
-def start_learning(stem, title, text):
-    """Write `text` as a brief whose file name starts with `stem`, and start the learning session on it. Returns what
-    the launch printed."""
+def start_learning(stem, title, text, work=None):
+    """Write `text` as a brief whose file name starts with `stem`, and start the learning session on it. `work` names
+    what the session learns from, and one still running on the same work is told to read the new brief instead. Returns
+    what the launch printed."""
     os.makedirs(BRIEF_DIR, exist_ok=True)
     brief = os.path.join(BRIEF_DIR, f"{stem}{datetime.datetime.now():%Y%m%d-%H%M%S}.md")
     with open(brief, "w", encoding="utf-8") as fh:
         fh.write(text)
     spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "ensure-session.py")
+    cmd = [sys.executable, spawn, "--title", title,
+           "--cwd", CLONE, "--brief", brief, "--model", "sonnet", "--keep-open"]
+    note = f"{brief}.note"
+    if work:
+        with open(note, "w", encoding="utf-8") as fh:
+            fh.write("There is more to learn from in the work you are on. "
+                     f"Read the new brief, {brief.replace(os.sep, '/')}, and take it in place of the one you have.")
+        cmd += ["--work", work, "--note", note]
     try:
-        return run([sys.executable, spawn, "--title", title,
-                    "--cwd", CLONE, "--brief", brief, "--model", "sonnet", "--keep-open"])
+        return run(cmd)
     except subprocess.CalledProcessError as e:
+        if e.returncode == 3:  # a running session took the note
+            return e.stdout.strip()
         os.remove(brief)
         raise SystemExit(f"review_miss: the learning session did not start: {(e.stdout or e.stderr or '').strip()}")
+    finally:
+        if work:
+            os.remove(note)
 
 
 def sessions(url):

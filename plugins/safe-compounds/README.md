@@ -346,8 +346,10 @@ tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journ
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
+tools/taken_back.py      which earlier PRs' rules a merged PR took back, from the examples whose decision it changed
 investigate-prompt.md    what an investigation session does
 carry-out-rule.md        what a session does with a rule that is approved or cleared to go ahead
+learn-from-decision.md   what a session does when Russell's answer changed the outcome an investigation recommended
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.

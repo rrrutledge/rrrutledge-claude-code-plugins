@@ -110,7 +110,7 @@ def _merged_unanswered(scored, url):
         if changed not in ("accepted", UNDECIDED):
             return changed
     pr = json.loads(cc._gh(["pr", "view", url, "--json", "title,body"]))
-    same = rule_choice.same_rule(rule_choice.exchange(scored["recommendation"], []), pr["title"], pr["body"])
+    same, _ = rule_choice.same_rule(rule_choice.exchange(scored["recommendation"], []), pr["title"], pr["body"])
     return None if same is None else "accepted" if same else UNDECIDED
 
 
