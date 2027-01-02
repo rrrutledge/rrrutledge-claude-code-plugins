@@ -97,6 +97,7 @@ The outcome is one of:
   When he declines it, talk it through with him as below.
 - **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, entry approvable on his word, or config entry can work; give the reason each of those four fails.
   Also propose a covers pattern: a Python regex that matches all of the brief's "Covers match text", with a regex part in place of each value the reason treats as interchangeable and literal text everywhere else.
+  A value is interchangeable when the reason holds just as well with any other value of its kind there, so write that part to match the whole kind, however few values the brief's calls carried.
   A later call it matches starts no investigation, so keep it as narrow as the reason (the `settled_cover` docstring in `explain.py` gives the match).
 - **Timing**: step 2's first result.
 
