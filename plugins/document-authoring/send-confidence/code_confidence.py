@@ -141,7 +141,9 @@ it, or agreed when the session recommended giving it up.
 session answered without changing it, or talked about other work or another pull request. A change the session made \
 on its own, such as fixing a failing test, resolving a conflict, or applying a review it ran, is not one he asked \
 for, even when it came after he spoke. For a pull request closed because another one carries the same \
-work, "asked" is false, unless his words asked for the difference."""
+work, "asked" is false, unless his words asked for the difference. A trial pull request, one its title or \
+description says the session opened to try something out and then close, carries no work of its own and was never \
+offered to him, so his turning down or stopping the work it was a trial for leaves "asked" false."""
 
 
 # --- the log ---
