@@ -586,6 +586,8 @@ def cmd_learn(job_path):
     review stands for the changes he asked for, and only one started since the PR ended stands for one he turned down or took back."""
     job = retried_jobs.read(job_path)
     review_miss = retried_jobs.review_miss()
+    # The launcher would mark the new session as the handoff of the session this names.
+    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     scored = scored_prs()[job["url"]]["scored"]
     pr, later = view_pr(scored)
     # An undo's job can run before the undo closes the PR, when no session can have started since.
@@ -657,8 +659,7 @@ class PullRequest:
     ship_exit = None
 
     def why_changed(self, scored):
-        decision = rule_choice.newest_decisions().get(scored.get("session_id")) or {"scored": {}}
-        if decision["scored"].get("went_ahead"):
+        if rule_choice.decision_of(scored.get("session_id")).get("went_ahead"):
             return "it was built before Russell answered its recommendation"
         # The wait for checks comes first, since Russell may speak while they run.
         if not checks_pass(scored["url"]):
