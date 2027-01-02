@@ -29,9 +29,10 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
-    A verdict in CHOICE_VERDICTS also logs how Russell took the
-    recommendation (document-authoring's rule_choice.py), which the PR's score
-    reads when it opens.
+    Also reads how Russell took the recommendation (document-authoring's
+    rule_choice.py), starting a learning session when he changed it. For a
+    verdict in CHOICE_VERDICTS that reading is logged, and the PR's score
+    reads it when the PR opens.
 
 recommend --branch B --file F
     Says whether the recommendation in F, the session's message to Russell, may go
@@ -657,8 +658,7 @@ def record(args):
                            'reason': args.reason, 'branch': args.branch or '',
                            'question': args.question or '', 'covers': args.covers or ''})
     print(f'Recorded {args.verdict} for {args.shape}.')
-    if args.verdict in CHOICE_VERDICTS:
-        log_choice(args.verdict, args.branch or '')
+    log_choice(args.verdict, args.branch or '')
 
 
 def send_confidence(script, *args):
@@ -672,9 +672,11 @@ def send_confidence(script, *args):
 
 
 def log_choice(verdict, branch):
-    """Log how Russell answered the recommendation. A failure leaves the verdict recorded and the PR his."""
+    """Read how Russell answered the recommendation, and log it for a verdict in CHOICE_VERDICTS. A failure leaves the
+    verdict recorded and the PR his."""
     try:
-        printed = send_confidence('rule_choice.py', 'choice', '--verdict', verdict, '--branch', branch)
+        printed = send_confidence('rule_choice.py', 'choice', '--verdict', verdict, '--branch', branch,
+                                  *([] if verdict in CHOICE_VERDICTS else ['--unlogged']))
     except (OSError, subprocess.SubprocessError) as e:
         printed = f'choice: not logged ({type(e).__name__})'
     if printed:

@@ -347,14 +347,14 @@ def test_a_non_bash_call_matches_against_its_input_unless_cut_short():
 
 
 @pytest.mark.parametrize('verdict, logged', [
-    ('allow-rule', [('allow-rule', 'b')]), ('stays-prompt', [('stays-prompt', 'b')]), ('covered', []), ('timing', [])])
-def test_record_logs_the_choice_of_a_verdict_russell_decided(env, monkeypatch, verdict, logged):
+    ('allow-rule', True), ('stays-prompt', True), ('covered', False), ('timing', False)])
+def test_every_answer_is_read_and_only_a_rule_or_a_prompt_is_logged(env, monkeypatch, verdict, logged):
     seen = []
-    monkeypatch.setattr(explain, 'log_choice', lambda v, branch: seen.append((v, branch)))
+    monkeypatch.setattr(explain, 'send_confidence', lambda *args: seen.append(args))
     monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 's', '--verdict', verdict,
                                       '--reason', 'r', '--branch', 'b'])
     explain.main()
-    assert seen == logged
+    assert seen == [('rule_choice.py', 'choice', '--verdict', verdict, '--branch', 'b', *([] if logged else ['--unlogged']))]
 
 
 def test_a_choice_that_cannot_be_logged_leaves_the_verdict_recorded(env, monkeypatch, capsys):
