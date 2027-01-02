@@ -1,6 +1,6 @@
-# Carry out an approved rule
+# Carry out a rule
 
-A safe-compounds rule is approved: an allow rule, a block rule, or an entry approvable on Russell's word.
+A safe-compounds rule is approved, or cleared to go ahead by `explain.py recommend`: an allow rule, a block rule, or an entry approvable on Russell's word.
 Take it from there to a merged or dropped PR.
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
@@ -12,7 +12,7 @@ When you took over an earlier investigation's unfinished branch, work in a workt
 
 1. Run the `design-review` skill on the approved rule, before writing any of it.
    The rule it settles on, with Russell's answers to its questions, is the one the steps below build.
-   When it leaves no rule worth keeping, tell him why and go to "Record the verdict" to record `stays-prompt`.
+   When it leaves no rule worth keeping, tell him why and go to "Record the verdict" to record `stays-prompt`; for a rule cleared by `recommend`, wait for his decision first.
 2. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule or a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
 3. Run the local tests [Tests](README.md#tests) names until they pass.
 4. Commit on the branch.
@@ -21,11 +21,11 @@ When you took over an earlier investigation's unfinished branch, work in a workt
    Read the rule against [Philosophy](README.md#philosophy) as well: narrow an allow rule until every form it approves is read-only or surely reversible.
    An entry approvable on his word covers an irreversible call by design.
    Run the local tests again, commit what the review changed, squash what isn't pushed yet into one commit, and push.
-   When these checks leave no rule worth keeping, tell him why and record `stays-prompt` under "Record the verdict".
+   When these checks leave no rule worth keeping, do as item 1 says for that.
 
 ## Record the verdict
 
-Record it before the PR opens, since the PR is scored as it opens and the score reads how Russell answered from this record.
+Record it before the PR opens, since the PR is scored as it opens and the score reads this record.
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
 The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, `timing`, or `covered`.
@@ -41,7 +41,8 @@ Its body says what the rule allows or blocks, why that is safe, and an example c
 
 Run the `auto-merge` command from the `git-workflow` skill's **Auto Branch/Commit/PR**, and handle its output as that section says.
 Once the ship is finished, close with the `session-mgr:close` skill.
-On `WAITS`, wait for the `safe-compounds-test` run to go green as [Tests](README.md#tests) says, then say with the PR link (`/changes`) why it waits and what the reviews changed from the approved rule.
+On `WAITS`, wait for the `safe-compounds-test` run to go green as [Tests](README.md#tests) says, then say with the PR link (`/changes`) why it waits and what the reviews changed from the rule you started with.
+When `recommend` cleared the rule and he has said nothing since, this message is where he first decides, so open it with the command in the format [`investigate-prompt.md`](investigate-prompt.md)'s "Open by showing the command" gives and the rule you recommended, and say he has not been asked about it yet.
 Answer his questions and push each round of changes as a new commit, waiting for green again before you ask him to look.
 When he says ship it, run the `ship-plugin` skill, then close with the `session-mgr:close` skill.
 When he drops the rule:

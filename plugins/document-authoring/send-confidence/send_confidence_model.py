@@ -56,6 +56,9 @@ ROUTE_DISCARD_RE = re.compile(
 
 # A merged pull request's outcomes (`code_confidence.py`) and their targets.
 PR_TARGETS = {"merged-as-is": 1, "changed": 0}
+# A recommendation's outcomes (`rule_decision.py`) and their targets (`target`). `widened` is good because the
+# forms he added would have started an investigation of their own the next time they prompted.
+DECISION_TARGETS = {"accepted": 1, "widened": 1, "narrowed": 0, "redesigned": 0, "rejected": 0}
 
 # The auto-send test: the floor (5th percentile of `set_probabilities`) clears AUTO_SEND_FLOOR and
 # `support` is at least AUTO_SEND_MIN_SUPPORT.
@@ -105,15 +108,19 @@ AREA_MIN_PRS = 15
 # How Russell took a safe-compounds recommendation (`rule_choice.py`) when he accepted it as made.
 ACCEPTED = ("accepted", "accepted-after-question")
 
-# What can go out without Russell: each record's name, and the attribute values an artifact needs to be judged
-# on it. The first row that matches is the one, and a tuple lists the values that match. A new row turns
-# auto-send on for the work it describes, once that work's past outcomes pass the test, whatever type of
-# artifact it is; the type needs a releaser (`send_confidence.release`). A regular process has no row here:
-# `processes.py` keeps its record and says what turning it on takes.
+# What send-confidence may do without Russell, which is to send an artifact or to act on a recommendation without
+# asking him first: each record's name, and the attribute values the work needs to be judged on it. The first row
+# that matches is the one, and a tuple lists the values that match. A new row turns this on for the work it
+# describes, once that work's past outcomes pass the test, whatever type it is; a type that is sent needs a
+# releaser (`send_confidence.release`). A regular process has no row here: `processes.py` keeps its record and says
+# what turning it on takes.
 # - Each reaction channel keeps its own record: a Gmail reaction is an email, which can't be taken back, and
 #   Russell turns it down more often than a Slack one.
 # - An accepted rule is a safe-compounds PR that still makes the rule he accepted as recommended
 #   (`rule_choice.py`). A rule that runs an irreversible call on his word (`transcript-rule`) always waits.
+# - A known allow rule is a safe-compounds recommendation (`rule_decision.py`) with one option, to approve a
+#   command already approved in another form or a misreading of one. Passing skips his answer to the
+#   recommendation, and the PR that follows still waits for him.
 # - A one-message safe-compounds PR touches only that plugin and opened after he sent its session one message
 #   past the opening brief, whatever it recommended short of a `transcript-rule`. `his_messages` counts every
 #   message and dialog answer of his; a scored row without `his_messages` is matched on `turn_count` alone.
@@ -123,6 +130,7 @@ RECORDS = (
     ("accepted rule", {"areas": ["plugins/safe-compounds"], "recommended": ("allow-rule", "block-rule"),
                        "response": ACCEPTED, "as_recommended": True,
                        "matches_answer": True}),
+    ("known allow rule", {"recommended": "allow-rule", "novelty": "known", "options_offered": 1}),
     ("one-message safe-compounds PR", {"areas": ["plugins/safe-compounds"], "turn_count": 1, "his_messages": (1, None),
                                        "recommended": ("allow-rule", "block-rule", "stays-prompt", "timing",
                                                        "covered", "none", None)}),
@@ -159,12 +167,14 @@ def target(outcome):
     failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
     A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
     A pull request is good when `merged-as-is`, and a miss when `changed`, or `discarded` and not `moot`.
+    A recommendation is good when he took it whole, adding to it or not, and a miss when he took away any of it.
     Routing discards, a draft the worker restaged on its own or whose restage the log can't
     attribute, an outcome with no measured distance, and a draft the model sent on its own,
     which Russell never ruled on, leave the target; `settled_target` counts that last one once he has seen it."""
     disposition = (outcome or {}).get("disposition")
-    if disposition in PR_TARGETS:
-        return PR_TARGETS[disposition]
+    for targets in (PR_TARGETS, DECISION_TARGETS):
+        if disposition in targets:
+            return targets[disposition]
     if disposition in ("sent-as-is", "edited"):
         distance = outcome.get("edit_distance")
         if distance is None:

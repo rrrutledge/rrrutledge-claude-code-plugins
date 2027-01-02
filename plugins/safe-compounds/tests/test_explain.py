@@ -369,6 +369,25 @@ def test_a_choice_that_cannot_be_logged_leaves_the_verdict_recorded(env, monkeyp
     assert 'choice: not logged' in capsys.readouterr().out
 
 
+@pytest.mark.parametrize('script, printed, expected', [
+    ('rule_decision.py', 'GO AHEAD\n', 'GO AHEAD'),
+    ('rule_decision.py', 'ASK RUSSELL: he has spoken\n', 'ASK RUSSELL: he has spoken'),
+    ('rule_decision.py', 'Traceback GO AHEAD', 'ASK RUSSELL: it was not scored'),
+    ('rule_decision.py', None, 'ASK RUSSELL: it was not scored (TimeoutExpired)'),
+    (None, 'GO AHEAD', 'ASK RUSSELL: it was not scored')])
+def test_only_a_clear_yes_lets_a_recommendation_go_ahead(monkeypatch, capsys, script, printed, expected):
+    def run(*a, **k):
+        if printed is None:
+            raise explain.subprocess.TimeoutExpired('x', 1)
+        return explain.subprocess.CompletedProcess(a, 0, printed, '')
+
+    monkeypatch.setattr(explain.session_mgr, 'plugin_file', lambda *a: script)
+    monkeypatch.setattr(explain.subprocess, 'run', run)
+    monkeypatch.setattr(sys, 'argv', ['explain.py', 'recommend', '--branch', 'b', '--file', 'f'])
+    explain.main()
+    assert capsys.readouterr().out.startswith(expected)
+
+
 def test_record_keeps_the_covers_pattern_and_refuses_a_bad_one(env, monkeypatch, capsys):
     monkeypatch.setattr(explain, 'log_choice', lambda *a: None)
     monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 'taskkill', '--verdict', 'stays-prompt',

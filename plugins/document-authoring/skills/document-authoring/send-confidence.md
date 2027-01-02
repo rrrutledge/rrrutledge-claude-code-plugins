@@ -10,10 +10,11 @@ What happens once he sends or discards a written draft is `learn-from-send.md`.
 
 ## Which sends go out on their own
 
-`RECORDS` in `send-confidence/send_confidence_model.py` is the one list of what send-confidence may release without Russell.
-An artifact on a `RECORDS` row goes out when it passes the auto-send test (**The model and its weekly refit**, below) and its releaser finds nothing to hold it.
+`RECORDS` in `send-confidence/send_confidence_model.py` is the one list of what send-confidence may do without Russell: send an artifact, or act on a recommendation before he answers it.
+An artifact on a record goes out when it passes the auto-send test (**The model and its weekly refit**, below) and its releaser finds nothing to hold it.
 A pull request's holds are in the `send-confidence/code_confidence.py` docstring.
-The comment above the table says how to add work to it, and the `going out without Russell` comment in `send-confidence/send_confidence.py` holds the path every type of artifact takes.
+The comment above the table says how to add work to it, and the `going out without Russell` comment in `send-confidence/send_confidence.py` holds the path every type of sent artifact takes.
+For a recommendation, `send-confidence/rule_decision.py` tells the session that made it whether to go ahead, and its docstring holds how each one is read and how its outcome is decided.
 
 `send-confidence/processes.py` holds the track record of each regular process: how a draft gets its process (the module docstring) and what the record counts (`counted` and `records`).
 
