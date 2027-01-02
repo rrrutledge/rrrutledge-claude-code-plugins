@@ -26,12 +26,15 @@ def env(tmp_path, monkeypatch):
     cfg.write_text(json.dumps({'auto_explain_repo': str(repo)}), encoding='utf-8')
     monkeypatch.setenv('SAFE_COMPOUNDS_CONFIG_JSON', str(cfg))
     monkeypatch.setenv('SAFE_COMPOUNDS_PROMPTS', str(tmp_path / 'calls'))
-    monkeypatch.setenv('SAFE_COMPOUNDS_LEDGER', str(tmp_path / 'ledger.jsonl'))
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path / 'home'))
+    (tmp_path / 'home' / '.claude').mkdir(parents=True)
     monkeypatch.delenv('SAFE_COMPOUNDS_NO_LAUNCH')
     monkeypatch.setattr(journal, '_last', None)
     started = []
-    monkeypatch.setattr(prompts.session_mgr, 'load_module',
-                        lambda name: type('L', (), {'spawn_background': staticmethod(started.append)}))
+    records = prompts.session_mgr.load_module('session_records')
+    monkeypatch.setattr(prompts.session_mgr, 'load_module', lambda name: records if name == 'session_records' else
+                        type('L', (), {'spawn_background': staticmethod(started.append)}))
     config.reset()
     yield started
     config.reset()

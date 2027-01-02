@@ -19,8 +19,8 @@ def rm(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("review_miss", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    monkeypatch.setattr(mod, "HOME", str(tmp_path))
-    monkeypatch.setattr(mod, "LOG_DIR", str(tmp_path / "review-log"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(mod, "BRIEF_DIR", str(tmp_path / "review-miss"))
 
     monkeypatch.setattr(mod, "run", fake_run("feature/x"))
@@ -85,21 +85,15 @@ def test_log_refuses_a_branch_no_pr_has_as_head(rm, tmp_path, monkeypatch, branc
 
 def test_corrupt_log_line_is_skipped(rm, tmp_path):
     rm.main(["log", "--kind", "lean", "--file", write(tmp_path / "r.md", "CLEAN")])
-    with open(rm.log_path("owner/repo", "feature/x"), "a", encoding="utf-8") as fh:
+    (path,) = (tmp_path / ".claude" / "review-log").iterdir()
+    with open(path, "a", encoding="utf-8") as fh:
         fh.write('{}\n"x"\n{"kind": "le')
-    assert len(rm.read_log(rm.log_path("owner/repo", "feature/x"))) == 1
+    assert len(logged(rm)) == 1
 
 
 def write(path, text):
     path.write_text(text, encoding="utf-8")
     return str(path)
-
-
-@pytest.mark.parametrize("account", [".claude", ".claude-background"])
-def test_transcript_dirs_covers_every_account(rm, tmp_path, account):
-    folder = tmp_path / account / "projects" / "C--Users-x-Dev-a-b"
-    folder.mkdir(parents=True)
-    assert rm.transcript_dirs(r"C:\Users\x\Dev\a.b") == [str(folder)]
 
 
 def transcript(path, *replies):
@@ -110,8 +104,8 @@ def transcript(path, *replies):
         encoding="utf-8")
 
 
-def logged(rm):
-    return rm.read_log(rm.log_path("owner/repo", "feature/x"))
+def logged(rm, branch="feature/x"):
+    return [e for path in rm.session_records.find("review-log", rm.log_name("owner/repo", branch)) for e in rm.read_log(path)]
 
 
 def test_log_agent_takes_the_reply_and_model_from_its_transcript(rm, tmp_path):
@@ -219,7 +213,7 @@ def test_miss_on_a_refactor_pr_lands_where_the_stacked_prs_review_is(rm, tmp_pat
     assert "Someone else's." not in brief
 
     rm.main(["miss", "--pr", URL, "--review", at, "--file", write(tmp_path / "m.md", "The undo fails.")])
-    assert rm.read_log(rm.log_path("owner/repo", "x-behavior"))[-1]["missed_by"] == "design-review"
+    assert logged(rm, "x-behavior")[-1]["missed_by"] == "design-review"
     assert logged(rm) == []
 
 

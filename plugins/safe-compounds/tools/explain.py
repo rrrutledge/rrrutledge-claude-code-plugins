@@ -78,7 +78,7 @@ from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.wrappers import wrapper_options  # noqa: E402
 from safe_compounds.scripts import INTERPRETERS as CHECKED_INTERPRETERS  # noqa: E402
 from safe_compounds.prompts import (  # noqa: E402
-    BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_lines,
+    BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_ledger, read_lines,
 )
 
 STALE_CALL_SECONDS = 3600
@@ -479,7 +479,7 @@ def launch_rule(repo, name, rule, observed):
     shape = rule_shape(name)
     return launch_shape(repo, shape, f'safe-compounds: AI-approved `{name}` rule',
                         lambda _: rule_brief(shape, rule, observed),
-                        shape_history(read_lines(ledger_path()), shape)) is not None
+                        shape_history(read_ledger(), shape)) is not None
 
 
 def lesson_prs(repo):
@@ -508,7 +508,7 @@ def settled_rules(repo, names):
         return None
     bg_session = session_mgr.load_module('bg_session')
     held = bg_session.work_holders('safe-compounds:') if bg_session else {}
-    verdicts = {e.get('shape'): e['status'] for e in read_lines(ledger_path()) if e.get('status') in VERDICTS}
+    verdicts = {e.get('shape'): e['status'] for e in read_ledger() if e.get('status') in VERDICTS}
     return {name for name in names
             for shape in [rule_shape(name)]
             if f'safe-compounds:{shape}' in held
@@ -585,7 +585,7 @@ def launch(call_file):
         if not repo:
             return
         shape = shape_key(entry)
-        ledger = read_lines(ledger_path())
+        ledger = read_ledger()
         settled = settled_cover(ledger, shape, entry)
         if settled:
             append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': SETTLED_REPEAT,
@@ -772,7 +772,7 @@ def trace_waiting(args):
     fetched = git(repo, 'fetch', 'origin', '--prune')
     if fetched.returncode != 0:
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
-    ledger = read_lines(ledger_path())
+    ledger = read_ledger()
     live = live_session_ids()
     heads = open_pr_heads(repo)
     if heads is None:

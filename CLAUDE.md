@@ -17,6 +17,10 @@ When authoring, moving, or editing a skill, list each step it performs and mark 
 The classification covers every step, including steps carried over unchanged from an existing skill and steps the request or brief never mentions.
 A brief that names some steps as scriptable has given a sample, and that test sets the boundary.
 
+**Code that searches for session records calls session-mgr's `session_records.find`.**
+Its docstring lists the kinds of session record, and a new kind is a new entry there.
+The few files that search themselves, such as code that acts on a session where it runs, are listed with their reasons in `plugins/session-mgr/tests/test_session_records.py`.
+
 ---
 
 ## Contributing

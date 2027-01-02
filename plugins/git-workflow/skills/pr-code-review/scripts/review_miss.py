@@ -5,8 +5,8 @@
     python review_miss.py miss --pr <url> --review <time> --file <file>
     python review_miss.py count [--since YYYY-MM-DD]
 
-`log` appends one entry to the current branch's log under ~/.claude/review-log/, which outlives
-the worktree the review ran in: the kind (`design-note`, `design-review`, `correctness`, `lean`),
+`log` appends one entry to the current branch's log, which outlives the worktree the review ran in
+(session-mgr's `session_records.own` gives its path): the kind (`design-note`, `design-review`, `correctness`, `lean`),
 the text, the model that wrote it, the time, and the working directory. `--agent` takes the text and
 the model from that subagent's transcript. `--file` takes the text from a file this session wrote,
 and the model from this session's transcript, or null when that can't be read. `log`
@@ -40,6 +40,7 @@ import argparse
 import collections
 import datetime
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -48,7 +49,6 @@ import sys
 
 HOME = os.path.expanduser("~")
 CLONE = os.path.join(HOME, "Dev", "rrrutledge", "rrrutledge-claude-code-plugins")
-LOG_DIR = os.path.join(HOME, ".claude", "review-log")
 BRIEF_DIR = os.path.join(CLONE, ".tmp")
 # The clone's copy, since a session stops on a permission prompt to read the installed plugin's.
 PROCEDURE = os.path.join(CLONE, "plugins", "git-workflow", "skills", "pr-code-review", "learn-from-miss.md")
@@ -69,6 +69,24 @@ BASES_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }"""
+
+
+def load_session_records():
+    """session-mgr's session_records module, from this checkout's session-mgr or else the newest installed one."""
+    tail = os.path.join("skills", "resume-sessions", "scripts", "session_records.py")
+    plugins = os.path.join(glob.escape(os.path.dirname(os.path.abspath(__file__))), *[".."] * 4)
+    found = (glob.glob(os.path.join(plugins, "session-mgr", tail))
+             or glob.glob(os.path.join(plugins, "..", "session-mgr", "*", tail)))
+    if not found:
+        raise SystemExit("review_miss: session-mgr's session_records.py was not found; install or update session-mgr")
+    spec = importlib.util.spec_from_file_location("session_records", max(
+        found, key=lambda p: [int(n) for n in re.findall(r"\d+", p[:-len(tail)])]))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+session_records = load_session_records()
 
 
 def run(cmd):
@@ -134,17 +152,8 @@ def read_pr(url):
             "size": size, "body": body or "", "branch": branch, "stack": stack}
 
 
-def log_path(slug, branch):
-    return os.path.join(LOG_DIR, re.sub(r"[^A-Za-z0-9._-]", "_", f"{slug}__{branch}") + ".jsonl")
-
-
-def projects(*parts):
-    """Paths matching `parts` under any Claude account's projects folder."""
-    return glob.glob(os.path.join(HOME, ".claude*", "projects", *parts))
-
-
-def transcript_dirs(cwd):
-    return projects(re.sub(r"[^A-Za-z0-9-]", "-", cwd))
+def log_name(slug, branch):
+    return re.sub(r"[^A-Za-z0-9._-]", "_", f"{slug}__{branch}")
 
 
 def json_lines(path):
@@ -174,15 +183,14 @@ def last_reply(paths):
 
 
 def read_log(path):
-    if not os.path.exists(path):
-        return []
     return [e for e in json_lines(path) if isinstance(e, dict) and {"kind", "at", "cwd", "text"} <= e.keys()]
 
 
 def pr_record(pr):
     """The PR's notes and reviews in time order, each with the `branch` whose log holds it."""
     entries = [{**e, "branch": branch} for branch in [pr["branch"], *pr["stack"]]
-               for e in read_log(log_path(pr["slug"], branch))
+               for path in session_records.find("review-log", log_name(pr["slug"], branch))
+               for e in read_log(path)
                if e["kind"] in (KINDS if branch == pr["branch"] else DESIGN_KINDS)]
     return sorted(entries, key=lambda e: datetime.datetime.fromisoformat(e["at"]))
 
@@ -190,8 +198,9 @@ def pr_record(pr):
 def append(slug, branch, **fields):
     entry = {"at": datetime.datetime.now().astimezone().isoformat(timespec="milliseconds"),
              "cwd": os.getcwd(), **fields}
-    os.makedirs(LOG_DIR, exist_ok=True)
-    with open(log_path(slug, branch), "a", encoding="utf-8") as fh:
+    path = session_records.own("review-log", log_name(slug, branch))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
 
 
@@ -202,11 +211,11 @@ def cmd_log(args):
         raise SystemExit(f"review_miss: this checkout is on {branch}, not a PR's branch; "
                          "run it from the worktree with the PR's branch checked out")
     if args.agent:
-        model, text = last_reply(projects("*", "*", "subagents", f"agent-{args.agent}.jsonl"))
+        model, text = last_reply(session_records.find("subagent-transcript", args.agent))
         if not text:
             raise SystemExit(f"review_miss: no reply found in a transcript of subagent {args.agent}")
     else:
-        model, _ = last_reply(projects("*", f"{os.environ.get('CLAUDE_CODE_SESSION_ID')}.jsonl"))
+        model, _ = last_reply(session_records.find("transcript", os.environ.get("CLAUDE_CODE_SESSION_ID")))
         with open(args.file, encoding="utf-8") as fh:
             text = fh.read()
     append(slug, branch, kind=args.kind, model=model, text=text)
@@ -245,7 +254,7 @@ def build_brief(pr, feedback, entries):
     for e in entries:
         source = "" if e["branch"] == pr["branch"] else f", logged on `{e['branch']}`"
         lines += [f"### {e['kind']} ({e['at']}){source}", "", *fenced(e["text"])]
-    dirs = sorted({d for e in entries for d in transcript_dirs(e["cwd"])})
+    dirs = sorted({d for e in entries for d in session_records.find("project-folder", e["cwd"])})
     if dirs:
         lines += ["## Transcript folders", ""] + [f"- `{d}`" for d in dirs] + [""]
     return "\n".join(lines)
@@ -298,7 +307,7 @@ def cmd_miss(args):
 
 def cmd_count(args):
     branches, misses = collections.Counter(), collections.Counter()
-    for path in glob.glob(os.path.join(LOG_DIR, "*.jsonl")):
+    for path in session_records.find("review-log"):
         entries = [e for e in read_log(path) if e["at"][:10] >= str(args.since)]
         branches.update({(e["kind"], e.get("model")) for e in entries if e["kind"] in REVIEWS})
         misses.update((e["missed_by"], e.get("model")) for e in entries if "missed_by" in e)

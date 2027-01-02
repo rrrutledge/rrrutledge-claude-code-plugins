@@ -35,7 +35,6 @@ from .log import log_debug
 from .transcript_approval import _text
 
 CALLS_DIR = os.path.expanduser('~/.claude/safe-compounds-prompts')
-LEDGER_FILE = os.path.expanduser('~/.claude/safe-compounds-explained.jsonl')
 # Where tools/explain.py writes the brief each investigation session starts from.
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
 _MAX_INPUT_CHARS = 4000
@@ -87,8 +86,20 @@ def from_own_session(transcript_path):
     return False
 
 
+def _session_records():
+    records = session_mgr.load_module('session_records')
+    if records is None:
+        raise RuntimeError("session-mgr's session_records.py, which says where the ledger is, was not found")
+    return records
+
+
 def ledger_path():
-    return os.environ.get('SAFE_COMPOUNDS_LEDGER', LEDGER_FILE)
+    """The investigation ledger this computer writes."""
+    return _session_records().own('investigation-ledger')
+
+
+def read_ledger():
+    return [e for path in _session_records().find('investigation-ledger') for e in read_lines(path)]
 
 
 def read_lines(path):

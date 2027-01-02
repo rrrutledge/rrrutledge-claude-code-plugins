@@ -41,4 +41,4 @@ jobs:
       - if: ${{ !steps.files.outputs.skip }}
         run: pip install pytest pytest-xdist
       - if: ${{ !steps.files.outputs.skip }}
-        run: python -m pytest plugins/safe-compounds -n auto
+        run: python -m pytest plugins/safe-compounds plugins/session-mgr/tests/test_session_records.py -n auto
