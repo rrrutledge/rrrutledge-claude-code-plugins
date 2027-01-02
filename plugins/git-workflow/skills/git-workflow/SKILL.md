@@ -28,6 +28,10 @@ A claim that something was tested names the test in the diff, or says the run wa
 A stated result names every condition it depends on.
 A reply to a review comment takes the same check.
 
+## The description says early what kind of change it is
+Russell judges a change by its kind as well as its size, and the diff's line count shows him only the size.
+Say early, in plain words, what kind of change the main part is, and what the other changed lines are for.
+
 ## Try it before Russell reviews it
 Run what you built for real before handing it to Russell for review, and report what that run showed.
 A script that drives a live site gets run against that site, read-only runs included.

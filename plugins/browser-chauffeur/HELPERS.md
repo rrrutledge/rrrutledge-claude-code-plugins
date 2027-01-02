@@ -90,7 +90,7 @@ Marks a tab **you own** active (the lower-level primitive `findTab` uses). Call 
 
 Waits for the next shared page-load slot on `url`'s site when that site is paced (`templates/sites.json` lists the sites; the header of `templates/site-pacing.js` describes its fields).
 `goto`, `reload`, `goBack`, and `goForward` on a tab from `openTab` or `findTab` already call it; await it yourself before a click that loads a new page on a paced site.
-It throws once the site has put up a human check in this script, or has refused agents (SKILL.md **A human check on a site that asks agents to identify themselves**).
+It throws for a site that bans automation (SKILL.md **A site that bans automation stays out of every browser here**), and once the site has put up a human check in this script or has refused agents (SKILL.md **A human check on a site that asks agents to identify themselves**).
 
 - **Parameters**: `url` - the page the next load lands on
 - **Returns**: Promise<void>
