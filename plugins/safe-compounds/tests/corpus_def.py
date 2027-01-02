@@ -24,6 +24,17 @@ PACKAGE_SCRIPTS = json.dumps(
                  "types": "tsc -b", "pretypes": "node gen.js"}})
 
 CASES = [
+    # --- split --------------------------------------------------------------
+    {"id": "split_bsd_pattern_prompts", "tool": "Bash", "command": "split -p x big.txt ../part", "expect": "PROMPT"},
+    {"id": "split_part_name_linked_outside_prompts", "tool": "Bash", "command": "split -d big.txt .tmp/part", "links": {".tmp/part00": "{HOME}/Documents"}, "expect": "PROMPT"},
+    {"id": "split_parts_in_tmp", "tool": "Bash", "command": "split -n r/4 -d .tmp/back/rest.txt .tmp/back/part", "expect": "ALLOW"},
+    {"id": "split_default_prefix_in_repo", "tool": "Bash", "command": "split -l 100 big.txt", "expect": "ALLOW"},
+    {"id": "split_from_stdin", "tool": "Bash", "command": "cat big.txt | split -l 100 - .tmp/part", "expect": "ALLOW"},
+    {"id": "split_filter_prompts", "tool": "Bash", "command": "split --filter='sh' big.txt .tmp/part", "expect": "PROMPT"},
+    {"id": "split_filter_abbreviated_prompts", "tool": "Bash", "command": "split --f sh big.txt", "expect": "PROMPT"},
+    {"id": "split_prefix_outside_prompts", "tool": "Bash", "command": "split big.txt ../part", "expect": "PROMPT"},
+    {"id": "split_prefix_beside_repo_blocks", "tool": "Bash", "command": "split big.txt {CWD}", "expect": "BLOCK"},
+    {"id": "split_input_outside_prompts", "tool": "Bash", "command": "split ../big.txt .tmp/part", "expect": "PROMPT"},
     # --- trusted bash -------------------------------------------------------
     {"id": "trusted_single_ls", "tool": "Bash", "command": "ls -la", "expect": "ALLOW"},
     {"id": "trusted_grep_devnull", "tool": "Bash", "command": "grep -r foo . 2>/dev/null", "expect": "ALLOW"},

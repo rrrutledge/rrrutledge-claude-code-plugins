@@ -402,7 +402,7 @@ _COREUTILS = {'args': _up_to_double_dash, 'after': ['--version', '--zz-not-a-fla
 # since an error about a bad value echoes the value. An `after` stop's second
 # word catches a last flag that takes the first as its value.
 _REPLAYED = {
-    **dict.fromkeys(('date', 'hostname', 'mktemp', 'rm', 'sort', 'tee', 'uniq'), _COREUTILS),
+    **dict.fromkeys(('date', 'hostname', 'mktemp', 'rm', 'sort', 'split', 'tee', 'uniq'), _COREUTILS),
     'find': {'args': _find_args, 'after': ['-version', '-zz-not-a-flag'],
              'unknown': r"^\S+: unknown predicate `-*([^']+)'", 'gnu': 'GNU findutils'},
     # pandoc rejects every unknown flag before it acts on any, then acts on

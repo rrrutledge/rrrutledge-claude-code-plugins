@@ -34,7 +34,7 @@ from safe_compounds.engine import Call  # noqa: E402
 from safe_compounds.paths import is_safe_read_location, path_under  # noqa: E402
 from safe_compounds import paths  # noqa: E402
 from safe_compounds import commands  # noqa: E402
-from safe_compounds.program_forms import is_program_form_safe  # noqa: E402
+from safe_compounds.program_forms import is_program_form_safe, writer_outputs  # noqa: E402
 from safe_compounds import writes  # noqa: E402
 from safe_compounds import procs  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
@@ -4544,3 +4544,10 @@ def test_a_known_variable_hides_no_refused_word(command, monkeypatch):
         monkeypatch.setenv(name, value)
     with ai.no_calls():
         assert not is_segment_trusted(command, get_trusted())
+
+
+@pytest.mark.parametrize('args, written', [
+    (['f'], 'x*'), (['-l', '5'], 'x*'), (['-n', 'r/4', '-d', 'f', '.tmp/part'], '.tmp/part*'),
+    (['f', '.tmp/p[1]'], '.tmp/p[[]1]*')])
+def test_split_is_judged_by_every_name_its_prefix_can_make(args, written):
+    assert writer_outputs('split', args)[1] == [written]
