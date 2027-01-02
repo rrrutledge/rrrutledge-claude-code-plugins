@@ -43,6 +43,8 @@ These add to the books, and win where the two differ.
   Who or what made the decision that starts a path, and how far today's code carries the work before handing it over, are differences the code can remove.
   A kind the person is meant to see is a value the thing carries.
   Where Russell controls the code that reads the data and everything that writes it, the data is kept in one standard form and the code has one path that reads that form: the design converts the data already there and has everything that writes it write that form.
+- **The creating code starts the next step.** When the project's own code creates a thing that something still has to act on, that code starts that action as it creates the thing, with the project's existing launcher, and the design says what a failed start leaves.
+  A poller that finds the thing later is for things made by code the project doesn't control, or for a guarantee a real case needs that the creating code can't give by itself.
 - **One source, asked rather than predicted.** When a system the code runs on or calls settles something and can be asked, the code asks it and uses the answer as given.
   A decision the project's own code makes has one source too: every part that needs it reads one result, worked out from one set of inputs.
   A value that could come out differently next time is saved once and read from there.

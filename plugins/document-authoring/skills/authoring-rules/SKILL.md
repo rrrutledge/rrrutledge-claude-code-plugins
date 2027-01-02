@@ -43,7 +43,8 @@ A boundary that a reader would otherwise get wrong today, stated as this artifac
 
 **State guidance positively.**
 Describe the desired behavior directly; a correction names only what to do, not the rejected alternative alongside it.
-A mistake you foresee while writing, or one that recurs after the text ships, gets a sharper positive instruction; each recurrence is the cue to state the action more clearly again.
+A mistake that recurs after the text ships, or one you foresee while writing that the instructions in place leave uncovered, gets a sharper positive instruction; each recurrence is the cue to state the action more clearly again.
+For a foreseen case those instructions may already cover, `writing-flow`'s Draft step says when to add words.
 A single standalone negative guardrail is a rare last resort, kept for a mistake that survives repeated rounds of sharpening.
 A single-valued fact forecloses its alternatives the moment it's named - stating which branch a PR targets already rules out every other branch, so state it once and let it stand alone.
 **Check:** a "don't do X, do Y" couplet where "do Y" alone would carry it; a definition that says what something is for and then appends what it is not for ("A is for X; not for Y", "goes on X instead, not here"), where the positive half stands alone; a trailing or parenthetical clause that rules out the alternative after the right thing is named ("by title, never by id", "(the title only; the id stays hidden)"); a prohibition where a recipe would bind better.
