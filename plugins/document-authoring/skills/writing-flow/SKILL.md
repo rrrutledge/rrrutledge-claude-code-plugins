@@ -19,8 +19,6 @@ The middle step is the one that gets dropped under pressure, so carry all three 
    He talks differently from how he writes.
    Use his words and sentence structure where they agree with the rules.
    Where they conflict, keep the idea and word it by the rules, and have the Review step hold his words to the same standard as yours.
-   **Let a real run test a new case before adding words.**
-   When you foresee a case that no session has run, and a skill, a context file, or a `CLAUDE.md` may already cover it, leave the instructions as they are, and add words once a run gets it wrong.
    Before adding or changing a rule or step in a skill, run the overlap search: search the skill's folder and every file it names for the concept, under its keywords and near-synonyms.
    Fold the change into the home that search finds.
    A rule that several steps apply and that has no home yet gets one, a section or file the steps link to.
