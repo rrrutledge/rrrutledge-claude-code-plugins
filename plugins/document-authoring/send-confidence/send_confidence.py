@@ -2,7 +2,7 @@
 """Send-confidence scoring - estimates how likely a drafted message is to need a change
 before Russell sends it, and decides when a sent draft has something to teach.
 
-No score is shown per draft, and staging is never gated on it. An artifact of any type with a record in
+No score is shown per draft, and staging is never gated on it. An artifact that is sent, of any type with a record in
 `send_confidence_model.RECORDS` can go out without Russell, through `release` below. The stage gate handles every written draft: it calls
 `record_stage` for every stage it lets through, which logs a `staged` event and, when the hash
 has no `scored` row yet, launches a detached `auto-score` process (a draft with a slot left to fill gets its row with no score). That process builds the
@@ -106,6 +106,8 @@ MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge",
 REACTION = "reaction"
 # A pull request, scored by code_confidence.py into a log of its own.
 CODE = "code"
+# A recommendation a safe-compounds investigation made Russell, scored by rule_decision.py into a log of its own.
+DECISION = "decision"
 # The edit label a reaction outcome carries when Russell chose a different emoji than proposed.
 REACTION_EMOJI_CHANGE = "different-emoji"
 
@@ -159,8 +161,8 @@ def data_dir():
 
 
 def log_path(message_type=None):
-    """This machine's log: the pull requests' for message type CODE, else the messages'."""
-    prefix = "code-" if message_type == CODE else ""
+    """This machine's log: the pull requests' for message type CODE, the decisions' for DECISION, else the messages'."""
+    prefix = f"{message_type}-" if message_type in (CODE, DECISION) else ""
     return os.path.join(data_dir(), f"{prefix}log-{socket.gethostname()}.jsonl")
 
 
@@ -1157,7 +1159,7 @@ def stage_reaction(emoji, channel, target, *, on, recipient, familiar_by=None, t
 
 # --- going out without Russell ---
 #
-# One path for every type of artifact. A type supplies a releaser, an object with:
+# One path for every type of artifact that is sent. Such a type supplies a releaser, an object with:
 #   why_changed(scored)   why the artifact must wait (it is no longer what was scored, or its type holds it), else None
 #   send(scored)          sends it, raising when it can't tell that it went
 #   take_back(scored)     takes back one that went, and says how that turned out

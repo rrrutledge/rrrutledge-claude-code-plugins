@@ -2,7 +2,7 @@
 
 The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
 When the call is already handled, finish it the way step 3 says.
-Otherwise bring Russell the result of tracing the call and judging its shape; when he picks a rule (allow, block, or approvable on his word), make it and open a draft PR for it, as [`carry-out-rule.md`](carry-out-rule.md) says.
+Otherwise bring Russell the result of tracing the call and judging its shape; when he picks a rule (allow, block, or approvable on his word), or step 5 clears the one you recommend to go ahead, make it and open a draft PR for it, as [`carry-out-rule.md`](carry-out-rule.md) says.
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
 
@@ -83,7 +83,7 @@ Look for the change from step 5's outcomes that keeps this call from reaching Ru
 
 ## 5. Bring the result to Russell
 
-Restate the command beside the finding in the format "Open by showing the command" gives, then tell Russell the shape, what the trace and your judgment found, and the outcome you recommend with why.
+Write Russell a message that restates the command beside the finding in the format "Open by showing the command" gives, then gives the shape, what the trace and your judgment found, and the outcome you recommend with why.
 The outcome is one of:
 
 - **Allow rule**: the shape is safe and provable from its text, so a rule at the place the "Adding a safe command" table gives approves it.
@@ -94,15 +94,24 @@ The outcome is one of:
   Claude Code asks Russell to confirm a write to that file, so that prompt is where he decides.
   Give the finding and the exact entry, then make the edit with the Edit tool in the same turn, so the prompt shows him the change.
   Once he approves it, trace the call again and record `covered` with the entry as the reason ("Record the verdict" in [`carry-out-rule.md`](carry-out-rule.md)), then close with the `session-mgr:close` skill.
-  When he declines it, talk it through with him as below.
+  When he declines it, talk it through with him the way `ASK RUSSELL` below says.
 - **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, entry approvable on his word, or config entry can work; give the reason each of those four fails.
   Also propose a covers pattern: a Python regex that matches all of the brief's "Covers match text", with a regex part in place of each value the reason treats as interchangeable and literal text everywhere else.
   A later call it matches starts no investigation, so keep it as narrow as the reason (the `settled_cover` docstring in `explain.py` gives the match).
 - **Timing**: step 2's first result.
 
-Talk it through with him in this session and stay open until he decides or says to leave a question open.
+For every outcome but a config entry, write that message to `.tmp/recommendation.md` with the Write tool and run `explain.py recommend --branch <the brief's branch> --file .tmp/recommendation.md` with a Bash timeout of 200000.
+It prints one of two results:
 
-## 6. Carry out his decision
+- **`GO AHEAD`**: go straight to step 6, and he decides on the finished PR.
+- **`ASK RUSSELL`**, or nothing because the command failed: end your turn with the whole message as your reply, closing it by asking for his decision in one line.
+  Talk it through with him in this session and stay open until he decides or says to leave a question open.
+
+When a call handed to you, or anything else you find after `GO AHEAD`, changes what you recommend, write the new message to that file and run `recommend` again.
+Once he says anything in this session, his words decide, whatever `recommend` printed.
+
+## 6. Carry out the rule
 
 When he picks an allow rule, a block rule, or approvable on his word, that rule is approved: follow [`carry-out-rule.md`](carry-out-rule.md) with it.
+When `recommend` printed `GO AHEAD`, follow it with the rule you recommended.
 When the call stays a prompt, was timing, or he leaves a question open, record the verdict and close as "Record the verdict" in [`carry-out-rule.md`](carry-out-rule.md) says.

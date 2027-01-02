@@ -27,8 +27,8 @@ shipped. Only a PR on a record can merge without Russell.
 
 `auto-merge` ships a PR whose record passes: it runs `send_confidence.release` with `PullRequest` below, which
 holds the PR when `PullRequest.why_changed` names a reason (its checks, its state or a conflict, a stacked base, a
-change since the scored row, an edit to what runs on Russell's word, or anything Russell has said since, or a
-transcript that is gone), and otherwise runs `ship.py` on it.
+change since the scored row, an edit to what runs on Russell's word, a rule built before he answered its
+recommendation, anything Russell has said since, or a transcript that is gone), and otherwise runs `ship.py` on it.
 
 Each scored PR gets one `outcome` event once it merges or closes, keyed by its `url` and its scored row's
 `draft_id`:
@@ -450,7 +450,7 @@ def session_post_times(session_id):
 
 def said_on_pr(pr, session_id=None):
     """(time, words) for each comment and review left on the PR under the login of Russell, who opened it. A
-    review carries an inline comment's time but not its words, which `read_outcome` adds to `pr["comments"]`. The
+    review carries an inline comment's time but not its words, which `view_pr` adds to `pr["comments"]`. The
     session posts under his login too, so with `session_id`, what appears right after that session ran a posting
     command is left out as its own."""
     said = [(c, c.get("createdAt")) for c in pr.get("comments") or []]
@@ -477,6 +477,15 @@ def view_pr(scored):
         pr["comments"] = (pr.get("comments") or []) + [json.loads(line) for line in _pr_list(
             scored["url"], "comments", ".[] | {author: {login: .user.login}, body, createdAt: .created_at}")]
     return pr, later_commits(pr.get("commits") or [], scored.get("head"), sc._parse_ts(pr["createdAt"]), scored.get("base"))
+
+
+def asked_on_pr(url):
+    """(time, words) for all Russell said about a scored PR outside its session: what `said_on_pr` finds, and what its
+    commits quote on a `Russell asked:` line."""
+    scored = scored_prs()[url]["scored"]
+    pr, _ = view_pr(scored)
+    return said_on_pr(pr, scored.get("session_id")) + [(sc._parse_ts(c["committedDate"]), words) for c in pr["commits"]
+                                                       for words in ASKED_RE.findall(c.get("messageBody") or "")]
 
 
 def said_since_open(scored, pr):
@@ -664,6 +673,9 @@ class PullRequest:
     ship_exit = None
 
     def why_changed(self, scored):
+        decision = rule_choice.newest_decisions().get(scored.get("session_id")) or {"scored": {}}
+        if decision["scored"].get("went_ahead"):
+            return "it was built before Russell answered its recommendation"
         # The wait for checks comes first, since Russell may speak while they run.
         if not checks_pass(scored["url"]):
             return "its checks did not pass, or could not be read"

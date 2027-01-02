@@ -73,13 +73,14 @@ def test_his_last_words_reach_the_judges_however_long_the_talk(transcript):
 
 def test_an_answer_that_cannot_be_read_replaces_the_one_before_it(judge, transcript):
     transcript(*TALK)
-    judge["read"] = {"recommended": "block-rule", "response": "accepted"}
-    assert rc.record_choice("block-rule", "b", "s-1")["recommended"] == "block-rule"
-    for bad in ({"recommended": "block-rule"}, {"recommended": "maybe", "response": "accepted"}, None):
+    judge["read"] = clear = {"recommended": "block-rule", "response": "changed-scope", "change": "widened", "what": "more"}
+    assert clear.items() <= rc.record_choice("block-rule", "b", "s-1").items()
+    for bad in ({"recommended": "block-rule"}, {**clear, "recommended": "maybe"}, {**clear, "change": "some"},
+                {**clear, "response": "accepted"}, None):
         judge["read"] = bad
         assert rc.record_choice("block-rule", "b", "s-1")["response"] is None
     unread = rc.record_choice("block-rule", "b", None)
-    assert len(sc.load_events("code-log-*.jsonl")) == 5
+    assert len(sc.load_events("code-log-*.jsonl")) == 7
     assert set(_measure(_choice(), {**unread, "ts": "2026-12-01T11:00:00+00:00"}).values()) == {None}
 
 

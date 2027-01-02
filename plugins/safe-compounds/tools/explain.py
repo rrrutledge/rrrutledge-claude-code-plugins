@@ -5,7 +5,7 @@ The hook writes each deferred call to a file of its own
 Claude Code is about to show the call's prompt.
 Each other subcommand's entry below, or the prompt of the session that runs it
 (`plugins/safe-compounds/investigate-prompt.md`, or `carry-out-rule.md`
-once a rule is approved), says when it runs.
+once there is a rule to carry out), says when it runs.
 
 launch CALL_FILE
     Writes a brief, and the call as a JSON file, under
@@ -32,6 +32,11 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     A verdict in CHOICE_VERDICTS also logs how Russell took the
     recommendation (document-authoring's rule_choice.py), which the PR's score
     reads when it opens.
+
+recommend --branch B --file F
+    Says whether the recommendation in F, the session's message to Russell, may go
+    ahead before he answers it (document-authoring's rule_decision.py): prints
+    `GO AHEAD`, or `ASK RUSSELL: <why>`, on any failure too.
 
 trace CALL_FILE
     Runs one call (a JSON file holding tool_name, tool_input, cwd, and session_id) through
@@ -656,17 +661,35 @@ def record(args):
         log_choice(args.verdict, args.branch or '')
 
 
+def send_confidence(script, *args):
+    """What document-authoring's send-confidence `script` prints, or None when no copy of the plugin has it."""
+    path = session_mgr.plugin_file('document-authoring', os.path.join('send-confidence', script))
+    if not path:
+        return None
+    result = subprocess.run([sys.executable, path, *args], capture_output=True, text=True, encoding='utf-8',
+                            timeout=180)
+    return (result.stdout or result.stderr).strip()
+
+
 def log_choice(verdict, branch):
     """Log how Russell answered the recommendation. A failure leaves the verdict recorded and the PR his."""
-    script = session_mgr.plugin_file('document-authoring', os.path.join('send-confidence', 'rule_choice.py'))
-    if not script:
-        return
     try:
-        result = subprocess.run([sys.executable, script, 'choice', '--verdict', verdict, '--branch', branch],
-                                capture_output=True, text=True, encoding='utf-8', timeout=180)
-        print((result.stdout or result.stderr).strip())
+        printed = send_confidence('rule_choice.py', 'choice', '--verdict', verdict, '--branch', branch)
     except (OSError, subprocess.SubprocessError) as e:
-        print(f'choice: not logged ({type(e).__name__})')
+        printed = f'choice: not logged ({type(e).__name__})'
+    if printed:
+        print(printed)
+
+
+def recommend(args):
+    """Print whether the recommendation may go ahead before Russell answers it. Anything but a clear yes asks him."""
+    try:
+        printed = send_confidence('rule_decision.py', 'recommend', '--branch', args.branch, '--file', args.file)
+    except (OSError, subprocess.SubprocessError) as e:
+        printed = type(e).__name__
+    if printed != 'GO AHEAD' and not (printed or '').startswith('ASK RUSSELL: '):
+        printed = f'ASK RUSSELL: it was not scored ({printed or "document-authoring has no scorer for it"})'
+    print(printed)
 
 
 def trace(args):
@@ -825,6 +848,9 @@ def main():
     rec.add_argument('--branch')
     rec.add_argument('--question')
     rec.add_argument('--covers', type=_regex)
+    rm = sub.add_parser('recommend')
+    rm.add_argument('--branch', required=True)
+    rm.add_argument('--file', required=True)
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
     tw = sub.add_parser('trace-waiting')
@@ -838,6 +864,8 @@ def main():
             log_debug(f'explain: launch failed: {type(e).__name__}: {e}')
     elif args.command == 'record':
         record(args)
+    elif args.command == 'recommend':
+        recommend(args)
     elif args.command == 'trace-waiting':
         trace_waiting(args)
     else:

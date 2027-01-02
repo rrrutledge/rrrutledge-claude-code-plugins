@@ -223,9 +223,10 @@ The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) 
 ## Investigating prompts
 
 With `auto_explain_repo` set in your config, a call the hook defers that goes on to prompt you starts a background Sonnet session that investigates it.
-That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's shape against [Philosophy](#philosophy), brings you its recommendation, and opens a draft PR when you pick a rule.
-The PR can merge without you: document-authoring's `send-confidence.md` says when under **Which sends go out on their own**, and the drainer's daily digest lists each one, where you can ask to undo it.
-It records the verdict you settle on in a ledger on this machine, so a repeat you already settled as a prompt starts nothing.
+That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's shape against [Philosophy](#philosophy), brings you its recommendation, and opens a draft PR when you pick a rule, or before you answer when you have nearly always taken recommendations of the same kind (document-authoring's `rule_decision.py` decides).
+In the second case you decide once, on the finished PR, which waits for you to merge it.
+When you answer first, the PR can merge without you: document-authoring's `send-confidence.md` says when under **Which sends go out on their own**, and the drainer's daily digest lists each one, where you can ask to undo it.
+The session records its verdict in a ledger on this machine, so a repeat you already settled as a prompt starts nothing.
 The `prompts.py` docstring says which calls are recorded, and the `tools/explain.py` docstrings say how a launch, a repeat, and the ledger work.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 
@@ -346,7 +347,7 @@ tools/judge_eval.py      measures the command judge, or the transcript check, ag
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
 investigate-prompt.md    what an investigation session does
-carry-out-rule.md        what a session does with an approved rule
+carry-out-rule.md        what a session does with a rule that is approved or cleared to go ahead
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.

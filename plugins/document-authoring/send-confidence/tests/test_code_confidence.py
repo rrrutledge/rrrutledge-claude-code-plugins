@@ -829,6 +829,16 @@ def test_what_the_pr_shows_holds_it(monkeypatch, capsys, record, session, change
     assert not cc.scored_prs()[URL]["unsettled"]
 
 
+@pytest.mark.parametrize("went_ahead, waits", [(True, True), (False, False)])
+def test_a_rule_built_before_he_answered_waits_on_any_record(monkeypatch, capsys, record, session, went_ahead, waits):
+    session()
+    sc._append_event({"event": "scored", "ts": "2026-12-01T14:00:00+00:00", "draft_id": "r-1", "session_id": "s-1",
+                      "branch": "b", "attributes": {}, "recommendation": "x", "went_ahead": went_ahead}, sc.log_path(sc.DECISION))
+    exit_code, shipped = _auto_merge(monkeypatch)
+    assert (exit_code == cc.WAITS, not shipped) == (waits, waits)
+    assert ("before Russell answered" in capsys.readouterr().out) == waits
+
+
 @pytest.mark.parametrize("name, line", [("transcript_approvable.json", "+y"), ("transcript_approval.py", "+y"),
                                         ("config.py", '+    "transcript_approval_general": "on",')])
 def test_a_pr_that_edits_what_runs_on_his_word_waits(monkeypatch, capsys, record, session, name, line):
