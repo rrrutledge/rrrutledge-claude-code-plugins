@@ -1,11 +1,11 @@
-"""Keep each branch's review record, and turn a miss a reviewer found into a learning-session brief.
+"""Keep each branch's review log, and start the learning session for a miss a reviewer found.
 
     python review_miss.py log --kind <kind> (--agent <subagent id> | --file <file>)
     python review_miss.py record --pr <url> --feedback-file <file>
     python review_miss.py miss --pr <url> --review <time> --file <file>
     python review_miss.py count [--since YYYY-MM-DD]
 
-`log` appends one entry to the current branch's record under ~/.claude/review-log/, which outlives
+`log` appends one entry to the current branch's log under ~/.claude/review-log/, which outlives
 the worktree the review ran in: the kind (`design-note`, `design-review`, `correctness`, `lean`),
 the text, the model that wrote it, the time, and the working directory. `--agent` takes the text and
 the model from that subagent's transcript. `--file` takes the text from a file this session wrote,
@@ -14,19 +14,25 @@ refuses a detached HEAD and the default branch, neither of which is a PR's head 
 could later look up; a session whose worktree is on the PR's branch but whose shell sits in the main
 checkout reads the default branch, and the refusal sends it back to the worktree.
 
-`miss` appends one diagnosed miss to the PR's branch record. `--review` is the time of the logged
-review that passed the problem, as the brief prints it, and the miss takes that review's kind (as
-`missed_by`), model, and time.
+A stack's one design review (`design-review`'s "How to run it") can sit in another branch's log. So
+a GitHub PR's record is its own branch's log plus the design notes and design reviews of every other branch in its stack:
+each base branch the PR has had, the head branch of each PR now based on its branch, and the head
+branch of each PR that holds its first commit.
+
+`miss` appends one diagnosed miss to the branch log that holds the review. `--review` is the time of
+the logged review that passed the problem, as the brief prints it, and the miss takes that review's
+kind (as `missed_by`), model, and time.
 
 `count` prints, for each kind of review and model, the branches it reviewed and the misses recorded
 against it. `--since` limits both to reviews from that date on.
 
 The script reads GitHub through `gh` and GitLab through `glab`; "PR" covers a GitLab merge request.
 
-`record` reads the PR, joins it with that branch's record and the reviewer's feedback, writes a
-handoff brief into the plugins repo clone's `.tmp/`, one per call, and prints the spawn command
-for the learning session that follows `learn-from-miss.md`, rooted in that clone. The session runs
-alongside the one that recorded the miss, which still has its own work to finish. The brief
+`record` reads the PR, joins it with the PR's record and the reviewer's feedback, writes a
+handoff brief into the plugins repo clone's `.tmp/`, one per call, and starts the learning session
+that follows `learn-from-miss.md`, rooted in that clone. The session runs
+alongside the one that recorded the miss, which still has its own work to finish. send-confidence's
+`code_confidence.py` calls it too (its docstring says when). The brief
 carries the PR link, size, and body, the reviewer's words, the logged design notes and reviews in order, and the
 transcript folder of each session that logged one; a log line that isn't a whole entry is skipped.
 """
@@ -40,13 +46,29 @@ import re
 import subprocess
 import sys
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 CLONE = os.path.join(HOME, "Dev", "rrrutledge", "rrrutledge-claude-code-plugins")
 LOG_DIR = os.path.join(HOME, ".claude", "review-log")
 BRIEF_DIR = os.path.join(CLONE, ".tmp")
+# The clone's copy, since a session stops on a permission prompt to read the installed plugin's.
+PROCEDURE = os.path.join(CLONE, "plugins", "git-workflow", "skills", "pr-code-review", "learn-from-miss.md")
 REVIEWS = ("design-review", "correctness", "lean")
 KINDS = ("design-note",) + REVIEWS
+DESIGN_KINDS = ("design-note", "design-review")
+BASES_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    pullRequest(number: $number) {
+      baseRefName
+      timelineItems(first: 20, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
+        nodes {
+          ... on BaseRefChangedEvent { previousRefName }
+          ... on AutomaticBaseChangeSucceededEvent { oldBase }
+        }
+      }
+    }
+  }
+}"""
 
 
 def run(cmd):
@@ -63,23 +85,53 @@ def current_repo():
     return repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
 
 
-def read_pr(url):
-    """The PR at `url`, in one shape for both forges."""
+def stack_branches(repo_url, number, branch, commits):
+    """The other branches of the PR's stack.
+
+    GitHub moves a stacked PR's base to the default branch once the PR below it merges, so its
+    earlier bases count too. A PR stacked on this one names this branch as its base while this PR is
+    open, with none of this PR's commits in its own list; once moved to the default branch, it lists
+    them.
+    """
+    host, owner, name = repo_url.split("/")[-3:]
+    repo = json.loads(run(["gh", "api", "graphql", "--hostname", host, "-f", f"query={BASES_QUERY}",
+                           "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"]))
+    repo = repo["data"]["repository"]
+    branches = {repo["pullRequest"]["baseRefName"]}
+    branches |= {e.get("previousRefName") or e.get("oldBase")
+                 for e in repo["pullRequest"]["timelineItems"]["nodes"]}
+    find = ["gh", "pr", "list", "-R", repo_url, "--state", "all"]
+    branches |= {p["headRefName"] for p in json.loads(run([*find, "--base", branch, "--json", "headRefName"]))}
+    for first in commits[:1]:
+        holders = json.loads(run([*find, "--search", first["oid"], "--json", "headRefName,commits"]))
+        branches |= {p["headRefName"] for p in holders if any(c["oid"] == first["oid"] for c in p["commits"])}
+    return sorted(branches - {branch, repo["defaultBranchRef"]["name"]})
+
+
+def parse_url(url):
     m = re.match(r"(https://[^/]+/(.+?))/(-/merge_requests|pull)/(\d+)", url)
     if not m:
         raise SystemExit(f"review_miss: not a pull request or merge request URL: {url}")
+    return m
+
+
+def read_pr(url):
+    """The PR at `url`, in one shape for both forges."""
+    m = parse_url(url)
     repo_url, slug, kind, number = m.groups()
     if kind == "pull":
         pr = json.loads(run(["gh", "pr", "view", m.group(0), "--json",
                              "title,body,additions,deletions,headRefName,commits"]))
         size = f"+{pr['additions']} / -{pr['deletions']} lines, {len(pr['commits'])} commits"
         body, branch, tab = pr["body"], pr["headRefName"], "changes"
+        stack = stack_branches(repo_url, number, branch, pr["commits"])
     else:
         pr = json.loads(run(["glab", "mr", "view", number, "-R", repo_url, "-F", "json"]))
         size = f"{pr['changes_count']} files changed"
         body, branch, tab = pr["description"], pr["source_branch"], "diffs"
+        stack = []
     return {"slug": slug, "number": number, "title": pr["title"], "link": f"{m.group(0)}/{tab}",
-            "size": size, "body": body or "", "branch": branch}
+            "size": size, "body": body or "", "branch": branch, "stack": stack}
 
 
 def log_path(slug, branch):
@@ -127,6 +179,14 @@ def read_log(path):
     return [e for e in json_lines(path) if isinstance(e, dict) and {"kind", "at", "cwd", "text"} <= e.keys()]
 
 
+def pr_record(pr):
+    """The PR's notes and reviews in time order, each with the `branch` whose log holds it."""
+    entries = [{**e, "branch": branch} for branch in [pr["branch"], *pr["stack"]]
+               for e in read_log(log_path(pr["slug"], branch))
+               if e["kind"] in (KINDS if branch == pr["branch"] else DESIGN_KINDS)]
+    return sorted(entries, key=lambda e: datetime.datetime.fromisoformat(e["at"]))
+
+
 def append(slug, branch, **fields):
     entry = {"at": datetime.datetime.now().astimezone().isoformat(timespec="milliseconds"),
              "cwd": os.getcwd(), **fields}
@@ -163,7 +223,7 @@ def build_brief(pr, feedback, entries):
     lines = [
         f"# Review miss: {pr['slug']} PR {pr['number']}",
         "",
-        f"Read `{os.path.join(SKILL_DIR, 'learn-from-miss.md')}` and follow it, using this brief.",
+        f"Read `{PROCEDURE}` and follow it, using this brief.",
         "",
         "## The reviewer's feedback",
         "",
@@ -181,41 +241,57 @@ def build_brief(pr, feedback, entries):
         "",
     ]
     if not entries:
-        lines += ["Nothing was logged for this branch.", ""]
+        lines += ["Nothing was logged for this PR.", ""]
     for e in entries:
-        lines += [f"### {e['kind']} ({e['at']})", "", *fenced(e["text"])]
+        source = "" if e["branch"] == pr["branch"] else f", logged on `{e['branch']}`"
+        lines += [f"### {e['kind']} ({e['at']}){source}", "", *fenced(e["text"])]
     dirs = sorted({d for e in entries for d in transcript_dirs(e["cwd"])})
     if dirs:
         lines += ["## Transcript folders", ""] + [f"- `{d}`" for d in dirs] + [""]
     return "\n".join(lines)
 
 
-def cmd_record(args):
-    pr = read_pr(args.pr)
+def brief_name(slug, number):
+    return re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{number}-")
+
+
+def sessions(url):
+    """The receipt `ensure-session.py` left for each learning session started on the PR from this computer."""
+    _, slug, _, number = parse_url(url).groups()
+    return glob.glob(os.path.join(glob.escape(BRIEF_DIR), brief_name(slug, number) + "*.md.session"))
+
+
+def record(url, feedback):
+    """Write the brief and start the learning session on it. Returns what the launch printed."""
+    pr = read_pr(url)
     slug = pr["slug"]
-    with open(args.feedback_file, encoding="utf-8") as fh:
-        feedback = fh.read()
-    entries = [e for e in read_log(log_path(slug, pr["branch"])) if e["kind"] in KINDS]
+    entries = pr_record(pr)
     os.makedirs(BRIEF_DIR, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{pr['number']}-{stamp}")
-    brief = os.path.join(BRIEF_DIR, name + ".md")
+    brief = os.path.join(BRIEF_DIR, brief_name(slug, pr["number"]) + stamp + ".md")
     with open(brief, "w", encoding="utf-8") as fh:
         fh.write(build_brief(pr, feedback, entries))
     spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "ensure-session.py")
-    print(f"brief: {brief}")
-    print(f'spawn: python "{spawn}" --title "Review miss: {slug.split("/")[-1]} PR {pr["number"]}" '
-          f'--cwd "{CLONE}" --brief "{brief}" --model opus --keep-open')
+    try:
+        return run([sys.executable, spawn, "--title", f"Review miss: PR {pr['number']} in {slug.split('/')[-1]}",
+                    "--cwd", CLONE, "--brief", brief, "--model", "sonnet", "--keep-open"])
+    except subprocess.CalledProcessError as e:
+        os.remove(brief)
+        raise SystemExit(f"review_miss: the learning session did not start: {(e.stdout or e.stderr or '').strip()}")
+
+
+def cmd_record(args):
+    with open(args.feedback_file, encoding="utf-8") as fh:
+        print(record(args.pr, fh.read()))
 
 
 def cmd_miss(args):
     pr = read_pr(args.pr)
-    review = next((e for e in read_log(log_path(pr["slug"], pr["branch"]))
-                   if e["at"] == args.review and e["kind"] in REVIEWS), None)
+    review = next((e for e in pr_record(pr) if e["at"] == args.review and e["kind"] in REVIEWS), None)
     if not review:
-        raise SystemExit(f"review_miss: no review is logged at {args.review} for {pr['slug']} {pr['branch']}")
+        raise SystemExit(f"review_miss: no review is logged at {args.review} for {pr['slug']} PR {pr['number']}")
     with open(args.file, encoding="utf-8") as fh:
-        append(pr["slug"], pr["branch"], kind="miss", missed_by=review["kind"], model=review.get("model"),
+        append(pr["slug"], review["branch"], kind="miss", missed_by=review["kind"], model=review.get("model"),
                at=review["at"], text=fh.read())
     print(f"recorded a miss by {review['kind']} on {review.get('model')}")
 

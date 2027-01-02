@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "skills", "pr-code-review", "scripts", "review_miss.py")
 URL = "https://github.com/owner/repo/pull/7"
 PR = {"title": "Do x", "body": "Body.", "additions": 300, "deletions": 4, "headRefName": "feature/x",
-      "commits": [{}, {}]}
+      "commits": [{"oid": "c1"}, {"oid": "c2"}]}
 MR_URL = "https://gitlab.com/group/sub/repo/-/merge_requests/9"
 MR = {"title": "Do y", "description": None, "changes_count": "3", "source_branch": "feature/x"}
 
@@ -27,16 +27,35 @@ def rm(tmp_path, monkeypatch):
     return mod
 
 
-def fake_run(branch):
+def fake_run(branch, earlier_bases=(), stacked=(), holders=()):
+    """`stacked` are the branches of PRs based on this one, and `holders` the (branch, commit) pairs the
+    search for the PR's first commit returns."""
     def run(cmd):
+        if cmd[:3] == ["gh", "api", "graphql"]:
+            nodes = [{"previousRefName": b} for b in earlier_bases]
+            return json.dumps({"data": {"repository": {"defaultBranchRef": {"name": "main"}, "pullRequest": {
+                "baseRefName": "main", "timelineItems": {"nodes": nodes}}}}})
+        if cmd[:3] == ["gh", "pr", "list"]:
+            if "--base" in cmd:
+                return json.dumps([{"headRefName": b} for b in stacked])
+            return json.dumps([{"headRefName": b, "commits": [{"oid": oid}]} for b, oid in holders])
         if cmd[:3] == ["gh", "repo", "view"]:
             return json.dumps({"nameWithOwner": "owner/repo", "defaultBranchRef": {"name": "main"}})
         if cmd[:2] == ["git", "remote"]:
             return "mirror\tgit@gitlab.com:me/repo.git (fetch)\norigin\tgit@github.com:owner/gitlab-tool.git (fetch)"
         if cmd[0] == "git":
             return branch
+        if "ensure-session.py" in cmd[1]:
+            return launch(cmd)
         return json.dumps(PR)
     return run
+
+
+def launch(cmd):
+    """Stands in for ensure-session.py: leaves the receipt beside the brief and prints the title."""
+    with open(cmd[cmd.index("--brief") + 1] + ".session", "w", encoding="utf-8") as fh:
+        fh.write("s-1")
+    return f"Launched: {cmd[cmd.index('--title') + 1]} on {cmd[cmd.index('--model') + 1]}"
 
 
 def fake_gitlab_run(cmd):
@@ -46,6 +65,8 @@ def fake_gitlab_run(cmd):
         return "feature/x"
     if cmd[:3] == ["glab", "repo", "view"]:
         return json.dumps({"path_with_namespace": "group/sub/repo", "default_branch": "main"})
+    if "ensure-session.py" in cmd[1]:
+        return launch(cmd)
     assert cmd == ["glab", "mr", "view", "9", "-R", "https://gitlab.com/group/sub/repo", "-F", "json"]
     return json.dumps(MR)
 
@@ -170,7 +191,36 @@ def test_log_then_record_builds_brief(rm, tmp_path):
 def test_record_with_no_log(rm, tmp_path):
     rm.main(["record", "--pr", URL, "--feedback-file", write(tmp_path / "fb.md", "x")])
     brief = only_brief(tmp_path)
-    assert "Nothing was logged for this branch." in brief
+    assert "Nothing was logged for this PR." in brief
+
+
+def test_behavior_pr_takes_its_bases_design_review_alone(rm, tmp_path, monkeypatch):
+    monkeypatch.setattr(rm, "run", fake_run("feature/x", earlier_bases=["x-refactor"]))
+    rm.append("owner/repo", "x-refactor", kind="design-review", model="opus", text="Stack design.")
+    rm.append("owner/repo", "x-refactor", kind="lean", model="opus", text="Refactor code.")
+    rm.main(["record", "--pr", URL, "--feedback-file", write(tmp_path / "fb.md", "x")])
+
+    brief = only_brief(tmp_path)
+    assert "Stack design." in brief
+    assert "logged on `x-refactor`" in brief
+    assert "Refactor code." not in brief
+
+
+@pytest.mark.parametrize("found", [{"stacked": ["x-behavior"]}, {"holders": [("x-behavior", "c1"), ("unrelated", "c9")]}],
+                         ids=["open stack", "merged stack"])
+def test_miss_on_a_refactor_pr_lands_where_the_stacked_prs_review_is(rm, tmp_path, monkeypatch, found):
+    monkeypatch.setattr(rm, "run", fake_run("feature/x", **found))
+    at = "2026-01-02T00:00:00-06:00"
+    rm.append("owner/repo", "x-behavior", kind="design-review", model="opus", at=at, text="Stack design.")
+    rm.append("owner/repo", "unrelated", kind="design-review", model="opus", text="Someone else's.")
+    rm.main(["record", "--pr", URL, "--feedback-file", write(tmp_path / "fb.md", "x")])
+    brief = only_brief(tmp_path)
+    assert "Stack design." in brief
+    assert "Someone else's." not in brief
+
+    rm.main(["miss", "--pr", URL, "--review", at, "--file", write(tmp_path / "m.md", "The undo fails.")])
+    assert rm.read_log(rm.log_path("owner/repo", "x-behavior"))[-1]["missed_by"] == "design-review"
+    assert logged(rm) == []
 
 
 def test_gitlab_log_then_record_share_one_record(rm, tmp_path, monkeypatch, capsys):
@@ -183,7 +233,27 @@ def test_gitlab_log_then_record_share_one_record(rm, tmp_path, monkeypatch, caps
     assert "### lean" in brief
     assert f"({MR_URL}/diffs)" in brief
     assert "3 files changed" in brief
-    assert '--title "Review miss: repo PR 9"' in capsys.readouterr().out
+    assert "Launched: Review miss: PR 9 in repo on " in capsys.readouterr().out
+    assert len(rm.sessions(MR_URL)) == 1
+
+
+def test_sessions_are_the_prs_own(rm):
+    assert rm.sessions(URL) == []
+    rm.record(URL, "x")
+    assert len(rm.sessions(URL)) == 1
+    assert rm.sessions(URL + "0") == rm.sessions("https://github.com/owner/repo/pull/8") == []
+
+
+def test_a_session_that_does_not_start_leaves_no_brief(rm, tmp_path, monkeypatch):
+    def run(cmd):
+        if "ensure-session.py" in cmd[1]:
+            raise rm.subprocess.CalledProcessError(1, cmd, output="nothing was launched")
+        return fake_run("feature/x")(cmd)
+
+    monkeypatch.setattr(rm, "run", run)
+    with pytest.raises(SystemExit, match="nothing was launched"):
+        rm.record(URL, "x")
+    assert not list((tmp_path / "review-miss").iterdir())
 
 
 def test_feedback_cannot_close_its_fence(rm):
