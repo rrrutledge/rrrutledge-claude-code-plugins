@@ -51,7 +51,8 @@ which looks for the scored PRs it took back: the ones its description says it re
 safe-compounds rule it took back, as that plugin's `tools/taken_back.py` reads it. Each gets a newer `discarded`
 outcome naming the later PR, and one learning session covers them all.
 
-Each miss (`send_confidence_model.target`) starts the PR's learning session, unless it has one, as soon as it is read,
+Each miss (`send_confidence_model.target`) read from how its own PR ended starts that PR's learning session, unless it
+has one, as soon as it is read,
 so Russell still remembers his reason (`learn_from_miss`). A close is read for one when it happens: the review gate's PostToolUse side calls `record_pr_closed`
 for a `gh pr close`, and the verdict is kept as a `close-judged` event, so a later pass that day doesn't judge it again.
 

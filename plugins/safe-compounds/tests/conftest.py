@@ -22,7 +22,7 @@ def isolated_ai_and_learned_store(tmp_path, monkeypatch):
 
     System temp is a trusted location, and pytest's tmp_path sits inside it, so
     system temp is moved to a folder of its own beside the test's files, as
-    test_characterization.run_hook does for the hook it runs.
+    _runner.run_hook does for the hook it runs.
 
     A flag lookup gets a longer time limit here than in a real session: a loaded
     runner can take longer than the real limit just to start a program, and a

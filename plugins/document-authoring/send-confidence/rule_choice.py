@@ -10,7 +10,7 @@ spoken, a cold judge reads the session's transcript, since the session has a sta
 was recommended, how he treated it, and what he changed. The response to a recommendation that went ahead is
 always `NOT_ASKED`, whatever he says while it is built. The choice is logged as a `choice` event
 in the pull requests' log; a reading that fails logs nulls. The newest event for a branch is the one that counts.
-A verdict that leads to no rule of its own, `timing` or `covered`, is read the same way and logs nothing.
+A verdict outside `explain.py`'s CHOICE_VERDICTS is read the same way and logs nothing.
 
 **The lesson.** An answer that changed the recommendation (TEACHES) starts a learning session on the exchange, in a
 `lesson` job (`retried_jobs.py`), which follows `plugins/safe-compounds/learn-from-decision.md`. Once the session has a

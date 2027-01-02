@@ -43,8 +43,8 @@ Run the `auto-merge` command from the `git-workflow` skill's **Auto Branch/Commi
 Once the ship is finished, close with the `session-mgr:close` skill.
 On `WAITS`, wait for the `safe-compounds-test` run to go green as [Tests](README.md#tests) says, then say with the PR link (`/changes`) why it waits and what the reviews changed from the rule you started with.
 When `recommend` cleared the rule and he has said nothing since, this message is where he first decides, so open it with the command in the format [`investigate-prompt.md`](investigate-prompt.md)'s "Open by showing the command" gives and the rule you recommended, and say he has not been asked about it yet.
-When the output has a `DIFFERS FROM THE RULE RECOMMENDED` line, put what differs first after that opening in the message, and first in the PR body with `gh pr edit`.
-The line comes from a private conversation, so word it for the public PR yourself, in generic commands and paths.
+When the output has a `DIFFERS FROM THE RULE RECOMMENDED` line, put what differs first in the PR body with `gh pr edit`, and first in your message, or right after the command and the rule you recommended when the message opens with those.
+The line comes from a private conversation, so word it for the PR yourself, as item 4 of [Make the rule](#make-the-rule) says.
 Answer his questions and push each round of changes as a new commit, waiting for green again before you ask him to look.
 When he says ship it, run the `ship-plugin` skill, then close with the `session-mgr:close` skill.
 When he drops the rule:

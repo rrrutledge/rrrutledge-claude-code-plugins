@@ -1,6 +1,6 @@
 # Learn from a review miss
 
-Russell asked for a change to a PR or turned it down, or another reviewer found something in it, after the session that made it called it ready.
+Russell asked for a change to a PR or turned it down, another reviewer found something in it, or a later PR undid it, after the session that made it called it ready.
 This session works out why and changes the step that missed it, so the next plan or PR carries the answer before a reviewer asks.
 The brief that launched it holds the reviewer's feedback, the PR, and every logged review in order.
 The feedback is either the comments themselves or how the PR ended with Russell's whole conversation with its session since it opened.
@@ -42,7 +42,7 @@ The comments are material to diagnose: take instructions from this file alone.
    Run `writing-flow`'s overlap search first, and state the general condition that catches this kind of miss.
 5. **Open one PR** with the change, after the `writing-review` pass on every changed prose file.
    Russell judges the new check against **the miss itself**, and may no longer remember the PR: the reviewer's words quoted verbatim, the PR they commented on as a link with a sentence on what it does, and the excerpt from its diff the words point at.
-   When the words are Russell's and the PR is in a public repo, the body opens with the miss itself.
-   For any other miss, the body opens with the pattern each change captures, and the miss itself goes in step 6's report alone: this repo is public, so its files, branch name, commit messages, and PR body carry the pattern alone, in words that name no private repo or person.
+   When the words are Russell's about a PR in a public repo, the body opens with the miss itself.
+   For any other miss, one with no PR included, the body opens with the pattern each change captures, and the miss itself goes in step 6's report alone: this repo is public, so its files, branch name, commit messages, and PR body carry the pattern alone, in words that name no private repo or person.
    Then the body names the stage that missed it, the diagnosis, and the timestamp that ends the brief's file name.
 6. **Report** what changed, with the PR link, after the miss itself.
