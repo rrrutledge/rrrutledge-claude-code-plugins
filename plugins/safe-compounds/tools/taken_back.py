@@ -11,7 +11,7 @@ those rules still stand.
 
 Usage, from any folder, on a commit of origin/main that this clone has fetched:
     python tools/taken_back.py <merge commit>
-prints a JSON list: {"pr": the earlier PR's number, or null for a commit that came from none, "was": "allow" | "block",
+prints a JSON list: {"pr": the earlier PR's number, or null for a commit that came from none, "was": "ALLOW" | "BLOCK",
 "examples": [{"call", "now"}]}.
 """
 import collections
@@ -26,7 +26,6 @@ import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 TESTS = 'plugins/safe-compounds/tests'
-WAS = {'ALLOW': 'allow', 'BLOCK': 'block'}
 
 
 def git(*args):
@@ -71,9 +70,9 @@ def taken_back(commit):
     earlier, now = merges[:-1], decisions(commit)
     found = collections.defaultdict(list)
     for example, was in decisions(earlier[-1]).items():
-        if was in WAS and now.get(example, was) != was:
+        if was in ('ALLOW', 'BLOCK') and now.get(example, was) != was:
             call = json.loads(example).get('command') or example
-            found[pr_number(giver(earlier, example, was)), WAS[was]].append({'call': call, 'now': now[example]})
+            found[pr_number(giver(earlier, example, was)), was].append({'call': call, 'now': now[example]})
     return [{'pr': pr, 'was': was, 'examples': examples} for (pr, was), examples in found.items()]
 
 

@@ -46,10 +46,11 @@ computer that ran a PR's session can read what was said in it. A PR closed less 
 reopened, so it has no outcome yet. A PR whose transcript is gone may get no outcome, and a PR with none stays out of the
 fit.
 
-A PR undone later is a miss, however long after. Every merge of a scored PR starts an `undone` job (`cmd_undone`),
-which looks for the scored PRs it took back: the ones its description says it reverts, and the ones whose
-safe-compounds rule it took back, as that plugin's `tools/taken_back.py` reads it. Each gets a newer `discarded`
-outcome naming the later PR, and one learning session covers them all.
+A PR whose safe-compounds rule a later PR takes back is a miss, however long after. A merge of a scored PR starts an
+`undone` job (`cmd_undone`) when its own outcome is read, which looks for the scored PRs it took back, as that plugin's
+`tools/taken_back.py` reads it. Each gets a newer `discarded` outcome naming the later PR, and one learning session
+covers them all. That misses a PR reverted on GitHub, since no scored PR carries the revert, and whatever was taken
+back by a merge whose conversation can't be read.
 
 Each miss (`send_confidence_model.target`) read from how its own PR ended starts that PR's learning session, unless it
 has one, as soon as it is read,
@@ -96,7 +97,6 @@ ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
 CODE = sc.CODE
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PLUGINS_REPO = "https://github.com/rrrutledge/rrrutledge-claude-code-plugins"
-REVERTS_RE = re.compile(r"^Reverts ([\w.-]+/[\w.-]+)#(\d+)", re.M)  # what GitHub's revert button writes
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 CLOSED_RE = re.compile(r"Closed pull request ([\w.-]+/[\w.-]+)#(\d+)")
 MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
@@ -593,37 +593,31 @@ def learn_from_miss(url, ended):
     retried_jobs.start("learn", url, {"url": url, "ended": ended})
 
 
-def _review_miss():
-    sys.path.insert(0, os.path.dirname(sc._client_script("git-workflow", "review_miss.py", skill="pr-code-review")))
-    import review_miss
-    return review_miss
-
-
 def cmd_learn(job_path):
     """Start the learning session of the PR in the job, on everything said since it opened. One started during the
     review stands for the changes he asked for, only one started since the PR ended stands for one he turned down or
     took back, and only one started since the job's `since` stands for one a later PR took back."""
     job = retried_jobs.read(job_path)
-    review_miss = _review_miss()
-    # The launcher would mark the new session as the handoff of the session this names.
-    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+    review_miss = retried_jobs.review_miss()
     scored = scored_prs()[job["url"]]["scored"]
     pr, later = view_pr(scored)
     # An undo's job can run before the undo closes the PR, when no session can have started since.
     stands_from = job.get("since") or (pr["createdAt"] if job["ended"].startswith("changed") else pr["closedAt"])
     if not stands_from or not any(os.path.getmtime(receipt) >= sc._parse_ts(stands_from).timestamp()
                                   for receipt in review_miss.sessions(job["url"])):
-        review_miss.record(job["url"], f"HOW THE PULL REQUEST ENDED: {job['ended']}\n\n"
+        difference = (scored.get("attributes") or {}).get("difference")
+        differs = f"HOW IT DIFFERED FROM THE RULE RECOMMENDED: {difference}\n\n" if difference else ""
+        review_miss.record(job["url"], f"HOW THE PULL REQUEST ENDED: {job['ended']}\n\n{differs}"
                                        f"{conversation_with_commits(said_since_open(scored, pr), later)}")
     os.remove(job_path)
     return 0
 
 
-def rules_taken_back(url, commit):
-    """{the URL of an earlier PR: how the PR at `url`, merged as `commit`, took back the safe-compounds rule it made}.
+def rules_taken_back(commit):
+    """{the URL of an earlier PR: how the PR merged as `commit` took back the safe-compounds rule it made}.
     An example that stopped being blocked counts only against a PR that made a block rule, and one that stopped being
     allowed against any other PR, since the examples that mark a rule's limits aren't the rule."""
-    clone = _review_miss().CLONE
+    clone = retried_jobs.review_miss().CLONE
     subprocess.run(["git", "-C", clone, "fetch", "origin"], capture_output=True, check=True, timeout=120)
     tool = os.path.join(clone, "plugins", "safe-compounds", "tools", "taken_back.py")
     found = json.loads(subprocess.run([sys.executable, tool, commit], capture_output=True, text=True, encoding="utf-8",
@@ -632,12 +626,12 @@ def rules_taken_back(url, commit):
     prs = scored_prs(events)
     for back in found:
         earlier = f"{PLUGINS_REPO}/pull/{back['pr']}"
-        if earlier not in prs or earlier == url:
+        if earlier not in prs:
             continue
         scored = prs[earlier]["scored"]
         made = rule_choice.newest_choice(scored.get("branch"), sc._parse_ts(scored["ts"]), events).get("verdict")
-        if (made == "block-rule") == (back["was"] == "block"):
-            taken[earlier] = "; ".join(f"`{e['call']}` was {back['was'].upper()} and is now {e['now']}" for e in back["examples"][:5])
+        if (made == "block-rule") == (back["was"] == "BLOCK"):
+            taken[earlier] = "; ".join(f"`{e['call']}` was {back['was']} and is now {e['now']}" for e in back["examples"][:5])
     return taken
 
 
@@ -645,15 +639,12 @@ def cmd_undone(job_path):
     """Record a miss for each scored PR that the merged PR in the job took back and that isn't one yet, and start one
     learning session for them all."""
     url = retried_jobs.read(job_path)["url"]
-    pr = json.loads(_gh(["pr", "view", url, "--json", "title,body,mergedAt,mergeCommit"]))
+    pr = json.loads(_gh(["pr", "view", url, "--json", "title,mergedAt,mergeCommit"]))
     taken = {}
     if repo_of(url) == PLUGINS_REPO and any(area(p) == "plugins/safe-compounds" and is_test_path(p) for p in changed_paths(url)):
-        taken = rules_taken_back(url, pr["mergeCommit"]["oid"])
-    taken.update({f"https://github.com/{repo}/pull/{number}": "it was reverted"
-                  for repo, number in REVERTS_RE.findall(pr["body"])})
+        taken = rules_taken_back(pr["mergeCommit"]["oid"])
     prs = scored_prs()
-    missed = {earlier: how for earlier, how in taken.items()
-              if earlier in prs and scm.target(prs[earlier]["outcome"]) != 0}
+    missed = {earlier: how for earlier, how in taken.items() if scm.target(prs[earlier]["outcome"]) != 0}
     if missed:
         listed = "\n".join(f"- {earlier}/changes: {how}" for earlier, how in missed.items())
         # Before the outcomes, since a PR that is a miss already is passed over when this runs again.
@@ -661,10 +652,8 @@ def cmd_undone(job_path):
             "url": next(iter(missed)), "since": pr["mergedAt"],
             "ended": f"undone by a later pull request, {pr['title']} ({url}/changes), which took back:\n{listed}"})
     for earlier, how in missed.items():
-        sc._append_event({"event": "outcome", "v": 1, "ts": _now().isoformat(), "machine": socket.gethostname(),
-                          "message_type": CODE, "draft_id": prs[earlier]["scored"]["draft_id"], "url": earlier,
-                          "disposition": "discarded", "moot": False, "undone_by": url,
-                          "reason": f"{url} took it back: {how}"}, log_path())
+        sc.record_outcome(prs[earlier]["scored"]["draft_id"], None, discarded=True, edit_nature=[],
+                          reason=f"{url} took it back: {how}")
     os.remove(job_path)
     return 0
 
@@ -728,8 +717,7 @@ class PullRequest:
     ship_exit = None
 
     def why_changed(self, scored):
-        decision = rule_choice.newest_decisions().get(scored.get("session_id")) or {"scored": {}}
-        if decision["scored"].get("went_ahead"):
+        if rule_choice.decision_of(scored.get("session_id")).get("went_ahead"):
             return "it was built before Russell answered its recommendation"
         # The wait for checks comes first, since Russell may speak while they run.
         if not checks_pass(scored["url"]):

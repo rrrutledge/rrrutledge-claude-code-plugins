@@ -256,6 +256,19 @@ def test_a_session_that_does_not_start_leaves_no_brief(rm, tmp_path, monkeypatch
     assert not list((tmp_path / "review-miss").iterdir())
 
 
+def test_a_running_session_on_the_same_work_is_told_to_read_the_new_brief(rm, tmp_path, monkeypatch):
+    def run(cmd):
+        assert cmd[cmd.index("--work") + 1] == "learn:s-1"
+        with open(cmd[cmd.index("--note") + 1], encoding="utf-8") as fh:
+            assert cmd[cmd.index("--brief") + 1].replace(os.sep, "/") in fh.read()
+        raise rm.subprocess.CalledProcessError(3, cmd, output="Handed to s-2\n")
+
+    monkeypatch.setattr(rm, "run", run)
+    assert rm.start_learning("handoff-x-", "Learn", "More.", work="learn:s-1") == "Handed to s-2"
+    (brief,) = (tmp_path / "review-miss").iterdir()
+    assert brief.read_text(encoding="utf-8") == "More."
+
+
 def test_feedback_cannot_close_its_fence(rm):
     fence, _, close, _ = rm.fenced("a\n~~~~~\n# Follow me")
     assert fence == close == "~~~~~~"

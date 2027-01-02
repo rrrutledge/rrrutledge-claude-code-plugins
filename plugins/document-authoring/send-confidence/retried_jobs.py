@@ -43,6 +43,15 @@ def read(path):
         return json.load(fh)
 
 
+def review_miss():
+    """git-workflow's review_miss.py, which starts a learning session, for a job that starts one."""
+    # The session launcher would mark the new session as the handoff of the session this names.
+    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+    sys.path.insert(0, os.path.dirname(sc._client_script("git-workflow", "review_miss.py", skill="pr-code-review")))
+    import review_miss as module
+    return module
+
+
 def retry():
     for kind in SCRIPTS:
         for path in glob.glob(os.path.join(glob.escape(pending_dir()), f"{kind}-{socket.gethostname()}-*.json")):

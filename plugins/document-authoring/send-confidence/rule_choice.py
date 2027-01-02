@@ -30,11 +30,8 @@ CLI:
 """
 
 import datetime
-import glob
 import os
-import re
 import socket
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -47,7 +44,6 @@ NOT_ASKED = "not-asked"
 CHANGES = ("none", "widened", "narrowed", "redesigned", "rejected", "undecided")
 # A widened answer is no miss, and it teaches what to recommend next time.
 TEACHES = ("widened", "narrowed", "redesigned", "rejected")
-CLONE = os.path.join(os.path.expanduser("~"), "Dev", "rrrutledge", "rrrutledge-claude-code-plugins")
 # Haiku sometimes returns cut-off JSON with less room than this.
 MAX_TOKENS = 4000
 
@@ -97,10 +93,14 @@ def russell_spoke(said):
 
 
 def recommendation_and_reply(session_id, before=None):
-    """The session's recommendation and what followed it, up to `before` when given, as the judges read them, or
-    None when Russell never answered or the transcript is gone. The recommendation is all the session said
-    before his first words."""
-    said = [s for s in sc.conversation(session_id) if not before or s[0] < before]
+    """The session's recommendation and what followed it, up to `before` when given, as the judges read them. One that
+    went ahead is read from `rule_decision.py`'s log. Any other is all the session said before Russell's first words,
+    and None when he never answered or the transcript is gone."""
+    decision = decision_of(session_id)
+    went_ahead = decision.get("went_ahead")
+    said = [s for s in (since(decision) if went_ahead else sc.conversation(session_id)) if not before or s[0] < before]
+    if went_ahead:
+        return exchange(decision["recommendation"], said)
     first = next((i for i, s in enumerate(said) if s[1] == "RUSSELL"), 0)
     if not first:
         return None
@@ -143,14 +143,13 @@ def record_choice(verdict, branch, session_id, logged=True):
     when the answer can't be read, so one read earlier never stands in for it. Returns the event."""
     ts = datetime.datetime.now().astimezone().isoformat()
     decision = decision_of(session_id)
-    if decision.get("went_ahead"):
-        followed = since(decision)
-        text = exchange(decision["recommendation"], followed) if russell_spoke(followed) else None
-        read = read_answer(text) if text else {"change": "undecided", "what": None}
-        read.update(recommended=decision["attributes"]["recommended"], response=NOT_ASKED)
+    went_ahead = decision.get("went_ahead")
+    if went_ahead and not russell_spoke(since(decision)):
+        read = {"change": "undecided", "what": None}
     else:
-        text = recommendation_and_reply(session_id) if session_id else None
-        read = read_answer(text)
+        read = read_answer(recommendation_and_reply(session_id))
+    if went_ahead:
+        read.update(recommended=decision["attributes"]["recommended"], response=NOT_ASKED)
     event = {"event": "choice", "v": 1, "ts": ts,
              "machine": socket.gethostname(), "branch": branch, "session_id": session_id, "verdict": verdict,
              **read}
@@ -159,49 +158,30 @@ def record_choice(verdict, branch, session_id, logged=True):
     if read["change"] in TEACHES and not any(e.get("event") == "scored" and e.get("session_id") == session_id
                                              for e in sc.load_events("code-log-*.jsonl")):
         retried_jobs.start("lesson", session_id, {
-            **{k: event[k] for k in ("session_id", "verdict", "recommended", "change", "what")}, "exchange": text})
+            k: event[k] for k in ("session_id", "verdict", "recommended", "change", "what")})
     return event
 
 
 def start_lesson(job_path):
-    """Start the learning session for the answer in the job, or give it to the one still running on an earlier answer
-    of the same investigation. One started since his last words has this answer already."""
+    """Start the learning session for the answer in the job, on everything said by now, or give it to the one still
+    running on an earlier answer of the same investigation. One started since his last words has this answer already."""
     job = retried_jobs.read(job_path)
+    review_miss = retried_jobs.review_miss()
     session_id = job["session_id"]
-    stem = os.path.join(CLONE, ".tmp", f"handoff-learn-from-decision-{session_id[:12]}-")
+    stem = f"handoff-learn-from-decision-{session_id[:12]}-"
+    text = recommendation_and_reply(session_id)
     spoke = max((at for at, who, _ in sc.conversation(session_id) if who == "RUSSELL"), default=sc.EPOCH)
-    if not any(os.path.getmtime(receipt) > spoke.timestamp() for receipt in glob.glob(glob.escape(stem) + "*.session")):
-        _launch_lesson(job, f"{stem}{datetime.datetime.now():%Y%m%d-%H%M%S}.md")
+    if text and not any(os.path.getmtime(receipt) > spoke.timestamp() for receipt in review_miss.receipts(stem)):
+        review_miss.start_learning(stem, f"Learn from answer: {job['what'] or job['change']}"[:80], "\n".join([
+            "# Learn from Russell's answer to a safe-compounds recommendation", "",
+            "Follow `plugins/safe-compounds/learn-from-decision.md` in this repo, using this brief.", "",
+            f"- Investigation's session: `{session_id}`",
+            f"- It recommended: {job['recommended']}",
+            f"- His answer, as a judge read it: {job['change']} - {job['what']}",
+            f"- The verdict it then recorded: {job['verdict']}", "",
+            "## The recommendation and what followed", "", *review_miss.fenced(text)]),
+            work=f"learn-from-decision:{session_id}")
     os.remove(job_path)
-
-
-def _launch_lesson(job, brief):
-    fence = "~" * max(5, 1 + max(map(len, re.findall("~+", job["exchange"])), default=0))
-    os.makedirs(os.path.dirname(brief), exist_ok=True)
-    with open(brief, "w", encoding="utf-8") as fh:
-        fh.write(f"# Learn from Russell's answer to a safe-compounds recommendation\n\n"
-                 f"Follow `plugins/safe-compounds/learn-from-decision.md` in this repo, using this brief.\n\n"
-                 f"- Investigation's session: `{job['session_id']}`\n"
-                 f"- It recommended: {job['recommended']}\n"
-                 f"- His answer, as a judge read it: {job['change']} - {job['what']}\n"
-                 f"- The verdict it then recorded: {job['verdict']}\n\n"
-                 f"## The recommendation and what followed\n\n{fence}\n{job['exchange']}\n{fence}\n")
-    with open(f"{brief}.note", "w", encoding="utf-8") as fh:
-        fh.write("Russell said more in the investigation you are learning from. Read the new brief, "
-                 f"{brief.replace(os.sep, '/')}, and take it in place of the one you have.")
-    try:
-        # The launcher would mark the new session as the handoff of the session this names.
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
-        ran = subprocess.run(
-            [sys.executable, os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "ensure-session.py"),
-             "--title", f"Learn from answer: {job['what'] or job['change']}"[:80], "--cwd", CLONE, "--brief", brief,
-             "--model", "sonnet", "--keep-open", "--work", f"learn-from-decision:{job['session_id']}", "--note", f"{brief}.note"],
-            env=env, capture_output=True, text=True, encoding="utf-8", timeout=600)
-    finally:
-        os.remove(f"{brief}.note")
-    if ran.returncode not in (0, 3):  # 3: a running session took the note
-        os.remove(brief)
-        raise RuntimeError(f"the learning session did not start: {(ran.stderr or ran.stdout)[-300:]}")
 
 
 def newest_choice(branch, opened, events):
@@ -225,11 +205,7 @@ def measure(branch, title, body, opened, events):
     choice = newest_choice(branch, opened, events)
     if not choice.get("recommended"):
         return dict.fromkeys(("recommended", "response", "as_recommended", "matches_answer", "difference"))
-    if choice["response"] == NOT_ASKED:
-        decision = decision_of(choice["session_id"])
-        text = exchange(decision["recommendation"], [s for s in since(decision) if s[0] < opened]) if decision else None
-    else:
-        text = recommendation_and_reply(choice["session_id"], opened)
+    text = recommendation_and_reply(choice["session_id"], opened)
     same, difference = same_rule(text, title, body) if text else (None, None)
     return {"recommended": choice["recommended"], "response": choice["response"],
             "as_recommended": choice["verdict"] == choice["recommended"],

@@ -39,7 +39,7 @@ def test_each_changed_example_names_the_pr_that_gave_it_its_decision(merge):
     assert merge(2, {'ls': 'ALLOW', 'x': 'ALLOW'}) == []
     assert merge(3, {'ls': 'ALLOW', 'x': 'ALLOW', 'y': 'BLOCK'}) == []
     assert sorted(merge(4, {'ls': 'BLOCK', 'x': 'PROMPT', 'y': 'PROMPT'})) == [
-        (1, 'allow', [('ls', 'BLOCK')]), (2, 'allow', [('x', 'PROMPT')]), (3, 'block', [('y', 'PROMPT')])]
+        (1, 'ALLOW', [('ls', 'BLOCK')]), (2, 'ALLOW', [('x', 'PROMPT')]), (3, 'BLOCK', [('y', 'PROMPT')])]
 
 
 def test_a_new_a_deleted_or_an_unchanged_example_takes_nothing_back(merge):

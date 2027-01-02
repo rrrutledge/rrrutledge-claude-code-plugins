@@ -262,9 +262,10 @@ def test_auto_score_logs_a_failure(monkeypatch):
 OPENED, ENDED = "2026-12-01T16:00:00+00:00", "2026-12-02T16:00:00Z"
 
 
-def _scored(url=URL, head="h1", areas=("plugins/x",), draft_id="c-1"):
+def _scored(url=URL, head="h1", areas=("plugins/x",), draft_id="c-1", attributes=None):
     sc._append_event({"event": "scored", "ts": "2026-12-01T16:00:05+00:00", "draft_id": draft_id,
-                      "url": url, "session_id": "s-1", "base": "main", "head": head, "attributes": {"areas": list(areas)}},
+                      "url": url, "session_id": "s-1", "base": "main", "head": head,
+                      "attributes": {"areas": list(areas), **(attributes or {})}},
                      cc.log_path())
 
 
@@ -564,6 +565,15 @@ def test_a_miss_starts_one_session_on_what_was_said_since_the_pr_opened(monkeypa
     assert len(reviews.started) == 1 and not [f for f in os.listdir(cc.pending_dir()) if f.startswith("learn")]
 
 
+def test_a_miss_says_how_the_pr_differed_from_the_rule_recommended(monkeypatch, session, launched, reviews):
+    _scored(attributes={"difference": "it drops -x"})
+    session()
+    _view(monkeypatch)
+    cc.learn_from_miss(URL, "changed: his words")
+    cc.cmd_learn(launched[0][1])
+    assert "HOW IT DIFFERED FROM THE RULE RECOMMENDED: it drops -x" in reviews.started[0][1]
+
+
 @pytest.mark.parametrize("state, ended, age, starts", [  # a receipt `age` minutes older than the PR's end
     ("MERGED", "changed: his words", 1, 0), ("CLOSED", "discarded: his words", 1, 1),
     ("CLOSED", "discarded: his words", -1, 0), ("MERGED", "Russell took it back", 1, 1),
@@ -609,6 +619,7 @@ def _earlier(n, verdict="allow-rule", disposition="merged-as-is"):
     """A scored PR of the plugins repo that made the rule of `verdict`, and how it ended."""
     url = f"{cc.PLUGINS_REPO}/pull/{n}"
     sc._append_event({"event": "scored", "ts": OPENED, "draft_id": f"c-{n}", "url": url, "session_id": f"s-{n}", "branch": f"b-{n}",
+                      "message_type": "code",
                       "base": "main", "head": "h1", "attributes": {}}, cc.log_path())
     sc._append_event({"event": "choice", "ts": "2026-12-01T15:00:00+00:00", "branch": f"b-{n}", "verdict": verdict}, cc.log_path())
     if disposition:
@@ -635,9 +646,9 @@ def _undone(monkeypatch, launched, reviews, found=(), **view):
 def test_rules_a_later_pr_took_back_are_misses_that_share_one_learning_session(monkeypatch, session, launched, reviews):
     _earlier(10)
     _earlier(11, disposition="auto-sent")
-    assert _undone(monkeypatch, launched, reviews, [(10, "allow"), (11, "allow"), (None, "allow"), (9, "allow")]) == [10, 11]
+    assert _undone(monkeypatch, launched, reviews, [(10, "ALLOW"), (11, "ALLOW"), (None, "ALLOW"), (9, "ALLOW")]) == [10, 11]
     outcome = cc.scored_prs()[f"{cc.PLUGINS_REPO}/pull/10"]["outcome"]
-    assert outcome["undone_by"] == LATER_PR and "`x --write` was ALLOW and is now PROMPT" in outcome["reason"]
+    assert outcome["reason"] == f"{LATER_PR} took it back: `x --write` was ALLOW and is now PROMPT"
     (learn,) = _started(launched, "learn")
     session()
     cc.cmd_learn(learn)
@@ -646,18 +657,17 @@ def test_rules_a_later_pr_took_back_are_misses_that_share_one_learning_session(m
 
 
 @pytest.mark.parametrize("verdict, was, missed", [
-    ("allow-rule", "allow", [10]), ("block-rule", "block", [10]), (None, "allow", [10]),
-    ("allow-rule", "block", []), ("block-rule", "allow", []), (None, "block", [])])
+    ("allow-rule", "ALLOW", [10]), ("block-rule", "BLOCK", [10]), (None, "ALLOW", [10]),
+    ("allow-rule", "BLOCK", []), ("block-rule", "ALLOW", []), (None, "BLOCK", [])])
 def test_only_the_kind_of_rule_a_pr_made_can_be_taken_back(monkeypatch, launched, reviews, verdict, was, missed):
     _earlier(10, verdict)
     assert _undone(monkeypatch, launched, reviews, [(10, was)]) == missed
 
 
-def test_a_reverted_pr_is_a_miss_and_one_that_was_a_miss_already_teaches_nothing_new(monkeypatch, launched, reviews):
+def test_a_pr_that_was_a_miss_already_teaches_nothing_new(monkeypatch, launched, reviews):
     _earlier(10)
     _earlier(11, disposition="changed")
-    body = "".join(f"Reverts rrrutledge/rrrutledge-claude-code-plugins#{n}\n" for n in (10, 11, 12))
-    assert _undone(monkeypatch, launched, reviews, body=body) == [10, 11]
+    assert _undone(monkeypatch, launched, reviews, [(10, "ALLOW"), (11, "ALLOW")]) == [10, 11]
     (learn,) = _started(launched, "learn")
     assert "/pull/11" not in cc.retried_jobs.read(learn)["ended"]
 

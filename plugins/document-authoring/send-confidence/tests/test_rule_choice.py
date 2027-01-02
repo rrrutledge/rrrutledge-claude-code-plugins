@@ -14,6 +14,7 @@ import rule_choice as rc  # noqa: E402
 import send_confidence as sc  # noqa: E402
 
 OPENED = datetime.datetime(2026, 12, 1, 16, 0, tzinfo=datetime.timezone.utc)
+STARTED = datetime.datetime(2026, 12, 1, 18, 0, tzinfo=datetime.timezone.utc)
 
 
 @pytest.fixture(autouse=True)
@@ -134,24 +135,29 @@ def test_a_rule_built_before_he_answered_is_compared_with_the_recommendation(jud
 # --- the lesson ---
 
 @pytest.fixture
-def lessons(tmp_path, monkeypatch):
-    """Records each learning session started as its brief's text, with the launcher's exit code in `code`."""
-    state = {"jobs": [], "briefs": [], "code": 0}
-    monkeypatch.setattr(sc, "_spawn_detached", lambda args: state["jobs"].append(args[2:]))
-    monkeypatch.setattr(rc, "CLONE", str(tmp_path / "clone"))
+def lessons(monkeypatch):
+    """`jobs` holds each lesson job's arguments, `started` the brief and work of each learning session, and `fails` has
+    the start fail."""
+    class Lessons:
+        jobs, started, made, fails = [], [], [], False
 
-    def run(cmd, env, **_):
-        assert "CLAUDE_CODE_SESSION_ID" not in env
-        brief = cmd[cmd.index("--brief") + 1]
-        with open(brief, encoding="utf-8") as fh:
-            state["briefs"].append(fh.read())
-        if state["code"] in (0, 3):
-            with open(brief + ".session", "w", encoding="utf-8") as fh:
-                fh.write("s-2")
-        return rc.subprocess.CompletedProcess(cmd, state["code"], stdout="", stderr="no session")
+        def receipts(self, stem):
+            return self.made
 
-    monkeypatch.setattr(rc.subprocess, "run", run)
-    return state
+        def fenced(self, text):
+            return [text]
+
+        def start_learning(self, stem, title, text, work):
+            if self.fails:
+                raise SystemExit("no session")
+            self.started.append((text, work))
+            self.made.append(__file__)
+
+    fake = Lessons()
+    monkeypatch.setattr(sc, "_spawn_detached", lambda args: fake.jobs.append(args[2:]))
+    monkeypatch.setattr(rc.retried_jobs, "review_miss", lambda: fake)
+    monkeypatch.setattr(rc.os.path, "getmtime", lambda path, real=os.path.getmtime: STARTED.timestamp() if path == __file__ else real(path))
+    return fake
 
 
 def _answer(change, **fields):
@@ -165,7 +171,7 @@ def test_an_answer_that_changed_the_recommendation_teaches(judge, transcript, le
     transcript(*TALK)
     judge["read"] = _answer(change)
     rc.record_choice("covered", "", "s-1", logged=False)
-    assert [job[0] for job in lessons["jobs"]] == ["lesson"] * teaches and not sc.load_events("code-log-*.jsonl")
+    assert [job[0] for job in lessons.jobs] == ["lesson"] * teaches and not sc.load_events("code-log-*.jsonl")
 
 
 def test_once_the_session_has_a_scored_pr_its_lessons_come_from_the_pr(judge, transcript, lessons):
@@ -173,34 +179,36 @@ def test_once_the_session_has_a_scored_pr_its_lessons_come_from_the_pr(judge, tr
     judge["read"] = _answer("narrowed")
     sc._append_event({"event": "scored", "ts": OPENED.isoformat(), "draft_id": "c-1", "session_id": "s-1"}, sc.log_path(sc.CODE))
     rc.record_choice("stays-prompt", "b", "s-1")
-    assert not lessons["jobs"]
+    assert not lessons.jobs
 
 
-def test_a_lesson_starts_one_session_until_he_says_more(judge, transcript, lessons, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-1")
+def test_a_lesson_starts_one_session_until_he_says_more(judge, transcript, lessons):
     transcript(*TALK)
     judge["read"] = _answer("widened")
     for _ in range(2):
         rc.record_choice("block-rule", "b", "s-1")
-        rc.start_lesson(lessons["jobs"][-1][1])
-    (brief,) = lessons["briefs"]
-    assert "widened - add -y" in brief and "RUSSELL: Make it wider." in brief
-    assert len(lessons["jobs"]) == 2 and not os.listdir(rc.retried_jobs.pending_dir())
-    monkeypatch.setattr(sc, "conversation", lambda _: [(datetime.datetime.max.replace(tzinfo=datetime.timezone.utc) - datetime.timedelta(days=2), "RUSSELL", "And -z.")])
+        rc.start_lesson(lessons.jobs[-1][1])
+    ((brief, work),) = lessons.started
+    assert "widened - add -y" in brief and "RUSSELL: Make it wider." in brief and work == "learn-from-decision:s-1"
+    assert len(lessons.jobs) == 2 and not os.listdir(rc.retried_jobs.pending_dir())
+    transcript(*TALK, ("user", "19:00", "And -z."))
     rc.start_lesson(_job(lessons))
-    assert len(lessons["briefs"]) == 2
+    assert len(lessons.started) == 2
 
 
 def _job(lessons):
     rc.retried_jobs.start("lesson", "s-1", {"session_id": "s-1", "verdict": "block-rule", "recommended": "block-rule",
-                                            "change": "widened", "what": "add -y", "exchange": "~~~~~ x"})
-    return lessons["jobs"][-1][1]
+                                            "change": "widened", "what": "add -y"})
+    return lessons.jobs[-1][1]
 
 
-def test_a_lesson_whose_session_does_not_start_is_kept_and_leaves_no_brief(transcript, lessons):
+def test_a_lesson_tried_again_carries_what_he_said_meanwhile(transcript, lessons):
     transcript(*TALK)
-    lessons["code"] = 1
+    lessons.fails = True
     job = _job(lessons)
-    with pytest.raises(RuntimeError, match="no session"):
+    with pytest.raises(SystemExit):
         rc.start_lesson(job)
-    assert os.path.exists(job) and os.listdir(os.path.join(rc.CLONE, ".tmp")) == []
+    lessons.fails = False
+    transcript(*TALK, ("user", "17:30", "And -z."))
+    rc.start_lesson(job)
+    assert "RUSSELL: And -z." in lessons.started[0][0] and not os.path.exists(job)
