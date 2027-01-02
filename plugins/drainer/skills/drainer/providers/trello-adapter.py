@@ -25,6 +25,7 @@ _rank_dt). Blocked cards are suppressed until finishing their upstream runs trel
 (strips ⛔, sets Start=today). Credentials are TRELLO_API_KEY / TRELLO_TOKEN in the environment (read by
 trello_utils.get_trello_session).
 """
+import inspect
 import json
 import os
 import re
@@ -572,6 +573,39 @@ class Provider(ProviderBase):
             yield card, list_name, start_dt
 
     # --------------------------------------------------------------- the ProviderBase contract
+    def maintain(self, dry_run=False):
+        if not self.boards:
+            return
+        try:
+            self._unblock(dry_run)
+            now = datetime.now(timezone.utc)
+            my_id = self._my_id()
+            held = self._hold_lists()
+            for board in self.boards:
+                for card, _list_name, start_dt in self._startable_cards(board, now, my_id, held):
+                    self._sweep_recurring(card, start_dt, now, dry_run)
+        except Exception as e:
+            raise ProviderError(f"trello maintain failed (auth/API?): {e}", kind="auth")
+
+    def _unblock(self, dry_run):
+        """Pull-unblock backstop across EVERY board: cascade_unblock only fires when a worker finishes a
+        specific card (a push, triggered at that moment, scoped to one board); it never catches a blocker
+        finished by hand in the Trello UI, in a session that forgot the call, or living on a different
+        board than the card it blocks (a resume-prep task on Personal Follow-Up blocking an application
+        card on Job Search Outreach, say). This combined sweep is a no-op when nothing needs freeing, so
+        it's safe to run every cycle and guarantees a blocked card resurfaces on its own once its blockers
+        are done, regardless of who/how/where they finished."""
+        # The trello plugin updates apart from this one, and an installed copy may lack `dry_run`.
+        if dry_run and "dry_run" not in inspect.signature(self._utils.sweep_unblock).parameters:
+            print("  DRY-RUN - blocked cards not checked: the installed trello plugin can't check them "
+                  "without freeing them; update it.")
+            return
+        flags = {"dry_run": True} if dry_run else {}
+        unblocked = self._utils.sweep_unblock([b["id"] for b in self.boards], self.session, **flags)
+        if unblocked:
+            did = "DRY-RUN - sweep_unblock would free" if dry_run else "sweep_unblock freed"
+            print(f"  {did} {len(unblocked)} card(s): {unblocked}")
+
     def enumerate(self, limit):
         if not self.boards:
             return []
@@ -585,34 +619,36 @@ class Provider(ProviderBase):
             # isolates trello and records it to provider-health instead of aborting the whole cycle.
             raise ProviderError(f"trello enumerate failed (auth/API?): {e}", kind="auth")
 
-    def _sweep_recurring(self, card, start_dt, now):
-        """Bring a missed `Recurs:` card forward and return its Start (moved, or unchanged).
+    def _sweep_recurring(self, card, start_dt, now, dry_run=False):
+        """Bring a missed `Recurs:` card forward.
         A card whose Start is a full period or more in the past was not completed (finishing an occurrence
         already moves Start), so Start moves to the latest date on its original schedule that is not in the
         future and one dated comment is left on the card. No digest entry, no opt-out. A failure on one
         card is logged and never stops the cycle: a failed Start write keeps the old Start this cycle, a
-        failed comment keeps the move."""
+        failed comment keeps the move. With `dry_run`, the move is only printed."""
         period = recurrence.parse_period(card.get("desc"))
         if period is None or start_dt is None:
-            return start_dt
+            return
+        local = lambda d: d.astimezone().date()  # noqa: E731 - the card history reads in local time
         try:
             new_start = recurrence.moved_start(start_dt, period, now)
             if new_start is None:
-                return start_dt
+                return
+            if dry_run:
+                print(f"  DRY-RUN - recurring sweep would move card {card['id']} from {local(start_dt)} "
+                      f"to {local(new_start)}")
+                return
             self._utils.trello_request("PUT", f"/cards/{card['id']}", self.session,
                                        body={"start": new_start.isoformat()})
         except Exception as e:
             print(f"  recurring sweep could not move card {card['id']}: {e}")
-            return start_dt
-        card["start"] = new_start.isoformat()
-        local = lambda d: d.astimezone().date()  # noqa: E731 - the card history reads in local time
+            return
         try:
             self._utils.add_comment(
                 card["id"], f"{local(now)}: occurrence of {local(start_dt)} missed, moved to {local(new_start)}",
                 self.session)
         except Exception as e:
             print(f"  recurring sweep moved card {card['id']} but could not comment: {e}")
-        return new_start
 
     def _my_id(self):
         """Return the authenticated member's Trello ID, fetched once and cached."""
@@ -626,16 +662,6 @@ class Provider(ProviderBase):
         now = datetime.now(timezone.utc)
         my_id = self._my_id()
         items = []
-        # Pull-unblock backstop, once per cycle across EVERY board: cascade_unblock only fires when a
-        # worker finishes a specific card (a push, triggered at that moment, scoped to one board); it
-        # never catches a blocker finished by hand in the Trello UI, in a session that forgot the call,
-        # or living on a different board than the card it blocks (a resume-prep task on Personal
-        # Follow-Up blocking an application card on Job Search Outreach, say). This combined sweep is a
-        # no-op when nothing needs freeing, so it's safe to run every cycle and guarantees a blocked card
-        # resurfaces on its own once its blockers are done, regardless of who/how/where they finished.
-        unblocked = self._utils.sweep_unblock([b["id"] for b in self.boards], self.session)
-        if unblocked:
-            print(f"  sweep_unblock freed {len(unblocked)} card(s): {unblocked}")
         held = self._hold_lists()
         for board in self.boards:
             bname = board.get("name", board["id"])
@@ -643,7 +669,6 @@ class Provider(ProviderBase):
             # feeds still_in_inbox_ids, so every card in play here is one reconcile treats as outstanding
             # (reconcile also counts held cards; see still_in_inbox_ids).
             for card, list_name, start_dt in self._startable_cards(board, now, my_id, held):
-                start_dt = self._sweep_recurring(card, start_dt, now)
                 # The three band values; band_rank (provider_base) defines the order they sort in.
                 in_progress = list_name.lower() in self.board_in_progress_lists.get(bname, ())
                 due_dt = self._due_dt(card, start_dt, now)
