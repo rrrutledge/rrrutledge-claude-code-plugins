@@ -49,7 +49,7 @@ When no rule covers a command or a script, the command and script judges apply t
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
 
-("allowed" appears only for filesystem dirs your settings.json grants Edit/Write
+("allowed" appears only for the filesystem places your settings.json grants Edit/Write
 on - a separate idea.)
 
 - **trusted location** - a folder approved by where it sits; see [Trusted locations](#trusted-locations).
