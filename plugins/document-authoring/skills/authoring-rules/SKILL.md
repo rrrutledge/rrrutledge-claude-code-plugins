@@ -43,7 +43,8 @@ A boundary that a reader would otherwise get wrong today, stated as this artifac
 
 **State guidance positively.**
 Describe the desired behavior directly; a correction names only what to do, not the rejected alternative alongside it.
-A mistake you foresee while writing, or one that recurs after the text ships, gets a sharper positive instruction; each recurrence is the cue to state the action more clearly again.
+A mistake that recurs after the text ships, or one you foresee while writing that the instructions in place leave uncovered, gets a sharper positive instruction; each recurrence is the cue to state the action more clearly again.
+For a foreseen case those instructions may already cover, `writing-flow`'s Draft step says when to add words.
 A single standalone negative guardrail is a rare last resort, kept for a mistake that survives repeated rounds of sharpening.
 A single-valued fact forecloses its alternatives the moment it's named - stating which branch a PR targets already rules out every other branch, so state it once and let it stand alone.
 **Check:** a "don't do X, do Y" couplet where "do Y" alone would carry it; a definition that says what something is for and then appends what it is not for ("A is for X; not for Y", "goes on X instead, not here"), where the positive half stands alone; a trailing or parenthetical clause that rules out the alternative after the right thing is named ("by title, never by id", "(the title only; the id stays hidden)"); a prohibition where a recipe would bind better.
@@ -135,6 +136,12 @@ Write "see the [incident report](URL)", never a bare `https://…` in prose.
 "token cost" not "cost", "the deploy" not "it".
 A noun that comes in kinds takes the word saying which kind when the point depends on it, even where a neighboring sentence implies it.
 **Check:** can you point at what each noun refers to without reading around it?
+
+**Say what the work's own names stand for.**
+A name or phrase the work uses for its own mechanism means something to whoever has read the code or rules behind it.
+A reader who has to decide something from your text gets the behavior in everyday words - what happens, to what, and when - in place of that name, or beside it where it first appears.
+**Check:** a term taken from a codebase, skill, or config, or coined while doing the work, that the text leaves unexplained, or explains only by another such term; could a reader who has never opened the work picture one instance of it?
+Innocent: a name the reader has used themselves, a product's public name, and text whose reader works inside that code, such as a code comment.
 
 **Say it plainly.**
 **Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms, a correspondent's idiom restated as your own words included; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.

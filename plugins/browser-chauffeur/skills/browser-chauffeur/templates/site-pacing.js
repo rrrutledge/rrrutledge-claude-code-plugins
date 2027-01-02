@@ -1,5 +1,6 @@
 // Per-site rules for page loads: how far apart they are, whether the browser
-// must say it is an agent, and which pages mean the site wants the agent to stop.
+// must say it is an agent, which pages mean the site wants the agent to stop,
+// and which sites no automation may load at all.
 //
 // THE LIST: sites.json, keyed by domain and matched with its subdomains.
 // chauffeur.py reads it too. Every field is optional:
@@ -7,6 +8,9 @@
 //   requiresAgentLabel - the site's terms ask an agent to name itself in the
 //                        user agent, so only the browser chauffeur.py launches
 //                        with --site may load it
+//   bansAutomation     - loading the site with automation can cost the user
+//                        their account, so no browser chauffeur.py launches
+//                        can reach it
 //   except             - subdomains the entry leaves alone
 //   checks, refusals   - {paths, text} that recognize the site's human check,
 //                        and its page telling an agent to stay out; a path
@@ -23,6 +27,11 @@
 // so does every later load of that site in the same script. A refusal is also
 // recorded for every session, since the site asked the agent itself to stay
 // out; deleting the file named in the error lifts it.
+//
+// BANNED SITES: a load of one throws before it starts. A redirect or a click
+// shows where it leads only as the tab sets out for it, and then fails as a name
+// that doesn't resolve, which reads like an outage; so the reason is printed,
+// and a covered load throws it in place of that error.
 //
 // WHAT IS COVERED: page.goto, reload, goBack and goForward on every tab openTab
 // opens, findTab returns, or a popup of either spawns. A load a click starts
@@ -51,7 +60,7 @@ const within = (host, domain) => host === domain || host.endsWith(`.${domain}`);
 function listedSite(url) {
   let host;
   try {
-    host = new URL(url).hostname;
+    host = new URL(url).hostname.replace(/\.$/, '');
   } catch {
     return null;
   }
@@ -59,10 +68,14 @@ function listedSite(url) {
     within(host, site) && !(SITES[site].except || []).some(d => within(host, d))) || null;
 }
 
+const bannedMessage = site => `SITE BANS AUTOMATION: ${site} suspends accounts for automated use, so no browser a session drives may load it. ` +
+  'Give the user the link to open in their own browser.';
+
 // Sites this script has to stop loading, with the reason.
 const halted = new Map();
 
 function throwIfHalted(site) {
+  if (SITES[site].bansAutomation) throw new Error(bannedMessage(site));
   if (halted.has(site)) throw new Error(halted.get(site));
   const file = path.join(PACING_DIR, `${site}.refused.json`);
   if (fs.existsSync(file)) {
@@ -73,11 +86,11 @@ function throwIfHalted(site) {
 }
 
 // Reserve the next load slot for url's site and wait for it; a site that is
-// not paced returns at once. The slot file is read and advanced under a lock
-// directory. A lock older than LOCK_STALE_MS belongs to a process that died
-// inside the few-millisecond critical section, so it is broken; past that same
-// deadline the reservation runs unlocked, since a pacing failure must never
-// stop a script. A check or refusal does stop it, and throws.
+// not paced returns at once, unless it bans automation. The slot file is read
+// and advanced under a lock directory. A lock older than LOCK_STALE_MS belongs
+// to a process that died inside the few-millisecond critical section, so it is
+// broken; past that same deadline the reservation runs unlocked, since a pacing
+// failure must never stop a script. A ban, a check, or a refusal does stop it, and throws.
 async function waitForSiteSlot(url) {
   const site = listedSite(url);
   if (!site) return;
@@ -186,13 +199,39 @@ function pacePage(page) {
   if (covered.has(page)) return page;
   covered.add(page);
   page.on('domcontentloaded', () => { inspectPage(page).catch(() => {}); });
+  // The banned site a request takes the tab itself to, redirects included.
+  const bannedSiteOf = request => {
+    if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return null;
+    const site = listedSite(request.url());
+    return site && SITES[site].bansAutomation ? site : null;
+  };
+  let bannedSite = null;  // where the load under way was headed
+  page.on('request', request => {
+    const site = bannedSiteOf(request);
+    if (!site) return;
+    bannedSite = site;
+    console.error(bannedMessage(site));
+  });
+  // A popup sends its first requests before its opener's 'popup' event hands it
+  // here. Playwright before 1.56 has no page.requests, and reports nothing.
+  // bannedSite is left alone, since a later load may already be under way.
+  (async () => (await page.requests()).map(bannedSiteOf).filter(Boolean)
+    .forEach(site => console.error(bannedMessage(site))))().catch(() => {});
   const wrap = (name, urlOf) => {
     const original = page[name].bind(page);
     page[name] = async (...args) => {
       const url = urlOf(args);
       await requireAgentLabel(page, url);
       await waitForSiteSlot(url);
-      const response = await original(...args);
+      bannedSite = null;
+      let response;
+      try {
+        response = await original(...args);
+      } finally {
+        // Replaces the load's own error, or its success when the page it loaded
+        // then sent the tab on by script.
+        if (bannedSite) throwIfHalted(bannedSite);
+      }
       await inspectPage(page);
       const site = listedSite(page.url());
       if (site) throwIfHalted(site);

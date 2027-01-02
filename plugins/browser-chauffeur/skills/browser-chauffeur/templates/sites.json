@@ -10,5 +10,11 @@
     "refusals": {
       "text": ["unauthorized AI agent", "AI agent violates"]
     }
+  },
+  "linkedin.com": {
+    "bansAutomation": true
+  },
+  "lnkd.in": {
+    "bansAutomation": true
   }
 }

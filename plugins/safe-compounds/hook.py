@@ -433,7 +433,7 @@ def reset_state(data):
     config.reset()
     prompts.set_call(data)
     paths.reset_pending_worktree_paths()
-    paths.reset_allowed_edit_dirs()
+    paths.reset_allowed_edit_rules()
     scripts.reset_block_reason()
     workflow.reset_unsafe_reason()
     checks._remote_refs.cache_clear()
