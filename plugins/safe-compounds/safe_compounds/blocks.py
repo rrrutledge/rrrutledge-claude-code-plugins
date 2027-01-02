@@ -3,9 +3,9 @@
 A block that says "this program, these subcommand words, this flag: use that
 form instead" is one entry in blocks.json, with a test case in the corpus and
 no new code.
-Blocks that read more than words, flags and an endpoint (quoting, redirection,
-where a file or folder sits, which script an interpreter runs) stay in
-enforce.py, and git's stay in specs/git.json as `"on_use": "block"`.
+Blocks that read more than words, flags and an endpoint are code, where the
+"A block" row under "Adding a safe command" in the README says, and git's stay
+in specs/git.json as `"on_use": "block"`.
 
 An entry is an object with these keys:
 
